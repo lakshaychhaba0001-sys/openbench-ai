@@ -51,6 +51,7 @@ class NormalizationConfig:
             data["strip_unicode_punctuation"] = self.strip_unicode_punctuation
         return data
 
+
 def normalize_text(text: str, config: NormalizationConfig | None = None) -> str:
     """Normalize a string according to the provided NormalizationConfig."""
     cfg = config or NormalizationConfig()

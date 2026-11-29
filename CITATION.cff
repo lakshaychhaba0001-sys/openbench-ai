@@ -9,7 +9,7 @@ repository-code: "https://github.com/lakshaychhaba0001-sys/openbench-ai"
 url: "https://github.com/lakshaychhaba0001-sys/openbench-ai"
 license: "MIT"
 version: "0.5.1"
-date-released: "2026-11-28"
+date-released: "2026-11-30"
 keywords:
   - "large language models"
   - "evaluation"

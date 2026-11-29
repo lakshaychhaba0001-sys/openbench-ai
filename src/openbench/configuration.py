@@ -302,7 +302,7 @@ class ProfileLoader:
         if unknown_norm:
             raise ConfigurationError(
                 f"Unknown field(s) in 'normalization'{loc}: {sorted(unknown_norm)}"
-        )
+            )
         unicode_norm_raw = norm_raw.get("unicode_normalization", None)
         if unicode_norm_raw is not None and unicode_norm_raw not in ("NFC", "NFKC"):
             raise ConfigurationError(

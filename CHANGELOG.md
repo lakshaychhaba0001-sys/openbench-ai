@@ -4,17 +4,18 @@ All notable changes to **OpenBench AI** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.1] - 2026-11-28
+## [0.5.1] - 2026-11-30
 
 Fixes, smaller commands and documentation from contributors since v0.5.0. The larger v0.6.0 themes are still planned in the [roadmap](ROADMAP.md). No breaking changes to commands, public Python names, run directories, datasets or scores; the core install still has no runtime dependencies. One behaviour change: several commands now choose their output format from the `--output` file name when `--format` isn't given (see **Changed**).
 
 ### Added
 - **Cache maintenance:** `openbench cache prune --older-than DAYS [--dry-run]` removes old cached responses safely (#77, #160), and `--provider NAME` / `--model NAME` remove one provider's or model's entries (#173, #187). `openbench cache stats` shows entries per provider and model, the oldest and newest entry, and gains `--format text` (#161, #163).
 - **`openbench history compare BASELINE_ID LATEST_ID`** shows the score change for every metric two recorded evaluations share, as text, JSON or Markdown. It is descriptive and points to `openbench analyze` for a significance test (#158, #166).
-- **More table formats:** `runs list --format csv|markdown` (#114, #115), with one column per metric under `--wide` (#120, #121); `history list --format csv|markdown` (#156, #157); `dataset-stats --format markdown` (#147, #181); `dataset-card --format html` (#96, #142).
+- **More table formats:** `runs compare --format csv` (#122, #193); `runs list --format csv|markdown` (#114, #115), with one column per metric under `--wide` (#120, #121); `history list --format csv|markdown` (#156, #157); `dataset-stats --format markdown` (#147, #181); `dataset-card --format html` (#96, #142).
 - **Run filters:** `runs list --model` and `--dataset` (#149, #177; #180, #189).
 - **Dashboard (`openbench serve`):** `--open` opens it in a browser, including for wildcard binds (#59, #102; #104, #108); the runs list can be filtered by status, provider, repeat group, model and dataset through clickable, escaped links (#126, #135; #137, #141, #148; #177; #189); runs with more than 500 items are paged (#66, #125).
 - **Docker:** a `Dockerfile` that runs as a non-root user, a `.dockerignore`, a CI job that builds the image and runs a mock evaluation in it, and container instructions in the installation guide, including reaching Ollama on the host (#89, #178, #184).
+- **Text normalization options:** `unicode_normalization` (`NFC` or `NFKC`) and `strip_unicode_punctuation` in `NormalizationConfig` and in config profiles. Both are off by default, so existing scores and reports are unchanged (#80, #168).
 - **Example:** `examples/v050_rank_and_plan.py` ranks three mock models and plans a sample size, offline (#64, #186).
 - **Documentation links in reports:** Markdown reports end with links to the reading guide and glossary, and HTML pages link to them (#105, #117; #118, #128; #130, #134; #138, #140).
 - Documentation and changelog links in the package metadata (#119, #139).

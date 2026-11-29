@@ -287,7 +287,7 @@ If you use OpenBench AI in your research, please cite it using the following Bib
   author  = {Chhaba, Lakshay},
   title   = {OpenBench AI},
   version = {0.5.1},
-  date    = {2026-11-28},
+  date    = {2026-11-30},
   url     = {https://github.com/lakshaychhaba0001-sys/openbench-ai},
   license = {MIT}
 }
