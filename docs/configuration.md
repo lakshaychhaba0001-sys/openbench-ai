@@ -19,6 +19,7 @@ metrics:
   - accuracy
   - keyword_coverage
   - semantic_similarity
+  - regex_match
 
 metric_options:
   regex_match:
