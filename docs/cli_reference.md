@@ -267,6 +267,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--judge-endpoint` |  |  |  |  |
 | `--api-key-env` |  |  |  |  |
 | `--criteria` |  |  |  | Text file with judging criteria (replaces the default). |
+| `--criteria-preset` |  |  | `conciseness`, `correctness`, `helpfulness`, `safety` | Built-in criteria preset: conciseness, correctness, helpfulness, safety. |
 | `--show-reference` |  |  |  | Show the reference answer to the judge. |
 | `--experiments-dir` |  |  |  |  |
 | `--cache-dir` |  |  |  |  |

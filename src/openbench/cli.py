@@ -37,6 +37,7 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
+from openbench.judge import CRITERIA_PRESETS
 from openbench.experiments import ExperimentManager
 from openbench.history import ResultHistoryStore
 from openbench.reporting import ReportGenerator, escape_markdown_cell
@@ -582,7 +583,10 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser.add_argument("--judge-model", required=True, type=str)
     judge_parser.add_argument("--judge-endpoint", type=str, default=None)
     judge_parser.add_argument("--api-key-env", type=str, default=None)
-    judge_parser.add_argument("--criteria", type=str, default=None, help="Text file with judging criteria (replaces the default).")
+    criteria_group = judge_parser.add_mutually_exclusive_group()
+    criteria_group.add_argument("--criteria", type=str, default=None, help="Text file with judging criteria (replaces the default).")
+    criteria_group.add_argument("--criteria-preset", choices=sorted(CRITERIA_PRESETS), default=None,
+                                help="Built-in criteria preset: " + ", ".join(sorted(CRITERIA_PRESETS)) + ".")
     judge_parser.add_argument("--show-reference", action="store_true", help="Show the reference answer to the judge.")
     judge_parser.add_argument("--experiments-dir", type=str, default=None)
     judge_parser.add_argument("--cache-dir", type=str, default=None)
@@ -2533,10 +2537,13 @@ def _handle_judge(args: argparse.Namespace) -> int:
         timeout_seconds=args.timeout, extra_prov_cfg=extra,
     )
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
+    if args.criteria_preset:
+        criteria = CRITERIA_PRESETS[args.criteria_preset]
     exec_cfg = ExecutionConfig(timeout_seconds=args.timeout, concurrency=args.concurrency, use_cache=not args.no_cache,
                                max_requests_per_minute=args.max_requests_per_minute)
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.no_cache)
-    judge = PairwiseJudge(judge_adapter, criteria=criteria, show_reference=args.show_reference, execution_config=exec_cfg,
+    judge = PairwiseJudge(judge_adapter, criteria=criteria, criteria_preset=args.criteria_preset,
+                          show_reference=args.show_reference, execution_config=exec_cfg,
                           cache=cache, analysis_seed=args.seed, resamples=args.resamples)
     result = judge.judge_sources(sources[0], sources[1]).to_dict()
     if args.key or args.annotations:
