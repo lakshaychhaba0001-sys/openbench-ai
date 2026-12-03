@@ -79,6 +79,19 @@ Evaluates whether the model response matches a regular expression pattern specif
 
 - Reads the regex pattern from `item.metadata["answer_pattern"]`.
 - By default uses `re.search` to check whether the pattern matches anywhere in the response; set `fullmatch=True` to require `re.fullmatch`.
+- Set `ignore_case=True` to compile the pattern with `re.IGNORECASE`, instead of writing `(?i)` into every pattern. It combines with `fullmatch`.
+- Both flags are metric options, so they are set in the profile's top-level `metric_options` key, not in the item metadata:
+
+```yaml
+metrics:
+  - regex_match
+metric_options:
+  regex_match:
+    fullmatch: false
+    ignore_case: true
+```
+
+  See [configuration.md](configuration.md) for the full profile schema.
 - Scores `1.0` (`passed=True`) if the pattern matches, and `0.0` (`passed=False`) otherwise.
 - Compiled patterns are cached and reused; invalid regex patterns raise a `MetricError` naming the item ID.
 - If `metadata.answer_pattern` is absent or empty, `regex_match` falls back to `exact_match` and records `"fallback": "exact_match"` in the result `details`.

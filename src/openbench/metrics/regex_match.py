@@ -20,16 +20,20 @@ class RegexMatchMetric(BaseMetric):
         self,
         normalization: NormalizationConfig | None = None,
         fullmatch: bool = False,
+        ignore_case: bool = False,
     ) -> None:
         self.normalization = normalization or NormalizationConfig()
         self.fullmatch = fullmatch
+        # Fixed for the lifetime of the metric, so the pattern-keyed cache stays valid.
+        self.ignore_case = ignore_case
         self._compiled_cache: dict[str, re.Pattern[str]] = {}
 
     def _compile_pattern(self, pattern: str, item_id: str) -> re.Pattern[str]:
         compiled = self._compiled_cache.get(pattern)
         if compiled is None:
             try:
-                compiled = re.compile(pattern)
+                flags = re.IGNORECASE if self.ignore_case else 0
+                compiled = re.compile(pattern, flags)
             except re.error as exc:
                 raise MetricError(
                     f"Invalid answer_pattern regex for item {item_id!r}: {exc}"
@@ -71,6 +75,7 @@ class RegexMatchMetric(BaseMetric):
             details={
                 "pattern": str(pattern),
                 "fullmatch": self.fullmatch,
+                "ignore_case": self.ignore_case,
                 "matched_text": match_obj.group(0) if match_obj is not None else None,
             },
         )
@@ -81,5 +86,6 @@ class RegexMatchMetric(BaseMetric):
             "version": self.version,
             "description": self.description,
             "fullmatch": self.fullmatch,
+            "ignore_case": self.ignore_case,
             "normalization": self.normalization.to_dict(),
         }

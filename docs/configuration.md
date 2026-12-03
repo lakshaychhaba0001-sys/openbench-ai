@@ -19,6 +19,15 @@ metrics:
   - accuracy
   - keyword_coverage
   - semantic_similarity
+  - regex_match
+
+# Per-metric options, keyed by metric name. The evaluator passes each mapping to
+# that metric's constructor, so this is where metric-specific flags live:
+#   regex_match: fullmatch, ignore_case
+metric_options:
+  regex_match:
+    fullmatch: false
+    ignore_case: true
 
 normalization:
   strip_whitespace: true
@@ -46,6 +55,7 @@ output_format:
 
 - **Strict Field Checking**: Unknown top-level keys or unknown nested keys inside `dataset`, `normalization`, or `options` immediately raise `ConfigurationError`—invalid fields are never silently ignored.
 - **Metric Validation**: Every metric listed in `metrics:` is verified against `METRIC_REGISTRY` before evaluation begins.
+- **Metric Options**: `metric_options` is an optional mapping of metric name to a mapping of that metric's keyword arguments (for example `regex_match: {fullmatch: true, ignore_case: true}`). Each mapping is passed to `create_metric()` when the metric is constructed, so an unknown option name fails there. Options for a metric that is not in `metrics:` are reported as a data-quality error (`DQ008`).
 
 ---
 
