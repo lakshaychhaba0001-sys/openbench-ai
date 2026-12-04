@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import re
 import sys
 import threading
 import webbrowser
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -352,6 +354,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         type=str,
         help="Model version or revision (default: latest or profile setting).",
+    )
+    run_parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="v0.6.0: generation temperature (>= 0); overrides generation.temperature.",
+    )
+    run_parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens.",
     )
     run_parser.add_argument(
         "--endpoint",
@@ -1506,6 +1520,15 @@ def _handle_export(args: argparse.Namespace) -> int:
 
 def _handle_run(args: argparse.Namespace) -> int:
     """Execute `openbench run` via ExecutionEngine and ExperimentManager."""
+    temperature = getattr(args, "temperature", None)
+    max_tokens = getattr(args, "max_tokens", None)
+    if temperature is not None and (not math.isfinite(temperature) or temperature < 0):
+        print("Error: --temperature must be a finite number >= 0.", file=sys.stderr)
+        return 2
+    if max_tokens is not None and max_tokens < 1:
+        print("Error: --max-tokens must be >= 1.", file=sys.stderr)
+        return 2
+
     profile = ProfileLoader.load_file(args.config) if args.config else None
 
     dataset_path = args.dataset or (profile.dataset_path if profile else None)
@@ -1542,6 +1565,10 @@ def _handle_run(args: argparse.Namespace) -> int:
         or "1.0"
     )
     gen_cfg = profile.generation_config if profile else GenerationConfig()
+    if temperature is not None:
+        gen_cfg = replace(gen_cfg, temperature=temperature)
+    if max_tokens is not None:
+        gen_cfg = replace(gen_cfg, max_tokens=max_tokens)
 
     base_exec = profile.execution_config if profile else ExecutionConfig()
     timeout_sec = args.timeout if args.timeout is not None else base_exec.timeout_seconds

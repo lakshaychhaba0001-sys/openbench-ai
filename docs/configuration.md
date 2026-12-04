@@ -93,6 +93,22 @@ options:
 
 See [repeated_runs.md](repeated_runs.md).
 
+## Generation overrides on the command line (v0.6.0)
+
+`openbench run` accepts `--temperature` and `--max-tokens`. Both default to `None`, which keeps
+the profile's `generation.temperature` / `generation.max_tokens` value, or the `GenerationConfig`
+default (temperature 0.0, 256 tokens) when no profile is used. A flag overrides the profile and
+is recorded in the run's `generation_configuration`.
+
+```bash
+openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model m \
+  --temperature 0.7 --max-tokens 512
+```
+
+A negative or non-finite temperature, or a `--max-tokens` below 1, is refused with exit code 2
+before any model call. The other generation fields (`top_p`, `stop_sequences`, `stream`) are
+still profile-only; `--seed` already overrides `generation.seed`.
+
 ## Hosted APIs and rate limits in profiles (v0.5.0)
 
 ```yaml
