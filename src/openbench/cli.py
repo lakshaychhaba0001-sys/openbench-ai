@@ -2447,9 +2447,10 @@ def _handle_doctor(args: argparse.Namespace) -> int:
             "or pass --api-key-env NAME for another variable."
         )
     else:
-        print(f"[info] API key variable {api_key_env}: not set (only needed for hosted providers)")
+        # Only reached for the default variable name, so the text is fixed.
+        print("[info] API key variable OPENAI_API_KEY: not set (only needed for hosted providers)")
         print(
-            f"       fix: export {api_key_env}=... for a hosted provider, "
+            "       fix: export OPENAI_API_KEY=... for a hosted provider, "
             "or pass --api-key-env NAME to check another variable."
         )
 
