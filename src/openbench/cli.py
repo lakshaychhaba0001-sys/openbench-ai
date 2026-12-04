@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import importlib.util
 import json
+import os
 import re
 import sys
 import threading
@@ -81,6 +83,17 @@ class _SingleLineVersionAction(argparse.Action):
 
 def _examples(*lines: str) -> str:
     return "examples:\n" + "\n".join(f"  {line}" for line in lines)
+
+
+_MIN_PYTHON_VERSION = (3, 10)
+#: Optional extras that change what OpenBench can do. The module names are the ones
+#: `importlib.util.find_spec` checks; nothing heavy is imported (#208).
+_DOCTOR_EXTRAS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("config", ("yaml",), "YAML profiles"),
+    ("metrics", ("jsonschema",), "JSON Schema checks in dataset audits"),
+    ("huggingface", ("transformers", "torch"), "the Hugging Face adapter"),
+    ("semantic", ("sentence_transformers",), "semantic near-duplicate checks"),
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -700,6 +713,24 @@ def build_parser() -> argparse.ArgumentParser:
     prov_check_p.add_argument("--model", type=str, default=None)
     prov_check_p.add_argument("--endpoint", type=str, default=None)
     prov_check_p.add_argument("--format", choices=["text", "json"], default="text")
+
+    # 11b. doctor (v0.6.0 new: offline environment checks)
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        help="v0.6.0: check Python, optional extras and the API key variable offline; print fixes.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench doctor",
+            "openbench doctor --api-key-env MY_PROVIDER_KEY",
+        ),
+    )
+    doctor_parser.add_argument(
+        "--api-key-env",
+        type=str,
+        default="OPENAI_API_KEY",
+        help="v0.6.0: environment variable that should hold the provider API key "
+        "(default: OPENAI_API_KEY). Only its presence is reported, never its value.",
+    )
 
     # 12. cache (v0.3.0 new: clear, stats)
     cache_parser = subparsers.add_parser(
@@ -2332,6 +2363,63 @@ def _handle_providers(args: argparse.Namespace) -> int:
     return 2
 
 
+def _module_available(module: str) -> bool:
+    """Return whether a module can be found without importing it (v0.6.0)."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (AttributeError, ImportError, ValueError):
+        return False
+
+
+def _handle_doctor(args: argparse.Namespace) -> int:
+    """Check the local environment offline and print a fix for every failed check (#208)."""
+    api_key_env = getattr(args, "api_key_env", None)
+    if api_key_env is None:
+        api_key_env = "OPENAI_API_KEY"
+    api_key_env = api_key_env.strip()
+    if not api_key_env:
+        print("Error: --api-key-env must name an environment variable.", file=sys.stderr)
+        return 2
+
+    version = sys.version_info
+    python_version = f"{version[0]}.{version[1]}.{version[2]}"
+    python_ok = (version[0], version[1]) >= _MIN_PYTHON_VERSION
+    key_set = bool(os.environ.get(api_key_env))
+
+    print("OpenBench doctor — offline environment checks (no network calls)")
+    print()
+
+    if python_ok:
+        print(f"[ok] Python {python_version}: supported (requires >= 3.10)")
+    else:
+        print(f"[fail] Python {python_version}: too old (requires >= 3.10)")
+        print("       fix: install Python 3.10 or newer and recreate the virtual environment.")
+
+    for extra, modules, purpose in _DOCTOR_EXTRAS:
+        missing = [module for module in modules if not _module_available(module)]
+        if missing:
+            print(
+                f"[info] Optional extra '{extra}': missing {', '.join(missing)} ({purpose})"
+            )
+            print(f'       fix: python -m pip install "openbench-ai[{extra}]"')
+        else:
+            print(f"[ok] Optional extra '{extra}': installed ({purpose})")
+
+    if key_set:
+        print(f"[ok] API key variable {api_key_env}: set")
+    else:
+        print(f"[fail] API key variable {api_key_env}: not set")
+        print(
+            f"       fix: export {api_key_env}=... (or set it in your shell or CI), "
+            "or pass --api-key-env NAME for another variable."
+        )
+
+    print()
+    print("Provider connectivity is not checked offline. To test one, run:")
+    print("  openbench providers check PROVIDER --model MODEL")
+    return 0 if python_ok and key_set else 1
+
+
 def _positive_int(value: str) -> int:
     try:
         number = int(value)
@@ -2895,6 +2983,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _handle_runs(args)
         if args.command == "providers":
             return _handle_providers(args)
+        if args.command == "doctor":
+            return _handle_doctor(args)
         if args.command == "cache":
             return _handle_cache(args)
         if args.command == "metrics":

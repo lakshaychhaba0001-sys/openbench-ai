@@ -385,6 +385,14 @@ Check connectivity/availability of a provider.
 | `--endpoint` |  |  |  |  |
 | `--format` |  | `text` | `text`, `json` |  |
 
+## `openbench doctor`
+
+v0.6.0: check Python, optional extras and the API key variable offline; print fixes.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--api-key-env` |  | `OPENAI_API_KEY` |  | v0.6.0: environment variable that should hold the provider API key (default: OPENAI_API_KEY). Only its presence is reported, never its value. |
+
 ## `openbench cache`
 
 Manage or clear the deterministic response cache.
