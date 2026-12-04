@@ -745,9 +745,10 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_parser.add_argument(
         "--api-key-env",
         type=str,
-        default="OPENAI_API_KEY",
+        default=None,
         help="v0.6.0: environment variable that should hold the provider API key "
-        "(default: OPENAI_API_KEY). Only its presence is reported, never its value.",
+        "(default: OPENAI_API_KEY). Only its presence is reported, never its value. "
+        "A missing key fails the check only when this option is given.",
     )
 
     # 12. cache (v0.3.0 new: clear, stats)
@@ -2405,6 +2406,7 @@ def _module_available(module: str) -> bool:
 def _handle_doctor(args: argparse.Namespace) -> int:
     """Check the local environment offline and print a fix for every failed check (#208)."""
     api_key_env = getattr(args, "api_key_env", None)
+    key_required = api_key_env is not None
     if api_key_env is None:
         api_key_env = "OPENAI_API_KEY"
     api_key_env = api_key_env.strip()
@@ -2438,17 +2440,23 @@ def _handle_doctor(args: argparse.Namespace) -> int:
 
     if key_set:
         print(f"[ok] API key variable {api_key_env}: set")
-    else:
+    elif key_required:
         print(f"[fail] API key variable {api_key_env}: not set")
         print(
             f"       fix: export {api_key_env}=... (or set it in your shell or CI), "
             "or pass --api-key-env NAME for another variable."
         )
+    else:
+        print(f"[info] API key variable {api_key_env}: not set (only needed for hosted providers)")
+        print(
+            f"       fix: export {api_key_env}=... for a hosted provider, "
+            "or pass --api-key-env NAME to check another variable."
+        )
 
     print()
     print("Provider connectivity is not checked offline. To test one, run:")
     print("  openbench providers check PROVIDER --model MODEL")
-    return 0 if python_ok and key_set else 1
+    return 0 if python_ok and (key_set or not key_required) else 1
 
 
 def _positive_int(value: str) -> int:

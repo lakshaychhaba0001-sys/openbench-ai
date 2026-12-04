@@ -69,17 +69,31 @@ def test_doctor_missing_optional_extras_are_information_not_failure(
     assert "[ok] Optional extra 'semantic': installed" in output
 
 
-def test_doctor_missing_api_key_fails_with_a_fix(
+def test_doctor_missing_default_api_key_is_information_not_failure(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    assert main(["doctor"]) == 1
+    assert main(["doctor"]) == 0
 
     captured = capsys.readouterr()
-    assert "[fail] API key variable OPENAI_API_KEY: not set" in captured.out
+    assert "[info] API key variable OPENAI_API_KEY: not set" in captured.out
+    assert "[fail]" not in captured.out
     assert "export OPENAI_API_KEY=..." in captured.out
+
+
+def test_doctor_missing_named_api_key_fails_with_a_fix(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.delenv("OPENBENCH_DOCTOR_KEY", raising=False)
+
+    assert main(["doctor", "--api-key-env", "OPENBENCH_DOCTOR_KEY"]) == 1
+
+    captured = capsys.readouterr()
+    assert "[fail] API key variable OPENBENCH_DOCTOR_KEY: not set" in captured.out
+    assert "export OPENBENCH_DOCTOR_KEY=..." in captured.out
     assert "--api-key-env NAME" in captured.out
 
 

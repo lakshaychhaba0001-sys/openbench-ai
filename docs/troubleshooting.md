@@ -25,10 +25,11 @@ Provider connectivity is not checked offline. To test one, run:
 ```
 
 **Fix:** install the extra named in the message only if you need that feature. A missing optional
-extra is information, not a failure. The command exits 0 when the Python version and API key
-checks pass, and 1 when either fails; missing extras do not change the exit code. Local providers
-such as `ollama` and `mock` need no key, so set the variable only for a hosted provider, or name a
-different variable with `openbench doctor --api-key-env MY_PROVIDER_KEY`. For a real connectivity
+extra is information, not a failure. Local providers such as `ollama` and `mock` need no key, so
+by default a missing `OPENAI_API_KEY` is reported as information too. When you name a variable
+with `--api-key-env` (for example `openbench doctor --api-key-env MY_PROVIDER_KEY`), a missing key
+fails the check. The command exits 1 when the Python version is too old or a key named with
+`--api-key-env` is not set, and 0 otherwise; missing extras do not change the exit code. For a real connectivity
 test, run `openbench providers check ollama --model llama3.2` (or your provider and model); that
 online step is never run by `doctor`.
 
