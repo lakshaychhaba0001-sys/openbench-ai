@@ -200,17 +200,29 @@ def _search_n(power_at, target: float, max_n: int) -> int | None:
 
 
 def minimum_detectable_difference_binary(
-    n: int, *, baseline_accuracy: float, alpha: float = 0.05, power: float = 0.8, direction: int = 1
+    n: int, *, baseline_accuracy: float | None = None, discordance: float | None = None,
+    alpha: float = 0.05, power: float = 0.8, direction: int = 1,
 ) -> float | None:
-    """Smallest accuracy gain detectable at ``n`` items (independent-errors assumption)."""
-    _check_prob("baseline_accuracy", baseline_accuracy)
-    top = (1.0 - baseline_accuracy) if direction > 0 else baseline_accuracy
-    if top <= 0:
-        return None
+    """Smallest detectable accuracy difference at fixed discordance or under independent errors."""
+    if discordance is not None:
+        top = _check_prob("discordance", discordance)
+        _check_prob("power", power, open_interval=True)
 
-    def pw(delta: float) -> float:
-        q01, q10 = discordance_under_independence(baseline_accuracy, delta * direction)
-        return mcnemar_power(n, q01, q10, alpha)
+        def pw(delta: float) -> float:
+            return mcnemar_power(n, (top + delta) / 2, (top - delta) / 2, alpha)
+
+    elif baseline_accuracy is not None:
+        _check_prob("baseline_accuracy", baseline_accuracy)
+        top = (1.0 - baseline_accuracy) if direction > 0 else baseline_accuracy
+        if top <= 0:
+            return None
+
+        def pw(delta: float) -> float:
+            q01, q10 = discordance_under_independence(baseline_accuracy, delta * direction)
+            return mcnemar_power(n, q01, q10, alpha)
+
+    else:
+        raise ValueError("give baseline_accuracy or discordance")
 
     if pw(top) < power:
         return None

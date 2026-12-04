@@ -2578,6 +2578,11 @@ def _handle_plan(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
     continuous = args.continuous or (pilot and "sd_difference" in pilot)
+    discordance = args.discordance
+    assumption = "discordance rate given"
+    if "p01" in pilot:
+        discordance = pilot["p01"] + pilot["p10"]
+        assumption = "discordance rate estimated from the pilot runs"
     try:
         if args.items is not None:
             if continuous:
@@ -2589,14 +2594,22 @@ def _handle_plan(args: argparse.Namespace) -> int:
                            "target_power": args.power, "method": "normal_approximation",
                            "minimum_detectable_difference": pw.minimum_detectable_difference_continuous(args.items, sd_difference=sd, alpha=args.alpha, power=args.power)}
             else:
-                base = args.baseline_accuracy if args.baseline_accuracy is not None else pilot.get("baseline_accuracy")
-                if base is None:
-                    print("Error: --items needs --baseline-accuracy (or --pilot-runs).", file=sys.stderr)
-                    return 2
-                payload = {"metric_kind": "binary", "test": "mcnemar_exact", "items": args.items, "baseline_accuracy": base,
-                           "alpha": args.alpha, "target_power": args.power,
-                           "assumption": "independent errors (usually overstates disagreement, so the detectable difference is cautious)",
-                           "minimum_detectable_difference": pw.minimum_detectable_difference_binary(args.items, baseline_accuracy=base, alpha=args.alpha, power=args.power)}
+                if discordance is not None:
+                    inputs = {"discordance": discordance}
+                elif args.baseline_accuracy is not None:
+                    inputs = {"baseline_accuracy": args.baseline_accuracy}
+                    assumption = "independent errors (usually overstates disagreement, so the detectable difference is cautious)"
+                else:
+                    raise ValueError("--items needs --baseline-accuracy, --discordance or --pilot-runs.")
+                difference = pw.minimum_detectable_difference_binary(
+                    args.items, **inputs, alpha=args.alpha, power=args.power,
+                )
+                if discordance is not None and difference is None:
+                    raise ValueError(f"Cannot reach target power {args.power} with {args.items} items "
+                                     f"and discordance {discordance}.")
+                payload = {"metric_kind": "binary", "test": "mcnemar_exact", "items": args.items,
+                           **inputs, "alpha": args.alpha, "target_power": args.power,
+                           "assumption": assumption, "minimum_detectable_difference": difference}
         else:
             if args.difference is None:
                 print("Error: give --difference (the smallest difference worth detecting) or --items.", file=sys.stderr)
@@ -2608,9 +2621,8 @@ def _handle_plan(args: argparse.Namespace) -> int:
                     return 2
                 payload = pw.plan_continuous(delta=args.difference, sd_difference=sd, alpha=args.alpha, power=args.power)
             elif "p01" in pilot:
-                psi = pilot["p01"] + pilot["p10"]
-                payload = pw.plan_binary(delta=args.difference, discordance=max(psi, abs(args.difference)), alpha=args.alpha, power=args.power)
-                payload["assumption"] = "discordance rate estimated from the pilot runs"
+                payload = pw.plan_binary(delta=args.difference, discordance=max(discordance, abs(args.difference)), alpha=args.alpha, power=args.power)
+                payload["assumption"] = assumption
             else:
                 payload = pw.plan_binary(delta=args.difference, baseline_accuracy=args.baseline_accuracy,
                                          discordance=args.discordance, alpha=args.alpha, power=args.power)

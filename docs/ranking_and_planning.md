@@ -54,6 +54,9 @@ openbench plan --pilot-runs run_<a> run_<b> --metric exact_match --difference 0.
 # Reverse: what can 200 items detect?
 openbench plan --items 200 --baseline-accuracy 0.7
 
+# What accuracy difference can 300 items detect if the models disagree on 20% of items?
+openbench plan --items 300 --discordance 0.2
+
 # Continuous metrics: give (or estimate) the SD of per-item differences
 openbench plan --continuous --sd-difference 0.3 --difference 0.05
 ```
@@ -63,6 +66,12 @@ two models disagree**. Two models at 70% and 75% that disagree on 10% of items n
 questions than two that disagree on 40%. If you do not know the [discordance rate](glossary.md#discordance), the planner
 assumes the models' errors are independent. That usually overstates disagreement, so the
 answer is cautious. Pilot runs give a better estimate.
+
+With `--items`, you can also supply two binary pilot runs with `--pilot-runs`. The planner
+estimates the disagreement rate from items scored in both runs, counting those where exactly
+one model was correct. The report states how the rate was obtained. The largest possible
+accuracy difference equals the disagreement rate. If even that difference cannot reach the
+target power at the given item count, the command reports an error.
 
 [Power](glossary.md#power-and-minimum-detectable-difference) for binary metrics is computed exactly for the [McNemar test](glossary.md#mcnemar-test) that `analyze` uses (normal
 approximation above 3,000 items). See [statistical_methodology.md](statistical_methodology.md), section 19.

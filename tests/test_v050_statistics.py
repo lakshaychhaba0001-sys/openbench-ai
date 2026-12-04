@@ -298,16 +298,62 @@ def test_continuous_plan_and_reverse_mode_agree():
     assert mcnemar_power(300, q01, q10) == pytest.approx(0.8, abs=0.01)
 
 
+@pytest.mark.parametrize("n", [300, 4000])
+def test_reverse_binary_plan_with_discordance(n):
+    psi, alpha, power = 0.2, 0.01, 0.9
+    delta = minimum_detectable_difference_binary(n, discordance=psi, alpha=alpha, power=power)
+    assert 0 < delta <= psi
+    assert mcnemar_power(n, (psi + delta) / 2, (psi - delta) / 2, alpha) >= power
+    smaller = delta - 1e-8
+    assert mcnemar_power(n, (psi + smaller) / 2, (psi - smaller) / 2, alpha) < power
+    forward = plan_binary(delta=delta, discordance=psi, alpha=alpha, power=power)
+    assert forward["items_needed"] == n
+
+
 def test_cli_plan_modes(tmp_path, capsys):
     assert main(["plan", "--discordance", "0.2", "--difference", "0.1", "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["items_needed"] == plan_binary(delta=0.1, discordance=0.2)["items_needed"]
     assert main(["plan", "--items", "200", "--baseline-accuracy", "0.7"]) == 0
-    assert "smallest difference" in capsys.readouterr().out
+    report = capsys.readouterr().out
+    assert "smallest difference" in report and "0.1237" in report
+    assert "independent errors" in report
     assert main(["plan", "--continuous", "--sd-difference", "0.3", "--difference", "0.05", "--format", "csv"]) == 0
     assert "items_needed" in capsys.readouterr().out
     assert main(["plan", "--difference", "0.1"]) == 2
     a, b, _ = _three_files(tmp_path)
     assert main(["plan"]) == 2
+
+
+def test_cli_reverse_plan_with_discordance(capsys):
+    assert main(["plan", "--items", "300", "--discordance", "0.2"]) == 0
+    report = capsys.readouterr().out
+    assert "smallest difference detectable" in report
+    assert "discordance rate given" in report
+
+
+@pytest.mark.parametrize("psi", ["0", "0.2"])
+def test_cli_reverse_plan_unreachable(capsys, psi):
+    assert main(["plan", "--items", "5", "--discordance", psi]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "target power" in captured.err.lower()
+
+
+def test_cli_reverse_plan_from_paired_pilots(tmp_path, capsys):
+    ds = write_dataset(tmp_path / "ds.jsonl", 11)
+    exp = tmp_path / "exp"
+    evaluate(ds, correct_answers(11, wrong=(1,)), "a", exp / "run_a" / "evaluation.json")
+    evaluate(ds, correct_answers(11, wrong=(2,), missing=(11,)), "b",
+             exp / "run_b" / "evaluation.json", shuffle=True)
+    args = ["plan", "--items", "300", "--format", "json"]
+    assert main([*args, "--pilot-runs", "run_a", "run_b", "--experiments-dir", str(exp)]) == 0
+    pilot = json.loads(capsys.readouterr().out)
+    assert pilot["pilot"]["pilot_items"] == 10
+    assert pilot["discordance"] == 0.2
+    assert pilot["assumption"] == "discordance rate estimated from the pilot runs"
+    assert main([*args, "--discordance", "0.2"]) == 0
+    given = json.loads(capsys.readouterr().out)
+    assert pilot["minimum_detectable_difference"] == given["minimum_detectable_difference"]
 
 
 def test_cli_plan_from_pilot_runs(tmp_path, capsys):
