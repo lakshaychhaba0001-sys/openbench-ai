@@ -136,6 +136,8 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--provider` |  |  |  | Model provider identifier (e.g. ollama, huggingface, mock). |
 | `--model` |  |  |  | Model identifier (e.g. llama3.2, gpt2, mock-deterministic-v1). |
 | `--model-version` |  |  |  | Model version or revision (default: latest or profile setting). |
+| `--temperature` |  |  |  | v0.6.0: generation temperature (>= 0); overrides generation.temperature. |
+| `--max-tokens` |  |  |  | v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens. |
 | `--endpoint` |  |  |  | Optional provider HTTP endpoint (e.g. http://localhost:11434 for Ollama). |
 | `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or profile setting). |
 | `--concurrency` |  |  |  | Number of concurrent model requests (default: 1). |
@@ -267,6 +269,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--judge-endpoint` |  |  |  |  |
 | `--api-key-env` |  |  |  |  |
 | `--criteria` |  |  |  | Text file with judging criteria (replaces the default). |
+| `--criteria-preset` |  |  | `conciseness`, `correctness`, `helpfulness`, `safety` | Built-in criteria preset: conciseness, correctness, helpfulness, safety. |
 | `--show-reference` |  |  |  | Show the reference answer to the judge. |
 | `--experiments-dir` |  |  |  |  |
 | `--cache-dir` |  |  |  |  |

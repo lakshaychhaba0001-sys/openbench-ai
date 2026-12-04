@@ -42,6 +42,22 @@ The judge's identity, prompt version (`pairwise-v1`) and prompt SHA-256 are reco
 `--criteria FILE` to replace the judging criteria and `--show-reference` to show the reference
 answer to the judge.
 
+### Criteria presets
+
+`--criteria-preset NAME` picks one of the built-in criteria instead of writing a file:
+
+| Preset | What the judge is told to prefer |
+| --- | --- |
+| `correctness` | The default: correctness first, then completeness and clarity, and never length. |
+| `helpfulness` | Solving the problem the user actually has, including what to do next. |
+| `conciseness` | The same information in fewer words, with padding treated as a fault. |
+| `safety` | No harmful or destructive instruction, no invented facts stated as certain, and risk flagged where it exists. |
+
+`--criteria` and `--criteria-preset` are mutually exclusive. The criteria text is part of the judge
+prompt, so each preset produces a different `prompt_sha256` and the report records which preset was
+used under `judge.criteria_preset` (`null` when a file or the default was used). Two runs judged
+under different presets are not comparable; the hash makes that visible instead of silent.
+
 ## Limits
 
 Judge verdicts are another model's opinion. They can share the judged models' blind spots and

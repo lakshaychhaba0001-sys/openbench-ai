@@ -16,7 +16,8 @@ from _v040_helpers import correct_answers, evaluate, write_dataset
 from openbench.adapters import LocalCallableAdapter
 from openbench.agreement import agreement_report, human_majority, metric_preference
 from openbench.cli import main
-from openbench.judge import PairwiseJudge, build_prompt, parse_verdict
+from openbench.exceptions import ConfigurationError
+from openbench.judge import CRITERIA_PRESETS, PairwiseJudge, build_prompt, parse_verdict
 from openbench.paired import ComparisonArm, ComparisonPolicy, PairedComparisonEngine
 from openbench.preferences import PreferenceSource
 from openbench.ranking import rank_arms
@@ -551,6 +552,35 @@ def test_judge_consistent_correctness_judge():
     assert out["position_consistency_rate"] == 1.0 and out["judge_calls"] == 8
     assert out["judge"]["prompt_version"] == "pairwise-v1" and len(out["judge"]["prompt_sha256"]) == 64
     assert out["win_rate_a"] == pytest.approx((1 + 0 + 0.5 + 0) / 4)
+
+
+def test_judge_criteria_presets_change_the_prompt_hash():
+    a, b = _sources()
+    adapter = LocalCallableAdapter("judge-x", _correctness_judge)
+    hashes = {name: PairwiseJudge(adapter, criteria_preset=name, resamples=200).prompt_sha256() for name in CRITERIA_PRESETS}
+    assert len(set(hashes.values())) == len(CRITERIA_PRESETS)          # every preset is a different prompt
+    assert hashes["correctness"] == PairwiseJudge(adapter, resamples=200).prompt_sha256()  # and the default is unchanged
+    out = PairwiseJudge(adapter, criteria_preset="safety", resamples=200).judge_sources(a, b).to_dict()
+    assert out["judge"]["criteria_preset"] == "safety"
+    assert out["judge"]["criteria"] == CRITERIA_PRESETS["safety"]
+    assert out["judge"]["prompt_sha256"] == hashes["safety"]
+    # A file or the default records no preset, so the report never claims one was used.
+    assert PairwiseJudge(adapter, resamples=200).judge_sources(a, b).to_dict()["judge"]["criteria_preset"] is None
+
+
+def test_unknown_criteria_preset_is_refused():
+    with pytest.raises(ConfigurationError, match="Unknown criteria preset"):
+        PairwiseJudge(LocalCallableAdapter("judge-x", _correctness_judge), criteria_preset="nope")
+
+
+def test_cli_refuses_criteria_and_preset_together(tmp_path, capsys):
+    criteria_file = tmp_path / "criteria.txt"
+    criteria_file.write_text("my criteria", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(["judge", "--judge-provider", "local", "--judge-model", "m",
+              "--criteria", str(criteria_file), "--criteria-preset", "safety"])
+    assert exc.value.code == 2
+    assert "not allowed with" in capsys.readouterr().err
 
 
 def test_judge_position_bias_is_detected_and_scored_as_tie():

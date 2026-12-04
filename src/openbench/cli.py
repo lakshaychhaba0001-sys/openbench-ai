@@ -6,12 +6,14 @@ import argparse
 import csv
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
 import threading
 import webbrowser
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,7 @@ from openbench.exceptions import OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
 from openbench.experiments import ExperimentManager
 from openbench.history import ResultHistoryStore
+from openbench.judge import CRITERIA_PRESETS
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
 
@@ -367,6 +370,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Model version or revision (default: latest or profile setting).",
     )
     run_parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="v0.6.0: generation temperature (>= 0); overrides generation.temperature.",
+    )
+    run_parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens.",
+    )
+    run_parser.add_argument(
         "--endpoint",
         required=False,
         default=None,
@@ -595,7 +610,10 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser.add_argument("--judge-model", required=True, type=str)
     judge_parser.add_argument("--judge-endpoint", type=str, default=None)
     judge_parser.add_argument("--api-key-env", type=str, default=None)
-    judge_parser.add_argument("--criteria", type=str, default=None, help="Text file with judging criteria (replaces the default).")
+    criteria_group = judge_parser.add_mutually_exclusive_group()
+    criteria_group.add_argument("--criteria", type=str, default=None, help="Text file with judging criteria (replaces the default).")
+    criteria_group.add_argument("--criteria-preset", choices=sorted(CRITERIA_PRESETS), default=None,
+                                help="Built-in criteria preset: " + ", ".join(sorted(CRITERIA_PRESETS)) + ".")
     judge_parser.add_argument("--show-reference", action="store_true", help="Show the reference answer to the judge.")
     judge_parser.add_argument("--experiments-dir", type=str, default=None)
     judge_parser.add_argument("--cache-dir", type=str, default=None)
@@ -1537,6 +1555,15 @@ def _handle_export(args: argparse.Namespace) -> int:
 
 def _handle_run(args: argparse.Namespace) -> int:
     """Execute `openbench run` via ExecutionEngine and ExperimentManager."""
+    temperature = getattr(args, "temperature", None)
+    max_tokens = getattr(args, "max_tokens", None)
+    if temperature is not None and (not math.isfinite(temperature) or temperature < 0):
+        print("Error: --temperature must be a finite number >= 0.", file=sys.stderr)
+        return 2
+    if max_tokens is not None and max_tokens < 1:
+        print("Error: --max-tokens must be >= 1.", file=sys.stderr)
+        return 2
+
     profile = ProfileLoader.load_file(args.config) if args.config else None
 
     dataset_path = args.dataset or (profile.dataset_path if profile else None)
@@ -1573,6 +1600,10 @@ def _handle_run(args: argparse.Namespace) -> int:
         or "1.0"
     )
     gen_cfg = profile.generation_config if profile else GenerationConfig()
+    if temperature is not None:
+        gen_cfg = replace(gen_cfg, temperature=temperature)
+    if max_tokens is not None:
+        gen_cfg = replace(gen_cfg, max_tokens=max_tokens)
 
     base_exec = profile.execution_config if profile else ExecutionConfig()
     timeout_sec = args.timeout if args.timeout is not None else base_exec.timeout_seconds
@@ -2628,10 +2659,13 @@ def _handle_judge(args: argparse.Namespace) -> int:
         timeout_seconds=args.timeout, extra_prov_cfg=extra,
     )
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
+    if args.criteria_preset:
+        criteria = CRITERIA_PRESETS[args.criteria_preset]
     exec_cfg = ExecutionConfig(timeout_seconds=args.timeout, concurrency=args.concurrency, use_cache=not args.no_cache,
                                max_requests_per_minute=args.max_requests_per_minute)
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.no_cache)
-    judge = PairwiseJudge(judge_adapter, criteria=criteria, show_reference=args.show_reference, execution_config=exec_cfg,
+    judge = PairwiseJudge(judge_adapter, criteria=criteria, criteria_preset=args.criteria_preset,
+                          show_reference=args.show_reference, execution_config=exec_cfg,
                           cache=cache, analysis_seed=args.seed, resamples=args.resamples)
     result = judge.judge_sources(sources[0], sources[1]).to_dict()
     if args.key or args.annotations:
