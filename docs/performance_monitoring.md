@@ -34,3 +34,9 @@ performance:
     completion_cost_per_1k_tokens: 0.0020
     currency: USD
 ```
+
+---
+
+## 4. Viewing Tokens and Cost for a Stored Run
+
+`openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied.

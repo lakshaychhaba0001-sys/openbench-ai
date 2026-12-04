@@ -1864,6 +1864,21 @@ def _print_runs_export(runs: list[Any], *, output_format: str, wide: bool) -> No
         print("| " + " | ".join(escape_markdown_cell(cell) for cell in row) + " |")
 
 
+def _performance_lines(perf: Any) -> tuple[str, str]:
+    """Token and cost text for `runs show`; older runs may lack usable performance data."""
+    usage = perf.get("token_usage_summary") if isinstance(perf, dict) else None
+    if not isinstance(usage, dict) or usage.get("total_tokens") is None:
+        return "unavailable", "unavailable"
+    tokens = (
+        f"{usage['total_tokens']} total, {usage.get('total_prompt_tokens')} prompt, "
+        f"{usage.get('total_completion_tokens')} completion (source: {usage.get('source')})"
+    )
+    cost = perf.get("estimated_cost")
+    if not isinstance(cost, dict) or cost.get("estimated_total_cost") is None:
+        return tokens, "not estimated (no prices given)"
+    return tokens, f"{cost['estimated_total_cost']} {cost.get('currency', '')}".strip()
+
+
 def _handle_runs(args: argparse.Namespace) -> int:
     """Execute `openbench runs list|show|verify|resume|compare`."""
     if not args.runs_action:
@@ -1924,6 +1939,9 @@ def _handle_runs(args: argparse.Namespace) -> int:
         print(f"  Model         : {exp['model_name']} (v{exp['model_version']})")
         print(f"  Dataset       : {exp['dataset_identifier']} (checksum={exp['dataset_checksum']})")
         print(f"  Items         : {exp['completed_items']} / {exp['total_items']} completed ({exp['failed_items']} failed)")
+        tokens_line, cost_line = _performance_lines(details.get("performance"))
+        print(f"  Tokens        : {tokens_line}")
+        print(f"  Est. cost     : {cost_line}")
         print(f"  Scores        : {exp['aggregate_scores']}")
         print(f"  Integrity     : {'VALID' if integ['valid'] else 'INVALID'}")
         print(f"  Run Directory : {exp['run_dir']}")
