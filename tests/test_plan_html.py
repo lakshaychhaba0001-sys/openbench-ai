@@ -25,3 +25,12 @@ def test_plan_html_escapes_values():
     page = render_plan({"assumption": "<script>alert('x')</script>", "items": 100}, "html")
     assert "<script" not in page
     assert "&lt;script&gt;" in page
+
+
+def test_plan_html_starts_with_the_same_headline_as_markdown():
+    needed = {"difference": 0.1, "target_power": 0.8, "alpha": 0.05, "items_needed": 168}
+    page = render_plan(needed, "html")
+    assert "<strong>168 paired items</strong> are needed to detect a difference of 0.1000 with 0.80 power at alpha = 0.05." in page
+    detectable = {"items": 300, "target_power": 0.8, "minimum_detectable_difference": 0.0912}
+    page = render_plan(detectable, "html")
+    assert "With <strong>300 items</strong>, the smallest difference detectable with 0.80 power is <strong>0.0912</strong>." in page

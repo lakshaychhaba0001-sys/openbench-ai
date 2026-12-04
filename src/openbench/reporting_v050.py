@@ -81,6 +81,14 @@ def render_plan(payload: dict[str, Any], fmt_name: str) -> str:
         rows = [[k, fmt(v) if isinstance(v, float) else v]
                 for k, v in payload.items() if not isinstance(v, (dict, list))]
         body = "<h1>OpenBench AI sample-size plan</h1>"
+        if payload.get("items_needed") is not None:
+            body += (f"<p><strong>{esc(payload['items_needed'])} paired items</strong> are needed to detect a difference of "
+                     f"{esc(fmt(payload.get('difference')))} with {esc(fmt(payload.get('target_power'), 2))} power "
+                     f"at alpha = {esc(payload.get('alpha'))}.</p>")
+        elif payload.get("minimum_detectable_difference") is not None:
+            body += (f"<p>With <strong>{esc(payload['items'])} items</strong>, the smallest difference detectable with "
+                     f"{esc(fmt(payload.get('target_power'), 2))} power is "
+                     f"<strong>{esc(fmt(payload['minimum_detectable_difference']))}</strong>.</p>")
         body += html_table(["Field", "Value"], rows)
         if payload.get("assumption"):
             body += f"<p>Assumption: {esc(payload['assumption'])}.</p>"
