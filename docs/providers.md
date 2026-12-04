@@ -53,19 +53,19 @@ Behaviour:
 The same `openai_compatible` provider works with hosted APIs and routers that expose an OpenAI-style `/v1/chat/completions` endpoint. Point `--endpoint` at the provider's base URL, name the key variable with `--api-key-env`, and pass a model id from that provider's own catalogue.
 
 ```bash
-# OpenRouter â https://openrouter.ai/docs/quickstart
+# OpenRouter — https://openrouter.ai/docs/quickstart
 export OPENROUTER_API_KEY=...        # named with --api-key-env
 openbench run --dataset datasets/reasoning/sample.jsonl --provider openai_compatible \
   --endpoint https://openrouter.ai/api/v1 --model openai/gpt-4o-mini \
   --api-key-env OPENROUTER_API_KEY --max-requests-per-minute 60
 
-# Groq â https://console.groq.com/docs/openai
+# Groq — https://console.groq.com/docs/openai
 export GROQ_API_KEY=...
 openbench run --dataset datasets/reasoning/sample.jsonl --provider openai_compatible \
   --endpoint https://api.groq.com/openai/v1 --model openai/gpt-oss-120b \
   --api-key-env GROQ_API_KEY --max-requests-per-minute 60
 
-# Together AI â https://docs.together.ai/docs/openai-api-compatibility
+# Together AI — https://docs.together.ai/docs/openai-api-compatibility
 export TOGETHER_API_KEY=...
 openbench run --dataset datasets/reasoning/sample.jsonl --provider openai_compatible \
   --endpoint https://api.together.ai/v1 --model openai/gpt-oss-120b \

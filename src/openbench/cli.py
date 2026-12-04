@@ -465,7 +465,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Load the dataset and print the planned request count without calling the model or writing files.",
+        help="v0.6.0: load the dataset and print the planned request count without calling the model "
+        "or writing files.",
     )
     run_parser.add_argument(
         "--seed",
@@ -1671,14 +1672,15 @@ def _handle_run(args: argparse.Namespace) -> int:
         max_retry_after_seconds=base_exec.max_retry_after_seconds,
     )
 
+    repeat_count = profile.repeat_count if profile else 1
+    if getattr(args, "repetitions", None) is not None:
+        if args.repetitions < 1:
+            print("Error: --repetitions must be >= 1.", file=sys.stderr)
+            return 2
+        repeat_count = args.repetitions
+
     if getattr(args, "dry_run", False):
         dataset = DatasetLoader.load(dataset_path)
-        repeat_count = profile.repeat_count if profile else 1
-        if getattr(args, "repetitions", None) is not None:
-            if args.repetitions < 1:
-                print("Error: --repetitions must be >= 1.", file=sys.stderr)
-                return 2
-            repeat_count = args.repetitions
         item_count = len(dataset)
         print("Dry run summary:")
         print(f"Provider: {provider_name}")
@@ -1714,12 +1716,6 @@ def _handle_run(args: argparse.Namespace) -> int:
     exp_dir = args.experiments_dir or (profile.experiments_dir if profile else None)
     manager = ExperimentManager(experiments_root=exp_dir)
 
-    repeat_count = profile.repeat_count if profile else 1
-    if getattr(args, "repetitions", None) is not None:
-        if args.repetitions < 1:
-            print("Error: --repetitions must be >= 1.", file=sys.stderr)
-            return 2
-        repeat_count = args.repetitions
     base_seed = args.seed if getattr(args, "seed", None) is not None else gen_cfg.seed
 
     def _first_error(rec) -> str | None:
