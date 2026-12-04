@@ -2717,10 +2717,11 @@ def _handle_import_dataset(args: argparse.Namespace) -> int:
         license_name=args.license_name, difficulty=args.difficulty, question_field=args.question_field,
         answer_field=args.answer_field, id_field=args.id_field,
     )
+    unit = "item" if args.import_format.endswith("-json") else "line"
     if not result.records:
         print(f"Error: no records could be converted ({len(result.skipped)} skipped).", file=sys.stderr)
         for s in result.skipped[:20]:
-            print(f"  line {s['line']}: {s['reason']}", file=sys.stderr)
+            print(f"  {unit} {s['line']}: {s['reason']}", file=sys.stderr)
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(result.to_jsonl(), encoding="utf-8")
@@ -2729,7 +2730,7 @@ def _handle_import_dataset(args: argparse.Namespace) -> int:
     if result.skipped:
         print(f"Warning: skipped {len(result.skipped)} record(s):", file=sys.stderr)
         for s in result.skipped[:20]:
-            print(f"  line {s['line']}: {s['reason']}", file=sys.stderr)
+            print(f"  {unit} {s['line']}: {s['reason']}", file=sys.stderr)
     print("Check the benchmark's licence before sharing results or the converted file.")
     return 0
 

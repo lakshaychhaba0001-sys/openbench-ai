@@ -23,8 +23,9 @@ openbench import-dataset mmlu_math.csv --format mcq-csv --category math \
   reference answer is the letter, so `exact_match` scores them fairly.
 - Each record keeps its original ID (`metadata.source_id`), position, file name and the
   `--source` and `--license` you give.
-- Rows that cannot be converted are skipped and listed with the line number and reason. The
-  output is validated with the normal dataset loader.
+- Rows that cannot be converted are skipped and listed with the reason and their line number
+  (for the `-json` formats, their item number in the array, counting from 1). The output is
+  validated with the normal dataset loader.
 - **Check the benchmark's licence** before you share the converted file or results.
 
 ## Contamination risk: `openbench audit-contamination`

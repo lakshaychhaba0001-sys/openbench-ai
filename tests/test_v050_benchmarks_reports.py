@@ -89,7 +89,7 @@ def test_import_json_array_and_data_wrapper(tmp_path, capsys):
     qa_out = tmp_path / "qa_out.jsonl"
     assert main(["import-dataset", str(qa_path), "--format", "qa-json", "--category", "geo", "--output", str(qa_out)]) == 0
     err = capsys.readouterr().err
-    assert "skipped 2" in err and "line 1" in err and "line 2" in err
+    assert "skipped 2" in err and "item 2" in err and "item 3" in err
     qa_ds = DatasetLoader.load(qa_out)
     assert [r.id for r in qa_ds.records] == ["geo_q1", "geo_q4"]
     assert [r.expected_answer for r in qa_ds.records] == ["Tokyo", "4"]
@@ -107,7 +107,7 @@ def test_import_json_array_and_data_wrapper(tmp_path, capsys):
     mcq_out = tmp_path / "mcq_out.jsonl"
     assert main(["import-dataset", str(mcq_path), "--format", "mcq-json", "--category", "mc", "--output", str(mcq_out)]) == 0
     err = capsys.readouterr().err
-    assert "skipped 1" in err and "line 1" in err
+    assert "skipped 1" in err and "item 2" in err
     mcq_ds = DatasetLoader.load(mcq_out)
     assert [r.expected_answer for r in mcq_ds.records] == ["B"]
 

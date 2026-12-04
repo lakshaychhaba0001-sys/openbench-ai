@@ -73,7 +73,7 @@ def _read_rows(path: Path, fmt: str) -> list[tuple[int, Any]]:
             raise ConfigurationError(
                 f"{path} must contain a JSON array or an object with a 'data' list"
             )
-        return [(i, item) for i, item in enumerate(items)]
+        return list(enumerate(items, start=1))  # 1-based item numbers in skipped-row messages
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames is None:
         raise ConfigurationError(f"{path} has no header row")
