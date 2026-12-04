@@ -153,6 +153,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--seed` |  |  |  | *(v0.4.0)* generation base seed (repetition i uses seed + i); overrides generation.seed. |
 | `--experiment-id` |  |  |  | *(v0.4.0)* optional experiment ID recorded in run lineage. |
 | `--parent-experiment-id` |  |  |  | *(v0.4.0)* optional parent experiment ID recorded in run lineage. |
+| `--dry-run` |  |  |  | v0.6.0: print the number of model requests this run would make and exit without running or writing files. |
 
 ## `openbench runs`
 

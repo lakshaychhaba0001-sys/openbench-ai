@@ -474,6 +474,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="v0.4.0: optional parent experiment ID recorded in run lineage.",
     )
+    run_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="v0.6.0: print the number of model requests this run would make and exit without running or writing files.",
+    )
 
     # 10. runs (v0.3.0 new: list, show, verify, resume, compare)
     runs_parser = subparsers.add_parser(
@@ -1664,11 +1669,6 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
 
     dataset = DatasetLoader.load(dataset_path)
-    cache_dir = args.cache_dir or (profile.cache_dir if profile else None)
-    cache = ResponseCache(cache_dir=cache_dir, enabled=use_cache)
-
-    exp_dir = args.experiments_dir or (profile.experiments_dir if profile else None)
-    manager = ExperimentManager(experiments_root=exp_dir)
 
     repeat_count = profile.repeat_count if profile else 1
     if getattr(args, "repetitions", None) is not None:
@@ -1676,6 +1676,26 @@ def _handle_run(args: argparse.Namespace) -> int:
             print("Error: --repetitions must be >= 1.", file=sys.stderr)
             return 2
         repeat_count = args.repetitions
+
+    if getattr(args, "dry_run", False):
+        item_count = len(dataset)
+        total_requests = item_count * repeat_count
+        print(
+            f"Dry run: provider={provider_name}, model={model_name}, "
+            f"dataset={dataset_path} ({item_count} items), "
+            f"repetitions={repeat_count}, total_requests={total_requests}"
+        )
+        print(
+            "Note: cached answers are not looked up during a dry run, "
+            "so the actual number of requests may be lower."
+        )
+        return 0
+
+    cache_dir = args.cache_dir or (profile.cache_dir if profile else None)
+    cache = ResponseCache(cache_dir=cache_dir, enabled=use_cache)
+
+    exp_dir = args.experiments_dir or (profile.experiments_dir if profile else None)
+    manager = ExperimentManager(experiments_root=exp_dir)
     base_seed = args.seed if getattr(args, "seed", None) is not None else gen_cfg.seed
 
     def _first_error(rec) -> str | None:

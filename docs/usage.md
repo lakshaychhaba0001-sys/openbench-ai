@@ -33,6 +33,7 @@ openbench evaluate   --dataset datasets/reasoning/sample.jsonl   --responses leg
 
 ```bash
 openbench run --config configs/mock_experiment.yaml
+openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model demo --repetitions 3 --dry-run
 openbench runs list
 openbench runs show <RUN_ID>
 openbench runs verify <RUN_ID>
