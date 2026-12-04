@@ -38,7 +38,7 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider openai_compat
 | --- | --- | --- | --- |
 | `endpoint` | `--endpoint` | `http://localhost:8000/v1` | Base URL, including the `/v1` prefix if the server uses one. |
 | `api_key_env` | `--api-key-env` | `OPENAI_API_KEY` | Name of the environment variable holding the key. If it is unset, no `Authorization` header is sent. |
-| `system_prompt` | - | none | Optional system message sent before every prompt. |
+| `system_prompt` | `--system-prompt` | none | Optional system message sent before every prompt. |
 | `allow_remote_http` | - | `false` | Plain `http://` is only allowed for `localhost`/`127.0.0.1` unless this is `true`. |
 
 Behaviour:

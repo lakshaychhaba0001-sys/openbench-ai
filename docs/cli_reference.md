@@ -143,6 +143,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--concurrency` |  |  |  | Number of concurrent model requests (default: 1). |
 | `--max-requests-per-minute` |  |  |  | v0.5.0: limit provider requests per minute across all workers (for hosted APIs). |
 | `--api-key-env` |  |  |  | v0.5.0: environment variable holding the API key for openai_compatible (default: OPENAI_API_KEY). The key itself is never stored. |
+| `--system-prompt` |  |  |  | v0.6.0: system prompt for openai_compatible; overrides provider.system_prompt. |
 | `--timeout` |  |  |  | Per-request timeout in seconds (default: 30.0). |
 | `--max-attempts` |  |  |  | Maximum retry attempts per item (default: 3). |
 | `--no-cache` |  |  |  | Disable deterministic response caching for this run. |

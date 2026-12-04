@@ -414,6 +414,12 @@ def build_parser() -> argparse.ArgumentParser:
         "(default: OPENAI_API_KEY). The key itself is never stored.",
     )
     run_parser.add_argument(
+        "--system-prompt",
+        type=str,
+        default=None,
+        help="v0.6.0: system prompt for openai_compatible; overrides provider.system_prompt.",
+    )
+    run_parser.add_argument(
         "--timeout",
         type=float,
         default=None,
@@ -1592,6 +1598,20 @@ def _handle_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+
+    system_prompt = getattr(args, "system_prompt", None)
+    if system_prompt is not None:
+        if str(provider_name).strip().lower() not in {
+            "openai_compatible",
+            "openai",
+            "openai-compatible",
+        }:
+            print(
+                "Error: --system-prompt is only supported for the openai_compatible provider.",
+                file=sys.stderr,
+            )
+            return 2
+        prov_cfg["system_prompt"] = system_prompt
 
     model_name = args.model or prov_cfg.get("model")
     if not model_name:
