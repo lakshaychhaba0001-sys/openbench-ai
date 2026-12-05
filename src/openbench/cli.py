@@ -382,6 +382,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens.",
     )
     run_parser.add_argument(
+        "--top-p",
+        type=float,
+        default=None,
+        help="v0.6.0: nucleus sampling probability in (0, 1]; overrides generation.top_p.",
+    )
+    run_parser.add_argument(
         "--endpoint",
         required=False,
         default=None,
@@ -1584,11 +1590,15 @@ def _handle_run(args: argparse.Namespace) -> int:
     """Execute `openbench run` via ExecutionEngine and ExperimentManager."""
     temperature = getattr(args, "temperature", None)
     max_tokens = getattr(args, "max_tokens", None)
+    top_p = getattr(args, "top_p", None)
     if temperature is not None and (not math.isfinite(temperature) or temperature < 0):
         print("Error: --temperature must be a finite number >= 0.", file=sys.stderr)
         return 2
     if max_tokens is not None and max_tokens < 1:
         print("Error: --max-tokens must be >= 1.", file=sys.stderr)
+        return 2
+    if top_p is not None and (not math.isfinite(top_p) or top_p <= 0 or top_p > 1):
+        print("Error: --top-p must be a finite number in (0, 1].", file=sys.stderr)
         return 2
 
     profile = ProfileLoader.load_file(args.config) if args.config else None
@@ -1645,6 +1655,8 @@ def _handle_run(args: argparse.Namespace) -> int:
         gen_cfg = replace(gen_cfg, temperature=temperature)
     if max_tokens is not None:
         gen_cfg = replace(gen_cfg, max_tokens=max_tokens)
+    if top_p is not None:
+        gen_cfg = replace(gen_cfg, top_p=top_p)
 
     base_exec = profile.execution_config if profile else ExecutionConfig()
     timeout_sec = args.timeout if args.timeout is not None else base_exec.timeout_seconds

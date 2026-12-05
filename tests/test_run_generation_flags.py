@@ -36,6 +36,9 @@ def _single_run(experiments_dir: Path):
     [
         ("--temperature", "0.7", "temperature"),
         ("--max-tokens", "512", "max_tokens"),
+        ("--top-p", "0.9", "top_p"),
+        ("--top-p", "1.0", "top_p"),
+        ("--top-p", "0.1", "top_p"),
     ],
 )
 def test_run_flag_is_recorded_in_generation_configuration(
@@ -45,7 +48,7 @@ def test_run_flag_is_recorded_in_generation_configuration(
     assert main(_run_command(experiments_dir, flag, value)) == 0
 
     record = _single_run(experiments_dir)
-    expected = float(value) if key == "temperature" else int(value)
+    expected = int(value) if key == "max_tokens" else float(value)
     assert record.generation_configuration[key] == expected
 
 
@@ -57,7 +60,7 @@ def test_run_flags_override_profile_generation_values(tmp_path: Path) -> None:
                 "name: generation-flags",
                 f"dataset:\n  path: {SAMPLE}",
                 "provider:\n  name: mock\n  model: mock-model",
-                "generation:\n  temperature: 0.2\n  max_tokens: 64",
+                "generation:\n  temperature: 0.2\n  max_tokens: 64\n  top_p: 0.5",
             ]
         )
         + "\n",
@@ -73,12 +76,14 @@ def test_run_flags_override_profile_generation_values(tmp_path: Path) -> None:
             "--no-cache",
             "--temperature", "0.9",
             "--max-tokens", "128",
+            "--top-p", "0.85",
         ]
     ) == 0
 
     generation = _single_run(experiments_dir).generation_configuration
     assert generation["temperature"] == 0.9
     assert generation["max_tokens"] == 128
+    assert generation["top_p"] == 0.85
 
 
 def test_run_without_flags_keeps_profile_generation_values(tmp_path: Path) -> None:
@@ -89,7 +94,7 @@ def test_run_without_flags_keeps_profile_generation_values(tmp_path: Path) -> No
                 "name: generation-defaults",
                 f"dataset:\n  path: {SAMPLE}",
                 "provider:\n  name: mock\n  model: mock-model",
-                "generation:\n  temperature: 0.2\n  max_tokens: 64",
+                "generation:\n  temperature: 0.2\n  max_tokens: 64\n  top_p: 0.5",
             ]
         )
         + "\n",
@@ -109,6 +114,7 @@ def test_run_without_flags_keeps_profile_generation_values(tmp_path: Path) -> No
     generation = _single_run(experiments_dir).generation_configuration
     assert generation["temperature"] == 0.2
     assert generation["max_tokens"] == 64
+    assert generation["top_p"] == 0.5
 
 
 @pytest.mark.parametrize(
@@ -118,6 +124,11 @@ def test_run_without_flags_keeps_profile_generation_values(tmp_path: Path) -> No
         ("--temperature", "nan", "--temperature must be a finite number >= 0"),
         ("--max-tokens", "0", "--max-tokens must be >= 1"),
         ("--max-tokens", "-3", "--max-tokens must be >= 1"),
+        ("--top-p", "0", "--top-p must be a finite number in (0, 1]"),
+        ("--top-p", "-0.5", "--top-p must be a finite number in (0, 1]"),
+        ("--top-p", "1.5", "--top-p must be a finite number in (0, 1]"),
+        ("--top-p", "nan", "--top-p must be a finite number in (0, 1]"),
+        ("--top-p", "inf", "--top-p must be a finite number in (0, 1]"),
     ],
 )
 def test_invalid_generation_flags_exit_2_before_running(
