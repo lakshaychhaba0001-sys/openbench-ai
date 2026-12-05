@@ -928,3 +928,59 @@ def test_analyze_cli_bounded_equivalence(tmp_path, capsys):
     eq = out["comparisons"][0]["equivalence"]
     assert eq["procedure"] == "empirical_bernstein_tost" and eq["familywise_result"] == "established"
     assert out["parameters"]["continuous_equivalence"] == "empirical_bernstein"
+
+
+def test_sign_flip_chunk_table_matches_bitwise_reference():
+    from openbench.stats.rng import derive_stream
+    from openbench.stats.tests import _monte_carlo_sign_flip, sign_flip_test
+
+    rng = random.Random(19)
+    for n, perms in ((25, 99), (60, 500), (155, 600)):
+        diffs = [rng.uniform(-0.5, 0.5) for _ in range(n)]
+        res = sign_flip_test(diffs, permutations=perms, analysis_seed=12, metric="m", arm_a="a", arm_b="b")
+        ratios = [d.as_integer_ratio() for d in diffs]
+        denom = max(den for _, den in ratios)
+        ints = [num * (denom // den) for num, den in ratios]
+        s_obs = sum(ints)
+        tau_s = res.details["zero_tolerance"]
+        # Direct bitwise check via _monte_carlo_sign_flip vs naive loop
+        stream = derive_stream(12, "permutation", "m", "a", "b")
+        naive_two = naive_ge = naive_le = 0
+        import math
+        from fractions import Fraction
+        tau_int = int(Fraction(1e-12 * max(1.0, math.fsum(abs(d) for d in diffs))) * denom)
+        abs_obs = abs(s_obs) - tau_int
+        for _ in range(perms):
+            bits = stream.getrandbits(n)
+            total_s = sum(-v if (bits >> j) & 1 else v for j, v in enumerate(ints))
+            if abs(total_s) >= abs_obs:
+                naive_two += 1
+            if total_s >= s_obs - tau_int:
+                naive_ge += 1
+            if total_s <= s_obs + tau_int:
+                naive_le += 1
+        assert tau_s > 0
+        assert res.p_value == (1 + naive_two) / (perms + 1)
+        assert res.details["p_greater"] == (1 + naive_ge) / (perms + 1)
+        assert res.details["p_less"] == (1 + naive_le) / (perms + 1)
+        # Also exercise _monte_carlo_sign_flip directly on a short vector
+        direct = _monte_carlo_sign_flip(
+            ints, perms, derive_stream(12, "permutation", "m", "a", "b").getrandbits,
+            abs_obs, s_obs - tau_int, s_obs + tau_int,
+        )
+        assert direct == (naive_two, naive_ge, naive_le)
+
+
+def test_bootstrap_and_rank_models_deterministic_with_seed():
+    from openbench.stats.bootstrap import bootstrap_mean_ci
+
+    rng = random.Random(99)
+    values = [rng.random() for _ in range(50)]
+    ci1 = bootstrap_mean_ci(values, resamples=400, analysis_seed=5, metric="m", arm_a="a")
+    ci2 = bootstrap_mean_ci(values, resamples=400, analysis_seed=5, metric="m", arm_a="a")
+    assert ci1 == ci2
+
+    rows = [[rng.random() for _ in range(5)] for _ in range(60)]
+    r1 = rank_models([f"m{i}" for i in range(5)], rows, resamples=300, permutations=599, analysis_seed=11, baseline="m0").to_dict()
+    r2 = rank_models([f"m{i}" for i in range(5)], rows, resamples=300, permutations=599, analysis_seed=11, baseline="m0").to_dict()
+    assert r1 == r2

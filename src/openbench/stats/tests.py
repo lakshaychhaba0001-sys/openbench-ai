@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from fractions import Fraction
+from typing import Any
 
 from openbench.stats._validation import finite_floats, require_int
 from openbench.stats.results import AdjustedPValues, StatWarning, TestResult
@@ -133,6 +134,69 @@ def studentized_mean(differences: Sequence[float]) -> float | None:
     return mean / math.sqrt(var / n)
 
 
+def _build_chunk_tables(ints: Sequence[int], width: int) -> list[tuple[int, ...]]:
+    """Precompute signed-sum lookup tables for ``width``-bit chunks of ``ints``."""
+    tables: list[tuple[int, ...]] = []
+    for start in range(0, len(ints), width):
+        chunk = ints[start : start + width]
+        tbl = [sum(chunk)]
+        for value in chunk:
+            double = 2 * value
+            tbl.extend([entry - double for entry in tbl])
+        tables.append(tuple(tbl))
+    return tables
+
+
+def _monte_carlo_sign_flip(
+    ints: Sequence[int],
+    permutations: int,
+    getrandbits: Any,
+    abs_obs: int,
+    ge_thresh: int,
+    le_thresh: int,
+) -> tuple[int, int, int]:
+    """Count sign-flip tail exceedances using bit-chunk lookup tables.
+
+    Produces the exact same counts as iterating item-by-item over ``getrandbits(len(ints))``.
+    """
+    k = len(ints)
+    count_two = count_ge = count_le = 0
+    if k >= 40 and permutations >= 500:
+        width = 10
+    elif k >= 16 and permutations >= 64:
+        width = 8
+    else:
+        indexed = list(enumerate(ints))
+        for _ in range(permutations):
+            bits = getrandbits(k)
+            total_s = 0
+            for j, value in indexed:
+                total_s += -value if (bits >> j) & 1 else value
+            if abs(total_s) >= abs_obs:
+                count_two += 1
+            if total_s >= ge_thresh:
+                count_ge += 1
+            if total_s <= le_thresh:
+                count_le += 1
+        return count_two, count_ge, count_le
+
+    tables = _build_chunk_tables(ints, width)
+    mask = (1 << width) - 1
+    for _ in range(permutations):
+        bits = getrandbits(k)
+        total_s = 0
+        for tbl in tables:
+            total_s += tbl[bits & mask]
+            bits >>= width
+        if abs(total_s) >= abs_obs:
+            count_two += 1
+        if total_s >= ge_thresh:
+            count_ge += 1
+        if total_s <= le_thresh:
+            count_le += 1
+    return count_two, count_ge, count_le
+
+
 def sign_flip_test(
     differences: Sequence[float],
     *,
@@ -213,11 +277,15 @@ def sign_flip_test(
         )
     # Exact integer arithmetic: every float is a dyadic rational, so scaling by a common
     # power of two makes all signed sums exact (no drift over 2^k Gray-code steps).
-    denominator = max(Fraction(d).denominator for d in nonzero)
-    ints = [int(Fraction(d) * denominator) for d in nonzero]
+    ratios = [d.as_integer_ratio() for d in nonzero]
+    denominator = max(den for _, den in ratios)
+    denom_bits = denominator.bit_length() - 1
+    ints = [num << (denom_bits - den.bit_length() + 1) for num, den in ratios]
     s_obs = sum(ints)
     tau_s = int(Fraction(1e-12 * max(1.0, math.fsum(abs(d) for d in nonzero))) * denominator)
     abs_obs = abs(s_obs) - tau_s
+    ge_thresh = s_obs - tau_s
+    le_thresh = s_obs + tau_s
     if k <= exact_max:
         # Gray-code enumeration of all 2^k sign patterns of the non-zero differences.
         signs = [1] * k
@@ -232,9 +300,9 @@ def sign_flip_test(
             signs[j] = -signs[j]
             if abs(current) >= abs_obs:
                 count_two += 1
-            if current >= s_obs - tau_s:
+            if current >= ge_thresh:
                 count_ge += 1
-            if current <= s_obs + tau_s:
+            if current <= le_thresh:
                 count_le += 1
         details.update(
             {
@@ -253,19 +321,9 @@ def sign_flip_test(
             **base,
         )
     rng = derive_stream(analysis_seed, "permutation", metric, arm_a, arm_b)
-    count_two = count_ge = count_le = 0
-    indexed = list(enumerate(ints))
-    for _ in range(permutations):
-        bits = rng.getrandbits(k)
-        total_s = 0
-        for j, value in indexed:
-            total_s += -value if (bits >> j) & 1 else value
-        if abs(total_s) >= abs_obs:
-            count_two += 1
-        if total_s >= s_obs - tau_s:
-            count_ge += 1
-        if total_s <= s_obs + tau_s:
-            count_le += 1
+    count_two, count_ge, count_le = _monte_carlo_sign_flip(
+        ints, permutations, rng.getrandbits, abs_obs, ge_thresh, le_thresh
+    )
     p = (1 + count_two) / (permutations + 1)
     details.update(
         {

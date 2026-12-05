@@ -154,13 +154,24 @@ def rank_models(
     rng = derive_stream(analysis_seed, "rank", metric)
     first_counts = [0.0] * k
     boot = min(resamples, 2_000) if n else 0
-    for _ in range(boot):
-        idx = [rng.randrange(n) for _ in range(n)]
-        bmeans = [math.fsum(columns[j][t] for t in idx) / n for j in range(k)]
-        best = max(bmeans)
-        winners = [j for j in range(k) if abs(bmeans[j] - best) <= 1e-12]
-        for w in winners:
-            first_counts[w] += 1.0 / len(winners)
+    if boot:
+        getrandbits = rng.getrandbits
+        bit_len = n.bit_length()
+        fsum = math.fsum
+        for _ in range(boot):
+            idx = []
+            append = idx.append
+            for _ in range(n):
+                r = getrandbits(bit_len)
+                while r >= n:
+                    r = getrandbits(bit_len)
+                append(r)
+            bmeans = [fsum([col[t] for t in idx]) / n for col in columns]
+            best = max(bmeans)
+            winners = [j for j in range(k) if abs(bmeans[j] - best) <= 1e-12]
+            share = 1.0 / len(winners)
+            for w in winners:
+                first_counts[w] += share
 
     models: list[dict[str, Any]] = []
     for j in range(k):

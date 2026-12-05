@@ -98,7 +98,9 @@ there is no rounding drift.
   from the Stage 1 timing: about 0.5 s at k = 20).
 - **Monte Carlo** otherwise: P = 9,999 sign vectors from the `permutation` stream, with
   p = (1 + count)/(P + 1). The p-value is never zero, and its Monte Carlo standard error is
-  reported.
+  reported. For larger `k`, the Monte Carlo loop evaluates signed sums via precomputed bit-chunk
+  lookup tables (10-bit or 8-bit blocks), giving the exact same integer sums and p-values for
+  every seed while substantially speeding up multi-model pairwise ranking (#73).
 
 **Labels.** `permutation_distribution` (`exact_enumeration` or `monte_carlo`) describes how
 the null distribution was computed, not whether the inference is exact. `validity` states

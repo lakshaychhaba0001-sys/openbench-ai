@@ -95,9 +95,18 @@ def bootstrap_mean_ci(
     means: list[float] = []
     if labels is None:
         rng = derive_stream(analysis_seed, "bootstrap", metric, arm_a, arm_b)
-        randrange = rng.randrange
+        getrandbits = rng.getrandbits
+        bit_len = n.bit_length()
+        fsum = math.fsum
         for _ in range(resamples):
-            means.append(math.fsum(data[randrange(n)] for _ in range(n)) / n)
+            sample = []
+            append = sample.append
+            for _ in range(n):
+                r = getrandbits(bit_len)
+                while r >= n:
+                    r = getrandbits(bit_len)
+                append(data[r])
+            means.append(fsum(sample) / n)
     else:
         groups: dict[str, list[float]] = {}
         for label, value in zip(labels, data, strict=True):
