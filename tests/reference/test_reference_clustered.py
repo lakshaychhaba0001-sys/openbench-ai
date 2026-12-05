@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import random
 
 import pytest
 
@@ -11,7 +12,7 @@ np = pytest.importorskip("numpy")
 stats = pytest.importorskip("scipy.stats")
 
 from openbench.stats.bootstrap import bootstrap_mean_ci  # noqa: E402
-from openbench.stats.tests import sign_flip_test  # noqa: E402
+from openbench.stats.tests import mcnemar_exact, sign_flip_test  # noqa: E402
 
 
 def test_cluster_bootstrap_matches_all_whole_passage_draws() -> None:
@@ -76,3 +77,33 @@ def test_cluster_sign_flip_type_i_under_shared_passage_effect() -> None:
         if itemwise <= 0.05:
             itemwise_rejections += weight
     assert (clustered_rejections, itemwise_rejections) == (20, 92)
+
+
+def test_simulated_size_under_correlated_binary_null() -> None:
+    """Simulate paired binary outcomes under exchangeability of whole passages."""
+    rng = random.Random(90)
+    trials, passages, items_per_passage = 1200, 12, 4
+    alpha = 0.05
+    labels = [label for label in range(passages) for _ in range(items_per_passage)]
+    clustered_rejections = itemwise_rejections = 0
+    for _ in range(trials):
+        differences = []
+        for _ in range(passages):
+            # Each passage favors either arm equally. Within it, questions independently
+            # favor that same arm with probability 0.85 (pairwise correlation 0.49).
+            passage_sign = rng.choice((-1, 1))
+            differences.extend(
+                passage_sign if rng.random() < 0.85 else -passage_sign
+                for _ in range(items_per_passage)
+            )
+        challenger_wins = differences.count(1)
+        baseline_wins = len(differences) - challenger_wins
+        if sign_flip_test(differences, clusters=labels).p_value <= alpha:
+            clustered_rejections += 1
+        if mcnemar_exact(challenger_wins, baseline_wins).p_value <= alpha:
+            itemwise_rejections += 1
+
+    # For independent trials of any level-alpha test this upper count is exceeded with
+    # probability at most 0.001. Exact discrete tests may legitimately reject less often.
+    upper_count = stats.binom.ppf(0.999, trials, alpha)
+    assert clustered_rejections <= upper_count < itemwise_rejections

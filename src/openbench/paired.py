@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -252,6 +252,8 @@ class ComparisonPolicy:
             validate_cluster_by(self.cluster_by)
             if self.stratified_bootstrap:
                 raise ConfigurationError("--cluster-by cannot be combined with --stratified-bootstrap")
+            if self.stratum_tests:
+                raise ConfigurationError("--cluster-by cannot be combined with --stratum-tests")
             if self.equivalence_margin is not None:
                 raise ConfigurationError("--cluster-by does not support --equivalence-margin")
         if self.continuous_equivalence not in CONTINUOUS_EQUIVALENCE_METHODS:
@@ -514,14 +516,32 @@ def _exclusion_reason(obs: ItemObservation) -> str:
     return "metric_unavailable"
 
 
-def _cluster_summary(clusters: list[str | int] | None, policy: ComparisonPolicy) -> dict[str, Any]:
-    if clusters is None:
-        return {}
+def _clusters_for_items(
+    cluster_ids: dict[str, str | int | None] | None,
+    item_ids: Iterable[str],
+    policy: ComparisonPolicy,
+) -> tuple[list[str | int] | None, dict[str, Any]]:
+    """Assign missing labels to singleton clusters and describe this result's actual items."""
+    if cluster_ids is None:
+        return None, {}
+    labels = [cluster_ids[item_id] for item_id in item_ids]
+    missing_count = labels.count(None)
+    # Give missing items distinct integer labels below every real integer label.
+    lowest_id = min((label for label in labels if isinstance(label, int)), default=0)
+    first_singleton = lowest_id - len(labels)
+    clusters = [first_singleton + i if label is None else label for i, label in enumerate(labels)]
     count = len(set(clusters))
-    return {
+    warnings = [warning.to_dict() for warning in cluster_warnings(count)]
+    if missing_count:
+        message = f"The cluster ID is missing for {missing_count} of {len(labels)} items. Each forms its own cluster."
+        if missing_count == len(labels):
+            message += " All cluster IDs are missing, so the result is equivalent to the default unclustered analysis."
+        warnings.append({"code": "missing_cluster_ids", "message": message})
+    return clusters, {
         "cluster_by": policy.cluster_by,
         "cluster_count": count,
-        "warnings": [warning.to_dict() for warning in cluster_warnings(count)],
+        "missing_cluster_id_count": missing_count,
+        "warnings": warnings,
     }
 
 
@@ -542,7 +562,8 @@ def _difference_test(
         test = mcnemar_exact(counts.b, counts.c)
     else:
         test = sign_flip_test(
-            differences, clusters=clusters, exact_max=policy.exact_permutation_max,
+            differences, clusters=clusters, exact_singleton_binary=counts is not None,
+            exact_max=policy.exact_permutation_max,
             permutations=policy.permutations, **seed,
         )
     return test.to_dict(), counts
@@ -723,7 +744,7 @@ class PairedComparisonEngine:
         policy: ComparisonPolicy,
         universe: list[str],
         universe_info: dict[str, Any],
-        cluster_ids: dict[str, str | int] | None,
+        cluster_ids: dict[str, str | int | None] | None,
         exploratory: bool,
     ) -> dict[str, Any]:
         kind = metric_score_kind(metric)
@@ -757,7 +778,7 @@ class PairedComparisonEngine:
                 }
             )
         diffs = [r["difference"] for r in rows]
-        clusters = [cluster_ids[r["id"]] for r in rows] if cluster_ids is not None else None
+        clusters, cluster_summary = _clusters_for_items(cluster_ids, (r["id"] for r in rows), policy)
         a_vals = [r["baseline"] for r in rows]
         b_vals = [r["challenger"] for r in rows]
         n = len(rows)
@@ -806,7 +827,7 @@ class PairedComparisonEngine:
             "coverage": coverage,
             "warnings": [],
             "unavailable": {},
-            **_cluster_summary(clusters, policy),
+            **cluster_summary,
         }
         result["per_item"] = rows
         breakdowns = {
@@ -928,14 +949,14 @@ class PairedComparisonEngine:
         for label in sorted(groups):
             members = groups[label]
             d = [r["difference"] for r in members]
-            clusters = [cluster_ids[r["id"]] for r in members] if cluster_ids is not None else None
+            clusters, cluster_summary = _clusters_for_items(cluster_ids, (r["id"] for r in members), policy)
             n = len(members)
             entry: dict[str, Any] = {
                 "sample_count": n,
                 "baseline_mean": math.fsum(r["baseline"] for r in members) / n,
                 "challenger_mean": math.fsum(r["challenger"] for r in members) / n,
                 "point_estimate": math.fsum(d) / n,
-                **_cluster_summary(clusters, policy),
+                **cluster_summary,
             }
             if inferential:
                 seed = {
@@ -948,7 +969,7 @@ class PairedComparisonEngine:
                 entry["confidence_interval"] = ci.to_dict()
                 entry["p_value"] = None
                 entry["adjusted_p_value"] = None
-                if policy.stratum_tests and (n >= 2 or clusters is not None):
+                if policy.stratum_tests and n >= 2:
                     kind = metric_score_kind(metric)
                     test_name = select_difference_test(kind, base.repetitions, chal.repetitions)
                     t, _ = _difference_test(
@@ -976,7 +997,7 @@ class PairedComparisonEngine:
             fb.append(sb)
             used.append(rid)
         n = len(used)
-        clusters = [cluster_ids[rid] for rid in used] if cluster_ids is not None else None
+        clusters, cluster_summary = _clusters_for_items(cluster_ids, used, policy)
         diffs = [b - a for a, b in zip(fa, fb, strict=True)]
         out: dict[str, Any] = {
             "baseline": base.arm_id,
@@ -990,7 +1011,7 @@ class PairedComparisonEngine:
             "difference": (math.fsum(diffs) / n) if n else None,
             "items_failed_only_in_baseline": [r for r, a, b in zip(used, fa, fb, strict=True) if a > 0 and b == 0],
             "items_failed_only_in_challenger": [r for r, a, b in zip(used, fa, fb, strict=True) if b > 0 and a == 0],
-            **_cluster_summary(clusters, policy),
+            **cluster_summary,
         }
         if exploratory:
             out["confidence_interval"] = None

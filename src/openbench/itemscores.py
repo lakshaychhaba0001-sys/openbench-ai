@@ -78,32 +78,36 @@ def validate_cluster_by(cluster_by: str) -> list[str]:
 
 def cluster_ids_for_items(
     evaluations: Sequence[EvaluationResult], item_ids: Sequence[str], cluster_by: str
-) -> dict[str, str | int]:
-    """Read a consistent cluster identifier for each selected item across arms and repetitions."""
+) -> dict[str, str | int | None]:
+    """Require every record for a selected item to agree on its cluster ID, including None."""
     fields = validate_cluster_by(cluster_by)
     selected = set(item_ids)
-    clusters: dict[str, str | int] = {}
+    clusters: dict[str, str | int | None] = {}
     for evaluation in evaluations:
         for item in evaluation.individual_results:
             if item.id not in selected:
                 continue
             value: Any = item.metadata
             for key in fields:
-                if not isinstance(value, dict) or key not in value:
-                    raise ConfigurationError(f"Item '{item.id}' is missing cluster field '{cluster_by}'")
-                value = value[key]
+                if value is None:
+                    break
+                if not isinstance(value, dict):
+                    raise ConfigurationError(f"Item '{item.id}' needs an object on the path to '{cluster_by}'")
+                value = value.get(key)
+                if isinstance(value, str) and not value.strip():
+                    value = None
             if isinstance(value, str) and ("[REDACTED]" in value or "[REDACTED_TOKEN]" in value):
                 raise ConfigurationError(f"Item '{item.id}' has a redacted cluster ID at '{cluster_by}'")
-            if not (type(value) is int or isinstance(value, str) and value.strip()):
+            if value is not None and type(value) is not int and not isinstance(value, str):
                 raise ConfigurationError(
                     f"Item '{item.id}' needs a non-empty string or integer cluster ID at '{cluster_by}'"
                 )
             if item.id in clusters and clusters[item.id] != value:
-                raise ConfigurationError(f"Item '{item.id}' has conflicting cluster IDs at '{cluster_by}'")
+                detail = " (missing in one record)" if value is None or clusters[item.id] is None else ""
+                raise ConfigurationError(
+                    f"Item '{item.id}' has conflicting cluster IDs at '{cluster_by}'{detail}"
+                )
             clusters[item.id] = value
-    missing = selected.difference(clusters)
-    if missing:
-        raise ConfigurationError(f"Item '{min(missing)}' is missing cluster field '{cluster_by}'")
     return clusters
 
 

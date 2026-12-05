@@ -48,9 +48,8 @@ Every test of no difference across all pairs and metrics forms one family. Raw a
 Each category and difficulty breakdown entry carries `"descriptive_only": true` unless `--stratum-tests` is used. That means no multiplicity-adjusted hypothesis test was run for that stratum — it does **not** mean there is no interval: the entry still includes a bootstrap confidence interval. Use `--stratum-tests` to add the breakdowns to the test family (with multiplicity adjustment) instead of leaving them descriptive-only.
 
 With `--stratum-tests`, the default item-wise analysis reports a stratum with one paired
-item as `"descriptive_only": true`. With `--cluster-by`, a stratum needs at least two
-clusters for inference. A single-cluster stratum reports `insufficient_clusters` for its
-interval and has no p-value in the test family.
+item as `"descriptive_only": true`. With `--cluster-by`, breakdowns are descriptive.
+A stratum needs at least two clusters for a confidence interval.
 
 The **failure-rate comparison** tests paired failure indicators (missing or invalid) per arm pair. It forms its own Holm family.
 
@@ -78,21 +77,28 @@ openbench analyze --results results/model_a.json results/model_b.json \
   --metrics exact_match --cluster-by metadata.cluster_id --format markdown
 ```
 
-The report shows both paired items and distinct clusters for each comparison. Each question
-still counts once toward the mean difference, even when passages have different numbers
-of questions. The confidence interval resamples whole passages, and the difference test
-swaps the two models' results together for every question from a passage. Fewer than 20
-clusters trigger a warning. With fewer than two, the report gives the available descriptive
-scores and leaves the interval and p-value unavailable.
+Each question still counts once toward the mean difference, even when passages have
+different numbers of questions. The confidence interval resamples whole passages.
+The difference test for binary and continuous scores is `cluster_sign_flip`: swapping
+models swaps all answers from a passage together. Each comparison reports the item count,
+cluster count and number of items without a cluster ID. Fewer than 20 clusters trigger a
+warning. With fewer than two, the report gives the available descriptive scores and leaves
+the interval and p-value unavailable.
 
 `evaluate` and `run` automatically save `metadata.cluster_id` when present. For a custom
 path such as `metadata.passage_info.passage`, add `--save-item-metadata` when creating the results.
-This saves the record's metadata after redaction. For each aligned record, both arms and
-all repetitions must agree on a nonempty string or integer ID. A missing, invalid,
-redacted or conflicting ID causes an error identifying the record and field.
+This saves the record's metadata after redaction. The cluster ID belongs to the item.
+Its ID must be the same nonempty string or integer across arms and repetitions. A label
+present in one source and missing in another counts as a conflict. Conflicting IDs,
+invalid types and redacted values produce an error naming the item and field.
 
-For older evaluation files that lack the labels, score the saved responses again against
-the labeled dataset. For example, the following regenerates one input offline. Repeat
+When every source lacks an item's ID (field absent, null or blank), the item gets its own
+one-item cluster. The report warns whenever this happens and gives the number of affected
+items in `missing_cluster_id_count`. If every item lacks an ID, the report explicitly
+identifies the grouping as equivalent to an item-wise analysis.
+
+To recover the intended groups for older evaluation files, score the saved responses again
+against the labeled dataset. For example, the following regenerates one input offline. Repeat
 with the second model's response file and output path.
 
 ```bash
@@ -101,8 +107,9 @@ openbench evaluate --dataset questions.jsonl --responses responses_a.json \
 ```
 
 Grouping applies to paired comparisons, including comparisons of repeat groups.
-For a standalone variability report, analyze one repeat group separately. Clustered
-comparisons support neither category-stratified bootstrapping nor equivalence margins.
+For a standalone variability report, analyze one repeat group separately.
+`--cluster-by` cannot be combined with `--stratified-bootstrap`, `--stratum-tests` or
+`--equivalence-margin`.
 
 ### Equivalence for continuous metrics (v0.5.0)
 

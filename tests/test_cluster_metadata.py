@@ -67,15 +67,36 @@ def test_cluster_metadata_legacy_selection_and_conflicts():
     payload = result.to_dict()
     del payload["individual_results"][0]["metadata"]
     legacy = EvaluationResult.from_dict(payload)
-    with pytest.raises(ConfigurationError, match=r"a.*missing.*metadata.group.document"):
-        cluster_ids_for_items([result, legacy], ["a"], "metadata.group.document")
-    assert cluster_ids_for_items([result, legacy], ["b"], "metadata.group.document") == {"b": "1"}
-    legacy.individual_results[1].metadata["group"]["document"] = 1
+    path = "metadata.group.document"
+    assert cluster_ids_for_items([legacy], ["a", "b"], path) == {"a": None, "b": "1"}
+    for sources in ([result, legacy], [legacy, result]):
+        with pytest.raises(ConfigurationError, match=r"a.*conflicting.*metadata.group.document.*missing"):
+            cluster_ids_for_items(sources, ["a"], path)
+    # An absent row has no label to compare; alignment is handled by the caller.
+    legacy.individual_results.pop(0)
+    assert cluster_ids_for_items([result, legacy], ["a"], path) == {"a": 1}
+    legacy.individual_results[0].metadata["group"]["document"] = 1
     with pytest.raises(ConfigurationError, match=r"b.*conflicting.*metadata.group.document"):
-        cluster_ids_for_items([result, legacy], ["b"], "metadata.group.document")
+        cluster_ids_for_items([result, legacy], ["b"], path)
 
 
-@pytest.mark.parametrize("value", [None, False, 0.5, "  ", [], {}])
+@pytest.mark.parametrize("group", [None, {}, {"document": None}, {"document": "  "}])
+def test_unknown_cluster_id_survives_duplicate_observations(group):
+    result = _evaluation()
+    result.individual_results[0].metadata["group"] = group
+    missing = _evaluation()
+    missing.individual_results[0].metadata = {}
+    assert cluster_ids_for_items([result, missing], ["a"], "metadata.group.document") == {"a": None}
+
+
+def test_malformed_intermediate_field_is_not_a_missing_cluster_id():
+    result = _evaluation()
+    result.individual_results[0].metadata["group"] = []
+    with pytest.raises(ConfigurationError, match=r"a.*object.*metadata.group.document"):
+        cluster_ids_for_items([result], ["a"], "metadata.group.document")
+
+
+@pytest.mark.parametrize("value", [False, 0.5, [], {}])
 def test_invalid_cluster_id_reports_item_and_path(value):
     result = _evaluation()
     result.individual_results[0].metadata["group"]["document"] = value

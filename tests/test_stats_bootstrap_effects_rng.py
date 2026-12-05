@@ -69,6 +69,17 @@ def test_bootstrap_deterministic_and_seed_sensitive() -> None:
     assert (a.lower, a.upper) != (c.lower, c.upper)
 
 
+def test_singleton_cluster_bootstrap_reuses_item_draws_in_aligned_order() -> None:
+    values = [0.5, -0.1, -0.75, 0.9, 0.3, -0.25]
+    options = {"resamples": 77, "analysis_seed": 51}
+    items = bootstrap_mean_ci(values, **options)
+    clusters = bootstrap_mean_ci(values, clusters=["z", 6, "3", 1, 0, 4], **options)
+    assert clusters.method == "cluster_percentile_bootstrap"
+    assert (clusters.lower, clusters.upper, clusters.standard_error) == (
+        items.lower, items.upper, items.standard_error,
+    )
+
+
 def test_bootstrap_edge_cases() -> None:
     assert bootstrap_mean_ci([]).unavailable_reason == "insufficient_items"
     one = bootstrap_mean_ci([0.4])

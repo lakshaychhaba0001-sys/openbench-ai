@@ -126,7 +126,8 @@ def bootstrap_mean_ci(
         )
 
     means: list[float] = []
-    if blocks is not None:
+    # One cluster per item is the item bootstrap, including its seeded draw order.
+    if blocks is not None and len(blocks) < n:
         rng = derive_stream(analysis_seed, "cluster_bootstrap", metric, arm_a, arm_b)
         for _ in range(resamples):
             draw = [rng.choice(blocks) for _ in blocks]

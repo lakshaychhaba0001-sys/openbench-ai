@@ -869,7 +869,9 @@ def build_parser() -> argparse.ArgumentParser:
     ana_parser.add_argument("--stratified-bootstrap", action="store_true")
     ana_parser.add_argument(
         "--cluster-by", metavar="METADATA_PATH",
-        help="Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id).",
+        help="Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). "
+        "Items without an ID each form their own group. Incompatible with --stratified-bootstrap "
+        "and --stratum-tests.",
     )
     ana_parser.add_argument("--stratum-tests", action="store_true")
     ana_parser.add_argument("--exploratory", action="store_true", help="Descriptive-only comparison of incompatible inputs.")

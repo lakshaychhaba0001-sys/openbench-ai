@@ -158,7 +158,7 @@ def _cluster_cells(result: dict[str, Any]) -> list[Any]:
     if "cluster_count" not in result:
         return []
     warnings = " | ".join(f"{w['code']}: {w['message']}" for w in result.get("warnings", []))
-    return [result["cluster_count"], warnings]
+    return [result["cluster_count"], result.get("missing_cluster_id_count", 0), warnings]
 
 
 def paired_rows(payload: dict[str, Any]) -> list[list[Any]]:
@@ -188,13 +188,13 @@ def paired_rows(payload: dict[str, Any]) -> list[list[Any]]:
 def paired_csv(payload: dict[str, Any]) -> str:
     headers = PAIRED_CSV_HEADERS
     if payload.get("parameters", {}).get("cluster_by"):
-        headers = [*headers, "cluster_by", "ci_method", "cluster_count", "warnings"]
+        headers = [*headers, "cluster_by", "ci_method", "cluster_count", "missing_cluster_id_count", "warnings"]
     return _csv(headers, paired_rows(payload))
 
 
 def paired_markdown(p: dict[str, Any]) -> str:
     params = p["parameters"]
-    cluster_headers = ["Clusters", "Warnings"] if params.get("cluster_by") else []
+    cluster_headers = ["Clusters", "Missing cluster IDs", "Warnings"] if params.get("cluster_by") else []
     level = f"{round(params['confidence_level'] * 100, 3):g}%"
     lines = ["# OpenBench AI paired comparison", ""]
     if p["analysis_mode"] == "exploratory":
@@ -239,7 +239,8 @@ def paired_markdown(p: dict[str, Any]) -> str:
             method = (c.get("confidence_interval") or {}).get("method")
             lines.append(
                 f"- Clusters: {c['cluster_count']} by `{_cell(params['cluster_by'])}` "
-                f"({c['sample_count']} paired items). CI method: {fmt(method)}."
+                f"({c['sample_count']} paired items). Missing cluster IDs: {c.get('missing_cluster_id_count', 0)}. "
+                f"CI method: {fmt(method)}."
             )
         test = c.get("test") or {}
         if test.get("description"):

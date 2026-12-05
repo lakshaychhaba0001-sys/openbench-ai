@@ -71,6 +71,21 @@ def _sample_size_warnings(n: int) -> list[StatWarning]:
     return warnings
 
 
+def _binary_sign_probabilities(wins: int, losses: int) -> tuple[float, float, float]:
+    """Two-sided, greater and less tails for independent fair signs on unit differences."""
+    n = wins + losses
+    patterns = 1 << n
+    # Count sign patterns in the smaller inclusive Binomial(n, 1/2) tail.
+    ways = small_tail = 1
+    for i in range(1, min(wins, losses) + 1):
+        ways = ways * (n - i + 1) // i
+        small_tail += ways
+    # Both inclusive tails count the patterns at the observed statistic.
+    large_tail = patterns - small_tail + ways
+    greater, less = (small_tail, large_tail) if wins >= losses else (large_tail, small_tail)
+    return min(patterns, 2 * small_tail) / patterns, greater / patterns, less / patterns
+
+
 def mcnemar_exact(b: int, c: int) -> TestResult:
     """Exact McNemar test.
 
@@ -101,12 +116,10 @@ def mcnemar_exact(b: int, c: int) -> TestResult:
         warnings.append(
             StatWarning("few_discordant_pairs", f"Only {m} discordant pairs (b + c < 10).")
         )
-    k = min(b, c)
-    tail = Fraction(sum(math.comb(m, j) for j in range(k + 1)), 2**m)
-    p = min(Fraction(1), 2 * tail)
+    p, _, _ = _binary_sign_probabilities(b, c)
     return TestResult(
         test="mcnemar_exact",
-        p_value=float(p),
+        p_value=p,
         sample_count=m,
         statistic=float(b - c),
         statistic_name="b - c",
@@ -138,6 +151,7 @@ def sign_flip_test(
     differences: Sequence[float],
     *,
     clusters: Sequence[str | int] | None = None,
+    exact_singleton_binary: bool = False,
     exact_max: int = DEFAULT_EXACT_PERMUTATION_MAX,
     permutations: int = DEFAULT_PERMUTATIONS,
     analysis_seed: int = 0,
@@ -153,7 +167,9 @@ def sign_flip_test(
     p-value is identical for both statistics. ``details`` also carries the one-sided
     p-values (``p_greater``, ``p_less``). With ``clusters``, every item in a cluster
     shares one sign. All sign patterns have the same item count, so ranking signed
-    cluster sums tests the item-weighted mean even when cluster sizes differ.
+    cluster sums tests the item-weighted mean even when cluster sizes differ. For binary
+    pairs in singleton clusters, ``exact_singleton_binary`` counts sign patterns from
+    their binomial distribution when enumeration would exceed ``exact_max``.
     """
     data = finite_floats("differences", differences)
     require_int("exact_max", exact_max, minimum=0)
@@ -174,7 +190,8 @@ def sign_flip_test(
     else:
         blocks = _cluster_totals(data, clusters)
         item_mean = math.fsum(data) / item_count if item_count else None
-        data = [total for total, _ in blocks]
+        if len(blocks) < item_count:
+            data = [total for total, _ in blocks]
         warnings = cluster_warnings(len(blocks))
         unit = "cluster sums"
         details.update(cluster_count=len(blocks), mean_difference=item_mean)
@@ -213,6 +230,20 @@ def sign_flip_test(
         statistic = item_mean
         details["nonzero_clusters"] = k
     details["zero_tolerance"] = tau
+    if (exact_singleton_binary and clusters is not None and n == item_count and k > exact_max
+            and all(d in (-1.0, 0.0, 1.0) for d in data)):
+        wins = data.count(1.0)
+        p, greater, less = _binary_sign_probabilities(wins, k - wins)
+        details.update(p_greater=greater, p_less=less,
+                       minimum_attainable_p_two_sided=math.ldexp(1.0, 1 - k))
+        return TestResult(
+            p_value=p,
+            statistic=statistic,
+            permutation_distribution="exact_binomial",
+            details=details,
+            warnings=tuple(warnings),
+            **base,
+        )
     if 0 < k <= exact_max:
         details["minimum_attainable_p_two_sided"] = 2 / 2**k
     elif k > exact_max:
@@ -272,7 +303,8 @@ def sign_flip_test(
             warnings=tuple(warnings),
             **base,
         )
-    purpose = "permutation" if clusters is None else "cluster_permutation"
+    # Singleton clusters are independent items; preserve the item-level random stream.
+    purpose = "permutation" if n == item_count else "cluster_permutation"
     rng = derive_stream(analysis_seed, purpose, metric, arm_a, arm_b)
     count_two = count_ge = count_le = 0
     indexed = list(enumerate(ints))

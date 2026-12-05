@@ -457,7 +457,7 @@ v0.4.0: statistically compare stored runs, repeat groups or evaluation files (no
 | `--alpha` |  | `0.05` |  |  |
 | `--continuous-equivalence` |  | `descriptive` | `descriptive`, `empirical_bernstein` | v0.5.0: equivalence method for continuous metrics. 'empirical_bernstein' can establish equivalence (finite-sample guarantee, needs many items); 'descriptive' reports v0.4.0 values only. |
 | `--stratified-bootstrap` |  |  |  |  |
-| `--cluster-by` |  |  |  | Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). |
+| `--cluster-by` |  |  |  | Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). Items without an ID each form their own group. Incompatible with --stratified-bootstrap and --stratum-tests. |
 | `--stratum-tests` |  |  |  |  |
 | `--exploratory` |  |  |  | Descriptive-only comparison of incompatible inputs. |
 | `--exploratory-reason` |  |  |  |  |

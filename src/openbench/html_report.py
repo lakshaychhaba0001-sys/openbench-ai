@@ -151,7 +151,8 @@ def render_paired_html(p: dict[str, Any]) -> str:
             method = (c.get("confidence_interval") or {}).get("method")
             items.append(
                 f"Clusters: {esc(c['cluster_count'])} by <code>{esc(params['cluster_by'])}</code> "
-                f"({esc(c['sample_count'])} paired items). CI method: {esc(method)}."
+                f"({esc(c['sample_count'])} paired items). Missing cluster IDs: {esc(c.get('missing_cluster_id_count', 0))}. "
+                f"CI method: {esc(method)}."
             )
         wlt = c["wins_losses_ties"]
         items.append(f"Wins / losses / ties (challenger vs baseline): {wlt['challenger_better']} / {wlt['baseline_better']} / {wlt['ties']}")

@@ -378,25 +378,41 @@ differences in cluster `g` and `n_g` its item count. The estimate is
 percentile interval each bootstrap draw samples the observed number of clusters with
 replacement and computes this same ratio using the sizes of the sampled clusters.
 
-The two-sided test flips one sign per cluster on `S_g`, for binary as well as continuous
-metrics. It tests whether the arms are exchangeable within each independent cluster as
-a whole. Under that sharp null the sign randomization is exact. A zero mean difference
-alone gives only an approximate justification. Section 5's enumeration limit applies to
-the number of nonzero cluster sums (20 by default). Larger counts use sampled signs and
-the Monte Carlo p-value correction. With at least two clusters, if all cluster sums are
-zero the two-sided p-value is 1, even when individual items have differences. With fewer
-than 20 clusters the report warns that inference can be unstable. Fewer than two clusters
-leave both the CI and test unavailable.
-For a category, difficulty or failure-rate comparison the cluster count is computed from
-the items used in that comparison.
+Each aligned item must agree across arms and repetitions on its cluster ID and on whether
+that ID is missing. An item whose ID is absent, null or blank in every source forms its
+own singleton. The report warns if any items needed this fallback and reports both the
+cluster count and the missing-ID item count for each comparison. With all IDs missing,
+the resampling units are the individual items and the analysis is equivalent to item-wise inference.
 
-In a reference check, nine independent passages each supplied two questions with the
-same paired difference. Under the null, each passage had an equal chance of favoring
-either model. At a nominal 5% level, the cluster
-test rejected in 20 of the 512 equally likely outcomes (3.91%). Treating the 18 questions
-as independent rejected in 92 outcomes (17.97%). With the statistical reference dependencies
-installed, run `python -m pytest tests/reference/test_reference_clustered.py` to reproduce
-this check and the independent bootstrap and permutation comparisons.
+The two-sided `cluster_sign_flip` test flips one sign on each whole-cluster sum `S_g`
+for binary and continuous metrics. Independent clusters and exchangeability of the two
+arms for each whole cluster give the sharp null under which sign randomization is exact.
+A zero mean difference alone gives an approximate justification. The enumeration limit
+applies to the number of nonzero cluster sums (20 by default). Above that limit, the
+test samples signs and applies the Monte Carlo correction from section 5. For single-run
+binary scores with one item per cluster, the number of positive discordances has an
+exact binomial distribution under sign flips. It gives the McNemar p-value at any size.
+
+With at least two clusters, all-zero cluster sums give p = 1 even when individual
+items differ. Fewer than 20 clusters trigger an instability warning and fewer than two
+leave the CI and test unavailable. Category, difficulty and failure-rate results show
+counts for their own items. Clustered breakdowns are descriptive. The CLI rejects
+`--stratum-tests` and `--stratified-bootstrap` with `--cluster-by`.
+
+**Null calibration.** A fixed-seed simulation (seed 90) generated 1,200 datasets of
+12 independent passages with four binary questions each. Each passage favored either
+model with equal probability. Each question independently followed its passage's sign
+with probability 0.85, giving zero marginal difference and within-passage correlation
+0.49. At a nominal 5% level the cluster test rejected in 41 trials (3.42%) and the
+item-wise exact McNemar test in 211 (17.58%). For a true 5% rejection rate, the 99.9th
+percentile is 85 rejections across 1,200 independent trials. The observed rates describe
+this simulation design.
+
+An exact check with nine independent passages and two identical differences per passage
+gave 20 clustered rejections versus 92 item-wise rejections across all 512 equiprobable
+null datasets. With the statistical reference dependencies installed, run
+`python -m pytest tests/reference/test_reference_clustered.py` to reproduce both checks
+and the independent bootstrap and permutation comparisons.
 
 ## 15. Repeated-run variability
 

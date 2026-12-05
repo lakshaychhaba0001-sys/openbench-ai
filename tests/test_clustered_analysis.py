@@ -46,13 +46,38 @@ def analyze(files, capsys, *options):
     return capsys.readouterr().out
 
 
+def update_cluster_ids(path, updates):
+    """Change or remove selected grouping labels in a saved evaluation."""
+    path = Path(path)
+    payload = json.loads(path.read_text())
+    for item in payload["individual_results"]:
+        if item["id"] in updates:
+            label = updates[item["id"]]
+            if label is None:
+                item["metadata"].pop("cluster_id")
+            else:
+                item["metadata"]["cluster_id"] = label
+    path.write_text(json.dumps(payload))
+
+
+@pytest.fixture
+def partially_labelled(files):
+    # Some real labels resemble item IDs and identifiers that a fallback might generate.
+    for path in files:
+        update_cluster_ids(path, {"item_001": None, "item_002": None, "item_003": "item_001",
+                                  "item_004": "singleton:item_002", "item_005": "singleton:item_002",
+                                  "item_006": "__singleton__:item_001", "item_007": None})
+    return files
+
+
 def test_clustered_comparison_uses_the_paired_groups(files, capsys):
-    report = json.loads(analyze(files, capsys, *CLUSTER_BY, "--stratum-tests"))
+    report = json.loads(analyze(files, capsys, *CLUSTER_BY))
     assert report["provider_calls"] == 0
     assert report["parameters"]["cluster_by"] == "metadata.cluster_id"
     assert {row["metric"]["name"] for row in report["comparisons"]} == {"exact_match", "keyword_coverage"}
     for row in report["comparisons"]:
         assert (row["sample_count"], row["cluster_count"]) == (6, 3)
+        assert row["missing_cluster_id_count"] == 0
         assert row["point_estimate"] == pytest.approx(2 / 6)
         assert row["test"]["test"] == "cluster_sign_flip"
         # Six of the eight group sign assignments have an absolute sum of at least two.
@@ -63,7 +88,7 @@ def test_clustered_comparison_uses_the_paired_groups(files, capsys):
         odd = row["breakdowns"]["by_category"]["alpha"]
         assert (odd["sample_count"], odd["cluster_count"]) == (3, 2)
         assert odd["confidence_interval"]["method"] == "cluster_percentile_bootstrap"
-        assert odd["p_value"] == 1.0  # two items winning in one group, one losing in the other
+        assert odd["p_value"] is None and odd["descriptive_only"]
     failure = report["failure_rate_comparisons"][0]
     assert (failure["sample_count"], failure["cluster_count"]) == (7, 4)
     assert failure["test"]["test"] == "cluster_sign_flip"
@@ -120,24 +145,54 @@ def test_small_cluster_warning_threshold(tmp_path, capsys, count, expect_warning
 
 
 @pytest.mark.parametrize("fmt", ["csv", "markdown", "html"])
-def test_cluster_reporting_formats(files, capsys, fmt):
-    data = analyze(files, capsys, *CLUSTER_BY, "--format", fmt, "--metrics", "exact_match")
+def test_cluster_reporting_formats(partially_labelled, capsys, fmt):
+    data = analyze(partially_labelled, capsys, *CLUSTER_BY, "--format", fmt, "--metrics", "exact_match")
     if fmt == "csv":
         (row,) = csv.DictReader(io.StringIO(data))
-        assert (row["cluster_by"], row["cluster_count"]) == ("metadata.cluster_id", "3")
+        assert (row["cluster_by"], row["cluster_count"], row["missing_cluster_id_count"]) == ("metadata.cluster_id", "5", "2")
         assert row["ci_method"] == "cluster_percentile_bootstrap"
     else:
-        assert "metadata.cluster_id" in data and "Clusters: 3" in data
-    assert "few_clusters" in data
+        assert "metadata.cluster_id" in data and "Clusters: 5" in data
+        assert "Missing cluster IDs: 2" in data
+    assert "few_clusters" in data and "missing_cluster_ids" in data
 
 
-@pytest.mark.parametrize("metadata", [{}, {"cluster_id": True}, {"cluster_id": "disagrees-with-other-arm"}])
-def test_missing_invalid_or_inconsistent_cluster_metadata(files, capsys, metadata):
-    b = Path(files[1])
-    payload = json.loads(b.read_text())
-    item = next(item for item in payload["individual_results"] if item["id"] == "item_001")
-    item["metadata"] = metadata
-    b.write_text(json.dumps(payload))
+@pytest.mark.parametrize("missing_policy", ["complete_case", "missing_as_failure"])
+def test_missing_labels_become_distinct_singletons(partially_labelled, capsys, missing_policy):
+    report = json.loads(analyze(partially_labelled, capsys, *CLUSTER_BY, "--metrics", "exact_match",
+                                "--missing-policy", missing_policy))
+    row = report["comparisons"][0]
+    failure = report["failure_rate_comparisons"][0]
+    counts = (6, 5, 2) if missing_policy == "complete_case" else (7, 6, 3)
+    for section, expected in ((row, counts), (failure, (7, 6, 3))):
+        assert (section["sample_count"], section["cluster_count"], section["missing_cluster_id_count"]) == expected
+        assert section["test"]["test"] == "cluster_sign_flip"
+        assert "missing_cluster_ids" in {w["code"] for w in section["warnings"]}
+
+
+def test_all_missing_labels_match_itemwise_inference(files, capsys):
+    # An older file with no item metadata must remain usable with either analysis.
+    for path in map(Path, files):
+        payload = json.loads(path.read_text())
+        for item in payload["individual_results"]:
+            item.pop("metadata")
+        path.write_text(json.dumps(payload))
+    plain = json.loads(analyze(files, capsys, "--metrics", "exact_match"))
+    clustered = json.loads(analyze(files, capsys, "--metrics", "exact_match", *CLUSTER_BY))
+    for name in ("comparisons", "failure_rate_comparisons"):
+        row, reference = clustered[name][0], plain[name][0]
+        assert row["missing_cluster_id_count"] == row["cluster_count"] == row["sample_count"]
+        warning = next(w["message"].lower() for w in row["warnings"] if w["code"] == "missing_cluster_ids")
+        assert "equivalent" in warning and "unclustered" in warning
+        assert row["test"]["test"] == "cluster_sign_flip"
+        assert row["p_value"] == reference["p_value"]
+        for bound in ("lower", "upper"):
+            assert row["confidence_interval"][bound] == reference["confidence_interval"][bound]
+
+
+@pytest.mark.parametrize("bad_id", [None, True, "disagrees-with-other-arm"])
+def test_invalid_or_inconsistent_cluster_metadata(files, capsys, bad_id):
+    update_cluster_ids(files[1], {"item_001": bad_id})
     assert main(["analyze", "--results", *files, *CLUSTER_BY]) != 0
     captured = capsys.readouterr()
     assert "item_001" in captured.err and "metadata.cluster_id" in captured.err
@@ -163,14 +218,23 @@ def test_stored_repeat_group_and_run_compare_item_means_by_cluster(grouped_datas
     assert row["p_value"] == 1.0  # both differences come from a single group
     assert report["provider_calls"] == 0
     assert not report["variability"]
+
+    for record in [*group.records, b]:
+        update_cluster_ids(Path(record.run_dir) / "evaluation.json", {"item_001": None})
+    assert main([*args, group.repeat_group_id, b.run_id, "--baseline", group.repeat_group_id]) == 0
+    report = json.loads(capsys.readouterr().out)
+    row = report["comparisons"][0]
+    assert (row["sample_count"], row["cluster_count"], row["missing_cluster_id_count"]) == (7, 5, 1)
+    assert row["p_value"] == 0.5  # two nonzero groups now have independent signs
     assert main([*args, group.repeat_group_id]) != 0
     assert "--cluster-by" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("extra", [["--stratified-bootstrap"], ["--equivalence-margin", "0.05"]])
+@pytest.mark.parametrize("extra", [["--stratum-tests"], ["--stratified-bootstrap"], ["--equivalence-margin", "0.05"]])
 def test_clustered_analysis_rejects_unsupported_itemwise_methods(files, capsys, extra):
     assert main(["analyze", "--results", *files, *CLUSTER_BY, *extra]) != 0
-    assert "cluster" in capsys.readouterr().err.lower()
+    error = capsys.readouterr().err
+    assert "--cluster-by" in error and extra[0] in error
 
 
 def test_evaluate_and_run_preserve_custom_metadata_for_analysis(grouped_dataset, tmp_path, capsys):
