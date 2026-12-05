@@ -17,8 +17,11 @@ def test_precommit_config_pins_ruff_and_hooks():
     repo = ruff_repos[0]
     assert repo["rev"].startswith("v")
     hooks = {h["id"]: h for h in repo["hooks"]}
-    assert "ruff" in hooks and "ruff-format" in hooks
+    assert "ruff" in hooks
     assert "--fix" in hooks["ruff"].get("args", [])
+    # CI runs only `ruff check`; the maintainer asked explicitly to leave
+    # ruff-format out because ~100 existing files are not format-clean.
+    assert "ruff-format" not in hooks
 
 
 def test_ci_pins_the_same_ruff_version():
