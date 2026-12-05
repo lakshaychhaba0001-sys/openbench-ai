@@ -2564,8 +2564,16 @@ def _handle_doctor(args: argparse.Namespace) -> int:
         )
 
     experiments_dir = Path(getattr(args, "experiments_dir", None) or "./experiments")
-    if experiments_dir.exists():
-        if experiments_dir.is_dir() and os.access(experiments_dir, os.W_OK):
+    try:
+        experiments_exists = experiments_dir.exists()
+    except PermissionError:
+        experiments_exists = None
+    if experiments_exists is None:
+        experiments_status = "fail"
+        experiments_detail = f"Experiments directory {experiments_dir}: not writable or accessible"
+        experiments_fix = "choose another folder with --experiments-dir"
+    elif experiments_exists:
+        if experiments_dir.is_dir() and os.access(experiments_dir, os.W_OK | os.X_OK):
             experiments_status = "ok"
             experiments_detail = f"Experiments directory {experiments_dir}: writable"
             experiments_fix = None
@@ -2581,7 +2589,7 @@ def _handle_doctor(args: argparse.Namespace) -> int:
         parent = experiments_dir.parent
         while not parent.exists() and parent != parent.parent:
             parent = parent.parent
-        if parent.is_dir() and os.access(parent, os.W_OK):
+        if parent.is_dir() and os.access(parent, os.W_OK | os.X_OK):
             experiments_status = "ok"
             experiments_detail = (
                 f"Experiments directory {experiments_dir}: does not exist yet; "
