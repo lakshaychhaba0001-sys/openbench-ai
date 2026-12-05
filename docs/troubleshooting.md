@@ -4,6 +4,38 @@ Common errors, what causes them and how to fix them. Every message below was cop
 run of OpenBench AI v0.5.0 (paths shortened). If your problem is not here, please open an issue
 or ask in [Discussions](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions).
 
+## `openbench doctor` reports a missing item
+
+`openbench doctor` checks the local environment without network access: the Python version
+against the 3.10 minimum, the optional extras that change what OpenBench can do, whether
+the API key variable named by `--api-key-env` (default `OPENAI_API_KEY`) is set, and whether the
+experiments folder named by `--experiments-dir` (default `./experiments`) is writable (or can be
+created under its nearest existing parent) without creating any files. It prints only
+"set" or "not set" for the key, never its value.
+
+```text
+OpenBench doctor — offline environment checks (no network calls)
+
+[ok] Python 3.11.9: supported (requires >= 3.10)
+[info] Optional extra 'config': missing yaml (YAML profiles)
+       fix: python -m pip install "openbench-ai[config]"
+[ok] Optional extra 'metrics': installed (JSON Schema checks in dataset audits)
+[ok] API key variable OPENAI_API_KEY: set
+
+Provider connectivity is not checked offline. To test one, run:
+  openbench providers check PROVIDER --model MODEL
+```
+
+**Fix:** install the extra named in the message only if you need that feature. A missing optional
+extra is information, not a failure. Local providers such as `ollama` and `mock` need no key, so
+by default a missing `OPENAI_API_KEY` is reported as information too. When you name a variable
+with `--api-key-env` (for example `openbench doctor --api-key-env MY_PROVIDER_KEY`), a missing key
+fails the check. The command exits 1 when the Python version is too old or a key named with
+`--api-key-env` is not set, and 0 otherwise; missing extras do not change the exit code. Pass
+`--format json` (for example `openbench doctor --format json`) for machine-readable output in
+scripts and CI. For a real connectivity test, run `openbench providers check ollama --model llama3.2`
+(or your provider and model); that online step is never run by `doctor`.
+
 ## Ollama is not running
 
 ```text

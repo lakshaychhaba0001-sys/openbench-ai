@@ -1,7 +1,7 @@
-# CLI reference (v0.4.0)
+# CLI reference
 
 Generated from the argument parser by `scripts/generate_reference_docs.py`; do not edit by hand.
-Flags marked *(v0.4.0)* are new; every v0.3.1 command, flag, default and choice is unchanged.
+Commands and flags marked *(v0.4.0)* were added in v0.4.0, and help text starting with `v0.5.0:` marks v0.5.0 additions. Every v0.3.1 command and flag is kept.
 
 ## `openbench validate-dataset`
 
@@ -11,8 +11,8 @@ Validate a JSONL dataset file or directory of JSONL files.
 | :--- | :---: | :--- | :--- | :--- |
 | `dataset_path` | yes |  |  | Path to a JSONL dataset file or directory. |
 | `--quality-checks` |  |  |  | *(v0.4.0)* also run the read-only dataset quality audit (exit 1 only for error findings). |
-| `--output` |  |  |  | *(v0.4.0)* write the audit report to this file. |
-| `--format` |  | `json` | `json`, `markdown`, `csv` | *(v0.4.0)* audit report format. |
+| `--output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report to this file. |
+| `--format` |  |  | `json`, `markdown`, `csv` | *(v0.4.0)* with --quality-checks, override the format inferred from --output (.md or .markdown for Markdown, .csv for CSV, otherwise JSON). |
 | `--near-duplicate-threshold` |  | `0.85` |  | *(v0.4.0)* DQ003 Jaccard threshold. |
 | `--metrics` |  |  |  | *(v0.4.0)* metric names to check (DQ008). |
 | `--near-duplicate-method` |  | `lexical` | `lexical`, `semantic` | v0.5.0: 'semantic' adds an embedding pass that finds paraphrases (needs the 'semantic' extra). |
@@ -33,7 +33,7 @@ Evaluate one or more pre-generated model response files against a dataset or YAM
 | `--difficulty` |  |  |  | Optional difficulty filter(s) (easy, medium, hard). |
 | `--ids-file` |  |  |  | Optional path to a file listing dataset record IDs to evaluate (like-for-like subset evaluation). |
 | `--history-file` |  |  |  | Optional path to local JSONL history file to record evaluation summary. |
-| `--output` | yes |  |  | Output directory or file path (.json, .md, or .csv) for evaluation reports. |
+| `--output` | yes |  |  | Output path for evaluation reports. With one model, .json, .md, .markdown, or .csv writes a report and its companion. Other paths are directories. A note is printed when a path with an extension is used as a directory. |
 | `--confidence-intervals` |  |  |  | *(v0.4.0)* add a 'statistics' block with percentile bootstrap CIs over items (output is unchanged without this flag). |
 | `--confidence-level` |  | `0.95` |  | *(v0.4.0)* CI level for --confidence-intervals (default 0.95). |
 | `--resamples` |  | `10000` |  | *(v0.4.0)* bootstrap resamples for --confidence-intervals (default 10000). |
@@ -46,7 +46,7 @@ Compare two or more JSON evaluation result files.
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--results` | yes |  |  | Paths to evaluation result JSON files (provide at least two files). |
-| `--output` | yes |  |  | Output file path (.md, .json, or .csv) or directory for the comparison report. |
+| `--output` | yes |  |  | Output path for comparison reports. .json and .csv write one report. .md and .markdown write a Markdown report and a JSON companion. Other paths are directories. A note is printed when a path with an extension is used as a directory. |
 
 ## `openbench list-datasets`
 
@@ -80,7 +80,7 @@ Display detailed statistics for a dataset file or directory.
 | `dataset_path` | yes |  |  |  |
 | `--category` |  |  |  |  |
 | `--difficulty` |  |  |  |  |
-| `--format` |  | `text` | `text`, `json` |  |
+| `--format` |  | `text` | `text`, `json`, `markdown` |  |
 
 ## `openbench history`
 
@@ -93,7 +93,7 @@ List or inspect local historical evaluation runs.
 | `--store` |  |  |  |  |
 | `--model` |  |  |  |  |
 | `--dataset` |  |  |  |  |
-| `--format` |  | `text` | `text`, `json` |  |
+| `--format` |  | `text` | `text`, `json`, `csv`, `markdown` |  |
 
 ## `openbench history show`
 
@@ -102,6 +102,17 @@ List or inspect local historical evaluation runs.
 | `evaluation_id` | yes |  |  |  |
 | `--store` |  |  |  |  |
 | `--format` |  | `text` | `text`, `json` |  |
+
+## `openbench history compare`
+
+Show score changes between two recorded evaluations.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `baseline_id` | yes |  |  |  |
+| `latest_id` | yes |  |  |  |
+| `--store` |  |  |  |  |
+| `--format` |  | `text` | `text`, `json`, `markdown` |  |
 
 ## `openbench export`
 
@@ -125,11 +136,14 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--provider` |  |  |  | Model provider identifier (e.g. ollama, huggingface, mock). |
 | `--model` |  |  |  | Model identifier (e.g. llama3.2, gpt2, mock-deterministic-v1). |
 | `--model-version` |  |  |  | Model version or revision (default: latest or profile setting). |
+| `--temperature` |  |  |  | v0.6.0: generation temperature (>= 0); overrides generation.temperature. |
+| `--max-tokens` |  |  |  | v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens. |
 | `--endpoint` |  |  |  | Optional provider HTTP endpoint (e.g. http://localhost:11434 for Ollama). |
 | `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or profile setting). |
 | `--concurrency` |  |  |  | Number of concurrent model requests (default: 1). |
 | `--max-requests-per-minute` |  |  |  | v0.5.0: limit provider requests per minute across all workers (for hosted APIs). |
 | `--api-key-env` |  |  |  | v0.5.0: environment variable holding the API key for openai_compatible (default: OPENAI_API_KEY). The key itself is never stored. |
+| `--system-prompt` |  |  |  | v0.6.0: system prompt for openai_compatible; overrides provider.system_prompt. |
 | `--timeout` |  |  |  | Per-request timeout in seconds (default: 30.0). |
 | `--max-attempts` |  |  |  | Maximum retry attempts per item (default: 3). |
 | `--no-cache` |  |  |  | Disable deterministic response caching for this run. |
@@ -137,6 +151,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--experiments-dir` |  |  |  | Directory for storing experiment runs (default: experiments). |
 | `--output` |  |  |  | Optional output directory to also write top-level .json/.md/.csv reports. |
 | `--repetitions` |  |  |  | *(v0.4.0)* number of independent repetitions (>= 2 creates a repeat group; overrides options.repeat_count). |
+| `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned request count without calling the model or writing files. |
 | `--seed` |  |  |  | *(v0.4.0)* generation base seed (repetition i uses seed + i); overrides generation.seed. |
 | `--experiment-id` |  |  |  | *(v0.4.0)* optional experiment ID recorded in run lineage. |
 | `--parent-experiment-id` |  |  |  | *(v0.4.0)* optional parent experiment ID recorded in run lineage. |
@@ -154,7 +169,9 @@ List stored experiment runs.
 | `--experiments-dir` |  |  |  |  |
 | `--status` |  |  |  |  |
 | `--provider` |  |  |  |  |
-| `--format` |  | `text` | `text`, `json` |  |
+| `--model` |  |  |  |  |
+| `--dataset` |  |  |  |  |
+| `--format` |  | `text` | `text`, `json`, `csv`, `markdown` |  |
 | `--group` |  |  |  | *(v0.4.0)* list only the runs of this repeat group. |
 | `--wide` |  |  |  | v0.5.0: print the full one-line-per-run format (all scores, origin, dataset). |
 
@@ -178,7 +195,7 @@ Verify cryptographic SHA-256 artifact checksums and provenance of a run.
 | `--experiments-dir` |  |  |  |  |
 | `--format` |  | `text` | `text`, `json` |  |
 | `--quality-checks` |  |  |  | *(v0.4.0)* also run the experiment quality audit (EQ checks). |
-| `--audit-output` |  |  |  | *(v0.4.0)* write the audit report (JSON) here. |
+| `--audit-output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report here (.md, .csv, or .json). |
 
 ## `openbench runs resume`
 
@@ -199,7 +216,7 @@ Compare two or more experiment runs by their RUN_IDs.
 | `run_ids` | yes |  |  | Two or more experiment run IDs. |
 | `--experiments-dir` |  |  |  |  |
 | `--output` |  |  |  |  |
-| `--format` |  | `text` | `text`, `json`, `markdown` |  |
+| `--format` |  | `text` | `text`, `json`, `markdown`, `csv` |  |
 
 ## `openbench rank`
 
@@ -219,7 +236,7 @@ v0.5.0: rank several stored runs, repeat groups or evaluation files with uncerta
 | `--seed` |  | `0` |  |  |
 | `--exploratory` |  |  |  | Rank inputs that fail hard compatibility checks (descriptive only). |
 | `--output` |  |  |  |  |
-| `--format` |  | `markdown` | `json`, `markdown`, `csv`, `html` |  |
+| `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. Default: chosen from the --output extension (.html/.htm, .json, .csv), otherwise markdown. |
 
 ## `openbench plan`
 
@@ -239,7 +256,7 @@ v0.5.0: how many questions are needed to detect a difference (or what n can dete
 | `--alpha` |  | `0.05` |  |  |
 | `--power` |  | `0.8` |  |  |
 | `--output` |  |  |  |  |
-| `--format` |  | `markdown` | `json`, `markdown`, `csv` |  |
+| `--format` |  | `markdown` | `json`, `markdown`, `csv`, `html` |  |
 
 ## `openbench judge`
 
@@ -254,6 +271,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--judge-endpoint` |  |  |  |  |
 | `--api-key-env` |  |  |  |  |
 | `--criteria` |  |  |  | Text file with judging criteria (replaces the default). |
+| `--criteria-preset` |  |  | `conciseness`, `correctness`, `helpfulness`, `safety` | Built-in criteria preset: conciseness, correctness, helpfulness, safety. |
 | `--show-reference` |  |  |  | Show the reference answer to the judge. |
 | `--experiments-dir` |  |  |  |  |
 | `--cache-dir` |  |  |  |  |
@@ -266,7 +284,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--seed` |  | `0` |  |  |
 | `--resamples` |  | `10000` |  |  |
 | `--output` |  |  |  |  |
-| `--format` |  | `markdown` | `json`, `markdown`, `csv` |  |
+| `--format` |  |  | `json`, `markdown`, `csv` | Judge report format. Defaults to Markdown unless --output ends in .json or .csv. |
 
 ## `openbench import-dataset`
 
@@ -275,7 +293,7 @@ v0.5.0: convert a local benchmark file (QA or multiple choice) into an OpenBench
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `input` | yes |  |  |  |
-| `--format` | yes |  | `qa-jsonl`, `qa-csv`, `mcq-jsonl`, `mcq-csv` |  |
+| `--format` | yes |  | `qa-jsonl`, `qa-csv`, `qa-json`, `mcq-jsonl`, `mcq-csv`, `mcq-json` |  |
 | `--category` | yes |  |  |  |
 | `--output` | yes |  |  |  |
 | `--id-prefix` |  |  |  |  |
@@ -298,8 +316,9 @@ v0.5.0: read-only check of word n-gram overlap between a dataset and a reference
 | `--ngram` |  | `13` |  |  |
 | `--threshold` |  | `0.5` |  |  |
 | `--min-words` |  | `8` |  |  |
+| `--fields` |  | `['prompt', 'expected_answer']` | `prompt`, `expected_answer` | Dataset fields to check for n-gram overlap (default: prompt expected_answer). |
 | `--output` |  |  |  |  |
-| `--format` |  | `markdown` | `json`, `markdown`, `csv` |  |
+| `--format` |  |  | `json`, `markdown`, `csv` | Audit report format. Defaults to Markdown unless --output ends in .json or .csv. |
 
 ## `openbench dataset-card`
 
@@ -308,7 +327,7 @@ v0.5.0: generate a dataset card (facts computed from the data, author sections l
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `dataset_path` | yes |  |  |  |
-| `--format` |  | `markdown` | `markdown`, `json` |  |
+| `--format` |  |  | `markdown`, `json`, `html` | Card format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |
 | `--output` |  |  |  |  |
 
 ## `openbench serve`
@@ -322,6 +341,7 @@ v0.5.0: read-only local web dashboard for runs, repeat groups and saved reports.
 | `--host` |  | `127.0.0.1` |  |  |
 | `--port` |  | `8765` |  |  |
 | `--allow-remote` |  |  |  | Allow listening on a non-loopback address (exposes your results). |
+| `--open` |  |  |  | Open the dashboard in your default browser. |
 
 ## `openbench metrics`
 
@@ -370,6 +390,16 @@ Check connectivity/availability of a provider.
 | `--endpoint` |  |  |  |  |
 | `--format` |  | `text` | `text`, `json` |  |
 
+## `openbench doctor`
+
+v0.6.0: check Python, optional extras and the API key variable offline; print fixes.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--api-key-env` |  |  |  | v0.6.0: environment variable that should hold the provider API key (default: OPENAI_API_KEY). Only its presence is reported, never its value. A missing key fails the check only when this option is given. |
+| `--experiments-dir` |  | `./experiments` |  | v0.6.0: experiments folder to check for write access without creating it (default: ./experiments). |
+| `--format` |  | `text` | `text`, `json` | v0.6.0: output format (default: text). |
+
 ## `openbench cache`
 
 Manage or clear the deterministic response cache.
@@ -382,13 +412,26 @@ Clear all cached responses.
 | :--- | :---: | :--- | :--- | :--- |
 | `--cache-dir` |  |  |  |  |
 
+## `openbench cache prune`
+
+Remove cached responses matching an age, provider, and/or model filter.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--older-than` |  |  |  | Remove entries cached more than DAYS days ago (a positive integer). |
+| `--provider` |  |  |  | Remove entries belonging to provider NAME. |
+| `--model` |  |  |  | Remove entries belonging to model NAME. |
+| `--dry-run` |  |  |  | Only report what would be removed. |
+| `--cache-dir` |  |  |  |  |
+
 ## `openbench cache stats`
 
-Show cache entry count and location.
+Show what is in the cache: entries per provider and model, and how old they are.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--cache-dir` |  |  |  |  |
+| `--format` |  | `json` | `json`, `text` | Output format (default: json). |
 
 ## `openbench analyze` *(v0.4.0)*
 
@@ -417,7 +460,7 @@ v0.4.0: statistically compare stored runs, repeat groups or evaluation files (no
 | `--exploratory` |  |  |  | Descriptive-only comparison of incompatible inputs. |
 | `--exploratory-reason` |  |  |  |  |
 | `--output` |  |  |  |  |
-| `--format` |  | `json` | `json`, `markdown`, `csv`, `html` | Report format; v0.5.0 adds 'html' (one self-contained file). |
+| `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. If omitted, infer it from --output (.html, .htm, .md, .markdown, .csv, or .json). Other extensions and stdout default to JSON. |
 
 ## `openbench preferences`
 
@@ -468,4 +511,4 @@ Analyse validated annotations (win rates, agreement, optional Elo).
 | `--experiments-dir` |  |  |  | v0.5.0: where the key's runs are stored. |
 | `--metric-results` |  |  |  | v0.5.0: evaluation files for models A and B when the key was built from --results. |
 | `--output` |  |  |  |  |
-| `--format` |  | `json` | `json`, `markdown`, `csv` |  |
+| `--format` |  |  | `json`, `markdown`, `csv` | Report format. If omitted, infer it from --output (.md, .markdown, .csv, or .json). Stdout and filenames without a recognized extension default to JSON. |

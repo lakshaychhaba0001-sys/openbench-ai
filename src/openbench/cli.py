@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import importlib.util
 import json
+import math
+import os
 import re
 import sys
+import threading
+import webbrowser
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +43,8 @@ from openbench.exceptions import OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
 from openbench.experiments import ExperimentManager
 from openbench.history import ResultHistoryStore
-from openbench.reporting import ReportGenerator
+from openbench.judge import CRITERIA_PRESETS
+from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
 
 
@@ -53,8 +61,42 @@ def _version_string() -> str:
     return f"openbench {__version__} (Python {platform.python_version()}, {platform.platform(terse=True)})"
 
 
+class _SingleLineVersionAction(argparse.Action):
+    """Print the version as-is, bypassing the help formatter that wraps to the terminal width (#109)."""
+
+    def __init__(self, option_strings: Sequence[str], dest: str, **kwargs: Any) -> None:
+        version = kwargs.pop("version", None)
+        kwargs.setdefault("default", argparse.SUPPRESS)
+        kwargs["nargs"] = 0
+        super().__init__(option_strings, dest, **kwargs)
+        self.version = version
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        version = self.version if self.version is not None else parser.version
+        if version is not None:
+            print(version)
+        parser.exit(0)
+
+
 def _examples(*lines: str) -> str:
     return "examples:\n" + "\n".join(f"  {line}" for line in lines)
+
+
+_MIN_PYTHON_VERSION = (3, 10)
+#: Optional extras that change what OpenBench can do. The module names are the ones
+#: `importlib.util.find_spec` checks; nothing heavy is imported (#208).
+_DOCTOR_EXTRAS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("config", ("yaml",), "YAML profiles"),
+    ("metrics", ("jsonschema",), "JSON Schema checks in dataset audits"),
+    ("huggingface", ("transformers", "torch"), "the Hugging Face adapter"),
+    ("semantic", ("sentence_transformers",), "semantic near-duplicate checks"),
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -65,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--version",
-        action="version",
+        action=_SingleLineVersionAction,
         version=_version_string(),
         help="Show the OpenBench AI version and exit.",
     )
@@ -87,8 +129,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="v0.4.0: also run the read-only dataset quality audit (exit 1 only for error findings).",
     )
-    val_parser.add_argument("--output", type=str, default=None, help="v0.4.0: write the audit report to this file.")
-    val_parser.add_argument("--format", choices=["json", "markdown", "csv"], default="json", help="v0.4.0: audit report format.")
+    val_parser.add_argument(
+        "--output", type=str, default=None,
+        help="v0.4.0: with --quality-checks, write the audit report to this file.",
+    )
+    val_parser.add_argument(
+        "--format", choices=["json", "markdown", "csv"], default=None,
+        help="v0.4.0: with --quality-checks, override the format inferred from --output "
+             "(.md or .markdown for Markdown, .csv for CSV, otherwise JSON).",
+    )
     val_parser.add_argument("--near-duplicate-threshold", type=float, default=0.85, help="v0.4.0: DQ003 Jaccard threshold.")
     val_parser.add_argument("--metrics", nargs="+", default=None, help="v0.4.0: metric names to check (DQ008).")
     val_parser.add_argument(
@@ -165,7 +214,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         required=True,
         type=str,
-        help="Output directory or file path (.json, .md, or .csv) for evaluation reports.",
+        help=(
+            "Output path for evaluation reports. With one model, .json, .md, .markdown, "
+            "or .csv writes a report and its companion. Other paths are directories. "
+            "A note is printed when a path with an extension is used as a directory."
+        ),
     )
     eval_parser.add_argument(
         "--confidence-intervals",
@@ -199,7 +252,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         required=True,
         type=str,
-        help="Output file path (.md, .json, or .csv) or directory for the comparison report.",
+        help=(
+            "Output path for comparison reports. .json and .csv write one report. "
+            ".md and .markdown write a Markdown report and a JSON companion. "
+            "Other paths are directories. "
+            "A note is printed when a path with an extension is used as a directory."
+        ),
     )
 
     # 4. list-datasets (v0.2.0 preserved)
@@ -231,7 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     stats_ds_parser.add_argument("dataset_path", type=str)
     stats_ds_parser.add_argument("--category", type=str, default=None)
     stats_ds_parser.add_argument("--difficulty", type=str, default=None)
-    stats_ds_parser.add_argument("--format", choices=["text", "json"], default="text")
+    stats_ds_parser.add_argument("--format", choices=["text", "json", "markdown"], default="text")
 
     # 7. history (v0.2.0 preserved)
     history_parser = subparsers.add_parser(
@@ -243,12 +301,21 @@ def build_parser() -> argparse.ArgumentParser:
     hist_list_parser.add_argument("--store", type=str, default=None)
     hist_list_parser.add_argument("--model", type=str, default=None)
     hist_list_parser.add_argument("--dataset", type=str, default=None)
-    hist_list_parser.add_argument("--format", choices=["text", "json"], default="text")
+    hist_list_parser.add_argument("--format", choices=["text", "json", "csv", "markdown"], default="text")
 
     hist_show_parser = history_subparsers.add_parser("show")
     hist_show_parser.add_argument("evaluation_id", type=str)
     hist_show_parser.add_argument("--store", type=str, default=None)
     hist_show_parser.add_argument("--format", choices=["text", "json"], default="text")
+
+    hist_compare_parser = history_subparsers.add_parser(
+        "compare",
+        help="Show score changes between two recorded evaluations.",
+    )
+    hist_compare_parser.add_argument("baseline_id", type=str)
+    hist_compare_parser.add_argument("latest_id", type=str)
+    hist_compare_parser.add_argument("--store", type=str, default=None)
+    hist_compare_parser.add_argument("--format", choices=["text", "json", "markdown"], default="text")
 
     # 8. export (v0.2.0 preserved)
     export_parser = subparsers.add_parser(
@@ -303,6 +370,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Model version or revision (default: latest or profile setting).",
     )
     run_parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="v0.6.0: generation temperature (>= 0); overrides generation.temperature.",
+    )
+    run_parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens.",
+    )
+    run_parser.add_argument(
         "--endpoint",
         required=False,
         default=None,
@@ -333,6 +412,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="v0.5.0: environment variable holding the API key for openai_compatible "
         "(default: OPENAI_API_KEY). The key itself is never stored.",
+    )
+    run_parser.add_argument(
+        "--system-prompt",
+        type=str,
+        default=None,
+        help="v0.6.0: system prompt for openai_compatible; overrides provider.system_prompt.",
     )
     run_parser.add_argument(
         "--timeout",
@@ -378,6 +463,12 @@ def build_parser() -> argparse.ArgumentParser:
         "options.repeat_count).",
     )
     run_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="v0.6.0: load the dataset and print the planned request count without calling the model "
+        "or writing files.",
+    )
+    run_parser.add_argument(
         "--seed",
         type=int,
         default=None,
@@ -407,7 +498,9 @@ def build_parser() -> argparse.ArgumentParser:
     runs_list_p.add_argument("--experiments-dir", type=str, default=None)
     runs_list_p.add_argument("--status", type=str, default=None)
     runs_list_p.add_argument("--provider", type=str, default=None)
-    runs_list_p.add_argument("--format", choices=["text", "json"], default="text")
+    runs_list_p.add_argument("--model", type=str, default=None)
+    runs_list_p.add_argument("--dataset", type=str, default=None)
+    runs_list_p.add_argument("--format", choices=["text", "json", "csv", "markdown"], default="text")
     runs_list_p.add_argument(
         "--group", type=str, default=None, help="v0.4.0: list only the runs of this repeat group."
     )
@@ -432,7 +525,12 @@ def build_parser() -> argparse.ArgumentParser:
     runs_verify_p.add_argument(
         "--quality-checks", action="store_true", help="v0.4.0: also run the experiment quality audit (EQ checks)."
     )
-    runs_verify_p.add_argument("--audit-output", type=str, default=None, help="v0.4.0: write the audit report (JSON) here.")
+    runs_verify_p.add_argument(
+        "--audit-output",
+        type=str,
+        default=None,
+        help="v0.4.0: with --quality-checks, write the audit report here (.md, .csv, or .json).",
+    )
 
     runs_resume_p = runs_subparsers.add_parser(
         "resume",
@@ -449,7 +547,7 @@ def build_parser() -> argparse.ArgumentParser:
     runs_compare_p.add_argument("run_ids", nargs="+", help="Two or more experiment run IDs.")
     runs_compare_p.add_argument("--experiments-dir", type=str, default=None)
     runs_compare_p.add_argument("--output", type=str, default=None)
-    runs_compare_p.add_argument("--format", choices=["text", "json", "markdown"], default="text")
+    runs_compare_p.add_argument("--format", choices=["text", "json", "markdown", "csv"], default="text")
 
     # v0.5.0: rank, plan, judge
     rank_parser = subparsers.add_parser(
@@ -474,7 +572,12 @@ def build_parser() -> argparse.ArgumentParser:
     rank_parser.add_argument("--seed", type=int, default=0)
     rank_parser.add_argument("--exploratory", action="store_true", help="Rank inputs that fail hard compatibility checks (descriptive only).")
     rank_parser.add_argument("--output", type=str, default=None)
-    rank_parser.add_argument("--format", choices=["json", "markdown", "csv", "html"], default="markdown")
+    rank_parser.add_argument(
+        "--format",
+        choices=["json", "markdown", "csv", "html"],
+        default=None,
+        help="Report format. Default: chosen from the --output extension (.html/.htm, .json, .csv), otherwise markdown.",
+    )
 
     plan_parser = subparsers.add_parser(
         "plan",
@@ -500,7 +603,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan_parser.add_argument("--alpha", type=float, default=0.05)
     plan_parser.add_argument("--power", type=float, default=0.8)
     plan_parser.add_argument("--output", type=str, default=None)
-    plan_parser.add_argument("--format", choices=["json", "markdown", "csv"], default="markdown")
+    plan_parser.add_argument("--format", choices=["json", "markdown", "csv", "html"], default="markdown")
 
     judge_parser = subparsers.add_parser(
         "judge",
@@ -519,7 +622,10 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser.add_argument("--judge-model", required=True, type=str)
     judge_parser.add_argument("--judge-endpoint", type=str, default=None)
     judge_parser.add_argument("--api-key-env", type=str, default=None)
-    judge_parser.add_argument("--criteria", type=str, default=None, help="Text file with judging criteria (replaces the default).")
+    criteria_group = judge_parser.add_mutually_exclusive_group()
+    criteria_group.add_argument("--criteria", type=str, default=None, help="Text file with judging criteria (replaces the default).")
+    criteria_group.add_argument("--criteria-preset", choices=sorted(CRITERIA_PRESETS), default=None,
+                                help="Built-in criteria preset: " + ", ".join(sorted(CRITERIA_PRESETS)) + ".")
     judge_parser.add_argument("--show-reference", action="store_true", help="Show the reference answer to the judge.")
     judge_parser.add_argument("--experiments-dir", type=str, default=None)
     judge_parser.add_argument("--cache-dir", type=str, default=None)
@@ -532,7 +638,10 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser.add_argument("--seed", type=int, default=0)
     judge_parser.add_argument("--resamples", type=int, default=10_000)
     judge_parser.add_argument("--output", type=str, default=None)
-    judge_parser.add_argument("--format", choices=["json", "markdown", "csv"], default="markdown")
+    judge_parser.add_argument(
+        "--format", choices=["json", "markdown", "csv"], default=None,
+        help="Judge report format. Defaults to Markdown unless --output ends in .json or .csv.",
+    )
 
     # v0.5.0: benchmarks and reports
     imp_parser = subparsers.add_parser(
@@ -545,7 +654,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     imp_parser.add_argument("input", type=str)
-    imp_parser.add_argument("--format", required=True, choices=["qa-jsonl", "qa-csv", "mcq-jsonl", "mcq-csv"], dest="import_format")
+    imp_parser.add_argument("--format", required=True, choices=["qa-jsonl", "qa-csv", "qa-json", "mcq-jsonl", "mcq-csv", "mcq-json"], dest="import_format")
     imp_parser.add_argument("--category", required=True, type=str)
     imp_parser.add_argument("--output", required=True, type=str)
     imp_parser.add_argument("--id-prefix", type=str, default=None)
@@ -571,15 +680,30 @@ def build_parser() -> argparse.ArgumentParser:
     cont_parser.add_argument("--ngram", type=int, default=13)
     cont_parser.add_argument("--threshold", type=float, default=0.5)
     cont_parser.add_argument("--min-words", type=int, default=8)
+    cont_parser.add_argument(
+        "--fields",
+        nargs="+",
+        choices=["prompt", "expected_answer"],
+        default=["prompt", "expected_answer"],
+        help="Dataset fields to check for n-gram overlap (default: prompt expected_answer).",
+    )
     cont_parser.add_argument("--output", type=str, default=None)
-    cont_parser.add_argument("--format", choices=["json", "markdown", "csv"], default="markdown")
+    cont_parser.add_argument(
+        "--format", choices=["json", "markdown", "csv"], default=None,
+        help="Audit report format. Defaults to Markdown unless --output ends in .json or .csv.",
+    )
 
     card_parser = subparsers.add_parser(
         "dataset-card",
         help="v0.5.0: generate a dataset card (facts computed from the data, author sections left as TODO).",
     )
     card_parser.add_argument("dataset_path", type=str)
-    card_parser.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    card_parser.add_argument(
+        "--format",
+        choices=["markdown", "json", "html"],
+        default=None,
+        help="Card format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown.",
+    )
     card_parser.add_argument("--output", type=str, default=None)
 
     serve_parser = subparsers.add_parser(
@@ -593,7 +717,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--host", type=str, default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8765)
     serve_parser.add_argument("--allow-remote", action="store_true", help="Allow listening on a non-loopback address (exposes your results).")
-
+    serve_parser.add_argument("--open", action="store_true", help="Open the dashboard in your default browser.")
     # v0.5.0: metrics and plugins listings
     met_parser = subparsers.add_parser("metrics", help="v0.5.0: list built-in and plugin metrics.")
     met_sub = met_parser.add_subparsers(dest="metrics_action")
@@ -620,6 +744,39 @@ def build_parser() -> argparse.ArgumentParser:
     prov_check_p.add_argument("--endpoint", type=str, default=None)
     prov_check_p.add_argument("--format", choices=["text", "json"], default="text")
 
+    # 11b. doctor (v0.6.0 new: offline environment checks)
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        help="v0.6.0: check Python, optional extras and the API key variable offline; print fixes.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench doctor",
+            "openbench doctor --api-key-env MY_PROVIDER_KEY",
+            "openbench doctor --format json",
+        ),
+    )
+    doctor_parser.add_argument(
+        "--api-key-env",
+        type=str,
+        default=None,
+        help="v0.6.0: environment variable that should hold the provider API key "
+        "(default: OPENAI_API_KEY). Only its presence is reported, never its value. "
+        "A missing key fails the check only when this option is given.",
+    )
+    doctor_parser.add_argument(
+        "--experiments-dir",
+        type=str,
+        default="./experiments",
+        help="v0.6.0: experiments folder to check for write access without creating it "
+        "(default: ./experiments).",
+    )
+    doctor_parser.add_argument(
+        "--format",
+        choices=["text", "json"],
+        default="text",
+        help="v0.6.0: output format (default: text).",
+    )
+
     # 12. cache (v0.3.0 new: clear, stats)
     cache_parser = subparsers.add_parser(
         "cache",
@@ -630,8 +787,46 @@ def build_parser() -> argparse.ArgumentParser:
     cache_clear_p = cache_subparsers.add_parser("clear", help="Clear all cached responses.")
     cache_clear_p.add_argument("--cache-dir", type=str, default=None)
 
-    cache_stats_p = cache_subparsers.add_parser("stats", help="Show cache entry count and location.")
+    cache_prune_p = cache_subparsers.add_parser(
+        "prune",
+        help="Remove cached responses matching an age, provider, and/or model filter.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench cache prune --older-than 30 --dry-run",
+            "openbench cache prune --model gpt-4o --dry-run",
+            "openbench cache prune --provider openai --older-than 30 --cache-dir .openbench_cache",
+        ),
+    )
+    cache_prune_p.add_argument(
+        "--older-than",
+        type=_positive_int,
+        default=None,
+        metavar="DAYS",
+        help="Remove entries cached more than DAYS days ago (a positive integer).",
+    )
+    cache_prune_p.add_argument(
+        "--provider",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="Remove entries belonging to provider NAME.",
+    )
+    cache_prune_p.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="Remove entries belonging to model NAME.",
+    )
+    cache_prune_p.add_argument("--dry-run", action="store_true", help="Only report what would be removed.")
+    cache_prune_p.add_argument("--cache-dir", type=str, default=None)
+
+    cache_stats_p = cache_subparsers.add_parser(
+        "stats",
+        help="Show what is in the cache: entries per provider and model, and how old they are.",
+    )
     cache_stats_p.add_argument("--cache-dir", type=str, default=None)
+    cache_stats_p.add_argument("--format", choices=["json", "text"], default="json", help="Output format (default: json).")
 
     # 13. analyze (v0.4.0 new: paired comparison / repeated-run variability of stored results)
     ana_parser = subparsers.add_parser(
@@ -673,8 +868,11 @@ def build_parser() -> argparse.ArgumentParser:
     ana_parser.add_argument("--exploratory", action="store_true", help="Descriptive-only comparison of incompatible inputs.")
     ana_parser.add_argument("--exploratory-reason", type=str, default=None)
     ana_parser.add_argument("--output", type=str, default=None)
-    ana_parser.add_argument("--format", choices=["json", "markdown", "csv", "html"], default="json",
-                            help="Report format; v0.5.0 adds 'html' (one self-contained file).")
+    ana_parser.add_argument(
+        "--format", choices=["json", "markdown", "csv", "html"], default=None,
+        help="Report format. If omitted, infer it from --output (.html, .htm, .md, .markdown, "
+        ".csv, or .json). Other extensions and stdout default to JSON.",
+    )
 
     # 14. preferences (v0.4.0 new: create, validate, analyze)
     pref_parser = subparsers.add_parser(
@@ -730,7 +928,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="v0.5.0: evaluation files for models A and B when the key was built from --results.",
     )
     pa.add_argument("--output", type=str, default=None)
-    pa.add_argument("--format", choices=["json", "markdown", "csv"], default="json")
+    pa.add_argument(
+        "--format", choices=["json", "markdown", "csv"], default=None,
+        help="Report format. If omitted, infer it from --output (.md, .markdown, .csv, or .json). "
+        "Stdout and filenames without a recognized extension default to JSON.",
+    )
 
     return parser
 
@@ -855,10 +1057,13 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
         print(f"Dataset does not load: {exc}", file=sys.stderr)
     _print_audit_summary(payload, args.dataset_path)
     if args.output:
+        output_format = args.format or _format_from_output_extension(
+            args.output, ("json", "markdown", "csv"), default="json",
+        )
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_audit(payload, args.format), encoding="utf-8")
-        print(f"Audit report written to: {out}")
+        out.write_text(render_audit(payload, output_format), encoding="utf-8")
+        print(f"Audit report ({output_format}) written to: {out}")
     return report.exit_code
 
 
@@ -916,7 +1121,9 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
             print(f"Warning [{res.model_name}]: {warning_msg}", file=sys.stderr)
 
     out_path = Path(args.output)
-    is_single_file = out_path.suffix.lower() in {".json", ".md", ".csv"} and len(results) == 1
+    suffix = out_path.suffix.lower()
+    file_suffixes = {".json", ".md", ".markdown", ".csv"}
+    is_single_file = suffix in file_suffixes and len(results) == 1
 
     history_store: ResultHistoryStore | None = None
     if args.history_file:
@@ -927,7 +1134,6 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
 
     if is_single_file:
         res = results[0]
-        suffix = out_path.suffix.lower()
         if suffix == ".json":
             ReportGenerator.save_json(res, out_path)
             md_companion = out_path.with_suffix(".md")
@@ -935,7 +1141,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
             if history_store:
                 history_store.record(res, report_path=out_path)
             print(f"Saved evaluation reports: {out_path}, {md_companion}")
-        elif suffix == ".md":
+        elif suffix in {".md", ".markdown"}:
             ReportGenerator.save_markdown(res, out_path)
             json_companion = out_path.with_suffix(".json")
             ReportGenerator.save_json(res, json_companion)
@@ -953,6 +1159,17 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
 
     out_dir = out_path
     out_dir.mkdir(parents=True, exist_ok=True)
+    if suffix:
+        reason = (
+            f"{out_path.suffix!r} is an unsupported extension"
+            if suffix not in file_suffixes
+            else "more than one model was evaluated"
+        )
+        print(
+            f"Note: Using --output {out_dir} as a directory because {reason}. "
+            "Single-file output requires one model and a .json, .md, .markdown, or .csv extension.",
+            file=sys.stderr,
+        )
 
     written_files: list[str] = []
     for res in results:
@@ -1006,20 +1223,28 @@ def _handle_compare(results_args: list[list[str]], output_arg: str) -> int:
 
     comparison = ModelComparator.compare(eval_results)
     out_path = Path(output_arg)
+    suffix = out_path.suffix.lower()
 
-    if out_path.suffix.lower() == ".json":
+    if suffix == ".json":
         ReportGenerator.save_json(comparison, out_path)
         print(f"Comparison JSON report written to: {out_path}")
-    elif out_path.suffix.lower() == ".csv":
+    elif suffix == ".csv":
         ReportGenerator.save_csv(comparison, out_path)
         print(f"Comparison CSV report written to: {out_path}")
-    elif out_path.suffix.lower() == ".md":
+    elif suffix in {".md", ".markdown"}:
         ReportGenerator.save_markdown(comparison, out_path)
         json_companion = out_path.with_suffix(".json")
         ReportGenerator.save_json(comparison, json_companion)
         print(f"Comparison reports written to: {out_path}, {json_companion}")
     else:
         out_path.mkdir(parents=True, exist_ok=True)
+        if suffix:
+            print(
+                f"Note: Using --output {out_path} as a directory because "
+                f"{out_path.suffix!r} is an unsupported extension. "
+                "Single-file output requires a .json, .md, .markdown, or .csv extension.",
+                file=sys.stderr,
+            )
         md_file = out_path / "comparison.md"
         json_file = out_path / "comparison.json"
         ReportGenerator.save_markdown(comparison, md_file)
@@ -1073,6 +1298,38 @@ def _handle_inspect_dataset(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_dataset_stats_markdown(stats: dict[str, Any]) -> None:
+    from openbench.reporting_v040 import report_doc_markdown
+
+    print(f"# Dataset Statistics: {escape_markdown_cell(stats['name'])} "
+          f"(v{escape_markdown_cell(stats['version'])})")
+    print()
+    print(f"- Files Count: {stats['files_count']}")
+    print(f"- Total Records: {stats['total_records']}")
+    print(f"- SHA-256 Checksum: {escape_markdown_cell(stats['checksum'])}")
+    print()
+    for title, singular, key in (("Categories", "Category", "categories"),
+                                 ("Difficulties", "Difficulty", "difficulties"),
+                                 ("Languages", "Language", "languages")):
+        print(f"## {title}")
+        print()
+        print(f"| {singular} | Records |")
+        print("| --- | --- |")
+        for name, count in sorted(stats[key].items()):
+            print(f"| {escape_markdown_cell(name)} | {count} |")
+        print()
+    print("## Lengths (characters)")
+    print()
+    print("| Field | Min | Max | Avg |")
+    print("| --- | --- | --- | --- |")
+    prompt = stats["prompt_char_length"]
+    answer = stats["expected_answer_char_length"]
+    print(f"| Prompt | {prompt['min']} | {prompt['max']} | {prompt['avg']} |")
+    print(f"| Answer | {answer['min']} | {answer['max']} | {answer['avg']} |")
+    print()
+    print(report_doc_markdown())
+
+
 def _handle_dataset_stats(args: argparse.Namespace) -> int:
     stats = DatasetCatalog.compute_stats(
         args.dataset_path,
@@ -1081,6 +1338,9 @@ def _handle_dataset_stats(args: argparse.Namespace) -> int:
     )
     if args.format == "json":
         print(json.dumps(stats, indent=2))
+        return 0
+    if args.format == "markdown":
+        _print_dataset_stats_markdown(stats)
         return 0
 
     print(f"Dataset Statistics: {stats['name']} (v{stats['version']})")
@@ -1095,9 +1355,109 @@ def _handle_dataset_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_history_export(entries: list[Any], *, output_format: str) -> None:
+    metrics = sorted({metric for e in entries for metric in e.result_summary})
+    header = ["evaluation_id", "timestamp", "model", "model_version", "dataset", *metrics]
+    rows = [
+        [e.evaluation_id, e.timestamp, e.model_name, e.model_version, e.dataset_name]
+        + [
+            f"{e.result_summary[m]:.4f}" if m in e.result_summary else ""
+            for m in metrics
+        ]
+        for e in entries
+    ]
+    if output_format == "csv":
+        from openbench.security import csv_safe
+
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow([csv_safe(cell) for cell in header])
+        writer.writerows([csv_safe(cell) for cell in row] for row in rows)
+        return
+
+    print("| " + " | ".join(escape_markdown_cell(cell) for cell in header) + " |")
+    print("| " + " | ".join("---" for _ in header) + " |")
+    for row in rows:
+        print("| " + " | ".join(escape_markdown_cell(cell) for cell in row) + " |")
+
+
+_HISTORY_COMPARE_NOTE = (
+    "This is a descriptive difference between two recorded results, not a significance test. "
+    "Use `openbench analyze` for a paired comparison."
+)
+
+
+def _print_history_compare(baseline: Any, latest: Any, *, output_format: str) -> None:
+    shared = [m for m in baseline.result_summary if m in latest.result_summary]
+    rows = [
+        (
+            m,
+            baseline.result_summary[m],
+            latest.result_summary[m],
+            round(latest.result_summary[m] - baseline.result_summary[m], 6),
+        )
+        for m in shared
+    ]
+    only_baseline = {m: v for m, v in baseline.result_summary.items() if m not in latest.result_summary}
+    only_latest = {m: v for m, v in latest.result_summary.items() if m not in baseline.result_summary}
+
+    if output_format == "json":
+        payload = {
+            "baseline": baseline.to_dict(),
+            "latest": latest.to_dict(),
+            "metrics": [
+                {"metric": m, "baseline": b, "latest": n, "change": c} for m, b, n, c in rows
+            ],
+            "only_in_baseline": only_baseline,
+            "only_in_latest": only_latest,
+            "note": _HISTORY_COMPARE_NOTE,
+        }
+        print(json.dumps(payload, indent=2))
+        return
+
+    if output_format == "markdown":
+        print(f"# History comparison: {escape_markdown_cell(baseline.evaluation_id)} to "
+              f"{escape_markdown_cell(latest.evaluation_id)}")
+        print()
+        print(f"- Baseline: {escape_markdown_cell(baseline.evaluation_id)} "
+              f"({escape_markdown_cell(baseline.model_name)}, dataset {escape_markdown_cell(baseline.dataset_name)})")
+        print(f"- Latest: {escape_markdown_cell(latest.evaluation_id)} "
+              f"({escape_markdown_cell(latest.model_name)}, dataset {escape_markdown_cell(latest.dataset_name)})")
+        print()
+        print("| Metric | Baseline | Latest | Change |")
+        print("| --- | --- | --- | --- |")
+        for m, b, n, c in rows:
+            print(f"| {escape_markdown_cell(m)} | {b:.4f} | {n:.4f} | {c:+.4f} |")
+        if only_baseline:
+            print()
+            print("Only in the baseline (no change shown): "
+                  + ", ".join(f"{escape_markdown_cell(m)} = {v:.4f}" for m, v in only_baseline.items()))
+        if only_latest:
+            print()
+            print("Only in the latest (no change shown): "
+                  + ", ".join(f"{escape_markdown_cell(m)} = {v:.4f}" for m, v in only_latest.items()))
+        print()
+        print(f"_{_HISTORY_COMPARE_NOTE}_")
+        return
+
+    print(f"History comparison: {baseline.evaluation_id} -> {latest.evaluation_id}")
+    print(f"  Baseline : {baseline.evaluation_id} | {baseline.model_name} | dataset={baseline.dataset_name}")
+    print(f"  Latest   : {latest.evaluation_id} | {latest.model_name} | dataset={latest.dataset_name}")
+    if rows:
+        print("  Metrics  :")
+        for m, b, n, c in rows:
+            print(f"    {m}: baseline={b:.4f} latest={n:.4f} change={c:+.4f}")
+    else:
+        print("  Metrics  : none in common")
+    if only_baseline:
+        print("  Only in baseline: " + ", ".join(f"{m}={v:.4f}" for m, v in only_baseline.items()))
+    if only_latest:
+        print("  Only in latest  : " + ", ".join(f"{m}={v:.4f}" for m, v in only_latest.items()))
+    print(f"  Note: {_HISTORY_COMPARE_NOTE}")
+
+
 def _handle_history(args: argparse.Namespace) -> int:
     if not args.history_action:
-        print("Error: Specify a history action ('list' or 'show').", file=sys.stderr)
+        print("Error: Specify a history action ('list', 'show' or 'compare').", file=sys.stderr)
         return 2
 
     store = ResultHistoryStore(args.store)
@@ -1105,6 +1465,9 @@ def _handle_history(args: argparse.Namespace) -> int:
         entries = store.list_entries(model_name=args.model, dataset_name=args.dataset)
         if args.format == "json":
             print(json.dumps([e.to_dict() for e in entries], indent=2))
+            return 0
+        if args.format in ("csv", "markdown"):
+            _print_history_export(entries, output_format=args.format)
             return 0
         if not entries:
             print("No historical evaluation runs found.")
@@ -1136,6 +1499,16 @@ def _handle_history(args: argparse.Namespace) -> int:
         print(f"  Scores        : {entry.result_summary}")
         if entry.report_path:
             print(f"  Report Path   : {entry.report_path}")
+        return 0
+
+    if args.history_action == "compare":
+        try:
+            baseline = store.get_entry(args.baseline_id)
+            latest = store.get_entry(args.latest_id)
+        except KeyError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        _print_history_compare(baseline, latest, output_format=args.format)
         return 0
 
     return 2
@@ -1209,6 +1582,15 @@ def _handle_export(args: argparse.Namespace) -> int:
 
 def _handle_run(args: argparse.Namespace) -> int:
     """Execute `openbench run` via ExecutionEngine and ExperimentManager."""
+    temperature = getattr(args, "temperature", None)
+    max_tokens = getattr(args, "max_tokens", None)
+    if temperature is not None and (not math.isfinite(temperature) or temperature < 0):
+        print("Error: --temperature must be a finite number >= 0.", file=sys.stderr)
+        return 2
+    if max_tokens is not None and max_tokens < 1:
+        print("Error: --max-tokens must be >= 1.", file=sys.stderr)
+        return 2
+
     profile = ProfileLoader.load_file(args.config) if args.config else None
 
     dataset_path = args.dataset or (profile.dataset_path if profile else None)
@@ -1230,6 +1612,20 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
         return 2
 
+    system_prompt = getattr(args, "system_prompt", None)
+    if system_prompt is not None:
+        if str(provider_name).strip().lower() not in {
+            "openai_compatible",
+            "openai",
+            "openai-compatible",
+        }:
+            print(
+                "Error: --system-prompt is only supported for the openai_compatible provider.",
+                file=sys.stderr,
+            )
+            return 2
+        prov_cfg["system_prompt"] = system_prompt
+
     model_name = args.model or prov_cfg.get("model")
     if not model_name:
         print(
@@ -1245,6 +1641,10 @@ def _handle_run(args: argparse.Namespace) -> int:
         or "1.0"
     )
     gen_cfg = profile.generation_config if profile else GenerationConfig()
+    if temperature is not None:
+        gen_cfg = replace(gen_cfg, temperature=temperature)
+    if max_tokens is not None:
+        gen_cfg = replace(gen_cfg, max_tokens=max_tokens)
 
     base_exec = profile.execution_config if profile else ExecutionConfig()
     timeout_sec = args.timeout if args.timeout is not None else base_exec.timeout_seconds
@@ -1279,6 +1679,26 @@ def _handle_run(args: argparse.Namespace) -> int:
         max_retry_after_seconds=base_exec.max_retry_after_seconds,
     )
 
+    repeat_count = profile.repeat_count if profile else 1
+    if getattr(args, "repetitions", None) is not None:
+        if args.repetitions < 1:
+            print("Error: --repetitions must be >= 1.", file=sys.stderr)
+            return 2
+        repeat_count = args.repetitions
+
+    if getattr(args, "dry_run", False):
+        dataset = DatasetLoader.load(dataset_path)
+        item_count = len(dataset)
+        print("Dry run summary:")
+        print(f"Provider: {provider_name}")
+        print(f"Model: {model_name}")
+        print(f"Dataset: {dataset_path}")
+        print(f"Items: {item_count}")
+        print(f"Repetitions: {repeat_count}")
+        print(f"Total requests: {item_count * repeat_count}")
+        print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
+        return 0
+
     provider = _instantiate_provider_from_args_or_profile(
         provider_name=str(provider_name),
         model_name=str(model_name),
@@ -1303,12 +1723,6 @@ def _handle_run(args: argparse.Namespace) -> int:
     exp_dir = args.experiments_dir or (profile.experiments_dir if profile else None)
     manager = ExperimentManager(experiments_root=exp_dir)
 
-    repeat_count = profile.repeat_count if profile else 1
-    if getattr(args, "repetitions", None) is not None:
-        if args.repetitions < 1:
-            print("Error: --repetitions must be >= 1.", file=sys.stderr)
-            return 2
-        repeat_count = args.repetitions
     base_seed = args.seed if getattr(args, "seed", None) is not None else gen_cfg.seed
 
     def _first_error(rec) -> str | None:
@@ -1382,36 +1796,90 @@ def _truncate(text: str, width: int) -> str:
     return text if len(text) <= width else text[: max(width - 1, 1)] + "…"
 
 
+_RUNS_COMPACT_HEADER = ("RUN ID", "STATUS", "MODEL", "ITEMS", "SCORE", "GROUP")
+_RUNS_WIDE_FIELDS = ("RUN ID", "STATUS", "ORIGIN", "MODEL", "DATASET", "ITEMS")
+
+
+def _run_list_row(run: Any, *, wide: bool = False) -> tuple[str, ...]:
+    model = f"{run.model_provider}:{run.model_name}"
+    items = f"{run.completed_items}/{run.total_items}"
+    group = f"{run.repeat_group_id}#{run.repetition_index}" if run.repeat_group_id else "-"
+    if wide:
+        if run.is_mock_provider:
+            model += " [MOCK]"
+        return (
+            run.run_id, str(run.status), str(run.execution_origin), model,
+            str(run.dataset_identifier), items, str(run.aggregate_scores), group,
+        )
+
+    if run.is_mock_provider:
+        model += " [mock]"
+    score = "-"
+    if run.aggregate_scores:
+        first = min(run.aggregate_scores)
+        value = run.aggregate_scores[first]
+        score = f"{first}={value:.3f}" if isinstance(value, (int, float)) else f"{first}={value}"
+    return run.run_id, str(run.status), model, items, score, group
+
+
 def _compact_runs_table(runs: list[Any]) -> list[str]:
     """Aligned table for `openbench runs list` that fits in about 120 columns (v0.5.0)."""
-    header = ("RUN ID", "STATUS", "MODEL", "ITEMS", "SCORE", "GROUP")
-    rows: list[tuple[str, ...]] = []
-    for r in runs:
-        model = f"{r.model_provider}:{r.model_name}" + (" [mock]" if r.is_mock_provider else "")
-        scores = r.aggregate_scores or {}
-        if scores:
-            first = sorted(scores)[0]
-            value = scores[first]
-            score = f"{first}={value:.3f}" if isinstance(value, (int, float)) else f"{first}={value}"
-        else:
-            score = "-"
-        group = f"{r.repeat_group_id}#{r.repetition_index}" if r.repeat_group_id else "-"
-        rows.append(
-            (
-                r.run_id,
-                str(r.status),
-                _truncate(model, 34),
-                f"{r.completed_items}/{r.total_items}",
-                _truncate(score, 24),
-                group,
-            )
-        )
+    header = _RUNS_COMPACT_HEADER
+    rows = [
+        (run_id, status, _truncate(model, 34), items, _truncate(score, 24), group)
+        for run_id, status, model, items, score, group in map(_run_list_row, runs)
+    ]
     widths = [max(len(h), *(len(row[i]) for row in rows)) for i, h in enumerate(header)]
     fmt = "  ".join(f"{{:<{w}}}" for w in widths)
     lines = ["  " + fmt.format(*header).rstrip()]
     lines.extend("  " + fmt.format(*row).rstrip() for row in rows)
     lines.append("  (SCORE shows the first metric alphabetically; use --wide or --format json for all scores.)")
     return lines
+
+
+def _wide_run_export_row(run: Any, metrics: Sequence[str]) -> tuple[str | float, ...]:
+    *fields, _, group = _run_list_row(run, wide=True)
+    scores = run.aggregate_scores or {}
+    return (*fields, *(scores.get(metric, "") for metric in metrics), group)
+
+
+def _print_runs_export(runs: list[Any], *, output_format: str, wide: bool) -> None:
+    if wide:
+        metrics = sorted({metric for run in runs for metric in (run.aggregate_scores or {})})
+        header = (*_RUNS_WIDE_FIELDS, *metrics, "GROUP")
+        rows = (_wide_run_export_row(run, metrics) for run in runs)
+    else:
+        header = _RUNS_COMPACT_HEADER
+        rows = (_run_list_row(run) for run in runs)
+
+    if output_format == "csv":
+        from openbench.security import csv_safe
+
+        quoting = csv.QUOTE_NONNUMERIC if wide else csv.QUOTE_ALL
+        writer = csv.writer(sys.stdout, lineterminator="\n", quoting=quoting)
+        writer.writerow([csv_safe(cell) for cell in header])
+        writer.writerows(tuple("-" if cell == "-" else csv_safe(cell) for cell in row) for row in rows)
+        return
+
+    print("| " + " | ".join(escape_markdown_cell(cell) for cell in header) + " |")
+    print("| " + " | ".join("---" for _ in header) + " |")
+    for row in rows:
+        print("| " + " | ".join(escape_markdown_cell(cell) for cell in row) + " |")
+
+
+def _performance_lines(perf: Any) -> tuple[str, str]:
+    """Token and cost text for `runs show`; older runs may lack usable performance data."""
+    usage = perf.get("token_usage_summary") if isinstance(perf, dict) else None
+    if not isinstance(usage, dict) or usage.get("total_tokens") is None:
+        return "unavailable", "unavailable"
+    tokens = (
+        f"{usage['total_tokens']} total, {usage.get('total_prompt_tokens')} prompt, "
+        f"{usage.get('total_completion_tokens')} completion (source: {usage.get('source')})"
+    )
+    cost = perf.get("estimated_cost")
+    if not isinstance(cost, dict) or cost.get("estimated_total_cost") is None:
+        return tokens, "not estimated (no prices given)"
+    return tokens, f"{cost['estimated_total_cost']} {cost.get('currency', '')}".strip()
 
 
 def _handle_runs(args: argparse.Namespace) -> int:
@@ -1430,25 +1898,27 @@ def _handle_runs(args: argparse.Namespace) -> int:
 
     if args.runs_action == "list":
         runs = manager.list_runs(
-            status=args.status, provider=args.provider, repeat_group_id=getattr(args, "group", None)
+            status=args.status, provider=args.provider, model=getattr(args, "model", None),
+            repeat_group_id=getattr(args, "group", None), dataset=getattr(args, "dataset", None),
         )
         if args.format == "json":
             print(json.dumps([r.to_dict() for r in runs], indent=2))
+            return 0
+        wide = getattr(args, "wide", False)
+        if args.format in {"csv", "markdown"}:
+            _print_runs_export(runs, output_format=args.format, wide=wide)
             return 0
         if not runs:
             print("No experiment runs found.")
             return 0
         print(f"Experiment Runs ({len(runs)}):")
-        if getattr(args, "wide", False):
+        if wide:
             for r in runs:
-                mock_tag = " [MOCK]" if r.is_mock_provider else ""
-                group_tag = (
-                    f" | group={r.repeat_group_id}#{r.repetition_index}" if r.repeat_group_id else ""
-                )
+                run_id, status, origin, model, dataset, items, scores, group = _run_list_row(r, wide=True)
+                group_tag = f" | group={group}" if r.repeat_group_id else ""
                 print(
-                    f"  - {r.run_id} | {r.status} | origin={r.execution_origin} | "
-                    f"{r.model_provider}:{r.model_name}{mock_tag} | dataset={r.dataset_identifier} "
-                    f"({r.completed_items}/{r.total_items}) | scores={r.aggregate_scores}{group_tag}"
+                    f"  - {run_id} | {status} | origin={origin} | "
+                    f"{model} | dataset={dataset} ({items}) | scores={scores}{group_tag}"
                 )
             return 0
         for line in _compact_runs_table(runs):
@@ -1472,6 +1942,9 @@ def _handle_runs(args: argparse.Namespace) -> int:
         print(f"  Model         : {exp['model_name']} (v{exp['model_version']})")
         print(f"  Dataset       : {exp['dataset_identifier']} (checksum={exp['dataset_checksum']})")
         print(f"  Items         : {exp['completed_items']} / {exp['total_items']} completed ({exp['failed_items']} failed)")
+        tokens_line, cost_line = _performance_lines(details.get("performance"))
+        print(f"  Tokens        : {tokens_line}")
+        print(f"  Est. cost     : {cost_line}")
         print(f"  Scores        : {exp['aggregate_scores']}")
         print(f"  Integrity     : {'VALID' if integ['valid'] else 'INVALID'}")
         print(f"  Run Directory : {exp['run_dir']}")
@@ -1485,6 +1958,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
             return 1
         if getattr(args, "quality_checks", False):
             return _verify_with_audit(args, manager, check.to_dict(), check.valid)
+        if getattr(args, "audit_output", None):
+            print(
+                "Note: --audit-output only applies with --quality-checks; no audit was written.",
+                file=sys.stderr,
+            )
         if args.format == "json":
             print(json.dumps(check.to_dict(), indent=2))
             return 0 if check.valid else 1
@@ -1542,6 +2020,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
 
         if args.format == "json":
             print(ReportGenerator.to_json(comparison))
+        elif args.format == "csv":
+            sys.stdout.write(ReportGenerator.to_csv(comparison).replace("\r\n", "\n"))
         else:
             print(ReportGenerator.comparison_to_markdown(comparison))
         return 0
@@ -1619,6 +2099,11 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         result = manager.verify_group(group_id)
         if getattr(args, "quality_checks", False):
             return _verify_with_audit(args, manager, result, result["valid"], group=True)
+        if getattr(args, "audit_output", None):
+            print(
+                "Note: --audit-output only applies with --quality-checks; no audit was written.",
+                file=sys.stderr,
+            )
         if args.format == "json":
             print(json.dumps(result, indent=2))
             return 0 if result["valid"] else 1
@@ -1668,9 +2153,14 @@ def _verify_with_audit(args: argparse.Namespace, manager: ExperimentManager, che
         print(f"Integrity [{args.run_id}]: {'VALID' if valid else 'INVALID'}")
         _print_audit_summary(payload, args.run_id)
     if args.audit_output:
+        audit_format = _format_from_output_extension(
+            args.audit_output, ("json", "markdown", "csv"), default="json",
+        )
         out = validate_safe_output_path(args.audit_output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_audit(payload, "json"), encoding="utf-8")
+        out.write_text(render_audit(payload, audit_format), encoding="utf-8")
+        stream = sys.stderr if args.format == "json" else sys.stdout
+        print(f"Audit report ({audit_format}) written to: {out}", file=stream)
     return 0 if valid and report.exit_code == 0 else 1
 
 
@@ -1764,12 +2254,15 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         }
 
     payload = redact_sensitive_data(payload)
-    if args.format == "html":
+    output_format = args.format or _format_from_output_extension(
+        args.output, ("json", "markdown", "csv", "html"), default="json",
+    )
+    if output_format == "html":
         from openbench.html_report import render_html
 
         text = render_html(payload)
     else:
-        text = render_analysis(payload, args.format)
+        text = render_analysis(payload, output_format)
     if args.output:
         out = validate_safe_output_path(args.output)
         for parent in out.resolve().parents:
@@ -1778,7 +2271,7 @@ def _handle_analyze(args: argparse.Namespace) -> int:
                 return 2
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
-        print(f"Analysis ({payload.get('analysis')}, {args.format}) written to: {out}")
+        print(f"Analysis ({payload.get('analysis')}, {output_format}) written to: {out}")
         if payload.get("analysis_mode") == "exploratory":
             print(f"Warning: {payload.get('banner')}", file=sys.stderr)
     else:
@@ -1912,12 +2405,15 @@ def _handle_preferences(args: argparse.Namespace) -> int:
     analysis["provenance"]["inputs"] += [
         {"annotation_file": str(a), "sha256": compute_file_sha256(a)} for a in args.annotations
     ] + [{"key_file": str(k), "sha256": compute_file_sha256(k)} for k in args.key]
-    text = render_preferences(analysis, args.format)
+    output_format = args.format or _format_from_output_extension(
+        args.output, ("json", "markdown", "csv"), default="json",
+    )
+    text = render_preferences(analysis, output_format)
     if args.output:
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
-        print(f"Preference analysis ({args.format}) written to: {out}")
+        print(f"Preference analysis ({output_format}) written to: {out}")
     else:
         print(text)
     return 0
@@ -1971,6 +2467,185 @@ def _handle_providers(args: argparse.Namespace) -> int:
     return 2
 
 
+def _module_available(module: str) -> bool:
+    """Return whether a module can be found without importing it (v0.6.0)."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (AttributeError, ImportError, ValueError):
+        return False
+
+
+def _check_experiments_dir(experiments_dir: str) -> dict[str, str | None]:
+    """Check whether ``experiments_dir`` (or its nearest existing parent) is writable without creating it."""
+    target = Path(experiments_dir).expanduser()
+    fix = "choose another folder with --experiments-dir PATH or fix folder permissions."
+    if target.exists():
+        if not target.is_dir():
+            return {
+                "name": "experiments_dir",
+                "status": "fail",
+                "detail": f"Experiments folder {target}: path exists and is not a directory",
+                "fix": fix,
+            }
+        if os.access(target, os.W_OK):
+            return {
+                "name": "experiments_dir",
+                "status": "ok",
+                "detail": f"Experiments folder {target}: writable",
+                "fix": None,
+            }
+        return {
+            "name": "experiments_dir",
+            "status": "fail",
+            "detail": f"Experiments folder {target}: not writable",
+            "fix": fix,
+        }
+
+    # Walk up to the nearest existing ancestor without creating or writing anything.
+    probe = Path(os.path.abspath(str(target)))
+    ancestor = probe.parent
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+
+    if ancestor.exists() and ancestor.is_dir() and os.access(ancestor, os.W_OK):
+        return {
+            "name": "experiments_dir",
+            "status": "ok",
+            "detail": f"Experiments folder {target}: does not exist yet (parent {ancestor} is writable)",
+            "fix": None,
+        }
+    return {
+        "name": "experiments_dir",
+        "status": "fail",
+        "detail": f"Experiments folder {target}: cannot be created (parent {ancestor} is not writable)",
+        "fix": fix,
+    }
+
+
+def _handle_doctor(args: argparse.Namespace) -> int:
+    """Check the local environment offline and print a fix for every failed check (#208, #216, #231)."""
+    api_key_env = getattr(args, "api_key_env", None)
+    key_required = api_key_env is not None
+    if api_key_env is None:
+        api_key_env = "OPENAI_API_KEY"
+    api_key_env = api_key_env.strip()
+    if not api_key_env:
+        print("Error: --api-key-env must name an environment variable.", file=sys.stderr)
+        return 2
+
+    experiments_dir = getattr(args, "experiments_dir", "./experiments")
+    if experiments_dir is None or not str(experiments_dir).strip():
+        print("Error: --experiments-dir must name a folder path.", file=sys.stderr)
+        return 2
+
+    version = sys.version_info
+    python_version = f"{version[0]}.{version[1]}.{version[2]}"
+    python_ok = (version[0], version[1]) >= _MIN_PYTHON_VERSION
+    key_set = bool(os.environ.get(api_key_env))
+
+    checks: list[dict[str, str | None]] = [
+        {
+            "name": "python",
+            "status": "ok" if python_ok else "fail",
+            "detail": (
+                f"Python {python_version}: supported (requires >= 3.10)"
+                if python_ok
+                else f"Python {python_version}: too old (requires >= 3.10)"
+            ),
+            "fix": (
+                None
+                if python_ok
+                else "install Python 3.10 or newer and recreate the virtual environment."
+            ),
+        }
+    ]
+
+    for extra, modules, purpose in _DOCTOR_EXTRAS:
+        missing = [module for module in modules if not _module_available(module)]
+        if missing:
+            checks.append(
+                {
+                    "name": f"extra:{extra}",
+                    "status": "info",
+                    "detail": f"Optional extra '{extra}': missing {', '.join(missing)} ({purpose})",
+                    "fix": f'python -m pip install "openbench-ai[{extra}]"',
+                }
+            )
+        else:
+            checks.append(
+                {
+                    "name": f"extra:{extra}",
+                    "status": "ok",
+                    "detail": f"Optional extra '{extra}': installed ({purpose})",
+                    "fix": None,
+                }
+            )
+
+    if key_set:
+        checks.append(
+            {
+                "name": "api_key",
+                "status": "ok",
+                "detail": f"API key variable {api_key_env}: set",
+                "fix": None,
+            }
+        )
+    elif key_required:
+        checks.append(
+            {
+                "name": "api_key",
+                "status": "fail",
+                "detail": f"API key variable {api_key_env}: not set",
+                "fix": (
+                    f"export {api_key_env}=... (or set it in your shell or CI), "
+                    "or pass --api-key-env NAME for another variable."
+                ),
+            }
+        )
+    else:
+        # Only reached for the default variable name, so the text is fixed.
+        checks.append(
+            {
+                "name": "api_key",
+                "status": "info",
+                "detail": "API key variable OPENAI_API_KEY: not set (only needed for hosted providers)",
+                "fix": (
+                    "export OPENAI_API_KEY=... for a hosted provider, "
+                    "or pass --api-key-env NAME to check another variable."
+                ),
+            }
+        )
+
+    checks.append(_check_experiments_dir(str(experiments_dir)))
+
+    all_ok = all(check["status"] != "fail" for check in checks)
+
+    if getattr(args, "format", "text") == "json":
+        print(json.dumps({"checks": checks, "ok": all_ok}, indent=2))
+    else:
+        print("OpenBench doctor — offline environment checks (no network calls)")
+        print()
+        for check in checks:
+            print(f"[{check['status']}] {check['detail']}")
+            if check["fix"] is not None:
+                print(f"       fix: {check['fix']}")
+        print()
+        print("Provider connectivity is not checked offline. To test one, run:")
+        print("  openbench providers check PROVIDER --model MODEL")
+
+    return 0 if all_ok else 1
+
+
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a positive integer") from None
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a positive integer")
+    return number
+
+
 def _write_or_print(text: str, output: str | None, label: str) -> None:
     from openbench.security import validate_safe_output_path
 
@@ -1981,6 +2656,25 @@ def _write_or_print(text: str, output: str | None, label: str) -> None:
         print(f"{label} written to: {out}")
     else:
         print(text, end="" if text.endswith("\n") else "\n")
+
+
+_OUTPUT_EXTENSION_FORMATS = {
+    ".html": "html",
+    ".htm": "html",
+    ".json": "json",
+    ".csv": "csv",
+    ".md": "markdown",
+    ".markdown": "markdown",
+}
+
+
+def _format_from_output_extension(
+    output: str | None, supported: tuple[str, ...], *, default: str = "markdown",
+) -> str:
+    """Pick a supported report format from the --output extension or use the default."""
+    suffix = Path(output).suffix.lower() if output else ""
+    chosen = _OUTPUT_EXTENSION_FORMATS.get(suffix)
+    return chosen if chosen in supported else default
 
 
 def _load_arms(args: argparse.Namespace) -> list[Any]:
@@ -2018,13 +2712,14 @@ def _handle_rank(args: argparse.Namespace) -> int:
         arms, args.metric, alpha=args.alpha, confidence_level=args.confidence_level, resamples=args.resamples,
         permutations=args.permutations, analysis_seed=args.seed, selected_ids=selected, allow_incompatible=args.exploratory,
     )
-    if args.format == "html":
+    rank_format = args.format or _format_from_output_extension(args.output, ("markdown", "json", "csv", "html"))
+    if rank_format == "html":
         from openbench.html_report import render_html
 
         text = render_html(redact_sensitive_data(payload))
     else:
-        text = render_ranking(redact_sensitive_data(payload), args.format)
-    _write_or_print(text, args.output, f"Ranking ({args.format})")
+        text = render_ranking(redact_sensitive_data(payload), rank_format)
+    _write_or_print(text, args.output, f"Ranking ({rank_format})")
     if payload.get("banner"):
         print(f"Warning: {payload['banner']}", file=sys.stderr)
     return 0
@@ -2068,6 +2763,11 @@ def _handle_plan(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
     continuous = args.continuous or (pilot and "sd_difference" in pilot)
+    discordance = args.discordance
+    assumption = "discordance rate given"
+    if "p01" in pilot:
+        discordance = pilot["p01"] + pilot["p10"]
+        assumption = "discordance rate estimated from the pilot runs"
     try:
         if args.items is not None:
             if continuous:
@@ -2079,14 +2779,22 @@ def _handle_plan(args: argparse.Namespace) -> int:
                            "target_power": args.power, "method": "normal_approximation",
                            "minimum_detectable_difference": pw.minimum_detectable_difference_continuous(args.items, sd_difference=sd, alpha=args.alpha, power=args.power)}
             else:
-                base = args.baseline_accuracy if args.baseline_accuracy is not None else pilot.get("baseline_accuracy")
-                if base is None:
-                    print("Error: --items needs --baseline-accuracy (or --pilot-runs).", file=sys.stderr)
-                    return 2
-                payload = {"metric_kind": "binary", "test": "mcnemar_exact", "items": args.items, "baseline_accuracy": base,
-                           "alpha": args.alpha, "target_power": args.power,
-                           "assumption": "independent errors (usually overstates disagreement, so the detectable difference is cautious)",
-                           "minimum_detectable_difference": pw.minimum_detectable_difference_binary(args.items, baseline_accuracy=base, alpha=args.alpha, power=args.power)}
+                if discordance is not None:
+                    inputs = {"discordance": discordance}
+                elif args.baseline_accuracy is not None:
+                    inputs = {"baseline_accuracy": args.baseline_accuracy}
+                    assumption = "independent errors (usually overstates disagreement, so the detectable difference is cautious)"
+                else:
+                    raise ValueError("--items needs --baseline-accuracy, --discordance or --pilot-runs.")
+                difference = pw.minimum_detectable_difference_binary(
+                    args.items, **inputs, alpha=args.alpha, power=args.power,
+                )
+                if discordance is not None and difference is None:
+                    raise ValueError(f"Cannot reach target power {args.power} with {args.items} items "
+                                     f"and discordance {discordance}.")
+                payload = {"metric_kind": "binary", "test": "mcnemar_exact", "items": args.items,
+                           **inputs, "alpha": args.alpha, "target_power": args.power,
+                           "assumption": assumption, "minimum_detectable_difference": difference}
         else:
             if args.difference is None:
                 print("Error: give --difference (the smallest difference worth detecting) or --items.", file=sys.stderr)
@@ -2098,9 +2806,8 @@ def _handle_plan(args: argparse.Namespace) -> int:
                     return 2
                 payload = pw.plan_continuous(delta=args.difference, sd_difference=sd, alpha=args.alpha, power=args.power)
             elif "p01" in pilot:
-                psi = pilot["p01"] + pilot["p10"]
-                payload = pw.plan_binary(delta=args.difference, discordance=max(psi, abs(args.difference)), alpha=args.alpha, power=args.power)
-                payload["assumption"] = "discordance rate estimated from the pilot runs"
+                payload = pw.plan_binary(delta=args.difference, discordance=max(discordance, abs(args.difference)), alpha=args.alpha, power=args.power)
+                payload["assumption"] = assumption
             else:
                 payload = pw.plan_binary(delta=args.difference, baseline_accuracy=args.baseline_accuracy,
                                          discordance=args.discordance, alpha=args.alpha, power=args.power)
@@ -2149,10 +2856,13 @@ def _handle_judge(args: argparse.Namespace) -> int:
         timeout_seconds=args.timeout, extra_prov_cfg=extra,
     )
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
+    if args.criteria_preset:
+        criteria = CRITERIA_PRESETS[args.criteria_preset]
     exec_cfg = ExecutionConfig(timeout_seconds=args.timeout, concurrency=args.concurrency, use_cache=not args.no_cache,
                                max_requests_per_minute=args.max_requests_per_minute)
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.no_cache)
-    judge = PairwiseJudge(judge_adapter, criteria=criteria, show_reference=args.show_reference, execution_config=exec_cfg,
+    judge = PairwiseJudge(judge_adapter, criteria=criteria, criteria_preset=args.criteria_preset,
+                          show_reference=args.show_reference, execution_config=exec_cfg,
                           cache=cache, analysis_seed=args.seed, resamples=args.resamples)
     result = judge.judge_sources(sources[0], sources[1]).to_dict()
     if args.key or args.annotations:
@@ -2180,7 +2890,11 @@ def _handle_judge(args: argparse.Namespace) -> int:
             human, automatic, categories={t["record_id"]: t["category"] for t in result["tasks"]},
             automatic_name=f"judge:{args.judge_model}", analysis_seed=args.seed, resamples=args.resamples,
         )
-    _write_or_print(render_judge(redact_sensitive_data(result), args.format), args.output, f"Judge report ({args.format})")
+    output_format = args.format or _format_from_output_extension(
+        args.output, ("markdown", "json", "csv"),
+    )
+    text = render_judge(redact_sensitive_data(result), output_format)
+    _write_or_print(text, args.output, f"Judge report ({output_format})")
     for w in result["warnings"]:
         print(f"Warning [{w['code']}]: {w['message']}", file=sys.stderr)
     return 0
@@ -2200,10 +2914,11 @@ def _handle_import_dataset(args: argparse.Namespace) -> int:
         license_name=args.license_name, difficulty=args.difficulty, question_field=args.question_field,
         answer_field=args.answer_field, id_field=args.id_field,
     )
+    unit = "item" if args.import_format.endswith("-json") else "line"
     if not result.records:
         print(f"Error: no records could be converted ({len(result.skipped)} skipped).", file=sys.stderr)
         for s in result.skipped[:20]:
-            print(f"  line {s['line']}: {s['reason']}", file=sys.stderr)
+            print(f"  {unit} {s['line']}: {s['reason']}", file=sys.stderr)
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(result.to_jsonl(), encoding="utf-8")
@@ -2212,7 +2927,7 @@ def _handle_import_dataset(args: argparse.Namespace) -> int:
     if result.skipped:
         print(f"Warning: skipped {len(result.skipped)} record(s):", file=sys.stderr)
         for s in result.skipped[:20]:
-            print(f"  line {s['line']}: {s['reason']}", file=sys.stderr)
+            print(f"  {unit} {s['line']}: {s['reason']}", file=sys.stderr)
     print("Check the benchmark's licence before sharing results or the converted file.")
     return 0
 
@@ -2222,8 +2937,20 @@ def _handle_audit_contamination(args: argparse.Namespace) -> int:
     from openbench.contamination import audit_contamination, render_contamination
 
     dataset = DatasetLoader.load(args.dataset_path)
-    payload = audit_contamination(dataset, args.corpus, ngram=args.ngram, threshold=args.threshold, min_words=args.min_words)
-    _write_or_print(render_contamination(payload, args.format), args.output, f"Contamination audit ({args.format})")
+    fields = tuple(dict.fromkeys(args.fields))
+    payload = audit_contamination(
+        dataset,
+        args.corpus,
+        ngram=args.ngram,
+        threshold=args.threshold,
+        min_words=args.min_words,
+        fields=fields,
+    )
+    output_format = args.format or _format_from_output_extension(
+        args.output, ("markdown", "json", "csv"),
+    )
+    text = render_contamination(payload, output_format)
+    _write_or_print(text, args.output, f"Contamination audit ({output_format})")
     s = payload["summary"]
     print(f"{s['records_flagged']} of {len(payload['records'])} record(s) flagged (overlap >= {args.threshold}). "
           "A low overlap does not prove the dataset is clean.", file=sys.stderr)
@@ -2234,8 +2961,9 @@ def _handle_dataset_card(args: argparse.Namespace) -> int:
     """`openbench dataset-card` (v0.5.0)."""
     from openbench.datacard import build_card, render_card
 
+    card_format = args.format or _format_from_output_extension(args.output, ("markdown", "json", "html"))
     card = build_card(args.dataset_path)
-    _write_or_print(render_card(card, args.format), args.output, f"Dataset card ({args.format})")
+    _write_or_print(render_card(card, card_format), args.output, f"Dataset card ({card_format})")
     return 0
 
 
@@ -2249,7 +2977,20 @@ def _handle_serve(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     host, port = server.server_address[:2]
-    print(f"OpenBench dashboard (read-only) at http://{host}:{port}/  -  press Ctrl+C to stop.")
+    bound_host = f"[{host}]" if ":" in host else host
+    bound_url = f"http://{bound_host}:{port}/"
+    browser_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    browser_host = f"[{browser_host}]" if ":" in browser_host else browser_host
+    url = f"http://{browser_host}:{port}/"
+    if args.open:
+        threading.Thread(
+            target=webbrowser.open,
+            args=(url,),
+            daemon=True,
+        ).start()
+    print(f"OpenBench dashboard (read-only) at {bound_url}  -  press Ctrl+C to stop.")
+    if url != bound_url:
+        print(f"Local dashboard URL: {url}")
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("Warning: listening on a non-loopback address; anyone who can reach it can read your results.", file=sys.stderr)
     try:
@@ -2310,10 +3051,26 @@ def _handle_plugins(args: argparse.Namespace) -> int:
     return 0
 
 
+def _format_cache_stats_text(stats: dict[str, Any]) -> str:
+    """A short readable summary of `ResponseCache.stats()`: one line per provider and model."""
+    lines = [
+        f"Cache: {stats['cache_dir']}",
+        f"Entries: {stats['stored_entries']} ({stats['file_size_bytes']} bytes on disk)",
+        f"Oldest entry: {stats['oldest_cached_at'] or 'unknown'}",
+        f"Newest entry: {stats['newest_cached_at'] or 'unknown'}",
+    ]
+    if stats["unknown_age_entries"]:
+        lines.append(f"Entries with an unreadable cached_at: {stats['unknown_age_entries']}")
+    lines.append("By provider and model:")
+    lines += [f"  {row['provider']} / {row['model']}: {row['entries']}" for row in stats["by_model"]] or ["  (none)"]
+    lines.append(f"This session: {stats['session_hits']} hit(s), {stats['session_misses']} miss(es)")
+    return "\n".join(lines)
+
+
 def _handle_cache(args: argparse.Namespace) -> int:
-    """Execute `openbench cache clear|stats`."""
+    """Execute `openbench cache clear|prune|stats`."""
     if not args.cache_action:
-        print("Error: Specify a cache subcommand ('clear' or 'stats').", file=sys.stderr)
+        print("Error: Specify a cache subcommand ('clear', 'prune' or 'stats').", file=sys.stderr)
         return 2
 
     cache = ResponseCache(cache_dir=getattr(args, "cache_dir", None), enabled=True)
@@ -2321,8 +3078,56 @@ def _handle_cache(args: argparse.Namespace) -> int:
         cleared = cache.clear()
         print(f"Cleared {cleared} cached response(s) from {cache.cache_dir}")
         return 0
+    if args.cache_action == "prune":
+        if args.older_than is None and args.provider is None and args.model is None:
+            print(
+                "Error: Specify at least one filter: --older-than, --provider, or --model.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            result = cache.prune(
+                args.older_than,
+                dry_run=args.dry_run,
+                provider=args.provider,
+                model=args.model,
+            )
+        except OpenBenchError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        verb = "Would remove" if result.dry_run else "Removed"
+        provider_name = args.provider.strip() if args.provider is not None else None
+        model_name = args.model.strip() if args.model is not None else None
+        filter_parts: list[str] = []
+        if provider_name is not None and model_name is not None:
+            filter_parts.append(f"for provider {provider_name} and model {model_name}")
+        elif provider_name is not None:
+            filter_parts.append(f"for provider {provider_name}")
+        elif model_name is not None:
+            filter_parts.append(f"for model {model_name}")
+        if args.older_than is not None:
+            filter_parts.append(f"older than {args.older_than} day(s)")
+        filter_desc = " ".join(filter_parts)
+        print(f"{verb} {result.removed} cached response(s) {filter_desc} from {cache.cache_dir}")
+        kept_unit = "entry" if result.kept == 1 else "entries"
+        if provider_name is None and model_name is None:
+            print(f"Kept {result.kept} newer {kept_unit}.")
+        else:
+            print(f"Kept {result.kept} remaining {kept_unit}.")
+        if result.unknown_age:
+            unit = "entry" if result.unknown_age == 1 else "entries"
+            print(f"Kept {result.unknown_age} {unit} with a missing or unreadable cached_at.")
+        return 0
     if args.cache_action == "stats":
-        print(json.dumps(cache.stats(), indent=2))
+        try:
+            stats = cache.stats()
+        except OpenBenchError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if args.format == "text":
+            print(_format_cache_stats_text(stats))
+        else:
+            print(json.dumps(stats, indent=2))
         return 0
     return 2
 
@@ -2364,10 +3169,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 2
 
+    if (
+        args.command == "cache"
+        and args.cache_action == "prune"
+        and args.older_than is None
+        and args.provider is None
+        and args.model is None
+    ):
+        parser.error(
+            "openbench cache prune requires at least one filter: "
+            "--older-than, --provider, or --model."
+        )
+
     try:
         if args.command == "validate-dataset":
             if getattr(args, "quality_checks", False):
                 return _handle_dataset_audit(args)
+            if args.output is not None or args.format is not None:
+                print(
+                    "Note: --output and --format only apply with --quality-checks. "
+                    "No report was written.",
+                    file=sys.stderr,
+                )
             return _handle_validate_dataset(args.dataset_path)
         if args.command == "evaluate":
             return _handle_evaluate(args)
@@ -2392,6 +3215,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _handle_runs(args)
         if args.command == "providers":
             return _handle_providers(args)
+        if args.command == "doctor":
+            return _handle_doctor(args)
         if args.command == "cache":
             return _handle_cache(args)
         if args.command == "metrics":
