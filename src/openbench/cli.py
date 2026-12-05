@@ -563,6 +563,13 @@ def build_parser() -> argparse.ArgumentParser:
     rank_src.add_argument("--runs", nargs="+", default=None, help="Run IDs (run_...) or repeat group IDs (grp_...).")
     rank_src.add_argument("--results", nargs="+", default=None, help="Evaluation result JSON files.")
     rank_parser.add_argument("--metric", required=True, type=str)
+    rank_parser.add_argument(
+        "--baseline",
+        type=str,
+        default=None,
+        metavar="ARM",
+        help="Compare every other arm against this arm (ID or label); Holm correction over the k-1 comparisons.",
+    )
     rank_parser.add_argument("--experiments-dir", type=str, default=None)
     rank_parser.add_argument("--ids-file", type=str, default=None)
     rank_parser.add_argument("--alpha", type=float, default=0.05)
@@ -2637,6 +2644,7 @@ def _load_arms(args: argparse.Namespace) -> list[Any]:
 def _handle_rank(args: argparse.Namespace) -> int:
     """`openbench rank` (v0.5.0): rank stored arms with uncertainty; no provider calls."""
     from openbench.dataset import load_ids_file
+    from openbench.exceptions import BaselineSelectionError
     from openbench.ranking import rank_arms
     from openbench.reporting_v050 import render_ranking
     from openbench.security import redact_sensitive_data
@@ -2647,10 +2655,15 @@ def _handle_rank(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     selected = tuple(load_ids_file(args.ids_file).selected_ids) if args.ids_file else None
-    payload = rank_arms(
-        arms, args.metric, alpha=args.alpha, confidence_level=args.confidence_level, resamples=args.resamples,
-        permutations=args.permutations, analysis_seed=args.seed, selected_ids=selected, allow_incompatible=args.exploratory,
-    )
+    try:
+        payload = rank_arms(
+            arms, args.metric, alpha=args.alpha, confidence_level=args.confidence_level, resamples=args.resamples,
+            permutations=args.permutations, analysis_seed=args.seed, selected_ids=selected,
+            allow_incompatible=args.exploratory, baseline=args.baseline,
+        )
+    except BaselineSelectionError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     rank_format = args.format or _format_from_output_extension(args.output, ("markdown", "json", "csv", "html"))
     if rank_format == "html":
         from openbench.html_report import render_html

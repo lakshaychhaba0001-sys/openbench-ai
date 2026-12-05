@@ -22,6 +22,13 @@ def test_rank_intervals_meet_simultaneous_coverage():
     assert all(r["passed"] and r["simultaneous_coverage"] >= r["threshold"] for r in rows)
 
 
+def test_baseline_comparisons_control_familywise_error_under_global_null():
+    rows = _load()["baseline_fwer"]
+    assert len(rows) == 6 and all(r["sims"] == 300 for r in rows)
+    assert all(r["alpha"] == 0.05 for r in rows)
+    assert all(r["passed"] and r["familywise_rejection_rate"] <= r["threshold"] for r in rows)
+
+
 def test_power_planner_matches_simulation():
     rows = _load()["power_planner"]
     assert len(rows) == 6 and all(r["passed"] and r["abs_difference"] <= r["tolerance"] for r in rows)

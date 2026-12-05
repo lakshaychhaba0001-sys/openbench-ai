@@ -12,6 +12,7 @@ Neither command calls a model. Both work on stored runs, [repeat groups](glossar
 ```bash
 openbench rank --runs run_<a> run_<b> grp_<c> run_<d> --metric exact_match --format markdown
 openbench rank --results a.json b.json c.json --metric f1 --output ranking.json --format json
+openbench rank --results baseline.json a.json b.json --metric exact_match --baseline baseline --output ranking.csv
 ```
 
 Without `--format`, the format follows the `--output` extension: `.html`/`.htm` gives HTML, `.json` gives JSON, `.csv` gives CSV, and anything else (or printing to the terminal) gives Markdown. An explicit `--format` always wins.
@@ -32,6 +33,31 @@ How it works: every pair of models is compared with the [paired test](glossary.m
 would use, and all pairs are corrected together with Holm's method. A model's best possible
 rank is 1 plus the number of models significantly better than it; its worst is the number of
 models minus the number significantly worse. See [statistical_methodology.md](statistical_methodology.md), section 18.
+
+### Comparing against a baseline
+
+Add `--baseline` to compare every other model with one reference model:
+
+```bash
+openbench rank --results baseline.json a.json b.json --metric exact_match --baseline baseline
+```
+
+`--baseline` accepts an arm ID or a model label. The command keeps the all-pairs ranking
+above and adds a **Comparisons against baseline** table with one row per challenger:
+
+| Column | Meaning |
+| --- | --- |
+| Difference (challenger - baseline) | Signed mean difference over the shared items, in metric units. |
+| 95% CI (unadjusted) | Percentile bootstrap interval for that single difference. It is not corrected for the number of challengers, so it is not a simultaneous interval. |
+| p | The paired test's unadjusted p-value. |
+| Adjusted p (Holm) | [Holm-adjusted](glossary.md#holm-correction) p-value across the k - 1 challenger comparisons. With one challenger this equals the unadjusted p-value. |
+| Verdict | `better`, `worse` or `not distinguishable`. It comes from the sign of the difference and the Holm-adjusted p-value, not from whether the CI crosses zero. For a lower-is-better metric the sign is reversed. |
+
+The baseline table uses the same shared item set as the all-pairs ranking: only items scored
+by every model, baseline included. The baseline family is separate from the all-pairs family
+used for the rank intervals; each controls its own familywise error rate at alpha. An unknown
+baseline exits with status 2 and lists the available arms. JSON and CSV add fields or columns
+without changing the existing ones.
 
 Rules that also apply to `analyze`:
 - Items are aligned by record ID; only items scored by every model are used.

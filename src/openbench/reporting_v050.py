@@ -46,7 +46,34 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
         ]
         for m in payload["models"]
     ]
+    baseline_comparisons = payload.get("baseline_comparisons") or []
     if fmt_name == "csv":
+        if baseline_comparisons:
+            by_challenger = {c["challenger"]: c for c in baseline_comparisons}
+            headers = headers + [
+                "Baseline",
+                "Difference vs baseline (challenger - baseline)",
+                "Difference CI lower (unadjusted)",
+                "Difference CI upper (unadjusted)",
+                "Adjusted p vs baseline (Holm)",
+                "Verdict vs baseline",
+            ]
+            for row, model in zip(rows, payload["models"], strict=True):
+                comparison = by_challenger.get(model["model"])
+                if comparison is None:
+                    row.extend([payload["baseline"], "", "", "", "", "baseline"])
+                    continue
+                ci = comparison["difference_confidence_interval"]
+                row.extend(
+                    [
+                        payload["baseline"],
+                        fmt(comparison["mean_difference_challenger_minus_baseline"]),
+                        fmt(ci.get("lower")),
+                        fmt(ci.get("upper")),
+                        fmt_p(comparison.get("adjusted_p_value")),
+                        comparison["verdict"],
+                    ]
+                )
         return _csv(headers, rows)
     lines = ["# OpenBench AI model ranking", ""]
     if payload.get("banner"):
@@ -60,6 +87,34 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
     ]
     lines += _table(headers, rows)
     lines += ["", payload["interpretation"], ""]
+    if baseline_comparisons:
+        ci_label = f"{int(round(payload['confidence_level'] * 100))}% CI (unadjusted)"
+        lines += [f"## Comparisons against baseline `{payload['baseline']}`", ""]
+        lines += [payload["baseline_interpretation"], ""]
+        lines += _table(
+            [
+                "Challenger",
+                "Difference (challenger - baseline)",
+                ci_label,
+                "Test",
+                "p",
+                "Adjusted p (Holm)",
+                "Verdict",
+            ],
+            [
+                [
+                    c["challenger"],
+                    fmt(c["mean_difference_challenger_minus_baseline"]),
+                    fmt_ci(c["difference_confidence_interval"]),
+                    c["test"],
+                    fmt_p(c["p_value"]),
+                    fmt_p(c.get("adjusted_p_value")),
+                    c["verdict"],
+                ]
+                for c in baseline_comparisons
+            ],
+        )
+        lines.append("")
     lines += ["## Pairwise tests", ""]
     lines += _table(
         ["Model A", "Model B", "Mean difference (B - A)", "Test", "p", "Adjusted p (Holm)", "Significant"],

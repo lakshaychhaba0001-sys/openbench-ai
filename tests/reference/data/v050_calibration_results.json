@@ -1586,5 +1586,73 @@
       "size": 0.0,
       "passed": true
     }
+  ],
+  "baseline_fwer": [
+    {
+      "kind": "continuous",
+      "models": 2,
+      "items": 30,
+      "sims": 300,
+      "alpha": 0.05,
+      "familywise_rejection_rate": 0.043333333333333335,
+      "mcse": 0.012583057392117916,
+      "threshold": 0.07516611478423584,
+      "passed": true
+    },
+    {
+      "kind": "continuous",
+      "models": 3,
+      "items": 30,
+      "sims": 300,
+      "alpha": 0.05,
+      "familywise_rejection_rate": 0.04666666666666667,
+      "mcse": 0.012583057392117916,
+      "threshold": 0.07516611478423584,
+      "passed": true
+    },
+    {
+      "kind": "continuous",
+      "models": 5,
+      "items": 30,
+      "sims": 300,
+      "alpha": 0.05,
+      "familywise_rejection_rate": 0.02666666666666667,
+      "mcse": 0.012583057392117916,
+      "threshold": 0.07516611478423584,
+      "passed": true
+    },
+    {
+      "kind": "continuous",
+      "models": 5,
+      "items": 100,
+      "sims": 300,
+      "alpha": 0.05,
+      "familywise_rejection_rate": 0.04,
+      "mcse": 0.012583057392117916,
+      "threshold": 0.07516611478423584,
+      "passed": true
+    },
+    {
+      "kind": "binary",
+      "models": 3,
+      "items": 60,
+      "sims": 300,
+      "alpha": 0.05,
+      "familywise_rejection_rate": 0.03666666666666667,
+      "mcse": 0.012583057392117916,
+      "threshold": 0.07516611478423584,
+      "passed": true
+    },
+    {
+      "kind": "binary",
+      "models": 5,
+      "items": 100,
+      "sims": 300,
+      "alpha": 0.05,
+      "familywise_rejection_rate": 0.023333333333333334,
+      "mcse": 0.012583057392117916,
+      "threshold": 0.07516611478423584,
+      "passed": true
+    }
   ]
 }

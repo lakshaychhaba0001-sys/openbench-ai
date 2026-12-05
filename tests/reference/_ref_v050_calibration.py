@@ -13,6 +13,10 @@ Pass rules (fixed before running):
 * **Rank intervals** (``openbench rank``): simultaneous coverage, i.e. every model's rank
   interval contains one of its true ranks, at least ``0.95 - 2 * SE`` in every configuration,
   where ``SE = sqrt(0.95 * 0.05 / sims)``.
+* **Baseline comparisons** (``openbench rank --baseline``): under a global null where every arm
+  has the same distribution, the familywise rate of at least one challenger being declared
+  better or worse is at most ``alpha + 2 * SE``, where
+  ``SE = sqrt(alpha * (1 - alpha) / sims)``.
 * **Two-level bootstrap CI** (repeated runs): coverage of the true mean at least ``0.95 - 2 * SE``
   in every configuration with at least 30 items; configurations with fewer items are reported
   but only need ``0.90`` (small-sample percentile bootstrap intervals are known to be narrow).
@@ -86,6 +90,56 @@ def rank_study(sims: int) -> list[dict]:
         se = math.sqrt(0.95 * 0.05 / sims)
         results.append({**cfg, "sims": sims, "simultaneous_coverage": cov, "threshold": 0.95 - 2 * se, "passed": cov >= 0.95 - 2 * se})
         print(f"rank {cfg} -> {cov:.3f}", flush=True)
+    return results
+
+
+def baseline_fwer_study(sims: int) -> list[dict]:
+    """Global-null check: every arm is drawn from the same distribution as the baseline."""
+    rng = random.Random(MASTER_SEED + 3)
+    alpha = 0.05
+    configs = [
+        {"kind": "continuous", "models": 2, "items": 30},
+        {"kind": "continuous", "models": 3, "items": 30},
+        {"kind": "continuous", "models": 5, "items": 30},
+        {"kind": "continuous", "models": 5, "items": 100},
+        {"kind": "binary", "models": 3, "items": 60},
+        {"kind": "binary", "models": 5, "items": 100},
+    ]
+    mcse = math.sqrt(alpha * (1 - alpha) / sims)
+    threshold = alpha + 2 * mcse
+    results = []
+    for cfg in configs:
+        k, n = cfg["models"], cfg["items"]
+        rejected = 0
+        for _ in range(sims):
+            if cfg["kind"] == "binary":
+                rows = [[1.0 if rng.random() < 0.6 else 0.0 for _ in range(k)] for _ in range(n)]
+            else:
+                rows = [[rng.gauss(0.5, 1.0) for _ in range(k)] for _ in range(n)]
+            out = rank_models(
+                [f"m{i}" for i in range(k)],
+                rows,
+                score_kind=cfg["kind"],
+                baseline="m0",
+                alpha=alpha,
+                resamples=50,
+                permutations=299,
+                analysis_seed=rng.randrange(2**31),
+            ).to_dict()
+            rejected += any(c["verdict"] != "not distinguishable" for c in out["baseline_comparisons"])
+        fwer = rejected / sims
+        results.append(
+            {
+                **cfg,
+                "sims": sims,
+                "alpha": alpha,
+                "familywise_rejection_rate": fwer,
+                "mcse": mcse,
+                "threshold": threshold,
+                "passed": fwer <= threshold,
+            }
+        )
+        print(f"baseline FWER {cfg} -> {fwer:.3f}", flush=True)
     return results
 
 
@@ -235,6 +289,7 @@ def bernstein_study(reps: int) -> list[dict]:
 
 STUDIES = {
     "rank_intervals": lambda quick: rank_study(60 if quick else 300),
+    "baseline_fwer": lambda quick: baseline_fwer_study(100 if quick else 300),
     "two_level_bootstrap": lambda quick: two_level_study(60 if quick else 400),
     "power_planner": lambda quick: power_study(500 if quick else 4000),
     "bounded_tost": lambda quick: bernstein_study(200 if quick else 2000),
@@ -258,11 +313,12 @@ def main() -> int:
         "master_seed": MASTER_SEED,
         "python": sys.version.split()[0],
         "rank_intervals": rank_study(60 if quick else 300),
+        "baseline_fwer": baseline_fwer_study(100 if quick else 300),
         "two_level_bootstrap": two_level_study(60 if quick else 400),
         "power_planner": power_study(500 if quick else 4000),
         "bounded_tost": bernstein_study(200 if quick else 2000),
     }
-    payload["all_passed"] = all(r["passed"] for key in ("rank_intervals", "two_level_bootstrap", "power_planner", "bounded_tost") for r in payload[key])
+    payload["all_passed"] = all(r["passed"] for key in ("rank_intervals", "baseline_fwer", "two_level_bootstrap", "power_planner", "bounded_tost") for r in payload[key])
     payload["seconds"] = round(time.time() - start, 1)
     if not quick:
         OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
