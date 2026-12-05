@@ -702,6 +702,15 @@ def test_parse_verdict_and_prompt():
     assert parse_verdict("1") == "1" and parse_verdict("**2**\nbecause") == "2"
     assert parse_verdict("Tie.") == "tie" and parse_verdict("\n\nResponse 2 is better") == "2"
     assert parse_verdict("I cannot decide") is None and parse_verdict("") is None
+    assert parse_verdict("2. Response 2 is better.") == "2"  # one distinct token, repeated
+    assert parse_verdict("tie_") == "tie"  # trailing punctuation is stripped
+    for chatty in (
+        "Comparing Response 1 and Response 2, Response 2 is better.",
+        "Response 1 is worse than Response 2.",
+        "Neither Response 1 nor Response 2 is correct: tie",
+        "2, not 1",
+    ):
+        assert parse_verdict(chatty) is None, chatty
     prompt = build_prompt("Q?", "first", "second", reference="ref")
     assert "[Reference answer]\nref" in prompt and prompt.index("first") < prompt.index("second")
 
@@ -773,6 +782,19 @@ def test_judge_position_bias_is_detected_and_scored_as_tie():
     assert all(t["status"] == "inconsistent" and t["verdict"] == "tie" for t in out["tasks"])
     assert out["position_bias"]["share_first_shown_wins"] == 1.0
     assert "low_position_consistency" in {w["code"] for w in out["warnings"]}
+
+
+def test_judge_chatty_replies_are_unparsed_not_position_bias():
+    a, b = _sources()
+    reply = "Comparing Response 1 and Response 2, Response 2 is better."
+    out = PairwiseJudge(LocalCallableAdapter("judge-z", lambda p: reply), resamples=200).judge_sources(a, b).to_dict()
+    assert all(t["status"] == "unparsed_or_failed" and t["verdict"] is None for t in out["tasks"])
+    assert out["inconsistent_pairs_scored_as_tie"] == 0
+    assert out["position_bias"]["share_first_shown_wins"] is None
+    assert out["position_bias"]["decisive_single_order_verdicts"] == 0
+    codes = {w["code"] for w in out["warnings"]}
+    assert "unparsed_verdicts" in codes
+    assert not {"position_bias", "low_position_consistency"} & codes
 
 
 def test_judge_self_preference_and_unparsed():

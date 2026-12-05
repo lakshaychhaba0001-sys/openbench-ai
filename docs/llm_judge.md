@@ -22,8 +22,10 @@ other filenames or terminal output.
 1. **Both orders.** Each pair is judged twice: A shown first, then B shown first. A verdict
    counts only when both orders agree. If they disagree, the pair is **inconsistent** and
    scored as a tie.
-2. **Verdicts.** The judge must answer `1`, `2` or `tie` on the first line. Anything else is
-   counted as unparsed.
+2. **Verdicts.** The judge is asked to answer `1`, `2` or `tie` on the first line. Only the
+   first non-empty line is read, and it must mention exactly one distinct token among `1`, `2`
+   and `tie`: `**2**` and `Response 2 is better` are read as `2`. A line with no token or with
+   different tokens, such as `2, not 1`, is counted as unparsed.
 3. **Caching and limits.** Judge calls go through the same engine as `openbench run`, so they
    are cached (`--cache-dir`), retried, and can be rate-limited (`--max-requests-per-minute`).
 
