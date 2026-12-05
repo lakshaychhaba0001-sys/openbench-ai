@@ -15,3 +15,17 @@ When adding new subcommands in `src/openbench/cli.py`:
 2. Add the subparser in `build_parser()`.
 3. Create a dedicated handler function `_handle_<subcommand>(...) -> int` that returns standard POSIX exit codes (`0` for success, `1` for runtime/validation errors, `2` for CLI usage errors).
 4. Add end-to-end tests invoking `main([...])` in `tests/test_cli.py`.
+---
+
+## Optional: pre-commit
+
+Ruff lint and format are checked in CI. To run the exact same hooks locally before pushing:
+
+```bash
+pip install -e ".[dev]"
+pre-commit install
+pre-commit run --all-files
+```
+
+The hooks use Ruff version 0.17.6, pinned in `.pre-commit-config.yaml` and in `.github/workflows/lint.yml`, so local and CI results agree.
+
