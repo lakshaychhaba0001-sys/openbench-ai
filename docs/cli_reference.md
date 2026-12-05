@@ -27,6 +27,7 @@ Evaluate one or more pre-generated model response files against a dataset or YAM
 | :--- | :---: | :--- | :--- | :--- |
 | `--dataset` |  |  |  | Path to a JSONL dataset file or directory (required unless --config specifies dataset.path). |
 | `--config` |  |  |  | Path to a YAML evaluation configuration profile. |
+| `--save-item-metadata` |  |  |  | Retain additional dataset metadata in per-item results for custom --cluster-by paths. |
 | `--responses` | yes |  |  | Path to a JSON file containing model responses. |
 | `--metrics` |  |  |  | Space-separated list of metrics to compute. |
 | `--category` |  |  |  | Optional category filter(s) to apply to the dataset. |
@@ -133,6 +134,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | :--- | :---: | :--- | :--- | :--- |
 | `--config` |  |  |  | Path to a YAML experiment configuration profile. |
 | `--dataset` |  |  |  | Path to a JSONL dataset file or directory. |
+| `--save-item-metadata` |  |  |  | Retain additional dataset metadata in per-item results for custom --cluster-by paths. |
 | `--provider` |  |  |  | Model provider identifier (e.g. ollama, huggingface, mock). |
 | `--model` |  |  |  | Model identifier (e.g. llama3.2, gpt2, mock-deterministic-v1). |
 | `--model-version` |  |  |  | Model version or revision (default: latest or profile setting). |
@@ -455,6 +457,7 @@ v0.4.0: statistically compare stored runs, repeat groups or evaluation files (no
 | `--alpha` |  | `0.05` |  |  |
 | `--continuous-equivalence` |  | `descriptive` | `descriptive`, `empirical_bernstein` | v0.5.0: equivalence method for continuous metrics. 'empirical_bernstein' can establish equivalence (finite-sample guarantee, needs many items); 'descriptive' reports v0.4.0 values only. |
 | `--stratified-bootstrap` |  |  |  |  |
+| `--cluster-by` |  |  |  | Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). |
 | `--stratum-tests` |  |  |  |  |
 | `--exploratory` |  |  |  | Descriptive-only comparison of incompatible inputs. |
 | `--exploratory-reason` |  |  |  |  |

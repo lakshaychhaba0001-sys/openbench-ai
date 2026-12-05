@@ -173,6 +173,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to a YAML evaluation configuration profile.",
     )
     eval_parser.add_argument(
+        "--save-item-metadata",
+        action="store_true",
+        help="Retain additional dataset metadata in per-item results for custom --cluster-by paths.",
+    )
+    eval_parser.add_argument(
         "--responses",
         required=True,
         type=str,
@@ -349,6 +354,11 @@ def build_parser() -> argparse.ArgumentParser:
         required=False,
         type=str,
         help="Path to a JSONL dataset file or directory.",
+    )
+    run_parser.add_argument(
+        "--save-item-metadata",
+        action="store_true",
+        help="Retain additional dataset metadata in per-item results for custom --cluster-by paths.",
     )
     run_parser.add_argument(
         "--provider",
@@ -857,6 +867,10 @@ def build_parser() -> argparse.ArgumentParser:
         "equivalence (finite-sample guarantee, needs many items); 'descriptive' reports v0.4.0 values only.",
     )
     ana_parser.add_argument("--stratified-bootstrap", action="store_true")
+    ana_parser.add_argument(
+        "--cluster-by", metavar="METADATA_PATH",
+        help="Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id).",
+    )
     ana_parser.add_argument("--stratum-tests", action="store_true")
     ana_parser.add_argument("--exploratory", action="store_true", help="Descriptive-only comparison of incompatible inputs.")
     ana_parser.add_argument("--exploratory-reason", type=str, default=None)
@@ -1093,6 +1107,8 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
             ids_file=getattr(args, "ids_file", None),
         )
 
+    if getattr(args, "save_item_metadata", False):
+        config.save_item_metadata = True
     dataset = DatasetLoader.load(dataset_path)
     response_sets = ResponseLoader.load_all(args.responses)
     evaluator = Evaluator(config=config)
@@ -1709,6 +1725,8 @@ def _handle_run(args: argparse.Namespace) -> int:
             metric_names=list(args.metrics) if args.metrics else list(DEFAULT_METRIC_NAMES)
         )
 
+    if getattr(args, "save_item_metadata", False):
+        eval_cfg.save_item_metadata = True
     dataset = DatasetLoader.load(dataset_path)
     cache_dir = args.cache_dir or (profile.cache_dir if profile else None)
     cache = ResponseCache(cache_dir=cache_dir, enabled=use_cache)
@@ -2195,6 +2213,9 @@ def _handle_analyze(args: argparse.Namespace) -> int:
 
     if len(arms) == 1:
         arm = arms[0]
+        if args.cluster_by is not None:
+            print("Error: --cluster-by requires at least two arms for a paired comparison.", file=sys.stderr)
+            return 2
         if arm.repetitions < 2:
             print(
                 "Error: analyze needs at least two arms to compare, or one repeat group "
@@ -2230,6 +2251,7 @@ def _handle_analyze(args: argparse.Namespace) -> int:
             baseline=args.baseline,
             selected_ids=selected,
             continuous_equivalence=getattr(args, "continuous_equivalence", "descriptive"),
+            cluster_by=args.cluster_by,
         )
         result = PairedComparisonEngine().compare(arms, args.metrics, policy)
         payload = result.to_dict()
@@ -2243,8 +2265,13 @@ def _handle_analyze(args: argparse.Namespace) -> int:
                 arm_label=arm.arm_id,
             )
             for arm in arms
-            if arm.repetitions >= 2
+            if arm.repetitions >= 2 and args.cluster_by is None
         }
+        if args.cluster_by is not None and any(arm.repetitions >= 2 for arm in arms):
+            payload["limitations"].append(
+                "The separate repeated-run variability analysis uses item-level resampling and "
+                "is omitted from clustered comparisons. Analyze a repeat group on its own to see it."
+            )
 
     payload = redact_sensitive_data(payload)
     output_format = args.format or _format_from_output_extension(

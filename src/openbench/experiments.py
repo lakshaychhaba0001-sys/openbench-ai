@@ -1237,6 +1237,7 @@ def evaluation_config_from_record(rec: ExperimentRecord) -> EvaluationConfig:
         selected_ids=list(selected) if selected else filters.get("selected_ids"),
         ids_file=ids_file,
         profile_name=cfg.get("profile_name"),
+        save_item_metadata=cfg.get("save_item_metadata") is True,
     )
 
 

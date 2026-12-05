@@ -154,6 +154,13 @@ PAIRED_CSV_HEADERS = [
 ]
 
 
+def _cluster_cells(result: dict[str, Any]) -> list[Any]:
+    if "cluster_count" not in result:
+        return []
+    warnings = " | ".join(f"{w['code']}: {w['message']}" for w in result.get("warnings", []))
+    return [result["cluster_count"], warnings]
+
+
 def paired_rows(payload: dict[str, Any]) -> list[list[Any]]:
     rows = []
     params = payload.get("parameters", {})
@@ -173,15 +180,21 @@ def paired_rows(payload: dict[str, Any]) -> list[list[Any]]:
             eq.get("result_unadjusted"), eq.get("familywise_result"), eq.get("reason"),
             payload["analysis_mode"], params.get("missing_policy"), payload.get("analysis_seed"),
         ])
+        if params.get("cluster_by"):
+            rows[-1].extend([params["cluster_by"], ci.get("method"), *_cluster_cells(c)])
     return rows
 
 
 def paired_csv(payload: dict[str, Any]) -> str:
-    return _csv(PAIRED_CSV_HEADERS, paired_rows(payload))
+    headers = PAIRED_CSV_HEADERS
+    if payload.get("parameters", {}).get("cluster_by"):
+        headers = [*headers, "cluster_by", "ci_method", "cluster_count", "warnings"]
+    return _csv(headers, paired_rows(payload))
 
 
 def paired_markdown(p: dict[str, Any]) -> str:
     params = p["parameters"]
+    cluster_headers = ["Clusters", "Warnings"] if params.get("cluster_by") else []
     level = f"{round(params['confidence_level'] * 100, 3):g}%"
     lines = ["# OpenBench AI paired comparison", ""]
     if p["analysis_mode"] == "exploratory":
@@ -222,6 +235,12 @@ def paired_markdown(p: dict[str, Any]) -> str:
     for c in p["comparisons"]:
         lines += [f"### {c['metric']['name']}: {c['baseline']} -> {c['challenger']}", ""]
         lines.append(f"- {escape_markdown_cell(c.get('interpretation', ''))}")
+        if params.get("cluster_by"):
+            method = (c.get("confidence_interval") or {}).get("method")
+            lines.append(
+                f"- Clusters: {c['cluster_count']} by `{_cell(params['cluster_by'])}` "
+                f"({c['sample_count']} paired items). CI method: {fmt(method)}."
+            )
         test = c.get("test") or {}
         if test.get("description"):
             lines.append(f"- Test: {escape_markdown_cell(test['description'])}")
@@ -259,8 +278,8 @@ def paired_markdown(p: dict[str, Any]) -> str:
             if bd:
                 lines += ["", f"{dim.replace('_', ' ').capitalize()} ({'tests included in the family' if params.get('stratum_tests') else 'descriptive'}):", ""]
                 lines += _table(
-                    ["Group", "n", "Baseline mean", "Challenger mean", "Difference", "CI", "p", "Adjusted p"],
-                    [[k, v["sample_count"], fmt(v["baseline_mean"]), fmt(v["challenger_mean"]), fmt(v["point_estimate"]), fmt_ci(v.get("confidence_interval")), fmt_p(v.get("p_value")), fmt_p(v.get("adjusted_p_value"))] for k, v in bd.items()],
+                    ["Group", "n", "Baseline mean", "Challenger mean", "Difference", "CI", "p", "Adjusted p", *cluster_headers],
+                    [[k, v["sample_count"], fmt(v["baseline_mean"]), fmt(v["challenger_mean"]), fmt(v["point_estimate"]), fmt_ci(v.get("confidence_interval")), fmt_p(v.get("p_value")), fmt_p(v.get("adjusted_p_value")), *_cluster_cells(v)] for k, v in bd.items()],
                 )
         dis = c.get("disagreements", [])
         if dis:
@@ -269,8 +288,8 @@ def paired_markdown(p: dict[str, Any]) -> str:
         lines.append("")
     lines += ["## Failure-rate comparisons", ""]
     lines += _table(
-        ["Pair", "n", "Baseline failure rate", "Challenger failure rate", "Difference", "CI", "p", "Adjusted p (Holm)"],
-        [[f"{f['baseline']} -> {f['challenger']}", f["sample_count"], fmt(f["failure_rate"][f["baseline"]]), fmt(f["failure_rate"][f["challenger"]]), fmt(f["difference"]), fmt_ci(f.get("confidence_interval")), fmt_p(f.get("p_value")), fmt_p(f.get("adjusted_p_value"))] for f in p["failure_rate_comparisons"]],
+        ["Pair", "n", "Baseline failure rate", "Challenger failure rate", "Difference", "CI", "p", "Adjusted p (Holm)", *cluster_headers],
+        [[f"{f['baseline']} -> {f['challenger']}", f["sample_count"], fmt(f["failure_rate"][f["baseline"]]), fmt(f["failure_rate"][f["challenger"]]), fmt(f["difference"]), fmt_ci(f.get("confidence_interval")), fmt_p(f.get("p_value")), fmt_p(f.get("adjusted_p_value")), *_cluster_cells(f)] for f in p["failure_rate_comparisons"]],
     )
     fam = p.get("families") or {}
     if fam.get("difference"):

@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 
 from openbench.stats._validation import finite_floats, require_int
+from openbench.stats.bootstrap import _cluster_totals, cluster_warnings
 from openbench.stats.results import AdjustedPValues, StatWarning, TestResult
 from openbench.stats.rng import derive_stream
 
@@ -136,6 +137,7 @@ def studentized_mean(differences: Sequence[float]) -> float | None:
 def sign_flip_test(
     differences: Sequence[float],
     *,
+    clusters: Sequence[str | int] | None = None,
     exact_max: int = DEFAULT_EXACT_PERMUTATION_MAX,
     permutations: int = DEFAULT_PERMUTATIONS,
     analysis_seed: int = 0,
@@ -149,25 +151,43 @@ def sign_flip_test(
     compared through the sum of signed differences, which orders them exactly as the
     studentized t statistic does (sum of squares is invariant under sign flips), so the
     p-value is identical for both statistics. ``details`` also carries the one-sided
-    p-values (``p_greater``, ``p_less``).
+    p-values (``p_greater``, ``p_less``). With ``clusters``, every item in a cluster
+    shares one sign. All sign patterns have the same item count, so ranking signed
+    cluster sums tests the item-weighted mean even when cluster sizes differ.
     """
     data = finite_floats("differences", differences)
     require_int("exact_max", exact_max, minimum=0)
     require_int("permutations", permutations, minimum=1)
     require_int("analysis_seed", analysis_seed)
-    n = len(data)
-    warnings = _sample_size_warnings(n) if n >= 2 else []
+    item_count = len(data)
+    details: dict[str, object] = {}
     base = {
         "test": "sign_flip",
-        "sample_count": n,
+        "sample_count": item_count,
         "statistic_name": "studentized_mean_difference",
         "validity": dict(SIGN_FLIP_VALIDITY),
         "description": SIGN_FLIP_DESCRIPTION,
     }
+    if clusters is None:
+        warnings = _sample_size_warnings(item_count) if item_count >= 2 else []
+        unit = "paired differences"
+    else:
+        blocks = _cluster_totals(data, clusters)
+        item_mean = math.fsum(data) / item_count if item_count else None
+        data = [total for total, _ in blocks]
+        warnings = cluster_warnings(len(blocks))
+        unit = "cluster sums"
+        details.update(cluster_count=len(blocks), mean_difference=item_mean)
+        base.update(test="cluster_sign_flip", statistic_name="item_weighted_mean_difference",
+                    description="Paired sign-flip test of the item-weighted mean difference. "
+                    "Exact when the two models are exchangeable for each whole cluster independently; "
+                    "approximate as a test of zero mean difference.")
+    n = len(data)
     if n < 2:
         return TestResult(
             p_value=None,
-            unavailable_reason="insufficient_items",
+            unavailable_reason="insufficient_items" if clusters is None else "insufficient_clusters",
+            details=details,
             warnings=tuple(warnings),
             **base,
         )
@@ -180,31 +200,31 @@ def sign_flip_test(
         warnings.append(
             StatWarning(
                 "few_nonzero_differences",
-                f"Only {k} of {n} paired differences are non-zero; the smallest attainable "
+                f"Only {k} of {n} {unit} are non-zero; the smallest attainable "
                 f"two-sided p-value is {2 / 2**k:.6g}.",
             )
         )
-    t_stat = studentized_mean(data)
-    mean = math.fsum(data) / n
-    details: dict[str, object] = {
-        "mean_difference": mean,
-        "nonzero_differences": k,
-        "zero_tolerance": tau,
-    }
+    if clusters is None:
+        statistic = studentized_mean(data)
+        details.update(mean_difference=math.fsum(data) / n, nonzero_differences=k)
+        if statistic is not None and not math.isfinite(statistic):
+            details["statistic_note"] = "zero variance; studentized statistic is infinite"
+    else:
+        statistic = item_mean
+        details["nonzero_clusters"] = k
+    details["zero_tolerance"] = tau
     if 0 < k <= exact_max:
         details["minimum_attainable_p_two_sided"] = 2 / 2**k
     elif k > exact_max:
         details["minimum_attainable_p_two_sided"] = 1 / (permutations + 1)
-    if t_stat is not None and not math.isfinite(t_stat):
-        details["statistic_note"] = "zero variance; studentized statistic is infinite"
     if k == 0:
         warnings.append(
-            StatWarning("all_differences_zero", "All paired differences are zero; p = 1.0.")
+            StatWarning("all_differences_zero", f"All {unit} are zero; p = 1.0.")
         )
         details.update({"p_greater": 1.0, "p_less": 1.0})
         return TestResult(
             p_value=1.0,
-            statistic=0.0,
+            statistic=0.0 if clusters is None else statistic,
             permutation_distribution="exact_enumeration",
             permutations=1,
             details=details,
@@ -245,14 +265,15 @@ def sign_flip_test(
         )
         return TestResult(
             p_value=count_two / total,
-            statistic=t_stat,
+            statistic=statistic,
             permutation_distribution="exact_enumeration",
             permutations=total,
             details=details,
             warnings=tuple(warnings),
             **base,
         )
-    rng = derive_stream(analysis_seed, "permutation", metric, arm_a, arm_b)
+    purpose = "permutation" if clusters is None else "cluster_permutation"
+    rng = derive_stream(analysis_seed, purpose, metric, arm_a, arm_b)
     count_two = count_ge = count_le = 0
     indexed = list(enumerate(ints))
     for _ in range(permutations):
@@ -275,7 +296,7 @@ def sign_flip_test(
     )
     return TestResult(
         p_value=p,
-        statistic=t_stat,
+        statistic=statistic,
         permutation_distribution="monte_carlo",
         permutations=permutations,
         monte_carlo_se=math.sqrt(p * (1 - p) / permutations),

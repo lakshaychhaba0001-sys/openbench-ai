@@ -11,7 +11,10 @@ import hashlib
 import random
 
 #: Purposes recognised by :func:`derive_seed`. ``stratum:<category>`` is also accepted.
-PURPOSES = ("bootstrap", "permutation", "equivalence", "rank", "hierarchical", "agreement", "judge_order")
+PURPOSES = (
+    "bootstrap", "permutation", "equivalence", "rank", "hierarchical", "agreement",
+    "judge_order", "cluster_bootstrap", "cluster_permutation",
+)
 
 
 def _check_purpose(purpose: str) -> None:

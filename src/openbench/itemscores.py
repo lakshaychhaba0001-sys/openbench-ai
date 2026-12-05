@@ -17,10 +17,12 @@ An item's value for an arm is the mean of its valid repetitions (plan section 1.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from openbench.evaluator import EvaluationResult
+from openbench.exceptions import ConfigurationError
 
 VALID = "valid"
 MISSING = "missing"
@@ -64,6 +66,45 @@ def metric_version_of(evaluation: EvaluationResult, metric_name: str) -> str | N
             return str(entry.get("version")) if entry.get("version") is not None else None
     agg = evaluation.aggregate_results.get(metric_name)
     return agg.metric_version if agg is not None else None
+
+
+def validate_cluster_by(cluster_by: str) -> list[str]:
+    """Return the field names below metadata in a dotted cluster path."""
+    parts = cluster_by.split(".") if isinstance(cluster_by, str) else []
+    if len(parts) < 2 or parts[0] != "metadata" or any(not key or key != key.strip() for key in parts[1:]):
+        raise ConfigurationError("cluster_by must be a dotted path such as metadata.cluster_id")
+    return parts[1:]
+
+
+def cluster_ids_for_items(
+    evaluations: Sequence[EvaluationResult], item_ids: Sequence[str], cluster_by: str
+) -> dict[str, str | int]:
+    """Read a consistent cluster identifier for each selected item across arms and repetitions."""
+    fields = validate_cluster_by(cluster_by)
+    selected = set(item_ids)
+    clusters: dict[str, str | int] = {}
+    for evaluation in evaluations:
+        for item in evaluation.individual_results:
+            if item.id not in selected:
+                continue
+            value: Any = item.metadata
+            for key in fields:
+                if not isinstance(value, dict) or key not in value:
+                    raise ConfigurationError(f"Item '{item.id}' is missing cluster field '{cluster_by}'")
+                value = value[key]
+            if isinstance(value, str) and ("[REDACTED]" in value or "[REDACTED_TOKEN]" in value):
+                raise ConfigurationError(f"Item '{item.id}' has a redacted cluster ID at '{cluster_by}'")
+            if not (type(value) is int or isinstance(value, str) and value.strip()):
+                raise ConfigurationError(
+                    f"Item '{item.id}' needs a non-empty string or integer cluster ID at '{cluster_by}'"
+                )
+            if item.id in clusters and clusters[item.id] != value:
+                raise ConfigurationError(f"Item '{item.id}' has conflicting cluster IDs at '{cluster_by}'")
+            clusters[item.id] = value
+    missing = selected.difference(clusters)
+    if missing:
+        raise ConfigurationError(f"Item '{min(missing)}' is missing cluster field '{cluster_by}'")
+    return clusters
 
 
 @dataclass(frozen=True)

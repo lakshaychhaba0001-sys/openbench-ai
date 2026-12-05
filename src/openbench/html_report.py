@@ -147,6 +147,12 @@ def render_paired_html(p: dict[str, Any]) -> str:
     ))
     for c in p["comparisons"]:
         items = [esc(c.get("interpretation", ""))]
+        if params.get("cluster_by"):
+            method = (c.get("confidence_interval") or {}).get("method")
+            items.append(
+                f"Clusters: {esc(c['cluster_count'])} by <code>{esc(params['cluster_by'])}</code> "
+                f"({esc(c['sample_count'])} paired items). CI method: {esc(method)}."
+            )
         wlt = c["wins_losses_ties"]
         items.append(f"Wins / losses / ties (challenger vs baseline): {wlt['challenger_better']} / {wlt['baseline_better']} / {wlt['ties']}")
         eq = c.get("equivalence")

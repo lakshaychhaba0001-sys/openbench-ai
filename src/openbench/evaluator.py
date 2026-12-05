@@ -289,6 +289,7 @@ class EvaluationConfig:
     selected_ids: list[str] | None = None
     ids_file: str | None = None
     profile_name: str | None = None
+    save_item_metadata: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -319,6 +320,8 @@ class EvaluationConfig:
             }
         if self.profile_name:
             payload["profile_name"] = self.profile_name
+        if self.save_item_metadata:
+            payload["save_item_metadata"] = True
         return payload
 
 
@@ -338,6 +341,11 @@ class ItemEvaluationResult:
     token_usage: dict[str, int] | None = None
     is_valid_response: bool = True
     invalid_reason: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Snapshot the dataset fields used for grouping, including on missing responses.
+        self.metadata = redact_sensitive_data(self.metadata)
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -352,6 +360,8 @@ class ItemEvaluationResult:
         }
         if self.latency_ms is not None:
             payload["latency_ms"] = round(self.latency_ms, 3)
+        if self.metadata:
+            payload["metadata"] = redact_sensitive_data(self.metadata)
         if self.token_usage is not None:
             payload["token_usage"] = dict(self.token_usage)
         if not self.is_valid_response:
@@ -498,6 +508,7 @@ class EvaluationResult:
                     token_usage=item_data.get("token_usage"),
                     is_valid_response=item_data.get("is_valid_response", True),
                     invalid_reason=item_data.get("invalid_reason"),
+                    metadata=item_data.get("metadata", {}),
                 )
             )
 
@@ -731,6 +742,9 @@ class Evaluator:
         for record in active_dataset.records:
             cat = record.category
             diff = record.difficulty
+            metadata = record.metadata
+            if not self.config.save_item_metadata:
+                metadata = {"cluster_id": metadata["cluster_id"]} if "cluster_id" in metadata else {}
 
             cat_total_counts[cat] = cat_total_counts.get(cat, 0) + 1
             cat_metric_results.setdefault(cat, {m.name: [] for m in self.metrics})
@@ -752,6 +766,7 @@ class Evaluator:
                         model_response=None,
                         status="missing",
                         metrics={},
+                        metadata=metadata,
                     )
                 )
                 continue
@@ -824,6 +839,7 @@ class Evaluator:
                     token_usage=resp_item.token_usage,
                     is_valid_response=is_valid_resp,
                     invalid_reason=inv_reason,
+                    metadata=metadata,
                 )
             )
 
