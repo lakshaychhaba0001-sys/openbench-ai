@@ -39,11 +39,12 @@ from openbench.evaluator import (
     Evaluator,
     ResponseLoader,
 )
-from openbench.exceptions import OpenBenchError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
 from openbench.experiments import ExperimentManager
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
+from openbench.performance import PricingConfig
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
 
@@ -447,6 +448,24 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="Directory for storing experiment runs (default: experiments).",
+    )
+    run_parser.add_argument(
+        "--prompt-cost-per-1k",
+        type=float,
+        default=None,
+        help="v0.6.0: prompt token price per 1,000 tokens (>= 0); overrides performance.pricing.",
+    )
+    run_parser.add_argument(
+        "--completion-cost-per-1k",
+        type=float,
+        default=None,
+        help="v0.6.0: completion token price per 1,000 tokens (>= 0); overrides performance.pricing.",
+    )
+    run_parser.add_argument(
+        "--currency",
+        type=str,
+        default=None,
+        help="v0.6.0: currency code for CLI token pricing (default: USD); requires both cost flags.",
     )
     run_parser.add_argument(
         "--output",
@@ -1591,6 +1610,40 @@ def _handle_run(args: argparse.Namespace) -> int:
         print("Error: --max-tokens must be >= 1.", file=sys.stderr)
         return 2
 
+    prompt_cost = getattr(args, "prompt_cost_per_1k", None)
+    completion_cost = getattr(args, "completion_cost_per_1k", None)
+    currency = getattr(args, "currency", None)
+    cli_pricing: PricingConfig | None = None
+    if (prompt_cost is None) != (completion_cost is None):
+        print(
+            "Error: Specify both --prompt-cost-per-1k and --completion-cost-per-1k together.",
+            file=sys.stderr,
+        )
+        return 2
+    if prompt_cost is not None and completion_cost is not None:
+        if not math.isfinite(prompt_cost) or not math.isfinite(completion_cost):
+            print("Error: Token pricing rates must be finite numbers >= 0.", file=sys.stderr)
+            return 2
+        curr = (currency if currency is not None else "USD").strip()
+        if not curr:
+            print("Error: --currency must be a non-empty string.", file=sys.stderr)
+            return 2
+        try:
+            cli_pricing = PricingConfig(
+                prompt_cost_per_1k_tokens=prompt_cost,
+                completion_cost_per_1k_tokens=completion_cost,
+                currency=curr,
+            )
+        except ConfigurationError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    elif currency is not None:
+        print(
+            "Error: --currency requires both --prompt-cost-per-1k and --completion-cost-per-1k.",
+            file=sys.stderr,
+        )
+        return 2
+
     profile = ProfileLoader.load_file(args.config) if args.config else None
 
     dataset_path = args.dataset or (profile.dataset_path if profile else None)
@@ -1670,7 +1723,7 @@ def _handle_run(args: argparse.Namespace) -> int:
         use_cache=use_cache,
         estimate_missing_tokens=base_exec.estimate_missing_tokens,
         privacy_mode=base_exec.privacy_mode,
-        pricing=base_exec.pricing,
+        pricing=cli_pricing if cli_pricing is not None else base_exec.pricing,
         max_requests_per_minute=(
             args.max_requests_per_minute
             if getattr(args, "max_requests_per_minute", None) is not None

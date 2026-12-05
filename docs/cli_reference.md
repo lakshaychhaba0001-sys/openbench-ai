@@ -149,6 +149,9 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--no-cache` |  |  |  | Disable deterministic response caching for this run. |
 | `--cache-dir` |  |  |  | Directory for response cache (default: .openbench_cache). |
 | `--experiments-dir` |  |  |  | Directory for storing experiment runs (default: experiments). |
+| `--prompt-cost-per-1k` |  |  |  | v0.6.0: prompt token price per 1,000 tokens (>= 0); overrides performance.pricing. |
+| `--completion-cost-per-1k` |  |  |  | v0.6.0: completion token price per 1,000 tokens (>= 0); overrides performance.pricing. |
+| `--currency` |  |  |  | v0.6.0: currency code for CLI token pricing (default: USD); requires both cost flags. |
 | `--output` |  |  |  | Optional output directory to also write top-level .json/.md/.csv reports. |
 | `--repetitions` |  |  |  | *(v0.4.0)* number of independent repetitions (>= 2 creates a repeat group; overrides options.repeat_count). |
 | `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned request count without calling the model or writing files. |
