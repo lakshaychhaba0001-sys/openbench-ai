@@ -83,6 +83,8 @@ def test_rank_models_validation():
         rank_models(["a", "b"], [[1.0]])
     with pytest.raises(ValueError):
         rank_models(["a", "b"], [[1.0, float("nan")]])
+    with pytest.raises(ValueError):
+        rank_models(["a", "b"], [[1.0, 0.0]], baseline="c")
 
 
 def test_rank_intervals_simultaneous_coverage_small_simulation():
@@ -233,6 +235,141 @@ def test_rank_refuses_incompatible_inputs_without_exploratory(tmp_path, capsys):
     assert "incompatible" in capsys.readouterr().err.lower()
     assert main(["rank", "--results", str(a), str(d), "--metric", "exact_match", "--exploratory", "--format", "json"] + ["--resamples", "300", "--permutations", "999"]) == 0
     assert json.loads(capsys.readouterr().out.split("\nWarning")[0])["analysis_mode"] == "exploratory"
+
+
+def test_rank_models_baseline_verdicts_and_holm_family():
+    rng = random.Random(7)
+    rows = []
+    for _ in range(60):
+        base = rng.gauss(0.5, 0.05)
+        rows.append([base, base + 0.15 + rng.gauss(0.0, 0.01), base - 0.15 + rng.gauss(0.0, 0.01)])
+    out = rank_models(["a", "b", "c"], rows, baseline="a", **FAST).to_dict()
+    assert out["baseline"] == "a" and out["baseline_family_size"] == 2
+    assert out["metric_direction"] == "higher_is_better"
+    by = {c["challenger"]: c for c in out["baseline_comparisons"]}
+    assert by["b"]["mean_difference_challenger_minus_baseline"] > 0
+    assert by["b"]["verdict"] == "better" and by["c"]["verdict"] == "worse"
+    assert by["b"]["difference_confidence_interval"]["lower"] > 0
+    assert by["b"]["difference_confidence_interval_adjusted_for_multiplicity"] is False
+    assert "unadjusted" in by["b"]["difference_confidence_interval_note"].lower()
+    raw = sorted(c["p_value"] for c in out["baseline_comparisons"])
+    adjusted = sorted(c["adjusted_p_value"] for c in out["baseline_comparisons"])
+    assert adjusted == pytest.approx([min(1.0, 2 * raw[0]), min(1.0, 2 * raw[1])])
+    assert len(out["pairwise_tests"]) == 3  # the all-pairs family is still reported
+
+    flipped = rank_models(["a", "b", "c"], rows, baseline="a", higher_is_better=False, **FAST).to_dict()
+    assert flipped["metric_direction"] == "lower_is_better"
+    assert {c["challenger"]: c["verdict"] for c in flipped["baseline_comparisons"]} == {
+        "b": "worse",
+        "c": "better",
+    }
+
+
+def test_rank_models_baseline_single_challenger_keeps_raw_p_value():
+    rows = [[0.4 + i * 1e-3, 0.5 + i * 1e-3] for i in range(40)]
+    out = rank_models(["base", "challenger"], rows, baseline="base", **FAST).to_dict()
+    comparison = out["baseline_comparisons"][0]
+    assert out["baseline_family_size"] == 1
+    assert comparison["adjusted_p_value"] == comparison["p_value"]
+    assert comparison["verdict"] == "better"
+    assert "one challenger" in out["baseline_interpretation"]
+
+
+def test_rank_models_baseline_verdict_ignores_unadjusted_ci(monkeypatch):
+    from openbench.stats.bootstrap import bootstrap_mean_ci
+
+    monkeypatch.setattr(
+        "openbench.stats.ranking.paired_bootstrap_ci",
+        lambda diffs, **kwargs: bootstrap_mean_ci([0.0, 0.0], **kwargs),
+    )
+    rows = [[0.2 + i * 1e-3, 0.6 + i * 1e-3] for i in range(40)]
+    out = rank_models(["base", "challenger"], rows, baseline="base", **FAST).to_dict()
+    comparison = out["baseline_comparisons"][0]
+    assert comparison["difference_confidence_interval"]["lower"] == 0.0
+    assert comparison["difference_confidence_interval"]["upper"] == 0.0
+    assert comparison["verdict"] == "better"
+
+
+def test_rank_arms_baseline_uses_shared_items_and_selected_baseline(tmp_path):
+    ds = write_dataset(tmp_path / "ds.jsonl", 30)
+    a = evaluate(ds, correct_answers(30, wrong=tuple(range(1, 10))), "model-a", tmp_path / "a.json")
+    b = evaluate(ds, correct_answers(30, wrong=(1,), missing=(30,)), "model-b", tmp_path / "b.json")
+    c = evaluate(ds, correct_answers(30, wrong=tuple(range(1, 20))), "model-c", tmp_path / "c.json")
+    arms = [ComparisonArm.from_evaluation_file(p) for p in (a, b, c)]
+    out = rank_arms(arms, "exact_match", baseline="b", **FAST)
+    assert out["baseline"] == "b" and out["items"] == 29 and out["items_excluded_incomplete"] == 1
+    assert {entry["baseline"] for entry in out["compatibility"]} == {"b"}
+    assert {entry["challenger"] for entry in out["compatibility"]} == {"a", "c"}
+    assert all(c["difference_confidence_interval"]["sample_count"] == 29 for c in out["baseline_comparisons"])
+    assert [c["challenger"] for c in out["baseline_comparisons"]] == ["a", "c"]
+
+
+def test_rank_arms_baseline_passes_metric_direction(monkeypatch, tmp_path):
+    a, b, c = _three_files(tmp_path)
+    arms = [ComparisonArm.from_evaluation_file(p) for p in (a, b, c)]
+    monkeypatch.setattr("openbench.ranking.metric_higher_is_better", lambda metric: False)
+    out = rank_arms(arms, "exact_match", baseline="a", **FAST)
+    assert out["metric_direction"] == "lower_is_better"
+    assert {c["challenger"]: c["verdict"] for c in out["baseline_comparisons"]} == {
+        "b": "worse",
+        "c": "worse",
+    }
+
+
+def test_rank_cli_unknown_baseline_exits_2_and_lists_arms(tmp_path, capsys):
+    files = _three_files(tmp_path)
+    assert main(_rank_args(files, "--baseline", "missing")) == 2
+    err = capsys.readouterr().err
+    assert "Unknown baseline 'missing'" in err
+    assert "Available arms: a, b, c" in err
+    assert main(_rank_args(files, "--baseline", "model-b", "--format", "json")) == 0
+    assert json.loads(capsys.readouterr().out)["baseline"] == "b"
+
+
+def test_rank_baseline_json_csv_markdown_and_html_are_additive(tmp_path, capsys):
+    files = _three_files(tmp_path)
+    assert main(_rank_args(files, "--format", "json")) == 0
+    default = json.loads(capsys.readouterr().out)
+    assert "baseline" not in default and "baseline_comparisons" not in default
+
+    assert main(_rank_args(files, "--format", "json", "--baseline", "a")) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["baseline"] == "a" and len(payload["baseline_comparisons"]) == 2
+    assert "pairwise_tests" in payload and "observed_rank" in payload["models"][0]
+
+    assert main(_rank_args(files, "--format", "csv")) == 0
+    default_header = capsys.readouterr().out.splitlines()[0]
+    assert main(_rank_args(files, "--format", "csv", "--baseline", "a")) == 0
+    baseline_csv = capsys.readouterr().out
+    assert baseline_csv.splitlines()[0].startswith(default_header + ",")
+    assert "Verdict vs baseline" in baseline_csv.splitlines()[0]
+    csv_rows = list(csv.DictReader(baseline_csv.splitlines()))
+    baseline_row = next(r for r in csv_rows if r["Model"] == "a")
+    challenger_row = next(r for r in csv_rows if r["Model"] == "b")
+    assert baseline_row["Verdict vs baseline"] == "baseline"
+    assert challenger_row["Baseline"] == "a"
+    assert challenger_row["Verdict vs baseline"] in {"better", "worse", "not distinguishable"}
+
+    assert main(_rank_args(files)) == 0
+    assert "Comparisons against baseline" not in capsys.readouterr().out
+    assert main(_rank_args(files, "--baseline", "a")) == 0
+    markdown = capsys.readouterr().out
+    assert markdown.startswith("# OpenBench AI model ranking")
+    assert "Comparisons against baseline `a`" in markdown
+    assert "unadjusted" in markdown.lower()
+
+    assert main(_rank_args(files, "--format", "html", "--baseline", "a")) == 0
+    html = capsys.readouterr().out
+    assert "Comparisons against baseline" in html and "unadjusted" in html
+
+
+def test_rank_baseline_format_follows_output_extension(tmp_path, capsys):
+    files = _three_files(tmp_path)
+    output = tmp_path / "baseline.csv"
+    assert main(_rank_args(files, "--baseline", "a", "--output", str(output))) == 0
+    assert "Ranking (csv) written to: " in capsys.readouterr().out
+    text = output.read_text(encoding="utf-8")
+    assert text.startswith("Rank,") and "Verdict vs baseline" in text
 
 
 # ---------------------------------------------------------------------------------------------

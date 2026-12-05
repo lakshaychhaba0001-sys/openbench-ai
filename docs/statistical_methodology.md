@@ -426,6 +426,20 @@ The same interpretation and small-sample caveats as section 3 apply.
   of six configurations (continuous and binary, 3 to 5 models, ties in the truth, 30 to 100
   items): simultaneous coverage was 0.997 to 1.000 against a required 0.925. The intervals are
   conservative, so they are wider than a sharper (non-simultaneous) method would give.
+- **Baseline mode.** `--baseline ARM` keeps the shared item set and adds a separate family of
+  `k - 1` comparisons, one per challenger, with Holm correction across that family. Each
+  comparison reports the signed challenger-minus-baseline difference, an unadjusted
+  per-comparison bootstrap CI, the Holm-adjusted p-value and a verdict. The verdict is
+  `better` or `worse` when the adjusted p-value is at most alpha and the difference favours
+  the challenger in the metric's declared direction; otherwise it is `not distinguishable`.
+  The CI is not used for the verdict and is not simultaneous. With one challenger, Holm
+  leaves the p-value unchanged. The all-pairs rank intervals are still reported and use their
+  own Holm family.
+- **Baseline calibration.** Under a global null where every arm is drawn from the baseline's
+  distribution, the familywise rate of at least one challenger being declared better or worse
+  was 0.023 to 0.047 across six configurations (2 to 5 models, 30 to 100 items, continuous
+  and binary), against a nominal 0.05 and a one-sided Monte Carlo threshold of 0.075
+  (300 simulations per configuration).
 
 ## 19. Sample-size planning (`openbench plan`, v0.5.0)
 

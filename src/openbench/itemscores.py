@@ -32,13 +32,13 @@ ABSENT = "absent"
 _plugin_load_failed = False
 
 
-def metric_score_kind(metric_name: str) -> str:
-    """Return the declared ``score_kind`` of a registered metric, or ``"unknown"``.
+def _registered_metric(metric_name: str) -> type | None:
+    """Look up a registered metric class, loading metric plugins once if needed.
 
     A name that is not registered may belong to an installed plugin, so plugins are loaded
     once and the lookup is repeated (as ``create_metric`` does). A plugin that fails to load
-    leaves the kind ``"unknown"``; the failure is remembered because ``load_plugins`` does not
-    record a failed group as loaded and would otherwise retry on every lookup.
+    is remembered because ``load_plugins`` does not record a failed group as loaded and would
+    otherwise retry on every lookup.
     """
     global _plugin_load_failed
     from openbench.exceptions import PluginError
@@ -52,9 +52,24 @@ def metric_score_kind(metric_name: str) -> str:
             load_plugins("metrics")
         except PluginError:
             _plugin_load_failed = True
-    cls = METRIC_REGISTRY.get(key)
+    return METRIC_REGISTRY.get(key)
+
+
+def metric_score_kind(metric_name: str) -> str:
+    """Return the declared ``score_kind`` of a registered metric, or ``"unknown"``."""
+    cls = _registered_metric(metric_name)
     kind = getattr(cls, "score_kind", "unknown") if cls is not None else "unknown"
     return kind if kind in {"binary", "bounded_continuous", "unknown"} else "unknown"
+
+
+def metric_higher_is_better(metric_name: str) -> bool:
+    """Return the declared direction of a registered metric (default: higher is better).
+
+    Unknown metrics, including metrics from plugins that failed to load, use the
+    :class:`openbench.metrics.base.BaseMetric` default.
+    """
+    cls = _registered_metric(metric_name)
+    return bool(getattr(cls, "higher_is_better", True)) if cls is not None else True
 
 
 def metric_version_of(evaluation: EvaluationResult, metric_name: str) -> str | None:

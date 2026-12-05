@@ -10,8 +10,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
-from openbench.itemscores import collect_item_scores, metric_score_kind
+from openbench.exceptions import (
+    BaselineSelectionError,
+    ConfigurationError,
+    IncompatibleComparisonError,
+)
+from openbench.itemscores import collect_item_scores, metric_higher_is_better, metric_score_kind
 from openbench.paired import ComparisonArm, check_compatibility
 from openbench.provenance import provenance_block
 from openbench.stats.ranking import rank_models
@@ -28,6 +32,7 @@ def rank_arms(
     analysis_seed: int = 0,
     selected_ids: Sequence[str] | None = None,
     allow_incompatible: bool = False,
+    baseline: str | None = None,
 ) -> dict[str, Any]:
     arms = list(arms)
     if len(arms) < 2:
@@ -39,6 +44,22 @@ def rank_arms(
         if metric not in arm.evaluations[0].aggregate_results:
             raise ConfigurationError(f"Metric '{metric}' was not computed for '{arm.arm_id}'")
 
+    baseline_arm: ComparisonArm | None = None
+    if baseline is not None:
+        matches = [a for a in arms if a.arm_id == baseline]
+        if not matches:
+            matches = [a for a in arms if a.label == baseline]
+        if len(matches) != 1:
+            available = ", ".join(ids)
+            if len(matches) > 1:
+                raise BaselineSelectionError(
+                    f"Baseline '{baseline}' matches more than one arm "
+                    f"({', '.join(a.arm_id for a in matches)}); use an arm ID. "
+                    f"Available arms: {available}."
+                )
+            raise BaselineSelectionError(f"Unknown baseline '{baseline}'. Available arms: {available}.")
+        baseline_arm = matches[0]
+
     observations = {a.arm_id: collect_item_scores(a.evaluations, metric) for a in arms}
     shared = set.intersection(*(set(o) for o in observations.values()))
     if selected_ids is not None:
@@ -47,8 +68,10 @@ def rank_arms(
 
     compat: list[dict[str, Any]] = []
     hard = []
-    base = arms[0]
-    for other in arms[1:]:
+    base = baseline_arm if baseline_arm is not None else arms[0]
+    for other in arms:
+        if other is base:
+            continue
         report = check_compatibility(base, other, [metric], universe)
         compat.append({"baseline": base.arm_id, "challenger": other.arm_id, **report.to_dict()})
         if not report.compatible:
@@ -69,6 +92,7 @@ def rank_arms(
         table.append([float(v) for v in row])
 
     kind = metric_score_kind(metric)
+    higher_is_better = metric_higher_is_better(metric) if baseline_arm is not None else True
     result = rank_models(
         ids,
         table,
@@ -80,6 +104,8 @@ def rank_arms(
         permutations=permutations,
         analysis_seed=analysis_seed,
         metric=metric,
+        baseline=baseline_arm.arm_id if baseline_arm is not None else None,
+        higher_is_better=higher_is_better,
     ).to_dict()
     for entry in result["models"]:
         arm = next(a for a in arms if a.arm_id == entry["model"])
@@ -90,6 +116,8 @@ def rank_arms(
         "metric": metric, "alpha": alpha, "confidence_level": confidence_level, "resamples": resamples,
         "permutations": permutations, "missing_policy": "complete_case",
     }
+    if baseline_arm is not None:
+        parameters["baseline"] = baseline_arm.arm_id
     return {
         "schema_version": "0.5.0",
         "analysis": "model_ranking",

@@ -197,6 +197,17 @@ def render_ranking_html(p: dict[str, Any]) -> str:
         numeric={0, 3, 6},
     ))
     out.append(f"<p>{esc(p['interpretation'])}</p>")
+    if p.get("baseline_comparisons"):
+        ci_label = f"{int(round(p['confidence_level'] * 100))}% CI (unadjusted)"
+        out.append(f"<h2>Comparisons against baseline <code>{esc(p['baseline'])}</code></h2>")
+        out.append(f"<p>{esc(p['baseline_interpretation'])}</p>")
+        out.append(_table(
+            ["Challenger", "Difference (challenger - baseline)", ci_label, "Test", "p", "Adjusted p (Holm)", "Verdict"],
+            [[c["challenger"], fmt(c["mean_difference_challenger_minus_baseline"]),
+              fmt_ci(c["difference_confidence_interval"]), c["test"], fmt_p(c["p_value"]),
+              fmt_p(c.get("adjusted_p_value")), c["verdict"]] for c in p["baseline_comparisons"]],
+            numeric={1, 4, 5},
+        ))
     out.append("<h2>Pairwise tests</h2>" + _table(
         ["Model A", "Model B", "Difference (B − A)", "Test", "p", "Adjusted p", "Significant"],
         [[t["model_a"], t["model_b"], fmt(t["mean_difference_b_minus_a"]), t["test"], fmt_p(t["p_value"]),

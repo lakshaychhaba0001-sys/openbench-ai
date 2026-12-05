@@ -90,6 +90,10 @@ class IncompatibleComparisonError(ConfigurationError):
         self.report = report
 
 
+class BaselineSelectionError(ConfigurationError):
+    """Raised when ``--baseline`` does not match exactly one compared arm (v0.6.0)."""
+
+
 class ProviderRateLimitError(OpenBenchError):
     """Raised when a provider rejects a request because of rate limiting (HTTP 429) (v0.5.0).
 

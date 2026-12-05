@@ -227,6 +227,7 @@ v0.5.0: rank several stored runs, repeat groups or evaluation files with uncerta
 | `--runs` |  |  |  | Run IDs (run_...) or repeat group IDs (grp_...). |
 | `--results` |  |  |  | Evaluation result JSON files. |
 | `--metric` | yes |  |  |  |
+| `--baseline` |  |  |  | Compare every other arm against this arm (ID or label); Holm correction over the k-1 comparisons. |
 | `--experiments-dir` |  |  |  |  |
 | `--ids-file` |  |  |  |  |
 | `--alpha` |  | `0.05` |  |  |
