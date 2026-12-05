@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
+import sys
 from collections import namedtuple
+from pathlib import Path
 
 import pytest
 
@@ -179,3 +182,81 @@ def test_doctor_json_missing_named_key_fails_and_never_leaks_secret(
     by_name_ok = {check["name"]: check for check in payload_ok["checks"]}
     assert by_name_ok["api_key"]["status"] == "ok"
     assert by_name_ok["api_key"]["fix"] is None
+    assert "experiments_dir" in by_name_ok
+
+
+def test_doctor_experiments_dir_existing_writable_does_not_write_files(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    exp_dir = tmp_path / "exp"
+    exp_dir.mkdir()
+
+    assert main(["doctor", "--experiments-dir", str(exp_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "[ok] Experiments folder" in out
+    assert list(exp_dir.iterdir()) == []
+
+
+def test_doctor_experiments_dir_missing_under_writable_parent_does_not_create_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    missing = tmp_path / "not_created" / "nested_exp"
+
+    assert main(["doctor", "--experiments-dir", str(missing), "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    by_name = {check["name"]: check for check in payload["checks"]}
+    assert by_name["experiments_dir"]["status"] == "ok"
+    assert by_name["experiments_dir"]["fix"] is None
+    assert not missing.exists()
+    assert not (tmp_path / "not_created").exists()
+
+
+def test_doctor_experiments_dir_regular_file_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    file_path = tmp_path / "not_a_dir"
+    file_path.write_text("hello", encoding="utf-8")
+
+    assert main(["doctor", "--experiments-dir", str(file_path)]) == 1
+    out = capsys.readouterr().out
+    assert "[fail] Experiments folder" in out
+    assert "--experiments-dir" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions check")
+def test_doctor_experiments_dir_read_only_folder_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root bypasses POSIX directory permissions")
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    ro_dir = tmp_path / "readonly"
+    ro_dir.mkdir()
+    ro_dir.chmod(0o555)
+    try:
+        assert main(["doctor", "--experiments-dir", str(ro_dir), "--format", "json"]) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is False
+        by_name = {check["name"]: check for check in payload["checks"]}
+        assert by_name["experiments_dir"]["status"] == "fail"
+        assert "--experiments-dir" in (by_name["experiments_dir"]["fix"] or "")
+
+        missing_child = ro_dir / "new_exp"
+        assert main(["doctor", "--experiments-dir", str(missing_child)]) == 1
+        assert "[fail] Experiments folder" in capsys.readouterr().out
+        assert not missing_child.exists()
+    finally:
+        ro_dir.chmod(0o755)
+
+
+def test_doctor_rejects_empty_experiments_dir(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["doctor", "--experiments-dir", ""]) == 2
+    assert "--experiments-dir must be a non-empty path" in capsys.readouterr().err

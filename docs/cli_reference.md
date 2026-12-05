@@ -398,6 +398,7 @@ v0.6.0: check Python, optional extras and the API key variable offline; print fi
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--api-key-env` |  |  |  | v0.6.0: environment variable that should hold the provider API key (default: OPENAI_API_KEY). Only its presence is reported, never its value. A missing key fails the check only when this option is given. |
+| `--experiments-dir` |  | `./experiments` |  | v0.6.0: experiments folder to check for write access without creating it (default: ./experiments). |
 | `--format` |  | `text` | `text`, `json` | v0.6.0: output format (default: text). |
 
 ## `openbench cache`

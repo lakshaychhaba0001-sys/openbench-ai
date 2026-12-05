@@ -759,6 +759,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=_examples(
             "openbench doctor",
             "openbench doctor --api-key-env MY_PROVIDER_KEY",
+            "openbench doctor --experiments-dir ./experiments",
             "openbench doctor --format json",
         ),
     )
@@ -769,6 +770,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="v0.6.0: environment variable that should hold the provider API key "
         "(default: OPENAI_API_KEY). Only its presence is reported, never its value. "
         "A missing key fails the check only when this option is given.",
+    )
+    doctor_parser.add_argument(
+        "--experiments-dir",
+        type=str,
+        default="./experiments",
+        help="v0.6.0: experiments folder to check for write access without creating it "
+        "(default: ./experiments).",
     )
     doctor_parser.add_argument(
         "--format",
@@ -2475,8 +2483,65 @@ def _module_available(module: str) -> bool:
         return False
 
 
+def _check_experiments_dir(experiments_dir: str) -> dict[str, str | None]:
+    """Check whether ``experiments_dir`` (or its nearest existing parent) is writable without creating anything."""
+    raw = Path(experiments_dir).expanduser()
+    if raw.is_symlink() and not raw.exists():
+        return {
+            "name": "experiments_dir",
+            "status": "fail",
+            "detail": f"Experiments folder {experiments_dir}: broken symlink",
+            "fix": "choose another folder with --experiments-dir PATH or remove the broken symlink.",
+        }
+    if raw.exists():
+        if not raw.is_dir():
+            return {
+                "name": "experiments_dir",
+                "status": "fail",
+                "detail": f"Experiments folder {experiments_dir}: exists and is not a directory",
+                "fix": "choose another folder with --experiments-dir PATH or use a directory path.",
+            }
+        if os.access(raw, os.W_OK | os.X_OK):
+            return {
+                "name": "experiments_dir",
+                "status": "ok",
+                "detail": f"Experiments folder {experiments_dir}: writable directory",
+                "fix": None,
+            }
+        return {
+            "name": "experiments_dir",
+            "status": "fail",
+            "detail": f"Experiments folder {experiments_dir}: directory is not writable",
+            "fix": "choose another folder with --experiments-dir PATH or grant write permissions.",
+        }
+
+    parent = Path(os.path.abspath(raw)).parent
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    if not parent.exists() or not parent.is_dir():
+        return {
+            "name": "experiments_dir",
+            "status": "fail",
+            "detail": f"Experiments folder {experiments_dir}: parent {parent} is not a directory",
+            "fix": "choose another folder with --experiments-dir PATH.",
+        }
+    if os.access(parent, os.W_OK | os.X_OK):
+        return {
+            "name": "experiments_dir",
+            "status": "ok",
+            "detail": f"Experiments folder {experiments_dir}: does not exist yet (parent {parent} is writable)",
+            "fix": None,
+        }
+    return {
+        "name": "experiments_dir",
+        "status": "fail",
+        "detail": f"Experiments folder {experiments_dir}: parent {parent} is not writable",
+        "fix": "choose another folder with --experiments-dir PATH or grant write permissions.",
+    }
+
+
 def _handle_doctor(args: argparse.Namespace) -> int:
-    """Check the local environment offline and print a fix for every failed check (#208, #216)."""
+    """Check the local environment offline and print a fix for every failed check (#208, #216, #231)."""
     api_key_env = getattr(args, "api_key_env", None)
     key_required = api_key_env is not None
     if api_key_env is None:
@@ -2484,6 +2549,10 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     api_key_env = api_key_env.strip()
     if not api_key_env:
         print("Error: --api-key-env must name an environment variable.", file=sys.stderr)
+        return 2
+    experiments_dir = getattr(args, "experiments_dir", "./experiments")
+    if not isinstance(experiments_dir, str) or not experiments_dir.strip():
+        print("Error: --experiments-dir must be a non-empty path.", file=sys.stderr)
         return 2
 
     version = sys.version_info
@@ -2563,6 +2632,8 @@ def _handle_doctor(args: argparse.Namespace) -> int:
                 ),
             }
         )
+
+    checks.append(_check_experiments_dir(experiments_dir))
 
     all_ok = all(check["status"] != "fail" for check in checks)
 

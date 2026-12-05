@@ -7,9 +7,10 @@ or ask in [Discussions](https://github.com/lakshaychhaba0001-sys/openbench-ai/di
 ## `openbench doctor` reports a missing item
 
 `openbench doctor` checks the local environment without network access: the Python version
-against the 3.10 minimum, the optional extras that change what OpenBench can do, and whether
-the API key variable named by `--api-key-env` (default `OPENAI_API_KEY`) is set. It prints only
-"set" or "not set" for the key, never its value.
+against the 3.10 minimum, the optional extras that change what OpenBench can do, whether
+the API key variable named by `--api-key-env` (default `OPENAI_API_KEY`) is set, and whether
+the `--experiments-dir` folder (default `./experiments`, or its nearest existing parent) is
+writable without creating any files. It prints only "set" or "not set" for the key, never its value.
 
 ```text
 OpenBench doctor — offline environment checks (no network calls)
@@ -28,8 +29,10 @@ Provider connectivity is not checked offline. To test one, run:
 extra is information, not a failure. Local providers such as `ollama` and `mock` need no key, so
 by default a missing `OPENAI_API_KEY` is reported as information too. When you name a variable
 with `--api-key-env` (for example `openbench doctor --api-key-env MY_PROVIDER_KEY`), a missing key
-fails the check. The command exits 1 when the Python version is too old or a key named with
-`--api-key-env` is not set, and 0 otherwise; missing extras do not change the exit code. Pass
+fails the check. If the experiments folder check fails, pass a writable path with
+`--experiments-dir PATH` or fix folder permissions. The command exits 1 when any check fails
+(such as Python being too old, a key named with `--api-key-env` not being set, or an unwritable
+experiments folder), and 0 otherwise; missing extras do not change the exit code. Pass
 `--format json` (for example `openbench doctor --format json`) for machine-readable output in
 scripts and CI. For a real connectivity test, run `openbench providers check ollama --model llama3.2`
 (or your provider and model); that online step is never run by `doctor`.
