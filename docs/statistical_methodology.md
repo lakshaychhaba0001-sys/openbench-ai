@@ -429,9 +429,10 @@ The same interpretation and small-sample caveats as section 3 apply.
 - **Baseline mode.** `--baseline ARM` keeps the shared item set and adds a separate family of
   `k - 1` comparisons, one per challenger, with Holm correction across that family. Each
   comparison reports the signed challenger-minus-baseline difference, an unadjusted
-  per-comparison bootstrap CI, the Holm-adjusted p-value and a verdict. The verdict is
-  `better` or `worse` when the adjusted p-value is at most alpha and the difference favours
-  the challenger in the metric's declared direction; otherwise it is `not distinguishable`.
+  per-comparison bootstrap CI, the Holm-adjusted p-value and a verdict. When the adjusted
+  p-value is at most alpha, the verdict is `better` if the difference favours the challenger
+  in the metric's declared direction and `worse` if it favours the baseline; otherwise it is
+  `not distinguishable`.
   The CI is not used for the verdict and is not simultaneous. With one challenger, Holm
   leaves the p-value unchanged. The all-pairs rank intervals are still reported and use their
   own Holm family.
