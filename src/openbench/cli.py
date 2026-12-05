@@ -769,6 +769,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="text",
         help="v0.6.0: output format (default: text).",
     )
+    doctor_parser.add_argument(
+        "--experiments-dir",
+        type=str,
+        default="./experiments",
+        help="v0.6.0: experiments directory to check (default: ./experiments).",
+    )
 
     # 12. cache (v0.3.0 new: clear, stats)
     cache_parser = subparsers.add_parser(
@@ -2556,6 +2562,55 @@ def _handle_doctor(args: argparse.Namespace) -> int:
                 ),
             }
         )
+
+    experiments_dir = Path(getattr(args, "experiments_dir", None) or "./experiments")
+    try:
+        experiments_exists = experiments_dir.exists()
+    except PermissionError:
+        experiments_exists = None
+    if experiments_exists is None:
+        experiments_status = "fail"
+        experiments_detail = f"Experiments directory {experiments_dir}: not writable or accessible"
+        experiments_fix = "choose another folder with --experiments-dir"
+    elif experiments_exists:
+        if experiments_dir.is_dir() and os.access(experiments_dir, os.W_OK | os.X_OK):
+            experiments_status = "ok"
+            experiments_detail = f"Experiments directory {experiments_dir}: writable"
+            experiments_fix = None
+        elif experiments_dir.is_dir():
+            experiments_status = "fail"
+            experiments_detail = f"Experiments directory {experiments_dir}: not writable"
+            experiments_fix = "choose another folder with --experiments-dir"
+        else:
+            experiments_status = "fail"
+            experiments_detail = f"Experiments path {experiments_dir}: not a directory"
+            experiments_fix = "choose another folder with --experiments-dir"
+    else:
+        parent = experiments_dir.parent
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
+        if parent.is_dir() and os.access(parent, os.W_OK | os.X_OK):
+            experiments_status = "ok"
+            experiments_detail = (
+                f"Experiments directory {experiments_dir}: does not exist yet; "
+                f"parent {parent} is writable"
+            )
+            experiments_fix = None
+        else:
+            experiments_status = "fail"
+            experiments_detail = (
+                f"Experiments directory {experiments_dir}: cannot be created; "
+                f"nearest existing parent {parent} is not writable"
+            )
+            experiments_fix = "choose another folder with --experiments-dir"
+    checks.append(
+        {
+            "name": "experiments_dir",
+            "status": experiments_status,
+            "detail": experiments_detail,
+            "fix": experiments_fix,
+        }
+    )
 
     all_ok = all(check["status"] != "fail" for check in checks)
 

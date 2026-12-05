@@ -179,3 +179,91 @@ def test_doctor_json_missing_named_key_fails_and_never_leaks_secret(
     by_name_ok = {check["name"]: check for check in payload_ok["checks"]}
     assert by_name_ok["api_key"]["status"] == "ok"
     assert by_name_ok["api_key"]["fix"] is None
+
+
+def test_doctor_experiments_dir_existing_writable(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    experiments_dir = tmp_path / "experiments"
+    experiments_dir.mkdir()
+
+    assert main(["doctor", "--experiments-dir", str(experiments_dir)]) == 0
+
+    output = capsys.readouterr().out
+    assert "Experiments directory" in output and "writable" in output
+
+
+def test_doctor_experiments_dir_missing_under_writable_parent_does_not_create(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    experiments_dir = tmp_path / "nested" / "experiments"
+
+    assert main(["doctor", "--experiments-dir", str(experiments_dir)]) == 0
+
+    output = capsys.readouterr().out
+    assert "does not exist yet" in output
+    assert not experiments_dir.exists()
+    assert not (tmp_path / "nested").exists()
+
+
+def test_doctor_experiments_dir_file_fails(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    experiments_path = tmp_path / "experiments"
+    experiments_path.write_text("not a directory", encoding="utf-8")
+
+    assert main(["doctor", "--experiments-dir", str(experiments_path)]) == 1
+
+    output = capsys.readouterr().out
+    assert "not a directory" in output
+    assert experiments_path.read_text(encoding="utf-8") == "not a directory"
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="POSIX permissions only")
+def test_doctor_experiments_dir_read_only_fails_without_writing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    experiments_dir = tmp_path / "experiments"
+    experiments_dir.mkdir()
+    experiments_dir.chmod(0o555)
+    if __import__("os").access(experiments_dir, __import__("os").W_OK):
+        pytest.skip("filesystem permissions are not enforced for this test user")
+
+    assert main(["doctor", "--experiments-dir", str(experiments_dir)]) == 1
+
+    output = capsys.readouterr().out
+    assert "not writable" in output
+    assert list(experiments_dir.iterdir()) == []
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="POSIX permissions only")
+@pytest.mark.parametrize("missing", [False, True])
+def test_doctor_experiments_dir_without_search_permission_fails(
+    tmp_path, monkeypatch, capsys, missing
+):
+    import os
+
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    directory = tmp_path / "restricted"
+    directory.mkdir()
+    directory.chmod(0o600)
+    try:
+        if os.access(directory, os.X_OK):
+            pytest.skip("filesystem permissions are not enforced for this test user")
+        experiments_dir = directory / "experiments" if missing else directory
+        assert main(["doctor", "--experiments-dir", str(experiments_dir)]) == 1
+        assert "not writable" in capsys.readouterr().out
+    finally:
+        directory.chmod(0o700)
+    assert list(directory.iterdir()) == []
+
+
+def test_doctor_experiments_dir_json_fails_for_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    experiments_path = tmp_path / "experiments"
+    experiments_path.write_text("not a directory", encoding="utf-8")
+
+    assert main(["doctor", "--experiments-dir", str(experiments_path), "--format", "json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    check = next(check for check in payload["checks"] if check["name"] == "experiments_dir")
+    assert check["status"] == "fail"
+    assert "--experiments-dir" in check["fix"]
+    assert experiments_path.read_text(encoding="utf-8") == "not a directory"
