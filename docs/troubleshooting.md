@@ -7,9 +7,11 @@ or ask in [Discussions](https://github.com/lakshaychhaba0001-sys/openbench-ai/di
 ## `openbench doctor` reports a missing item
 
 `openbench doctor` checks the local environment without network access: the Python version
-against the 3.10 minimum, the optional extras that change what OpenBench can do, and whether
-the API key variable named by `--api-key-env` (default `OPENAI_API_KEY`) is set. It prints only
-"set" or "not set" for the key, never its value.
+against the 3.10 minimum, the optional extras that change what OpenBench can do, whether
+the API key variable named by `--api-key-env` (default `OPENAI_API_KEY`) is set, and whether
+the experiments directory can be written. Use `--experiments-dir PATH` to check a non-default
+location; the command never creates or writes to the path. It prints only "set" or "not set"
+for the key, never its value.
 
 ```text
 OpenBench doctor — offline environment checks (no network calls)
