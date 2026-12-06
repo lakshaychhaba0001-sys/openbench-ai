@@ -71,6 +71,7 @@ def test_normal_run_still_writes_an_experiment(tmp_path: Path) -> None:
     assert result == 0
     assert experiments_dir.is_dir()
 
+
 def test_dry_run_prints_cost_ceiling_with_price_flags(
     tmp_path: Path, capsys, monkeypatch
 ) -> None:

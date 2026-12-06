@@ -14,7 +14,7 @@ import html
 import math
 from typing import Any
 
-from openbench.reporting_v040 import REPORT_DOC_LINKS, fmt, fmt_ci, fmt_p
+from openbench.reporting_v040 import REPORT_DOC_LINKS, _cluster_cells, fmt, fmt_ci, fmt_p
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 
@@ -172,7 +172,8 @@ def render_paired_html(p: dict[str, Any]) -> str:
                 out.append(f"<h4>{esc(dim.replace('_', ' ').capitalize())} ({esc(label)})</h4>")
                 out.append(
                     _table(
-                        ["Group", "n", "Baseline mean", "Challenger mean", "Difference", "CI", "p", "Adjusted p"],
+                        ["Group", "n", "Baseline mean", "Challenger mean", "Difference", "CI", "p", "Adjusted p",
+                         *(["Clusters", "Missing cluster IDs", "Warnings"] if params.get("cluster_by") else [])],
                         [
                             [
                                 k,
@@ -183,10 +184,11 @@ def render_paired_html(p: dict[str, Any]) -> str:
                                 fmt_ci(v.get("confidence_interval")),
                                 fmt_p(v.get("p_value")),
                                 fmt_p(v.get("adjusted_p_value")),
+                                *(_cluster_cells(v) if params.get("cluster_by") else []),
                             ]
                             for k, v in bd.items()
                         ],
-                        numeric={1, 2, 3, 4, 6, 7},
+                        numeric={1, 2, 3, 4, 6, 7, 8, 9},
                     )
                 )
         rows = c.get("top_disagreements") or c.get("disagreements") or []

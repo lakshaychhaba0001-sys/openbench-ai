@@ -379,8 +379,8 @@ def test_analyze_and_rank_html_are_self_contained_and_escaped(tmp_path, capsys):
     assert page.startswith("<!doctype html>") and "Content-Security-Policy" in page
     assert "<script>" not in page and "&lt;script&gt;" in page
     assert "By category (descriptive)" in page and "By difficulty (descriptive)" in page
-    assert "alpha" in page and "beta" in page
-    assert "easy" in page and "medium" in page and "hard" in page
+    assert "<td>alpha</td>" in page and "<td>beta</td>" in page
+    assert "<td>easy</td>" in page and "<td>medium</td>" in page and "<td>hard</td>" in page
     body = page.split("<main>")[1].replace('xmlns="http://www.w3.org/2000/svg"', "")
     links = (
         "https://lakshaychhaba0001-sys.github.io/openbench-ai/reading_a_report/",

@@ -157,6 +157,16 @@ def test_cluster_reporting_formats(partially_labelled, capsys, fmt):
     assert "few_clusters" in data and "missing_cluster_ids" in data
 
 
+@pytest.mark.parametrize("fmt", ["markdown", "html"])
+def test_cluster_columns_in_breakdown_tables(partially_labelled, capsys, fmt):
+    data = analyze(partially_labelled, capsys, *CLUSTER_BY, "--format", fmt, "--metrics", "exact_match")
+    if fmt == "html":
+        tables = data.split("<h4>By category")[1].split("<h4>By difficulty")
+        assert all("<th>Clusters</th><th>Missing cluster IDs</th><th>Warnings</th>" in t for t in tables)
+    else:
+        assert data.count("| Clusters | Missing cluster IDs | Warnings |") >= 3
+
+
 @pytest.mark.parametrize("missing_policy", ["complete_case", "missing_as_failure"])
 def test_missing_labels_become_distinct_singletons(partially_labelled, capsys, missing_policy):
     report = json.loads(analyze(partially_labelled, capsys, *CLUSTER_BY, "--metrics", "exact_match",
