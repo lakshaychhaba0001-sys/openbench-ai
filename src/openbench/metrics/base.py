@@ -114,7 +114,7 @@ class BaseMetric(ABC):
             optional_dependencies=list(cls.optional_dependencies),
         )
 
-    def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
+    def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:  # noqa: B027
         """Optional hook, called once per response set before any ``compute_item`` call.
 
         ``items`` holds a ``(record, response_text)`` pair for every response that is present
