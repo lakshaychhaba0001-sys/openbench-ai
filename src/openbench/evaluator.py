@@ -887,15 +887,25 @@ class Evaluator:
             if unscored_total[metric.name]:
                 aggregate_results[metric.name].details["unscored_items"] = unscored_total[metric.name]
 
+        group_na_warnings: list[str] = []
         category_breakdown: dict[str, dict[str, Any]] = {}
         for cat in sorted(cat_total_counts):
             total_c = cat_total_counts[cat]
             eval_c = cat_evaluated_counts.get(cat, 0)
-            cat_metrics_summary: dict[str, float] = {}
+            cat_metrics_summary: dict[str, float | None] = {}
             for metric in self.metrics:
+                n_unscored = cat_unscored[cat][metric.name]
+                if n_unscored and not cat_metric_results[cat][metric.name]:
+                    # No item of this group has a result: "not available", not a score of 0.0.
+                    cat_metrics_summary[metric.name] = None
+                    group_na_warnings.append(
+                        f"Metric '{metric.name}' returned no result for any of the {n_unscored} "
+                        f"item(s) in category '{cat}'; its score there is n/a, not 0.0."
+                    )
+                    continue
                 agg_c = metric.aggregate(
                     cat_metric_results[cat][metric.name],
-                    total_dataset_items=total_c - cat_unscored[cat][metric.name],
+                    total_dataset_items=total_c - n_unscored,
                 )
                 cat_metrics_summary[metric.name] = round(agg_c.score, 6)
             category_breakdown[cat] = {
@@ -909,11 +919,19 @@ class Evaluator:
         for diff in sorted(diff_total_counts):
             total_d = diff_total_counts[diff]
             eval_d = diff_evaluated_counts.get(diff, 0)
-            diff_metrics_summary: dict[str, float] = {}
+            diff_metrics_summary: dict[str, float | None] = {}
             for metric in self.metrics:
+                n_unscored = diff_unscored[diff][metric.name]
+                if n_unscored and not diff_metric_results[diff][metric.name]:
+                    diff_metrics_summary[metric.name] = None
+                    group_na_warnings.append(
+                        f"Metric '{metric.name}' returned no result for any of the {n_unscored} "
+                        f"item(s) in difficulty '{diff}'; its score there is n/a, not 0.0."
+                    )
+                    continue
                 agg_d = metric.aggregate(
                     diff_metric_results[diff][metric.name],
-                    total_dataset_items=total_d - diff_unscored[diff][metric.name],
+                    total_dataset_items=total_d - n_unscored,
                 )
                 diff_metrics_summary[metric.name] = round(agg_d.score, 6)
             difficulty_breakdown[diff] = {
@@ -983,6 +1001,8 @@ class Evaluator:
                     "item(s); they are left out of its scores, which are therefore means over "
                     "fewer items."
                 )
+
+        warnings.extend(group_na_warnings)
 
         if id_filter_summary is not None:
             evaluated_selected_ids = [

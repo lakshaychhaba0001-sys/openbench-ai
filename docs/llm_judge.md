@@ -60,6 +60,54 @@ prompt, so each preset produces a different `prompt_sha256` and the report recor
 used under `judge.criteria_preset` (`null` when a file or the default was used). Two runs judged
 under different presets are not comparable; the hash makes that visible instead of silent.
 
+## The `llm_judge` metric: score every response against a rubric
+
+Besides pairwise judging, `llm_judge` is a regular metric: a judge model scores each response
+on an integer scale, and the score is normalised to `[0, 1]` (`(score - min) / (max - min)`).
+It works with `evaluate`, `analyze`, `rank` and `preferences analyze --compare-metric llm_judge`.
+
+```yaml
+metrics:
+  - llm_judge
+
+metric_options:
+  llm_judge:
+    provider: openai_compatible      # any registered provider
+    model: my-judge-model
+    endpoint: https://api.example.com/v1
+    api_key_env: JUDGE_API_KEY       # the name of the variable, never the key
+    rubric: "Score how well the answer matches the reference, 1 to 5."   # or rubric_file: rubric.txt
+    scale_min: 1
+    scale_max: 5
+    pass_threshold: 0.5              # on the normalised score
+    show_reference: false            # true shows the record's expected answer to the judge
+    cache_dir: .openbench_judge_cache
+    concurrency: 4
+    max_requests_per_minute: 60
+    # Optional, user-supplied only; no prices are built in:
+    # prompt_cost_per_1k_tokens: 0.5
+    # completion_cost_per_1k_tokens: 1.5
+```
+
+- **Parsing is `strict`** (the only mode for now): the first non-empty line must contain exactly
+  one number, an integer within the scale. `4/5`, `3 or 4` and `4.5` are unparsed.
+- **Judge failures are not zeros.** A failed or unparsed judge call says nothing about the answer.
+  That item has no `llm_judge` entry, is left out of the means (overall, category and difficulty),
+  and is counted in `details` (`unscored_items`, `judge_failed_items`); the evaluation output warns
+  whenever the count is above zero. A category or difficulty group where every item failed is shown
+  as `n/a`, not `0.0`. If the judge fails on every response sent, the run stops with an error.
+- **Empty and structurally invalid responses are not sent** to the judge and score 0 (missing
+  responses are penalised as for every metric).
+- **Cost.** The number of planned judge calls is printed to stderr before any call, with an
+  estimate (marked as one) only when you supply prices. Token counts from the provider are in `details`.
+- **Cache.** Judge calls are cached in their own directory (`cache_dir`, default
+  `.openbench_judge_cache`), separate from the model cache. The key covers the judge provider,
+  model, generation settings and the full prompt, so a different rubric, scale or `show_reference`
+  makes new calls.
+- **Provenance.** `config_summary()` records the judge provider, model, model version, generation
+  settings, prompt version (`rubric-v1`) and a SHA-256 over the template, rubric, scale and
+  `show_reference`. Runs with different hashes are not comparable.
+
 ## Limits
 
 Judge verdicts are another model's opinion. They can share the judged models' blind spots and

@@ -17,6 +17,7 @@ from openbench.metrics.bleu import BleuMetric
 from openbench.metrics.exact_match import ExactMatchMetric
 from openbench.metrics.f1 import F1Metric
 from openbench.metrics.keyword_match import KeywordCoverageMetric
+from openbench.metrics.llm_judge import LLMJudgeMetric
 from openbench.metrics.normalization import NormalizationConfig, normalize_text
 from openbench.metrics.precision import PrecisionMetric
 from openbench.metrics.recall import RecallMetric
@@ -51,6 +52,8 @@ METRIC_REGISTRY: dict[str, type[BaseMetric]] = {
     LexicalSimilarityMetric.name: LexicalSimilarityMetric,
     StructuredOutputMetric.name: StructuredOutputMetric,
     RegexMatchMetric.name: RegexMatchMetric,
+    # v0.5.x
+    LLMJudgeMetric.name: LLMJudgeMetric,
 }
 
 
@@ -115,6 +118,7 @@ __all__ = [
     "F1Metric",
     "HuggingFaceEmbeddingProvider",
     "KeywordCoverageMetric",
+    "LLMJudgeMetric",
     "LexicalSimilarityMetric",
     "LocalNgramEmbeddingProvider",
     "METRIC_REGISTRY",

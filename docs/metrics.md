@@ -100,3 +100,7 @@ metric_options:
 
 ### When to Use
 - Tasks with structured or semi-structured outputs (e.g., extracted numbers, dates, IDs, or formatted answers) where multiple valid surface forms match a pattern.
+
+## `llm_judge`
+
+A judge model scores each response against a rubric; the score is normalised to [0, 1]. Judge failures are left out of the means, not scored 0. Options, cache and limits: [llm_judge.md](llm_judge.md#the-llm_judge-metric-score-every-response-against-a-rubric).

@@ -25,8 +25,8 @@ class ModelComparisonEntry:
     keyword_coverage_score: float | None
     metric_scores: dict[str, float] = field(default_factory=dict)
     metric_details: dict[str, dict[str, Any]] = field(default_factory=dict)
-    category_scores: dict[str, dict[str, float]] = field(default_factory=dict)
-    difficulty_scores: dict[str, dict[str, float]] = field(default_factory=dict)
+    category_scores: dict[str, dict[str, float | None]] = field(default_factory=dict)
+    difficulty_scores: dict[str, dict[str, float | None]] = field(default_factory=dict)
     evaluation_id: str | None = None
     evaluation_timestamp: str | None = None
     weighted_score: float | None = None
@@ -110,9 +110,9 @@ class ComparisonResult:
     highest_by_metric: dict[str, MetricLeader]
     warnings: list[str]
     methodology_note: str
-    category_comparison: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
-    difficulty_comparison: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
-    score_differences: dict[str, dict[str, float]] = field(default_factory=dict)
+    category_comparison: dict[str, dict[str, dict[str, float | None]]] = field(default_factory=dict)
+    difficulty_comparison: dict[str, dict[str, dict[str, float | None]]] = field(default_factory=dict)
+    score_differences: dict[str, dict[str, float | None]] = field(default_factory=dict)
     relative_performance: list[str] = field(default_factory=list)
     weights_used: dict[str, float] | None = None
 
@@ -206,8 +206,8 @@ class ModelComparator:
             normalized_weights = {k: float(v) / total_w for k, v in weights.items()}
 
         entries: list[ModelComparisonEntry] = []
-        category_comparison: dict[str, dict[str, dict[str, float]]] = {}
-        difficulty_comparison: dict[str, dict[str, dict[str, float]]] = {}
+        category_comparison: dict[str, dict[str, dict[str, float | None]]] = {}
+        difficulty_comparison: dict[str, dict[str, dict[str, float | None]]] = {}
 
         # Handle duplicate model identifiers (e.g., historical comparisons of the same model at different timestamps)
         seen_identifiers: dict[str, int] = {}
@@ -220,7 +220,7 @@ class ModelComparator:
                 m_name: agg.to_dict() for m_name, agg in res.aggregate_results.items()
             }
 
-            cat_scores: dict[str, dict[str, float]] = {}
+            cat_scores: dict[str, dict[str, float | None]] = {}
             for cat_name, cat_data in res.category_breakdown.items():
                 cat_m = dict(cat_data.get("metrics", {}))
                 cat_scores[cat_name] = cat_m
@@ -228,7 +228,7 @@ class ModelComparator:
                     f"{res.model_name} (v{res.model_version})"
                 ] = cat_m
 
-            diff_scores: dict[str, dict[str, float]] = {}
+            diff_scores: dict[str, dict[str, float | None]] = {}
             for diff_name, diff_data in res.difficulty_breakdown.items():
                 diff_m = dict(diff_data.get("metrics", {}))
                 diff_scores[diff_name] = diff_m
@@ -267,7 +267,7 @@ class ModelComparator:
             entries.append(entry)
 
         highest_by_metric: dict[str, MetricLeader] = {}
-        score_differences: dict[str, dict[str, float]] = {}
+        score_differences: dict[str, dict[str, float | None]] = {}
         relative_performance: list[str] = []
 
         for m_name in metrics_compared:
@@ -363,7 +363,7 @@ class ModelComparator:
         baseline = ordered[0]
         latest = ordered[-1]
 
-        metric_deltas: dict[str, dict[str, float]] = {}
+        metric_deltas: dict[str, dict[str, float | None]] = {}
         for m_name, latest_agg in latest.aggregate_results.items():
             if m_name in baseline.aggregate_results:
                 base_score = baseline.aggregate_results[m_name].score

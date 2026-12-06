@@ -347,7 +347,9 @@ class ReportGenerator:
             lines.extend([header, sep])
             for cat_name, c_info in result.category_breakdown.items():
                 m_cells = [
-                    f"{c_info['metrics'].get(m, 0.0) * 100:.2f}% ({c_info['metrics'].get(m, 0.0):.4f})"
+                    "n/a"
+                    if c_info["metrics"].get(m, 0.0) is None
+                    else f"{c_info['metrics'].get(m, 0.0) * 100:.2f}% ({c_info['metrics'].get(m, 0.0):.4f})"
                     for m in metric_cols
                 ]
                 lines.append(
@@ -364,7 +366,9 @@ class ReportGenerator:
             lines.extend([header, sep])
             for diff_name, d_info in result.difficulty_breakdown.items():
                 m_cells = [
-                    f"{d_info['metrics'].get(m, 0.0) * 100:.2f}% ({d_info['metrics'].get(m, 0.0):.4f})"
+                    "n/a"
+                    if d_info["metrics"].get(m, 0.0) is None
+                    else f"{d_info['metrics'].get(m, 0.0) * 100:.2f}% ({d_info['metrics'].get(m, 0.0):.4f})"
                     for m in metric_cols
                 ]
                 lines.append(

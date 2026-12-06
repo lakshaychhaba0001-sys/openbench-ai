@@ -87,7 +87,10 @@ def test_none_items_are_left_out_not_zero_and_are_reported() -> None:
     assert any("'fake' returned no result for 1 item" in w for w in result.warnings)
     # category and difficulty aggregates subtract the same item
     assert result.category_breakdown["c1"]["metrics"]["fake"] == pytest.approx(1.0)  # a only
-    assert result.difficulty_breakdown["hard"]["metrics"]["fake"] == 0.0  # no scored item left
+    # "hard" has only the unscored item b: not available, not 0.0 (maintainer request in #253)
+    assert result.difficulty_breakdown["hard"]["metrics"]["fake"] is None
+    assert any("difficulty 'hard'" in w and "n/a, not 0.0" in w for w in result.warnings)
+    assert "n/a" in ReportGenerator.to_markdown(result)
     by_id = {i.id: i for i in result.individual_results}
     assert "fake" not in by_id["b"].metrics and by_id["b"].status == "evaluated"
 

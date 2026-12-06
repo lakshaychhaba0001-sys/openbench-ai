@@ -1,0 +1,328 @@
+"""``llm_judge``: score each response with a judge model against a rubric (issue #69).
+
+The judge is another model's opinion, not ground truth; check it against people before relying
+on it (see ``docs/llm_judge_metric.md``).
+
+Calls are made once per response set in :meth:`LLMJudgeMetric.prepare_items`, through the
+``ExecutionEngine`` (retries, rate limits, concurrency) with a judge cache that is separate from
+the model cache. A judge call that fails or cannot be parsed says nothing about the answer, so the
+item gets no result (``compute_item`` returns ``None``) and is left out of the means, with a count
+and a warning. If the judge fails on every response sent, that is an error.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import string
+import sys
+from pathlib import Path
+from typing import Any
+
+from openbench.dataset import DatasetRecord
+from openbench.exceptions import ConfigurationError
+from openbench.metrics.base import AggregateMetricResult, BaseMetric, MetricResult
+
+JUDGE_PROMPT_VERSION = "rubric-v1"
+
+DEFAULT_RUBRIC = (
+    "Rate how well the response answers the question: correctness first, then completeness and "
+    "clarity. Do not prefer a response because it is longer."
+)
+
+JUDGE_TEMPLATE = """You are an impartial judge scoring one AI response to a question.
+{rubric}
+
+[Question]
+{question}
+{reference_block}
+[Response]
+{response}
+
+Reply with only the integer score, from {scale_min} to {scale_max}, on the first line."""
+
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_PARSING_MODES = ("strict",)
+JUDGE_CACHE_DIR = ".openbench_judge_cache"
+
+
+def parse_score(text: str, scale_min: int, scale_max: int) -> int | None:
+    """Return the integer score on the first non-empty line, or None when it cannot be read.
+
+    The line must contain exactly one distinct number, and it must be an integer within the
+    scale. ``4/5``, ``3 or 4`` and ``4.5`` are unparsed. A repeated number counts once.
+    """
+    for line in (text or "").splitlines():
+        line = line.strip().strip("*").strip()
+        if not line:
+            continue
+        tokens = set(_NUMBER.findall(line.rstrip(string.punctuation)))
+        if len(tokens) != 1:
+            return None
+        token = tokens.pop()
+        if "." in token:
+            return None
+        value = int(token)
+        return value if scale_min <= value <= scale_max else None
+    return None
+
+
+class LLMJudgeMetric(BaseMetric):
+    """Scores each response 1..N with a judge model and a rubric (normalised to 0..1)."""
+
+    name = "llm_judge"
+    version = "0.1.0"
+    description = "Rubric score from a judge model, normalised to [0, 1]."
+    limitation_note = (
+        "Scores are another model's opinion and can share its blind spots; they are not ground "
+        "truth. Check the judge against people before relying on it."
+    )
+    score_kind = "bounded_continuous"
+    allows_missing_item_result = True
+
+    def __init__(
+        self,
+        provider: str = "openai_compatible",
+        model: str | None = None,
+        model_version: str = "latest",
+        endpoint: str | None = None,
+        api_key_env: str | None = None,
+        rubric: str | None = None,
+        rubric_file: str | None = None,
+        scale_min: int = 1,
+        scale_max: int = 5,
+        parsing: str = "strict",
+        pass_threshold: float = 0.5,
+        show_reference: bool = False,
+        cache_dir: str | None = None,
+        concurrency: int = 1,
+        timeout_seconds: float = 30.0,
+        max_requests_per_minute: float | None = None,
+        max_tokens: int = 16,
+        prompt_cost_per_1k_tokens: float | None = None,
+        completion_cost_per_1k_tokens: float | None = None,
+        currency: str = "USD",
+        judge: Any = None,
+    ) -> None:
+        if parsing not in _PARSING_MODES:
+            raise ConfigurationError(
+                f"llm_judge: unknown parsing mode {parsing!r}; choose from {', '.join(_PARSING_MODES)}"
+            )
+        for label, value in (("scale_min", scale_min), ("scale_max", scale_max)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ConfigurationError(f"llm_judge: {label} must be a non-negative integer")
+        if scale_min >= scale_max:
+            raise ConfigurationError("llm_judge: scale_min must be smaller than scale_max")
+        if not 0.0 <= float(pass_threshold) <= 1.0:
+            raise ConfigurationError("llm_judge: pass_threshold must lie in [0, 1]")
+        if rubric is not None and rubric_file is not None:
+            raise ConfigurationError("llm_judge: give either rubric or rubric_file, not both")
+        if rubric_file is not None:
+            try:
+                rubric = Path(rubric_file).read_text(encoding="utf-8")
+            except OSError as exc:
+                raise ConfigurationError(f"llm_judge: cannot read rubric_file {rubric_file!r}: {exc}") from exc
+        rubric = (rubric if rubric is not None else DEFAULT_RUBRIC).strip()
+        if not rubric:
+            raise ConfigurationError("llm_judge: the rubric must not be empty")
+        if (prompt_cost_per_1k_tokens is None) != (completion_cost_per_1k_tokens is None):
+            raise ConfigurationError(
+                "llm_judge: give both prompt_cost_per_1k_tokens and completion_cost_per_1k_tokens, or neither"
+            )
+
+        self.rubric = rubric
+        self.scale_min = scale_min
+        self.scale_max = scale_max
+        self.parsing = parsing
+        self.pass_threshold = float(pass_threshold)
+        self.show_reference = bool(show_reference)
+        self.cache_dir = cache_dir
+        self.concurrency = int(concurrency)
+        self.timeout_seconds = float(timeout_seconds)
+        self.max_requests_per_minute = max_requests_per_minute
+        self.pricing = None
+        if prompt_cost_per_1k_tokens is not None and completion_cost_per_1k_tokens is not None:
+            from openbench.performance import PricingConfig
+
+            self.pricing = PricingConfig(
+                float(prompt_cost_per_1k_tokens), float(completion_cost_per_1k_tokens), currency
+            )
+        if judge is not None:
+            self.judge = judge
+        else:
+            self.judge = self._build_judge(provider, model, model_version, endpoint, api_key_env, max_tokens)
+
+        self._scores: dict[str, int | None] | None = None
+        self._judge_stats: dict[str, Any] = {}
+
+    def _build_judge(
+        self,
+        provider: str,
+        model: str | None,
+        model_version: str,
+        endpoint: str | None,
+        api_key_env: str | None,
+        max_tokens: int,
+    ) -> Any:
+        from openbench.adapters.base import GenerationConfig, create_provider
+
+        if not model or not str(model).strip():
+            raise ConfigurationError("llm_judge: metric_options.model (the judge model) is required")
+        kwargs: dict[str, Any] = {
+            "model_name": str(model),
+            "model_version": model_version,
+            "generation_config": GenerationConfig(temperature=0.0, max_tokens=int(max_tokens)),
+            "timeout_seconds": self.timeout_seconds,
+        }
+        if endpoint is not None:
+            kwargs["endpoint"] = endpoint
+        if api_key_env is not None:
+            kwargs["api_key_env"] = api_key_env
+        return create_provider(provider, **kwargs)
+
+    # -- prompt and provenance -------------------------------------------------------------
+
+    def prompt_sha256(self) -> str:
+        material = "\n".join(
+            [JUDGE_TEMPLATE, self.rubric, f"{self.scale_min}-{self.scale_max}", f"reference={self.show_reference}"]
+        )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+    def build_prompt(self, record: DatasetRecord, response_text: str) -> str:
+        reference_block = ""
+        if self.show_reference and record.expected_answer:
+            reference_block = f"\n[Reference answer]\n{record.expected_answer}\n"
+        return JUDGE_TEMPLATE.format(
+            rubric=self.rubric,
+            question=record.prompt,
+            reference_block=reference_block,
+            response=response_text,
+            scale_min=self.scale_min,
+            scale_max=self.scale_max,
+        )
+
+    def config_summary(self) -> dict[str, Any]:
+        summary = super().config_summary()
+        summary["judge"] = {
+            "provider": self.judge.provider_name,
+            "model_name": self.judge.model_name,
+            "model_version": self.judge.model_version,
+            "generation": self.judge.reproducibility_metadata(),
+            "prompt_version": JUDGE_PROMPT_VERSION,
+            "prompt_sha256": self.prompt_sha256(),
+            "scale": [self.scale_min, self.scale_max],
+            "parsing": self.parsing,
+            "pass_threshold": self.pass_threshold,
+            "show_reference": self.show_reference,
+        }
+        return summary
+
+    # -- judging ---------------------------------------------------------------------------
+
+    def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
+        from openbench.cache import ResponseCache
+        from openbench.dataset import Dataset
+        from openbench.execution import ExecutionConfig, ExecutionEngine
+        from openbench.performance import estimate_local_tokens
+
+        self._scores = {}
+        self._judge_stats = {}
+        if not items:
+            return
+
+        records: list[DatasetRecord] = []
+        for record, text in items:
+            records.append(
+                DatasetRecord(
+                    id=record.id,
+                    category=record.category,
+                    prompt=self.build_prompt(record, text),
+                    expected_answer="",
+                    metadata={"difficulty": record.difficulty},
+                )
+            )
+        planned = len(records)
+        message = f"llm_judge: {planned} judge call(s) planned with {self.judge.provider_name}/{self.judge.model_name}"
+        if self.pricing is not None:
+            prompt_tokens = sum(estimate_local_tokens(r.prompt) for r in records)
+            completion_tokens = planned * int(self.judge.generation_config.max_tokens)
+            est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
+            message += f"; estimated cost ceiling {est['estimated_total_cost']} {est['currency']} (estimate, not an invoice)"
+        print(message, file=sys.stderr)
+
+        dataset = Dataset(
+            name=f"openbench-llm-judge/{self.judge.model_name}",
+            version=f"{JUDGE_PROMPT_VERSION}+{self.prompt_sha256()[:12]}",
+            records=records,
+            source_path="llm_judge",
+        )
+        config = ExecutionConfig(
+            timeout_seconds=self.timeout_seconds,
+            concurrency=self.concurrency,
+            max_requests_per_minute=self.max_requests_per_minute,
+            pricing=self.pricing,
+        )
+        cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True)
+        outcome = ExecutionEngine(self.judge, config, cache).execute_dataset(dataset)
+
+        raw = {item.id: item for item in outcome.response_set.responses}
+        parsed = 0
+        prompt_tokens_total = 0
+        completion_tokens_total = 0
+        for record, _ in items:
+            item = raw.get(record.id)
+            score = parse_score(item.response, self.scale_min, self.scale_max) if item is not None else None
+            self._scores[record.id] = score
+            if score is not None:
+                parsed += 1
+            usage = item.token_usage if item is not None and item.token_usage else {}
+            prompt_tokens_total += int(usage.get("prompt_tokens", 0) or 0)
+            completion_tokens_total += int(usage.get("completion_tokens", 0) or 0)
+        if parsed == 0:
+            raise ConfigurationError(
+                f"llm_judge: the judge failed on all {planned} response(s) sent (failed requests or "
+                "replies that were not a single integer within the scale); no scores to report"
+            )
+        self._judge_stats = {
+            "judge_calls": planned,
+            "cached_judge_calls": sum(1 for log in outcome.execution_logs if log.get("event") == "cache_hit"),
+            "judge_failed_items": planned - parsed,
+            "judge_prompt_tokens": prompt_tokens_total,
+            "judge_completion_tokens": completion_tokens_total,
+        }
+        if self.pricing is not None:
+            self._judge_stats["judge_estimated_cost"] = self.pricing.estimate_cost(
+                prompt_tokens_total, completion_tokens_total
+            )
+
+    def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult | None:
+        if self._scores is None:
+            raise ConfigurationError("llm_judge must be run through the Evaluator (prepare_items was not called)")
+        if record.id not in self._scores:
+            # Empty or structurally invalid responses are not sent to the judge and score 0.
+            return MetricResult(
+                metric_name=self.name,
+                score=0.0,
+                passed=False,
+                details={"judged": False, "reason": "response not sent to the judge (empty or invalid)"},
+            )
+        raw_score = self._scores[record.id]
+        if raw_score is None:
+            return None
+        normalised = (raw_score - self.scale_min) / (self.scale_max - self.scale_min)
+        return MetricResult(
+            metric_name=self.name,
+            score=normalised,
+            passed=normalised >= self.pass_threshold,
+            details={"judged": True, "judge_score": raw_score, "scale": [self.scale_min, self.scale_max]},
+        )
+
+    def aggregate(self, item_results: list[MetricResult], total_dataset_items: int) -> AggregateMetricResult:
+        result = super().aggregate(item_results, total_dataset_items)
+        result.details.update(self._judge_stats)
+        result.details["judge"] = {
+            "model_name": self.judge.model_name,
+            "prompt_version": JUDGE_PROMPT_VERSION,
+            "prompt_sha256": self.prompt_sha256(),
+        }
+        return result
