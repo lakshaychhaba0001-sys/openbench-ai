@@ -34,6 +34,32 @@ fails the check. The command exits 1 when the Python version is too old or a key
 scripts and CI. For a real connectivity test, run `openbench providers check ollama --model llama3.2`
 (or your provider and model); that online step is never run by `doctor`.
 
+## Doctor reports that the experiments directory is not writable
+
+`openbench doctor` checks whether the experiments directory specified by
+`--experiments-dir` is writable.
+
+If the directory already exists, doctor checks whether it is a directory
+and whether the current process can write to it.
+
+If the directory does not exist, doctor checks whether its nearest existing
+parent directory is writable so that the experiments directory can be created.
+
+Example:
+
+```text
+[fail] Experiments directory ./experiments is not writable.
+```
+
+**Fix:** Choose another writable directory using `--experiments-dir`:
+
+```powershell
+openbench doctor --experiments-dir ./my-experiments
+```
+
+On systems with directory permission controls, ensure the current user has
+write permission to the directory or its parent.
+
 ## Ollama is not running
 
 ```text

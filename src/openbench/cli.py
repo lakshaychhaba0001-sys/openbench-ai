@@ -763,6 +763,14 @@ def build_parser() -> argparse.ArgumentParser:
         "(default: OPENAI_API_KEY). Only its presence is reported, never its value. "
         "A missing key fails the check only when this option is given.",
     )
+
+    doctor_parser.add_argument(
+        "--experiments-dir",
+        type=str,
+        default="./experiments",
+        help="Directory where experiment runs are stored (default: ./experiments).",
+    )
+
     doctor_parser.add_argument(
         "--format",
         choices=["text", "json"],
@@ -2556,6 +2564,48 @@ def _handle_doctor(args: argparse.Namespace) -> int:
                 ),
             }
         )
+    experiments_dir = Path(getattr(args, "experiments_dir", "./experiments"))
+    check_path = experiments_dir
+
+    if check_path.exists():
+        if not check_path.is_dir():
+            experiments_status = "fail"
+            experiments_detail = f"Experiments path {check_path} is not a directory."
+            experiments_fix = "Choose another folder with --experiments-dir."
+        else:
+            writable = os.access(check_path, os.W_OK)
+            experiments_status = "ok" if writable else "fail"
+            experiments_detail = (
+                f"Experiments directory {check_path} is writable."
+                if writable
+                else f"Experiments directory {check_path} is not writable."
+            )
+            experiments_fix = (
+                None if writable else "Choose another folder with --experiments-dir."
+            )
+    else:
+        while not check_path.exists():
+            check_path = check_path.parent
+
+        writable = check_path.is_dir() and os.access(check_path, os.W_OK)
+        experiments_status = "ok" if writable else "fail"
+        experiments_detail = (
+            f"Experiments directory {experiments_dir} can be created."
+            if writable
+            else f"Parent directory {check_path} is not writable."
+        )
+        experiments_fix = (
+            None if writable else "Choose another folder with --experiments-dir."
+        )
+
+    checks.append(
+        {
+            "name": "experiments_dir",
+            "status": experiments_status,
+            "detail": experiments_detail,
+            "fix": experiments_fix,
+        }
+    )
 
     all_ok = all(check["status"] != "fail" for check in checks)
 

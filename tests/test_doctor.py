@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 from collections import namedtuple
 
@@ -179,3 +180,71 @@ def test_doctor_json_missing_named_key_fails_and_never_leaks_secret(
     by_name_ok = {check["name"]: check for check in payload_ok["checks"]}
     assert by_name_ok["api_key"]["status"] == "ok"
     assert by_name_ok["api_key"]["fix"] is None
+
+
+def test_doctor_writable_experiments_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    experiments_dir = tmp_path / "experiments"
+    experiments_dir.mkdir()
+
+    assert main(["doctor", "--experiments-dir", str(experiments_dir)]) == 0
+
+    output = capsys.readouterr().out
+    assert "[ok] Experiments directory" in output
+
+
+def test_doctor_missing_experiments_directory_is_not_created(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    experiments_dir = tmp_path / "missing-experiments"
+
+    assert not experiments_dir.exists()
+    assert main(["doctor", "--experiments-dir", str(experiments_dir)]) == 0
+    assert not experiments_dir.exists()
+
+    output = capsys.readouterr().out
+    assert "[ok] Experiments directory" in output
+
+
+def test_doctor_experiments_path_is_a_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    experiments_path = tmp_path / "not-a-directory"
+    experiments_path.write_text("test")
+
+    assert main(["doctor", "--experiments-dir", str(experiments_path)]) == 1
+
+    output = capsys.readouterr().out
+    assert "[fail] Experiments path" in output
+    assert "is not a directory" in output
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX-only permission test")
+def test_doctor_read_only_experiments_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    experiments_dir = tmp_path / "readonly-experiments"
+    experiments_dir.mkdir()
+    experiments_dir.chmod(0o555)
+
+    try:
+        assert main(["doctor", "--experiments-dir", str(experiments_dir)]) == 1
+
+        output = capsys.readouterr().out
+        assert "[fail] Experiments directory" in output
+        assert "not writable" in output
+    finally:
+        experiments_dir.chmod(0o755)
