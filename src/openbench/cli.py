@@ -1989,18 +1989,10 @@ def _print_runs_export(runs: list[Any], *, output_format: str, wide: bool) -> No
 
 
 def _performance_lines(perf: Any) -> tuple[str, str]:
-    """Token and cost text for `runs show`; older runs may lack usable performance data."""
-    usage = perf.get("token_usage_summary") if isinstance(perf, dict) else None
-    if not isinstance(usage, dict) or usage.get("total_tokens") is None:
-        return "unavailable", "unavailable"
-    tokens = (
-        f"{usage['total_tokens']} total, {usage.get('total_prompt_tokens')} prompt, "
-        f"{usage.get('total_completion_tokens')} completion (source: {usage.get('source')})"
-    )
-    cost = perf.get("estimated_cost")
-    if not isinstance(cost, dict) or cost.get("estimated_total_cost") is None:
-        return tokens, "not estimated (no prices given)"
-    return tokens, f"{cost['estimated_total_cost']} {cost.get('currency', '')}".strip()
+    """Token and cost text for `runs show`; delegates to the shared formatter."""
+    from openbench.performance import format_performance_lines
+
+    return format_performance_lines(perf)
 
 
 def _handle_runs(args: argparse.Namespace) -> int:
