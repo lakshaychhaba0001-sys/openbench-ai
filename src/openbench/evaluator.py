@@ -669,6 +669,30 @@ class Evaluator:
             )
         return dataset
 
+    def _check_response(self, record: Any, resp_text: str) -> tuple[bool, str | None]:
+        """Return ``(is_valid, invalid_reason)`` for one response."""
+        is_valid_resp = True
+        inv_reason: str | None = None
+        if not resp_text.strip():
+            is_valid_resp = False
+            inv_reason = "empty_or_whitespace_response"
+        elif record.category == "structured_output" or any(
+            k in record.metadata for k in ("required_keys", "field_types", "expected_schema")
+        ):
+            # Check if StructuredOutputMetric with strip_markdown_fence=True is active
+            struct_candidate = resp_text.strip()
+            for m in self.metrics:
+                if getattr(m, "name", "") == "structured_output" and getattr(m, "strip_markdown_fence", False):
+                    from openbench.metrics.structured_output import extract_fenced_json
+                    struct_candidate, _ = extract_fenced_json(resp_text)
+                    break
+            try:
+                json.loads(struct_candidate)
+            except json.JSONDecodeError as exc:
+                is_valid_resp = False
+                inv_reason = f"invalid_json_structure: {exc.msg}"
+        return is_valid_resp, inv_reason
+
     def evaluate(
         self,
         dataset: Dataset,
@@ -739,6 +763,22 @@ class Evaluator:
         completion_tokens_list: list[int] = []
         total_tokens_list: list[int] = []
 
+        # Validate every present response first, so metrics can see the valid ones up front.
+        validity: dict[str, tuple[bool, str | None]] = {}
+        valid_items: list[tuple[Any, str]] = []
+        for record in active_dataset.records:
+            if record.id in response_item_map:
+                text = response_item_map[record.id].response
+                validity[record.id] = self._check_response(record, text)
+                if validity[record.id][0]:
+                    valid_items.append((record, text))
+        for metric in self.metrics:
+            metric.prepare_items(list(valid_items))
+
+        unscored_total: dict[str, int] = {m.name: 0 for m in self.metrics}
+        cat_unscored: dict[str, dict[str, int]] = {}
+        diff_unscored: dict[str, dict[str, int]] = {}
+
         for record in active_dataset.records:
             cat = record.category
             diff = record.difficulty
@@ -748,9 +788,11 @@ class Evaluator:
 
             cat_total_counts[cat] = cat_total_counts.get(cat, 0) + 1
             cat_metric_results.setdefault(cat, {m.name: [] for m in self.metrics})
+            cat_unscored.setdefault(cat, {m.name: 0 for m in self.metrics})
 
             diff_total_counts[diff] = diff_total_counts.get(diff, 0) + 1
             diff_metric_results.setdefault(diff, {m.name: [] for m in self.metrics})
+            diff_unscored.setdefault(diff, {m.name: 0 for m in self.metrics})
 
             if record.id not in response_item_map:
                 missing_ids.append(record.id)
@@ -792,26 +834,7 @@ class Evaluator:
                         + resp_item.token_usage["completion_tokens"]
                     )
 
-            is_valid_resp = True
-            inv_reason: str | None = None
-            if not resp_text.strip():
-                is_valid_resp = False
-                inv_reason = "empty_or_whitespace_response"
-            elif record.category == "structured_output" or any(
-                k in record.metadata for k in ("required_keys", "field_types", "expected_schema")
-            ):
-                # Check if StructuredOutputMetric with strip_markdown_fence=True is active
-                struct_candidate = resp_text.strip()
-                for m in self.metrics:
-                    if getattr(m, "name", "") == "structured_output" and getattr(m, "strip_markdown_fence", False):
-                        from openbench.metrics.structured_output import extract_fenced_json
-                        struct_candidate, _ = extract_fenced_json(resp_text)
-                        break
-                try:
-                    json.loads(struct_candidate)
-                except json.JSONDecodeError as exc:
-                    is_valid_resp = False
-                    inv_reason = f"invalid_json_structure: {exc.msg}"
+            is_valid_resp, inv_reason = validity[record.id]
 
             if not is_valid_resp and inv_reason is not None:
                 invalid_response_ids.append(record.id)
@@ -820,6 +843,16 @@ class Evaluator:
             item_metrics: dict[str, MetricResult] = {}
             for metric in self.metrics:
                 m_res = metric.compute_item(record, resp_text)
+                if m_res is None:
+                    if not metric.allows_missing_item_result:
+                        raise ConfigurationError(
+                            f"Metric '{metric.name}' returned None for item '{record.id}' but "
+                            "does not set allows_missing_item_result = True"
+                        )
+                    unscored_total[metric.name] += 1
+                    cat_unscored[cat][metric.name] += 1
+                    diff_unscored[diff][metric.name] += 1
+                    continue
                 item_metrics[metric.name] = m_res
                 per_metric_items[metric.name].append(m_res)
                 cat_metric_results[cat][metric.name].append(m_res)
@@ -849,8 +882,10 @@ class Evaluator:
         for metric in self.metrics:
             aggregate_results[metric.name] = metric.aggregate(
                 per_metric_items[metric.name],
-                total_dataset_items=len(active_dataset.records),
+                total_dataset_items=len(active_dataset.records) - unscored_total[metric.name],
             )
+            if unscored_total[metric.name]:
+                aggregate_results[metric.name].details["unscored_items"] = unscored_total[metric.name]
 
         category_breakdown: dict[str, dict[str, Any]] = {}
         for cat in sorted(cat_total_counts):
@@ -858,7 +893,10 @@ class Evaluator:
             eval_c = cat_evaluated_counts.get(cat, 0)
             cat_metrics_summary: dict[str, float] = {}
             for metric in self.metrics:
-                agg_c = metric.aggregate(cat_metric_results[cat][metric.name], total_dataset_items=total_c)
+                agg_c = metric.aggregate(
+                    cat_metric_results[cat][metric.name],
+                    total_dataset_items=total_c - cat_unscored[cat][metric.name],
+                )
                 cat_metrics_summary[metric.name] = round(agg_c.score, 6)
             category_breakdown[cat] = {
                 "total_items": total_c,
@@ -873,7 +911,10 @@ class Evaluator:
             eval_d = diff_evaluated_counts.get(diff, 0)
             diff_metrics_summary: dict[str, float] = {}
             for metric in self.metrics:
-                agg_d = metric.aggregate(diff_metric_results[diff][metric.name], total_dataset_items=total_d)
+                agg_d = metric.aggregate(
+                    diff_metric_results[diff][metric.name],
+                    total_dataset_items=total_d - diff_unscored[diff][metric.name],
+                )
                 diff_metrics_summary[metric.name] = round(agg_d.score, 6)
             difficulty_breakdown[diff] = {
                 "total_items": total_d,
@@ -934,6 +975,14 @@ class Evaluator:
                 f"{len(invalid_response_ids)} response(s) were empty or structurally invalid: "
                 f"{', '.join(invalid_response_ids)}"
             )
+
+        for metric in self.metrics:
+            if unscored_total[metric.name]:
+                warnings.append(
+                    f"Metric '{metric.name}' returned no result for {unscored_total[metric.name]} "
+                    "item(s); they are left out of its scores, which are therefore means over "
+                    "fewer items."
+                )
 
         if id_filter_summary is not None:
             evaluated_selected_ids = [
