@@ -275,3 +275,18 @@ class PerformanceMonitor:
             per_request_telemetry=list(telemetry_items),
             category_latency=category_latency,
         )
+
+
+def format_performance_lines(perf: Any) -> tuple[str, str]:
+    """Return ``(tokens_text, estimated_cost_text)`` for CLI and dashboard run views."""
+    usage = perf.get("token_usage_summary") if isinstance(perf, dict) else None
+    if not isinstance(usage, dict) or usage.get("total_tokens") is None:
+        return "unavailable", "unavailable"
+    tokens = (
+        f"{usage['total_tokens']} total, {usage.get('total_prompt_tokens')} prompt, "
+        f"{usage.get('total_completion_tokens')} completion (source: {usage.get('source')})"
+    )
+    cost = perf.get("estimated_cost")
+    if not isinstance(cost, dict) or cost.get("estimated_total_cost") is None:
+        return tokens, "not estimated (no prices given)"
+    return tokens, f"{cost['estimated_total_cost']} {cost.get('currency', '')}".strip()
