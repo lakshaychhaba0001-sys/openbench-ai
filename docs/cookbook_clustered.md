@@ -88,6 +88,9 @@ Without grouping, the report counts 12 challenger-only wins and 4
 baseline-only wins as 16 independent discordant items. The 95% confidence
 interval `[0.0312, 0.4688]` lies entirely above zero and the exact McNemar
 p-value is `0.07681`.
+The two can disagree near the boundary because they are different methods: the
+interval is a percentile bootstrap, while the test is exact. The report's verdict
+follows the test, so it says no significant difference was detected.
 
 ## Compare with `--cluster-by metadata.cluster_id`
 
