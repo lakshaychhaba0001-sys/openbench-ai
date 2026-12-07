@@ -159,7 +159,7 @@ class Dashboard:
                 if perf_path.exists()
                 else {}
             )
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):  # unreadable, not UTF-8 or not JSON
             perf_data = {}
         tokens_text, cost_text = format_performance_lines(perf_data)
         meta = [["Status", rec.status], ["Model", f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],

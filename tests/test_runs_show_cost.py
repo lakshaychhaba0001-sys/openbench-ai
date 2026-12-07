@@ -63,3 +63,43 @@ def test_runs_show_with_corrupt_performance_json(tmp_path, capsys):
     exp, run_dir, run_id = _make_run(tmp_path)
     (run_dir / "performance.json").write_text("{not json", encoding="utf-8")
     assert "Tokens        : unavailable" in _show(exp, run_id, capsys)
+
+
+def test_runs_show_with_non_utf8_performance_json(tmp_path, capsys):
+    exp, run_dir, run_id = _make_run(tmp_path)
+    (run_dir / "performance.json").write_bytes(b"\xff\xfe\x00 not text")
+    out = _show(exp, run_id, capsys)
+    assert "Tokens        : unavailable" in out
+    assert "Est. cost     : unavailable" in out
+
+
+def test_runs_show_small_cost_and_requests_without_token_data(tmp_path, capsys):
+    exp, run_dir, run_id = _make_run(tmp_path)
+    perf = json.loads((run_dir / "performance.json").read_text(encoding="utf-8"))
+    perf["token_usage_summary"].update(
+        source="provider_reported",
+        total_tokens=30,
+        total_prompt_tokens=20,
+        total_completion_tokens=10,
+        unavailable_count=2,
+    )
+    perf["estimated_cost"] = {"currency": "USD", "estimated_total_cost": 0.00005}
+    (run_dir / "performance.json").write_text(json.dumps(perf), encoding="utf-8")
+    out = _show(exp, run_id, capsys)
+    assert (
+        "30 total, 20 prompt, 10 completion (source: provider_reported); "
+        "2 request(s) had no token data and are not counted"
+    ) in out
+    assert "Est. cost     : 0.00005 USD" in out
+
+
+def test_format_cost_amount_never_uses_exponent_form():
+    from openbench.performance import format_cost_amount
+
+    assert format_cost_amount(0.49) == "0.49"
+    assert format_cost_amount(2.0) == "2.0"
+    assert format_cost_amount(0.0) == "0.0"
+    assert format_cost_amount(0.00005) == "0.00005"
+    assert format_cost_amount(0.000012) == "0.000012"
+    assert format_cost_amount(0.0000001) == "0"
+

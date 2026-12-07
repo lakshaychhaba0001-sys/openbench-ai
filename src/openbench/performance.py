@@ -277,6 +277,14 @@ class PerformanceMonitor:
         )
 
 
+def format_cost_amount(value: Any) -> str:
+    """Return a cost as plain decimal text, never in exponent form (``0.00005``, not ``5e-05``)."""
+    text = str(value)
+    if isinstance(value, float) and "e" in text.lower() and math.isfinite(value):
+        text = f"{value:.6f}".rstrip("0").rstrip(".") or "0"
+    return text
+
+
 def format_performance_lines(perf: Any) -> tuple[str, str]:
     """Return ``(tokens_text, estimated_cost_text)`` for CLI and dashboard run views."""
     usage = perf.get("token_usage_summary") if isinstance(perf, dict) else None
@@ -286,7 +294,11 @@ def format_performance_lines(perf: Any) -> tuple[str, str]:
         f"{usage['total_tokens']} total, {usage.get('total_prompt_tokens')} prompt, "
         f"{usage.get('total_completion_tokens')} completion (source: {usage.get('source')})"
     )
+    without_data = usage.get("unavailable_count")
+    if isinstance(without_data, int) and not isinstance(without_data, bool) and without_data > 0:
+        tokens += f"; {without_data} request(s) had no token data and are not counted"
     cost = perf.get("estimated_cost")
     if not isinstance(cost, dict) or cost.get("estimated_total_cost") is None:
         return tokens, "not estimated (no prices given)"
-    return tokens, f"{cost['estimated_total_cost']} {cost.get('currency', '')}".strip()
+    amount = format_cost_amount(cost["estimated_total_cost"])
+    return tokens, f"{amount} {cost.get('currency', '')}".strip()

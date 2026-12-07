@@ -211,6 +211,7 @@ Resume an interrupted or partial provider-executed experiment run.
 | `run_id` | yes |  |  |  |
 | `--experiments-dir` |  |  |  |  |
 | `--cache-dir` |  |  |  |  |
+| `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible run. The name is not stored with a run, so it is required when the run used a remote endpoint; local endpoints default to OPENAI_API_KEY. |
 
 ## `openbench runs compare`
 
@@ -461,7 +462,7 @@ v0.4.0: statistically compare stored runs, repeat groups or evaluation files (no
 | `--alpha` |  | `0.05` |  |  |
 | `--continuous-equivalence` |  | `descriptive` | `descriptive`, `empirical_bernstein` | v0.5.0: equivalence method for continuous metrics. 'empirical_bernstein' can establish equivalence (finite-sample guarantee, needs many items); 'descriptive' reports v0.4.0 values only. |
 | `--stratified-bootstrap` |  |  |  |  |
-| `--cluster-by` |  |  |  | Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). Items without an ID each form their own group. Incompatible with --stratified-bootstrap and --stratum-tests. |
+| `--cluster-by` |  |  |  | Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). Items without an ID each form their own group. Incompatible with --stratified-bootstrap, --stratum-tests and --equivalence-margin. |
 | `--stratum-tests` |  |  |  |  |
 | `--exploratory` |  |  |  | Descriptive-only comparison of incompatible inputs. |
 | `--exploratory-reason` |  |  |  |  |

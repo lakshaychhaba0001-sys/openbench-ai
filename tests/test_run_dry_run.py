@@ -143,3 +143,44 @@ def test_dry_run_prints_cost_ceiling_with_price_flags(
 def test_estimate_local_tokens_uses_minimum_of_one() -> None:
     assert estimate_local_tokens("") == 1
     assert estimate_local_tokens("one two three four five six seven eight nine ten") == 13
+
+
+def test_dry_run_cost_ceiling_counts_the_system_prompt(tmp_path: Path, capsys) -> None:
+    dataset_path = tmp_path / "dataset.jsonl"
+    rows = [
+        {
+            "id": "q1",
+            "category": "math",
+            "prompt": "one two three four five six seven eight nine ten",
+            "expected_answer": "10",
+        },
+        {"id": "q2", "category": "math", "prompt": "alpha beta gamma delta", "expected_answer": "4"},
+    ]
+    dataset_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    result = main(
+        [
+            "run",
+            "--dataset", str(dataset_path),
+            "--provider", "openai_compatible",
+            "--model", "any-model",
+            "--system-prompt", "be brief please",
+            "--max-tokens", "100",
+            "--prompt-cost-per-1k", "2.5",
+            "--completion-cost-per-1k", "1.0",
+            "--dry-run",
+            "--experiments-dir", str(tmp_path / "experiments"),
+        ]
+    )
+
+    # Item prompts: 13 + 5 = 18 tokens. System prompt: round(3 * 1.3) = 4 tokens on each of the
+    # 2 requests = 8. Prompt cost: (26 / 1000) * 2.5 = 0.065. Completions: 2 * 100 = 200 tokens
+    # -> 0.2. Total: 0.265.
+    assert result == 0
+    out = capsys.readouterr().out
+    assert (
+        "Estimated cost ceiling: 0.265 USD "
+        "(prompt tokens estimated locally, system prompt included; completions counted at max_tokens)"
+    ) in out
+    assert not (tmp_path / "experiments").exists()
+

@@ -47,7 +47,12 @@ from openbench.lineage import (
     validate_repeat_group_id,
     validate_run_id,
 )
-from openbench.performance import PerformanceMonitor, PerformanceReport, RequestTelemetry
+from openbench.performance import (
+    PerformanceMonitor,
+    PerformanceReport,
+    PricingConfig,
+    RequestTelemetry,
+)
 from openbench.reporting import ReportGenerator
 from openbench.security import redact_sensitive_data
 
@@ -628,6 +633,8 @@ class ExperimentManager:
             )
         except json.JSONDecodeError as exc:
             perf_data = {"error": f"Corrupted performance.json: {exc.msg}"}
+        except UnicodeDecodeError:
+            perf_data = {"error": "Corrupted performance.json: not valid UTF-8"}
         try:
             repro_data = (
                 json.loads((run_dir / "reproducibility.json").read_text(encoding="utf-8"))
@@ -636,6 +643,8 @@ class ExperimentManager:
             )
         except json.JSONDecodeError as exc:
             repro_data = {"error": f"Corrupted reproducibility.json: {exc.msg}"}
+        except UnicodeDecodeError:
+            repro_data = {"error": "Corrupted reproducibility.json: not valid UTF-8"}
         return {
             "experiment": rec.to_dict(),
             "integrity": integrity.to_dict(),
@@ -1244,12 +1253,28 @@ def evaluation_config_from_record(rec: ExperimentRecord) -> EvaluationConfig:
 def execution_config_from_record(
     rec: ExperimentRecord, provider: BaseModelAdapter
 ) -> ExecutionConfig:
-    """Rebuild a stored run's execution configuration (timeout, concurrency, retries, cache)."""
+    """Rebuild a stored run's execution configuration.
+
+    Restores timeout, concurrency, retries, cache use, token estimation, privacy mode and,
+    since v0.6.0, the token prices, the request-rate limit and the Retry-After cap, so a
+    resumed run keeps its cost estimate and never runs faster than the limit it was given.
+    """
     from openbench.execution import RetryPolicy
 
     raw = rec.execution_configuration or {}
     retry_raw = raw.get("retry_policy") or {}
+    pricing_raw = raw.get("pricing")
+    rate_raw = raw.get("max_requests_per_minute")
     try:
+        pricing = (
+            PricingConfig(
+                prompt_cost_per_1k_tokens=float(pricing_raw["prompt_cost_per_1k_tokens"]),
+                completion_cost_per_1k_tokens=float(pricing_raw["completion_cost_per_1k_tokens"]),
+                currency=str(pricing_raw.get("currency") or "USD"),
+            )
+            if isinstance(pricing_raw, dict)
+            else None
+        )
         retry = RetryPolicy(
             max_attempts=int(retry_raw.get("max_attempts", 3)),
             initial_backoff_seconds=float(retry_raw.get("initial_backoff_seconds", 0.05)),
@@ -1264,6 +1289,9 @@ def execution_config_from_record(
             use_cache=bool(raw.get("use_cache", True)),
             estimate_missing_tokens=bool(raw.get("estimate_missing_tokens", False)),
             privacy_mode=bool(raw.get("privacy_mode", False)),
+            pricing=pricing,
+            max_requests_per_minute=float(rate_raw) if rate_raw is not None else None,
+            max_retry_after_seconds=float(raw.get("max_retry_after_seconds", 60.0)),
         )
-    except (TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError) as exc:
         raise ConfigurationError(f"Stored execution configuration is invalid: {exc}") from exc

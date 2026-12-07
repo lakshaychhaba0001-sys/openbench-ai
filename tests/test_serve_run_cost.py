@@ -60,6 +60,12 @@ def test_serve_run_page_handles_missing_and_corrupt_performance_json(tmp_path):
     assert "<td>Tokens</td><td>unavailable</td>" in html_corrupt
     assert "<td>Estimated cost</td><td>unavailable</td>" in html_corrupt
 
+    perf_path.write_bytes(b"\xff\xfe\x00 not text")
+    html_not_text = Dashboard(exp).run(run_id)
+    assert html_not_text is not None
+    assert "<td>Tokens</td><td>unavailable</td>" in html_not_text
+    assert "<td>Estimated cost</td><td>unavailable</td>" in html_not_text
+
 
 def test_serve_run_page_escapes_performance_values(tmp_path):
     exp, run_dir, run_id = _make_run(tmp_path)

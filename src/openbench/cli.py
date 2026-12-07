@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from openbench import __version__
 from openbench.adapters import (
@@ -44,7 +45,7 @@ from openbench.execution import ExecutionConfig, RetryPolicy
 from openbench.experiments import ExperimentManager
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
-from openbench.performance import PricingConfig, estimate_local_tokens
+from openbench.performance import PricingConfig, estimate_local_tokens, format_cost_amount
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
 
@@ -98,6 +99,10 @@ _DOCTOR_EXTRAS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("huggingface", ("transformers", "torch"), "the Hugging Face adapter"),
     ("semantic", ("sentence_transformers",), "semantic near-duplicate checks"),
 )
+
+
+#: Names under which the OpenAI-compatible provider can be selected.
+_OPENAI_COMPATIBLE_NAMES = frozenset({"openai_compatible", "openai", "openai-compatible"})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -579,11 +584,21 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=_examples(
             "openbench runs resume run_<id>",
             "openbench runs resume run_<id> --experiments-dir experiments",
+            "openbench runs resume run_<id> --api-key-env MY_PROVIDER_KEY",
         ),
     )
     runs_resume_p.add_argument("run_id", type=str)
     runs_resume_p.add_argument("--experiments-dir", type=str, default=None)
     runs_resume_p.add_argument("--cache-dir", type=str, default=None)
+    runs_resume_p.add_argument(
+        "--api-key-env",
+        dest="key_env_name",
+        type=str,
+        default=None,
+        help="v0.6.0: environment variable holding the API key for an openai_compatible run. "
+        "The name is not stored with a run, so it is required when the run used a remote "
+        "endpoint; local endpoints default to OPENAI_API_KEY.",
+    )
 
     runs_compare_p = runs_subparsers.add_parser(
         "compare",
@@ -814,6 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor_parser.add_argument(
         "--api-key-env",
+        dest="env_var_name",
         type=str,
         default=None,
         help="v0.6.0: environment variable that should hold the provider API key "
@@ -917,8 +933,8 @@ def build_parser() -> argparse.ArgumentParser:
     ana_parser.add_argument(
         "--cluster-by", metavar="METADATA_PATH",
         help="Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). "
-        "Items without an ID each form their own group. Incompatible with --stratified-bootstrap "
-        "and --stratum-tests.",
+        "Items without an ID each form their own group. Incompatible with --stratified-bootstrap, "
+        "--stratum-tests and --equivalence-margin.",
     )
     ana_parser.add_argument("--stratum-tests", action="store_true")
     ana_parser.add_argument("--exploratory", action="store_true", help="Descriptive-only comparison of incompatible inputs.")
@@ -1722,11 +1738,7 @@ def _handle_run(args: argparse.Namespace) -> int:
 
     system_prompt = getattr(args, "system_prompt", None)
     if system_prompt is not None:
-        if str(provider_name).strip().lower() not in {
-            "openai_compatible",
-            "openai",
-            "openai-compatible",
-        }:
+        if str(provider_name).strip().lower() not in _OPENAI_COMPATIBLE_NAMES:
             print(
                 "Error: --system-prompt is only supported for the openai_compatible provider.",
                 file=sys.stderr,
@@ -1809,11 +1821,21 @@ def _handle_run(args: argparse.Namespace) -> int:
             prompt_tokens = (
                 sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
             )
+            # A system prompt is sent with every request (openai_compatible only).
+            system_text = (
+                prov_cfg.get("system_prompt")
+                if str(provider_name).strip().lower() in _OPENAI_COMPATIBLE_NAMES
+                else None
+            )
+            prompt_note = "prompt tokens estimated locally"
+            if system_text:
+                prompt_tokens += estimate_local_tokens(str(system_text)) * total_requests
+                prompt_note += ", system prompt included"
             completion_tokens = total_requests * gen_cfg.max_tokens
             cost = exec_cfg.pricing.estimate_cost(prompt_tokens, completion_tokens)
             print(
-                f"Estimated cost ceiling: {cost['estimated_total_cost']} {cost['currency']} "
-                "(prompt tokens estimated locally; completions counted at max_tokens)"
+                f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
+                f"{cost['currency']} ({prompt_note}; completions counted at max_tokens)"
             )
         print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
         return 0
@@ -2101,7 +2123,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
-        provider = _provider_from_stored_run(info)
+        try:
+            provider = _provider_from_stored_run(info, getattr(args, "key_env_name", None))
+        except _ResumeKeyVariableError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
         rec, _, _ = manager.resume_run(args.run_id, provider=provider, cache=cache)
         print(
@@ -2156,8 +2182,45 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
     )
 
 
-def _provider_from_stored_run(info: dict[str, Any]):
-    gen = info.get("generation_configuration") or {}
+#: Hosts for which a resumed run may fall back to the default key variable: this machine,
+#: and the API that the default variable is named after.
+_DEFAULT_KEY_VARIABLE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "api.openai.com"})
+
+
+class _ResumeKeyVariableError(ConfigurationError):
+    """`runs resume` cannot tell which environment variable holds the run's API key."""
+
+
+def _resume_key_variable(info: dict[str, Any], key_env_name: str | None) -> str | None:
+    """Return the key variable name to use when resuming a stored run, or None to keep the default.
+
+    A run does not store the name of its key variable. For a remote endpoint, falling back to
+    the default variable could send that key to a different provider, so the name must be given.
+    """
+    if key_env_name is not None:
+        key_env_name = key_env_name.strip()
+        if not key_env_name:
+            raise _ResumeKeyVariableError("--api-key-env must name an environment variable.")
+    if str(info.get("model_provider", "")).strip().lower() not in _OPENAI_COMPATIBLE_NAMES:
+        return None
+    if key_env_name is not None:
+        return key_env_name
+    endpoint = (info.get("generation_configuration") or {}).get("endpoint")
+    host = urlparse(str(endpoint)).hostname if endpoint else None
+    if host is None or host.lower() in _DEFAULT_KEY_VARIABLE_HOSTS:
+        return None
+    raise _ResumeKeyVariableError(
+        f"this run used the remote endpoint host '{host}', and the name of its API key variable "
+        "is not stored with a run. Pass --api-key-env NAME (for example --api-key-env "
+        f"{DEFAULT_API_KEY_ENV} if that is the variable you used) so the right key is sent."
+    )
+
+
+def _provider_from_stored_run(info: dict[str, Any], key_env_name: str | None = None):
+    gen = dict(info.get("generation_configuration") or {})
+    variable = _resume_key_variable(info, key_env_name)
+    if variable is not None:
+        gen["api_key_env"] = variable
     return _instantiate_provider_from_args_or_profile(
         provider_name=info["model_provider"],
         model_name=info["model_name"],
@@ -2239,7 +2302,11 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         print(f"Error: repeat group '{group_id}' has no member runs to resume from.", file=sys.stderr)
         return 1
     info = group["members"][0].to_dict()
-    provider = _provider_from_stored_run(info)
+    try:
+        provider = _provider_from_stored_run(info, getattr(args, "key_env_name", None))
+    except _ResumeKeyVariableError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
     result = manager.resume_group(group_id, provider=provider, cache=cache)
     for rec in result.records:
@@ -2599,19 +2666,20 @@ def _module_available(module: str) -> bool:
 
 def _handle_doctor(args: argparse.Namespace) -> int:
     """Check the local environment offline and print a fix for every failed check (#208, #216)."""
-    api_key_env = getattr(args, "api_key_env", None)
-    key_required = api_key_env is not None
-    if api_key_env is None:
-        api_key_env = "OPENAI_API_KEY"
-    api_key_env = api_key_env.strip()
-    if not api_key_env:
+    # Only the *name* of the environment variable is handled and printed here, never its value.
+    env_name = getattr(args, "env_var_name", None)
+    key_required = env_name is not None
+    if env_name is None:
+        env_name = "OPENAI_API_KEY"
+    env_name = env_name.strip()
+    if not env_name:
         print("Error: --api-key-env must name an environment variable.", file=sys.stderr)
         return 2
 
     version = sys.version_info
     python_version = f"{version[0]}.{version[1]}.{version[2]}"
     python_ok = (version[0], version[1]) >= _MIN_PYTHON_VERSION
-    key_set = bool(os.environ.get(api_key_env))
+    key_set = bool(os.environ.get(env_name))
 
     checks: list[dict[str, str | None]] = [
         {
@@ -2656,7 +2724,7 @@ def _handle_doctor(args: argparse.Namespace) -> int:
             {
                 "name": "api_key",
                 "status": "ok",
-                "detail": f"API key variable {api_key_env}: set",
+                "detail": f"API key variable {env_name}: set",
                 "fix": None,
             }
         )
@@ -2665,9 +2733,9 @@ def _handle_doctor(args: argparse.Namespace) -> int:
             {
                 "name": "api_key",
                 "status": "fail",
-                "detail": f"API key variable {api_key_env}: not set",
+                "detail": f"API key variable {env_name}: not set",
                 "fix": (
-                    f"export {api_key_env}=... (or set it in your shell or CI), "
+                    f"export {env_name}=... (or set it in your shell or CI), "
                     "or pass --api-key-env NAME for another variable."
                 ),
             }
