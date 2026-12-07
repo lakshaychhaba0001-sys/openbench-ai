@@ -12,14 +12,14 @@ from openbench.exceptions import EmptyDatasetError
 
 
 def test_catalog_discovers_all_ten_builtin_categories() -> None:
-    """DatasetCatalog discovers all 10 built-in dataset categories across 11 files (232 examples)."""
+    """DatasetCatalog discovers all 10 built-in dataset categories totaling 200 examples."""
     repo_root = Path(__file__).resolve().parent.parent
     catalog = DatasetCatalog(repo_root / "datasets")
     entries = catalog.list_datasets()
 
-    assert len(entries) == 11
+    assert len(entries) == 10
     total_records = sum(e.total_records for e in entries)
-    assert total_records == 232
+    assert total_records == 200
 
     discovered_categories = {cat for e in entries for cat in e.categories}
     expected_categories = {
@@ -68,8 +68,8 @@ def test_catalog_inspect_and_compute_stats() -> None:
     assert len(inspection["checksum"]) == 64
 
     stats = DatasetCatalog.compute_stats(repo_root / "datasets")
-    assert stats["files_count"] == 11
-    assert stats["total_records"] == 232
+    assert stats["files_count"] == 10
+    assert stats["total_records"] == 200
     assert stats["records_with_structured_validation"] == 20
     assert stats["records_with_rationale"] >= 8
     assert stats["prompt_char_length"]["min"] > 0

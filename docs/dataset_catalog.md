@@ -19,7 +19,7 @@ OpenBench AI `v0.2.0` provides **200 original evaluation examples** across **10 
 | **Summarization** | `datasets/summarization/sample.jsonl` | 20 | Single-sentence technical, scientific, and incident report summarization tasks. |
 | **Structured Output** | `datasets/structured_output/sample.jsonl` | 20 | JSON generation tasks with explicit `required_keys`, `field_types`, and `expected_schema` validation metadata. |
 
-`datasets/reasoning/clustered_sample.jsonl` adds 32 reasoning questions in 8 passages of 4 related questions each, every record tagged with `metadata.cluster_id`. It is used by the [clustered questions cookbook](cookbook_clustered.md) to show `analyze --cluster-by`, and it is also picked up when you pass the whole `datasets/reasoning` folder.
+A separate teaching file, `examples/clustered_sample.jsonl`, holds 32 reasoning questions in 8 passages of 4 related questions each, every record tagged with `metadata.cluster_id`. It is used by the [clustered questions cookbook](cookbook_clustered.md) to show `analyze --cluster-by`. It is not part of the built-in catalog: the 200 records above are unchanged.
 
 ---
 

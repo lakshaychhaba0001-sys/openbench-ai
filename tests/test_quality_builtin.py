@@ -50,7 +50,7 @@ def test_builtin_audit_matches_reviewed_classification():
     assert snapshot(DATASETS) == before  # read-only: SHA-256, size and mtime unchanged
     s = report["summary"]
     assert (s["errors"], s["warnings"], s["info"]) == (0, 6, 8)
-    assert report["subject"]["record_count"] == 232
+    assert report["subject"]["record_count"] == 200
     for (check, severity), ids in EXPECTED.items():
         found = {f["record_ids"][0] for f in report["findings"] if f["check_id"] == check}
         assert found == ids, check
@@ -59,8 +59,8 @@ def test_builtin_audit_matches_reviewed_classification():
     assert {Path(f["details"]["file"]).parent.name for f in dq9b} == DQ009B_FILES
     assert all(f["details"]["unversioned_count"] == 12 for f in dq9b)
     assert sum(len(f["record_ids"]) for f in dq9b) == 48
-    assert s["max_similarity_pair"] == ["clustered_029", "clustered_031"]
-    assert abs(s["max_near_duplicate_similarity"] - 0.8232) < 0.001
+    assert s["max_similarity_pair"] == ["coding_001", "coding_014"]
+    assert abs(s["max_near_duplicate_similarity"] - 0.535) < 0.001
     assert all(
         f["classification"] == "documented_historical_exception"
         for f in report["findings"] if f["check_id"] == "DQ007"
@@ -96,8 +96,8 @@ def test_validate_dataset_without_flag_is_unchanged(capsys):
     assert main(["validate-dataset", str(DATASETS)]) == 0
     out = capsys.readouterr().out
     assert out == (
-        "Dataset valid: 'datasets' (232 records; categories: coding: 20, debugging: 20, "
+        "Dataset valid: 'datasets' (200 records; categories: coding: 20, debugging: 20, "
         "factual_knowledge: 20, instruction_following: 20, mathematics: 20, multilingual: 20, "
-        "reasoning: 52, safety: 20, structured_output: 20, summarization: 20)\n"
+        "reasoning: 20, safety: 20, structured_output: 20, summarization: 20)\n"
     )
     assert main(["validate-dataset", str(DATASETS), "--quality-checks"]) == 0

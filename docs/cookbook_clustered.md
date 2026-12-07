@@ -1,8 +1,10 @@
 # Compare models on grouped questions with `--cluster-by`
 
-This walkthrough uses OpenBench AI 0.5.1 or newer and runs completely offline
-with no GPU or network access. It uses
-`datasets/reasoning/clustered_sample.jsonl`, which contains 32 reasoning
+This walkthrough needs `analyze --cluster-by`, which is on the `main` branch and
+will be part of the next release. It is not in 0.5.1, so install from a clone of
+the repository ([Installation](installation.md)). Everything runs offline with
+no GPU or network access. It uses
+`examples/clustered_sample.jsonl`, which contains 32 reasoning
 questions organized into 8 passages of 4 related questions each, tagged with
 `"metadata": {"cluster_id": "passage_01"}` through `"passage_08"`.
 
@@ -13,10 +15,10 @@ as 32 independent items understates uncertainty. Passing
 
 ## Run two offline arms on the grouped dataset
 
-First, check that `datasets/reasoning/clustered_sample.jsonl` is valid:
+First, check that `examples/clustered_sample.jsonl` is valid:
 
 ```bash
-python scripts/validate_datasets.py
+openbench validate-dataset examples/clustered_sample.jsonl
 ```
 
 The built-in `--provider mock` adapter returns the reference answer for every
@@ -34,7 +36,7 @@ from pathlib import Path
 
 records = [
     json.loads(line)
-    for line in Path("datasets/reasoning/clustered_sample.jsonl").read_text(encoding="utf-8").splitlines()
+    for line in Path("examples/clustered_sample.jsonl").read_text(encoding="utf-8").splitlines()
     if line.strip()
 ]
 
@@ -56,8 +58,8 @@ write_responses("responses_a.json", "model-a", {"passage_01", "passage_02", "pas
 write_responses("responses_b.json", "model-b", {"passage_08"})
 PY
 
-openbench evaluate --dataset datasets/reasoning/clustered_sample.jsonl --responses responses_a.json --metrics exact_match --output results_a.json
-openbench evaluate --dataset datasets/reasoning/clustered_sample.jsonl --responses responses_b.json --metrics exact_match --output results_b.json
+openbench evaluate --dataset examples/clustered_sample.jsonl --responses responses_a.json --metrics exact_match --output results_a.json
+openbench evaluate --dataset examples/clustered_sample.jsonl --responses responses_b.json --metrics exact_match --output results_b.json
 ```
 
 When you run real providers with `openbench run`, `metadata.cluster_id` is
@@ -153,6 +155,6 @@ and the [glossary](glossary.md#estimand-unit-of-analysis).
 To run this comparison with local or hosted models instead of offline
 response files, follow
 [Switch to real models](cookbook_finetune.md#switch-to-real-models) and pass
-`--dataset datasets/reasoning/clustered_sample.jsonl` (or your own grouped
+`--dataset examples/clustered_sample.jsonl` (or your own grouped
 JSONL dataset), then analyze the resulting run IDs with
 `openbench analyze --runs <run_a> <run_b> --cluster-by metadata.cluster_id`.
