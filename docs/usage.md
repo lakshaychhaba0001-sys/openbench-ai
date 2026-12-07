@@ -46,4 +46,4 @@ Preview how many model requests a run would make without calling a provider or w
 openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model demo --repetitions 3 --dry-run
 ```
 
-The total is the number of dataset items multiplied by repetitions. Cached answers are not looked up during a dry run, so a normal run can make fewer requests.
+The total is the number of dataset items multiplied by repetitions. Cached answers are not looked up during a dry run, so a normal run can make fewer requests. When token prices are given via `--prompt-cost-per-1k`/`--completion-cost-per-1k` or `performance.pricing` in a profile, the summary also prints an estimated cost ceiling using locally estimated prompt tokens (including the system prompt, when one is set) and `max_tokens` per completion.

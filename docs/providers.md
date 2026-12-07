@@ -45,7 +45,7 @@ Behaviour:
 - **Seeds.** `generation.seed` (or `--seed`) is sent as `seed`, and lineage records `seed_status = passed_to_provider`. Servers may ignore it.
 - **Tokens.** `usage.prompt_tokens` and `usage.completion_tokens` are recorded when the server returns them, so `performance.pricing` cost estimates work.
 - **Rate limits.** HTTP 429 is classified as `rate_limit` and retried; a `Retry-After` header is honoured (capped by `execution.max_retry_after_seconds`). Use `--max-requests-per-minute` to stay under a provider's limit. See [reliability.md](reliability.md).
-- **Security.** The key is read from the environment for each request and is never written to configs, caches, run directories, logs or reports. Error messages are scrubbed of credentials. When a run is resumed, the key is read from `OPENAI_API_KEY` unless the profile names another variable.
+- **Security.** The key is read from the environment for each request and is never written to configs, caches, run directories, logs or reports. Error messages are scrubbed of credentials. The name of the key variable is not stored with a run. `openbench runs resume` reads `OPENAI_API_KEY` for local endpoints and for `api.openai.com`; for any other remote endpoint it stops and asks for `--api-key-env NAME`, so a key is never sent to a provider it was not meant for.
 - `openbench providers check openai_compatible --endpoint ... --model ...` calls `GET {endpoint}/models` and reports whether the model is listed.
 
 ### Hosted APIs and routers

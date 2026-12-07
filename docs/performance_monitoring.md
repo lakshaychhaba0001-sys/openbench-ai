@@ -35,6 +35,15 @@ performance:
     currency: USD
 ```
 
+You can also set pricing directly on `openbench run` (overriding any `performance.pricing` block in a profile):
+
+```bash
+openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model m \
+  --prompt-cost-per-1k 0.5 --completion-cost-per-1k 1.5 --currency USD
+```
+
+Both `--prompt-cost-per-1k` and `--completion-cost-per-1k` must be provided together (and must be non-negative); `--currency` defaults to `USD` and cannot be passed without the two cost flags.
+
 ---
 
 ## 4. Viewing Tokens and Cost for a Stored Run

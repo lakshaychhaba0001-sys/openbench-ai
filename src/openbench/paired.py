@@ -8,7 +8,8 @@ metric-appropriate test of no difference with raw and multiplicity-adjusted p-va
 effect sizes, wins/losses/ties, disagreements, category and difficulty breakdowns,
 missing-response coverage and a failure-rate comparison. Optional: practical-importance
 classification (``min_practical_difference``) and TOST equivalence
-(``equivalence_margin``, a separate Holm family).
+(``equivalence_margin``, a separate Holm family). With ``cluster_by``, the estimand
+remains the mean over items, and bootstrap draws and sign flips use whole clusters.
 
 Inputs with hard incompatibilities (section 5) are refused unless the caller asks for
 an exploratory, descriptive-only comparison and states a reason.
@@ -19,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,14 +33,17 @@ from openbench.itemscores import (
     MISSING,
     VALID,
     ItemObservation,
+    cluster_ids_for_items,
     collect_item_scores,
     metric_score_kind,
     metric_version_of,
+    validate_cluster_by,
 )
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reporting_v040 import fmt
 from openbench.security import redact_sensitive_data
 from openbench.stats import (
+    BinaryPairedCounts,
     EquivalenceResult,
     adjust_p_values,
     binary_paired_counts,
@@ -55,7 +59,7 @@ from openbench.stats import (
     tost_paired_binary_exact,
 )
 from openbench.stats.bernstein import tost_empirical_bernstein
-from openbench.stats.bootstrap import DEFAULT_RESAMPLES
+from openbench.stats.bootstrap import DEFAULT_RESAMPLES, cluster_warnings
 from openbench.stats.effects import TIE_TOLERANCE
 from openbench.stats.tests import DEFAULT_EXACT_PERMUTATION_MAX, DEFAULT_PERMUTATIONS
 
@@ -75,6 +79,11 @@ INTERVAL_NOTE = (
     "Percentile bootstrap interval for the mean paired difference over items. It treats the "
     "analysed items as a sample of similar items; it does not include run-to-run generation "
     "noise and is not adjusted for multiple comparisons."
+)
+CLUSTER_INTERVAL_NOTE = (
+    "Percentile bootstrap interval for the item-weighted mean paired difference. Whole "
+    "clusters are resampled as independent units. The interval excludes run-to-run "
+    "generation noise and is not adjusted for multiple comparisons."
 )
 NOT_SIGNIFICANT_TEMPLATE = (
     "No statistically significant difference was detected (adjusted p = {p}). The {level} CI "
@@ -236,8 +245,17 @@ class ComparisonPolicy:
     #: v0.5.0 (#20): "descriptive" keeps the v0.4.0 bootstrap-t TOST (never a claim);
     #: "empirical_bernstein" uses the finite-sample bounded TOST, which can establish equivalence.
     continuous_equivalence: str = "descriptive"
+    cluster_by: str | None = None
 
     def __post_init__(self) -> None:
+        if self.cluster_by is not None:
+            validate_cluster_by(self.cluster_by)
+            if self.stratified_bootstrap:
+                raise ConfigurationError("--cluster-by cannot be combined with --stratified-bootstrap")
+            if self.stratum_tests:
+                raise ConfigurationError("--cluster-by cannot be combined with --stratum-tests")
+            if self.equivalence_margin is not None:
+                raise ConfigurationError("--cluster-by does not support --equivalence-margin")
         if self.continuous_equivalence not in CONTINUOUS_EQUIVALENCE_METHODS:
             raise ConfigurationError(f"continuous_equivalence must be one of {CONTINUOUS_EQUIVALENCE_METHODS}")
         if self.missing_policy not in MISSING_POLICIES:
@@ -304,6 +322,7 @@ class ComparisonPolicy:
             "small_sample_thresholds": dict(SMALL_SAMPLE_THRESHOLDS),
             # v0.5.0: written only when changed, so v0.4.0 policies serialise unchanged.
             **({"continuous_equivalence": self.continuous_equivalence} if self.continuous_equivalence != "descriptive" else {}),
+            **({"cluster_by": self.cluster_by} if self.cluster_by is not None else {}),
         }
 
 
@@ -497,6 +516,59 @@ def _exclusion_reason(obs: ItemObservation) -> str:
     return "metric_unavailable"
 
 
+def _clusters_for_items(
+    cluster_ids: dict[str, str | int | None] | None,
+    item_ids: Iterable[str],
+    policy: ComparisonPolicy,
+) -> tuple[list[str | int] | None, dict[str, Any]]:
+    """Assign missing labels to singleton clusters and describe this result's actual items."""
+    if cluster_ids is None:
+        return None, {}
+    labels = [cluster_ids[item_id] for item_id in item_ids]
+    missing_count = labels.count(None)
+    # Give missing items distinct integer labels below every real integer label.
+    lowest_id = min((label for label in labels if isinstance(label, int)), default=0)
+    first_singleton = lowest_id - len(labels)
+    clusters = [first_singleton + i if label is None else label for i, label in enumerate(labels)]
+    count = len(set(clusters))
+    warnings = [warning.to_dict() for warning in cluster_warnings(count)]
+    if missing_count:
+        message = f"The cluster ID is missing for {missing_count} of {len(labels)} items. Each forms its own cluster."
+        if missing_count == len(labels):
+            message += " All cluster IDs are missing, so the result is equivalent to the default unclustered analysis."
+        warnings.append({"code": "missing_cluster_ids", "message": message})
+    return clusters, {
+        "cluster_by": policy.cluster_by,
+        "cluster_count": count,
+        "missing_cluster_id_count": missing_count,
+        "warnings": warnings,
+    }
+
+
+def _difference_test(
+    name: str | None,
+    baseline: list[float],
+    challenger: list[float],
+    differences: list[float],
+    clusters: list[str | int] | None,
+    policy: ComparisonPolicy,
+    seed: dict[str, Any],
+) -> tuple[dict[str, Any] | None, BinaryPairedCounts | None]:
+    """Use the selected independent units for every difference and failure-rate test."""
+    if name is None or (clusters is None and len(differences) < 2):
+        return None, None
+    counts = binary_paired_counts(baseline, challenger) if name == "mcnemar_exact" else None
+    if clusters is None and counts is not None:
+        test = mcnemar_exact(counts.b, counts.c)
+    else:
+        test = sign_flip_test(
+            differences, clusters=clusters, exact_singleton_binary=counts is not None,
+            exact_max=policy.exact_permutation_max,
+            permutations=policy.permutations, **seed,
+        )
+    return test.to_dict(), counts
+
+
 @dataclass
 class PairedComparisonResult:
     """Full output of :meth:`PairedComparisonEngine.compare` (JSON via :meth:`to_dict`)."""
@@ -537,9 +609,16 @@ class PairedComparisonEngine:
         pairs = self._pairs(arms, policy.baseline)
 
         pair_reports = []
+        pair_inputs = []
         any_hard = False
         for base, chal in pairs:
-            universe = self._universe(base, chal, policy)[0]
+            universe, universe_info = self._universe(base, chal, policy)
+            cluster_ids = None
+            if policy.cluster_by is not None:
+                cluster_ids = cluster_ids_for_items(
+                    base.evaluations + chal.evaluations, universe, policy.cluster_by
+                )
+            pair_inputs.append((universe, universe_info, cluster_ids))
             report = check_compatibility(base, chal, metric_names, universe)
             any_hard = any_hard or not report.compatible
             pair_reports.append(report)
@@ -558,13 +637,14 @@ class PairedComparisonEngine:
 
         comparisons: list[dict[str, Any]] = []
         failure_sections: list[dict[str, Any]] = []
-        for (base, chal), report in zip(pairs, pair_reports, strict=True):
-            universe, universe_info = self._universe(base, chal, policy)
+        for (base, chal), (universe, universe_info, cluster_ids) in zip(pairs, pair_inputs, strict=True):
             for metric in metric_names:
                 comparisons.append(
-                    self._compare_metric(base, chal, metric, policy, universe, universe_info, report, exploratory)
+                    self._compare_metric(base, chal, metric, policy, universe, universe_info, cluster_ids, exploratory)
                 )
-            failure_sections.append(self._failure_rates(base, chal, metric_names[0], universe, policy, exploratory))
+            failure_sections.append(
+                self._failure_rates(base, chal, metric_names[0], universe, cluster_ids, policy, exploratory)
+            )
 
         families = self._apply_families(comparisons, failure_sections, policy, exploratory)
         input_digest = _sha256_text(
@@ -664,7 +744,7 @@ class PairedComparisonEngine:
         policy: ComparisonPolicy,
         universe: list[str],
         universe_info: dict[str, Any],
-        report: CompatibilityReport,
+        cluster_ids: dict[str, str | int | None] | None,
         exploratory: bool,
     ) -> dict[str, Any]:
         kind = metric_score_kind(metric)
@@ -698,6 +778,7 @@ class PairedComparisonEngine:
                 }
             )
         diffs = [r["difference"] for r in rows]
+        clusters, cluster_summary = _clusters_for_items(cluster_ids, (r["id"] for r in rows), policy)
         a_vals = [r["baseline"] for r in rows]
         b_vals = [r["challenger"] for r in rows]
         n = len(rows)
@@ -746,42 +827,48 @@ class PairedComparisonEngine:
             "coverage": coverage,
             "warnings": [],
             "unavailable": {},
+            **cluster_summary,
         }
         result["per_item"] = rows
+        breakdowns = {
+            f"by_{key}": self._breakdown(rows, key, metric, base, chal, policy, cluster_ids, inferential=not exploratory)
+            for key in ("category", "difficulty")
+        }
         if exploratory:
             for name in ("confidence_interval", "arm_confidence_intervals", "test", "p_value", "adjusted_p_value", "equivalence", "practical_classification", "effect_size"):
                 result[name] = None
                 result["unavailable"][name] = EXPLORATORY_REASON_CODE
-            result["breakdowns"] = {
-                "by_category": self._breakdown(rows, "category", metric, base, chal, policy, inferential=False),
-                "by_difficulty": self._breakdown(rows, "difficulty", metric, base, chal, policy, inferential=False),
-            }
+            result["breakdowns"] = breakdowns
             result["interpretation"] = "Descriptive only (exploratory mode); no inferential statistics."
             return result
 
         seed_kwargs = {"analysis_seed": policy.analysis_seed, "metric": metric, "arm_a": base.arm_id, "arm_b": chal.arm_id}
         strata = [r["category"] for r in rows] if policy.stratified_bootstrap else None
-        ci = paired_bootstrap_ci(diffs, confidence_level=policy.confidence_level, resamples=policy.resamples, strata=strata, **seed_kwargs)
-        result["confidence_interval"] = {**ci.to_dict(), "note": INTERVAL_NOTE, "multiplicity_adjusted": False}
+        ci_options = {"confidence_level": policy.confidence_level, "resamples": policy.resamples, "clusters": clusters}
+        ci = paired_bootstrap_ci(diffs, strata=strata, **ci_options, **seed_kwargs)
+        result["confidence_interval"] = {
+            **ci.to_dict(),
+            "note": INTERVAL_NOTE if clusters is None else CLUSTER_INTERVAL_NOTE,
+            "multiplicity_adjusted": False,
+        }
         result["arm_confidence_intervals"] = {
-            base.arm_id: bootstrap_mean_ci(a_vals, confidence_level=policy.confidence_level, resamples=policy.resamples, analysis_seed=policy.analysis_seed, metric=metric, arm_a=base.arm_id).to_dict(),
-            chal.arm_id: bootstrap_mean_ci(b_vals, confidence_level=policy.confidence_level, resamples=policy.resamples, analysis_seed=policy.analysis_seed, metric=metric, arm_a=chal.arm_id).to_dict(),
+            arm.arm_id: bootstrap_mean_ci(
+                values, analysis_seed=policy.analysis_seed, metric=metric, arm_a=arm.arm_id, **ci_options
+            ).to_dict()
+            for arm, values in ((base, a_vals), (chal, b_vals))
         }
         test_name = select_difference_test(kind, base.repetitions, chal.repetitions)
         effect: dict[str, Any] = {}
-        counts = None
-        if n < 2:
-            test_dict = None
+        test_dict, counts = _difference_test(test_name, a_vals, b_vals, diffs, clusters, policy, seed_kwargs)
+        if counts is not None:
+            effect["binary"] = counts.to_dict()
+        if clusters is not None and result["cluster_count"] < 2:
+            result["unavailable"]["p_value"] = "insufficient_clusters"
+            result["unavailable"]["confidence_interval"] = "insufficient_clusters"
+        elif n < 2:
             result["unavailable"]["p_value"] = "insufficient_items"
             result["warnings"].append({"code": "insufficient_items", "message": f"Only {n} aligned item(s); no inference."})
-        elif test_name == "mcnemar_exact":
-            counts = binary_paired_counts(a_vals, b_vals)
-            test_dict = mcnemar_exact(counts.b, counts.c).to_dict()
-            effect["binary"] = counts.to_dict()
-        elif test_name == "sign_flip":
-            test_dict = sign_flip_test(diffs, exact_max=policy.exact_permutation_max, permutations=policy.permutations, **seed_kwargs).to_dict()
-        else:
-            test_dict = None
+        elif test_dict is None:
             result["unavailable"]["p_value"] = "unsupported_statistical_procedure"
             result["warnings"].append({"code": "unsupported_statistical_procedure", "message": f"Metric '{metric}' has score_kind '{kind}'; only a confidence interval is reported."})
         result["test"] = test_dict
@@ -790,7 +877,7 @@ class PairedComparisonEngine:
         if n:
             effect["continuous"] = paired_effects(diffs).to_dict()
         result["effect_size"] = effect or None
-        if n >= 2:
+        if clusters is None and n >= 2:
             if n < SMALL_SAMPLE_THRESHOLDS["very_small_sample_below"]:
                 result["warnings"].append({"code": "very_small_sample", "message": f"n = {n} aligned items (< 10)."})
             elif n < SMALL_SAMPLE_THRESHOLDS["low_power_wide_intervals_below"]:
@@ -808,10 +895,7 @@ class PairedComparisonEngine:
         else:
             result["equivalence"] = None
             result["unavailable"]["equivalence"] = "no_equivalence_margin"
-        result["breakdowns"] = {
-            "by_category": self._breakdown(rows, "category", metric, base, chal, policy, inferential=True),
-            "by_difficulty": self._breakdown(rows, "difficulty", metric, base, chal, policy, inferential=True),
-        }
+        result["breakdowns"] = breakdowns
         return result
 
     @staticmethod
@@ -857,7 +941,7 @@ class PairedComparisonEngine:
             return tost_empirical_bernstein(diffs, margin, policy.alpha)
         return tost_bootstrap_t(diffs, margin, policy.alpha, analysis_seed=seed_kwargs["analysis_seed"], metric=seed_kwargs["metric"], arm_a=seed_kwargs["arm_a"], arm_b=seed_kwargs["arm_b"])
 
-    def _breakdown(self, rows, key, metric, base, chal, policy, inferential: bool) -> dict[str, Any]:
+    def _breakdown(self, rows, key, metric, base, chal, policy, cluster_ids, inferential: bool) -> dict[str, Any]:
         groups: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
             groups.setdefault(str(r[key]), []).append(r)
@@ -865,28 +949,33 @@ class PairedComparisonEngine:
         for label in sorted(groups):
             members = groups[label]
             d = [r["difference"] for r in members]
+            clusters, cluster_summary = _clusters_for_items(cluster_ids, (r["id"] for r in members), policy)
             n = len(members)
             entry: dict[str, Any] = {
                 "sample_count": n,
                 "baseline_mean": math.fsum(r["baseline"] for r in members) / n,
                 "challenger_mean": math.fsum(r["challenger"] for r in members) / n,
                 "point_estimate": math.fsum(d) / n,
+                **cluster_summary,
             }
             if inferential:
-                ci = paired_bootstrap_ci(d, confidence_level=policy.confidence_level, resamples=policy.resamples, analysis_seed=policy.analysis_seed, metric=f"{metric}|{key}={label}", arm_a=base.arm_id, arm_b=chal.arm_id)
+                seed = {
+                    "analysis_seed": policy.analysis_seed, "metric": f"{metric}|{key}={label}",
+                    "arm_a": base.arm_id, "arm_b": chal.arm_id,
+                }
+                ci = paired_bootstrap_ci(
+                    d, confidence_level=policy.confidence_level, resamples=policy.resamples, clusters=clusters, **seed
+                )
                 entry["confidence_interval"] = ci.to_dict()
                 entry["p_value"] = None
                 entry["adjusted_p_value"] = None
                 if policy.stratum_tests and n >= 2:
                     kind = metric_score_kind(metric)
                     test_name = select_difference_test(kind, base.repetitions, chal.repetitions)
-                    if test_name == "mcnemar_exact":
-                        c = binary_paired_counts([r["baseline"] for r in members], [r["challenger"] for r in members])
-                        t = mcnemar_exact(c.b, c.c).to_dict()
-                    elif test_name == "sign_flip":
-                        t = sign_flip_test(d, exact_max=policy.exact_permutation_max, permutations=policy.permutations, analysis_seed=policy.analysis_seed, metric=f"{metric}|{key}={label}", arm_a=base.arm_id, arm_b=chal.arm_id).to_dict()
-                    else:
-                        t = None
+                    t, _ = _difference_test(
+                        test_name, [r["baseline"] for r in members], [r["challenger"] for r in members],
+                        d, clusters, policy, seed,
+                    )
                     entry["test"] = t
                     entry["p_value"] = t.get("p_value") if t else None
                 else:
@@ -894,7 +983,7 @@ class PairedComparisonEngine:
             out[label] = entry
         return out
 
-    def _failure_rates(self, base, chal, metric, universe, policy, exploratory) -> dict[str, Any]:
+    def _failure_rates(self, base, chal, metric, universe, cluster_ids, policy, exploratory) -> dict[str, Any]:
         obs_a = collect_item_scores(base.evaluations, metric)
         obs_b = collect_item_scores(chal.evaluations, metric)
         fa, fb, used = [], [], []
@@ -908,6 +997,7 @@ class PairedComparisonEngine:
             fb.append(sb)
             used.append(rid)
         n = len(used)
+        clusters, cluster_summary = _clusters_for_items(cluster_ids, used, policy)
         diffs = [b - a for a, b in zip(fa, fb, strict=True)]
         out: dict[str, Any] = {
             "baseline": base.arm_id,
@@ -921,6 +1011,7 @@ class PairedComparisonEngine:
             "difference": (math.fsum(diffs) / n) if n else None,
             "items_failed_only_in_baseline": [r for r, a, b in zip(used, fa, fb, strict=True) if a > 0 and b == 0],
             "items_failed_only_in_challenger": [r for r, a, b in zip(used, fa, fb, strict=True) if b > 0 and a == 0],
+            **cluster_summary,
         }
         if exploratory:
             out["confidence_interval"] = None
@@ -929,15 +1020,13 @@ class PairedComparisonEngine:
             out["unavailable"] = {"inference": EXPLORATORY_REASON_CODE}
             return out
         seed = {"analysis_seed": policy.analysis_seed, "metric": "failure_rate", "arm_a": base.arm_id, "arm_b": chal.arm_id}
-        out["confidence_interval"] = paired_bootstrap_ci(diffs, confidence_level=policy.confidence_level, resamples=policy.resamples, **seed).to_dict()
-        if n < 2:
-            out["test"] = None
-        elif base.repetitions == 1 and chal.repetitions == 1:
-            counts = binary_paired_counts(fa, fb)
-            out["test"] = mcnemar_exact(counts.b, counts.c).to_dict()
+        out["confidence_interval"] = paired_bootstrap_ci(
+            diffs, confidence_level=policy.confidence_level, resamples=policy.resamples, clusters=clusters, **seed
+        ).to_dict()
+        name = select_difference_test("binary", base.repetitions, chal.repetitions)
+        out["test"], counts = _difference_test(name, fa, fb, diffs, clusters, policy, seed)
+        if counts is not None:
             out["discordance"] = counts.to_dict()
-        else:
-            out["test"] = sign_flip_test(diffs, exact_max=policy.exact_permutation_max, permutations=policy.permutations, **seed).to_dict()
         out["p_value"] = out["test"].get("p_value") if out["test"] else None
         out["adjusted_p_value"] = None
         return out

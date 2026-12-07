@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from openbench.experiments import ExperimentManager
 from openbench.html_report import CSP, _page, _table, esc, render_html
+from openbench.performance import format_performance_lines
 from openbench.reporting_v040 import fmt
 
 RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_-]{1,80}$")
@@ -151,9 +152,20 @@ class Dashboard:
         if not 1 <= page_number <= page_count:
             page_number = 1
         start = (page_number - 1) * MAX_ITEMS_SHOWN
+        perf_path = self.manager._run_dir(run_id) / "performance.json"
+        try:
+            perf_data: Any = (
+                json.loads(perf_path.read_text(encoding="utf-8"))
+                if perf_path.exists()
+                else {}
+            )
+        except (OSError, ValueError):  # unreadable, not UTF-8 or not JSON
+            perf_data = {}
+        tokens_text, cost_text = format_performance_lines(perf_data)
         meta = [["Status", rec.status], ["Model", f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],
                 ["Mock provider", fmt(rec.is_mock_provider)], ["Dataset", f"{rec.dataset_identifier} v{rec.dataset_version}"],
                 ["Dataset checksum", rec.dataset_checksum], ["Items", f"{rec.completed_items}/{rec.total_items} completed"],
+                ["Tokens", tokens_text], ["Estimated cost", cost_text],
                 ["Repeat group", rec.repeat_group_id or "-"], ["Created", rec.created_at], ["OpenBench version", rec.openbench_version]]
         scores = [[k, fmt(v)] for k, v in sorted((rec.aggregate_scores or {}).items())]
         items = []

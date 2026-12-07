@@ -28,10 +28,10 @@ python -m pip install -e .
 ```bash
 openbench --version
 # Expected output (Python version and platform will differ):
-# openbench 0.5.0 (Python 3.12.4, Linux-6.8.0-x86_64-with-glibc2.39)
+# openbench 0.5.1 (Python 3.12.4, Linux-6.8.0-x86_64-with-glibc2.39)
 
 python -c "import openbench; print(openbench.__version__)"
-# Expected output: 0.5.0
+# Expected output: 0.5.1
 ```
 
 ## 4. Optional Extras

@@ -95,6 +95,12 @@ class BaseMetric(ABC):
     #: Direction of the score (v0.4.0). Every built-in metric is higher-is-better; paired
     #: comparisons report Delta = challenger - baseline in this direction.
     higher_is_better: bool = True
+    #: Opt-in. When True, ``compute_item`` may return ``None`` to say "no result for this
+    #: item" (for example, an external judge failed). The item then has no entry for this
+    #: metric, is left out of the metric's aggregates (it is not counted as 0.0), and the
+    #: evaluator reports how many items were left out. When False (the default), returning
+    #: ``None`` is an error, so every existing metric behaves as before.
+    allows_missing_item_result: bool = False
 
     @classmethod
     def get_metadata(cls) -> MetricMetadata:
@@ -108,9 +114,21 @@ class BaseMetric(ABC):
             optional_dependencies=list(cls.optional_dependencies),
         )
 
+    def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:  # noqa: B027
+        """Optional hook, called once per response set before any ``compute_item`` call.
+
+        ``items`` holds a ``(record, response_text)`` pair for every response that is present
+        and valid (not empty, structurally valid), in dataset order. A metric that needs
+        batched or external work can do it here and keep the results for ``compute_item``.
+        The default does nothing.
+        """
+
     @abstractmethod
-    def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
-        """Evaluate a single model response against a dataset record."""
+    def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult | None:
+        """Evaluate a single model response against a dataset record.
+
+        May return ``None`` only if ``allows_missing_item_result`` is True.
+        """
 
     def aggregate(
         self,

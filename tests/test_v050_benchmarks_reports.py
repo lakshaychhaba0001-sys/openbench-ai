@@ -378,6 +378,9 @@ def test_analyze_and_rank_html_are_self_contained_and_escaped(tmp_path, capsys):
     page = out.read_text(encoding="utf-8")
     assert page.startswith("<!doctype html>") and "Content-Security-Policy" in page
     assert "<script>" not in page and "&lt;script&gt;" in page
+    assert "By category (descriptive)" in page and "By difficulty (descriptive)" in page
+    assert "<td>alpha</td>" in page and "<td>beta</td>" in page
+    assert "<td>easy</td>" in page and "<td>medium</td>" in page and "<td>hard</td>" in page
     body = page.split("<main>")[1].replace('xmlns="http://www.w3.org/2000/svg"', "")
     links = (
         "https://lakshaychhaba0001-sys.github.io/openbench-ai/reading_a_report/",
@@ -392,6 +395,40 @@ def test_analyze_and_rank_html_are_self_contained_and_escaped(tmp_path, capsys):
     html_rank = capsys.readouterr().out
     assert "Model ranking" in html_rank and "<script>" not in html_rank
     assert all(f'href="{url}"' in html_rank for url in links)
+
+
+def test_paired_html_stratum_tests_and_escaped_category_name(tmp_path, capsys):
+    import json
+
+    from openbench.html_report import render_paired_html
+
+    ds = tmp_path / "ds_xss.jsonl"
+    records = [
+        {"id": f"i{k}", "category": "<script>cat</script>", "prompt": f"Q{k}?", "expected_answer": str(k), "metadata": {"difficulty": "easy"}}
+        for k in range(6)
+    ]
+    ds.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    a = evaluate(ds, {f"i{k}": str(k) if k < 4 else "x" for k in range(6)}, "m1", tmp_path / "a.json")
+    b = evaluate(ds, {f"i{k}": str(k) for k in range(6)}, "m2", tmp_path / "b.json")
+    out_stratum = tmp_path / "stratum.html"
+    assert main(["analyze", "--results", str(a), str(b), "--stratum-tests", "--format", "html",
+                 "--output", str(out_stratum), "--resamples", "300", "--permutations", "999"]) == 0
+    page = out_stratum.read_text(encoding="utf-8")
+    assert "By category (tests included in the family)" in page
+    assert "By difficulty (tests included in the family)" in page
+    assert "<script>" not in page and "&lt;script&gt;cat&lt;/script&gt;" in page
+    # Also verify direct render_paired_html handles missing breakdowns safely.
+    minimal = render_paired_html({
+        "analysis": "paired_comparison",
+        "analysis_id": "a1",
+        "analysis_mode": "confirmatory",
+        "analysis_seed": 0,
+        "parameters": {"confidence_level": 0.95, "missing_policy": "complete_case", "correction": "holm", "alpha": 0.05},
+        "arms": [],
+        "comparisons": [],
+        "pairs": [],
+    })
+    assert "Paired model comparison" in minimal
 
 
 def test_markdown_reports_link_to_the_documentation(tmp_path, capsys):

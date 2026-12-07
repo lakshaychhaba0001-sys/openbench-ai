@@ -133,6 +133,36 @@ def test_sign_flip_monte_carlo_path() -> None:
     assert again.p_value == result.p_value
 
 
+@pytest.mark.parametrize("wins,losses", [(20, 4), (4, 20), (12, 12), (1100, 0)])
+def test_singleton_binary_sign_flip_exact_tails(wins: int, losses: int) -> None:
+    data = [1.0] * wins + [-1.0] * losses + [0.0]
+    result = sign_flip_test(data, clusters=range(len(data)), exact_singleton_binary=True)
+    k = wins + losses
+    patterns = 1 << k
+    assert result.test == "cluster_sign_flip"
+    assert result.permutation_distribution == "exact_binomial"
+    assert result.permutations is result.monte_carlo_se is None
+    assert result.p_value == mcnemar_exact(wins, losses).p_value
+    assert result.details["p_greater"] == sum(math.comb(k, j) for j in range(wins, k + 1)) / patterns
+    assert result.details["p_less"] == sum(math.comb(k, j) for j in range(wins + 1)) / patterns
+    assert result.details["minimum_attainable_p_two_sided"] == 2 / patterns
+
+
+@pytest.mark.parametrize("data", [
+    [0.5, -0.1, -0.75, 0.9, 0.3, -0.25],
+    [1.0, 1.0, -1.0, 1.0, -1.0, 0.0],
+])
+def test_singleton_sign_flip_reuses_item_stream_in_aligned_order(data: list[float]) -> None:
+    # Labels need not sort in item order.
+    options = {"exact_max": 0, "permutations": 77, "analysis_seed": 51}
+    by_item = sign_flip_test(data, **options)
+    by_cluster = sign_flip_test(data, clusters=["z", 6, "3", 1, 0, 4], **options)
+    assert by_cluster.permutation_distribution == "monte_carlo"
+    assert by_cluster.p_value == by_item.p_value
+    assert by_cluster.details["p_greater"] == by_item.details["p_greater"]
+    assert by_cluster.details["p_less"] == by_item.details["p_less"]
+
+
 def test_sign_flip_never_zero_p() -> None:
     diffs = [0.5 + 0.001 * i for i in range(30)]
     result = sign_flip_test(diffs, exact_max=5, permutations=99)

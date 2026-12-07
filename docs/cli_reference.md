@@ -27,6 +27,7 @@ Evaluate one or more pre-generated model response files against a dataset or YAM
 | :--- | :---: | :--- | :--- | :--- |
 | `--dataset` |  |  |  | Path to a JSONL dataset file or directory (required unless --config specifies dataset.path). |
 | `--config` |  |  |  | Path to a YAML evaluation configuration profile. |
+| `--save-item-metadata` |  |  |  | Retain additional dataset metadata in per-item results for custom --cluster-by paths. |
 | `--responses` | yes |  |  | Path to a JSON file containing model responses. |
 | `--metrics` |  |  |  | Space-separated list of metrics to compute. |
 | `--category` |  |  |  | Optional category filter(s) to apply to the dataset. |
@@ -133,6 +134,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | :--- | :---: | :--- | :--- | :--- |
 | `--config` |  |  |  | Path to a YAML experiment configuration profile. |
 | `--dataset` |  |  |  | Path to a JSONL dataset file or directory. |
+| `--save-item-metadata` |  |  |  | Retain additional dataset metadata in per-item results for custom --cluster-by paths. |
 | `--provider` |  |  |  | Model provider identifier (e.g. ollama, huggingface, mock). |
 | `--model` |  |  |  | Model identifier (e.g. llama3.2, gpt2, mock-deterministic-v1). |
 | `--model-version` |  |  |  | Model version or revision (default: latest or profile setting). |
@@ -149,6 +151,9 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--no-cache` |  |  |  | Disable deterministic response caching for this run. |
 | `--cache-dir` |  |  |  | Directory for response cache (default: .openbench_cache). |
 | `--experiments-dir` |  |  |  | Directory for storing experiment runs (default: experiments). |
+| `--prompt-cost-per-1k` |  |  |  | v0.6.0: prompt token price per 1,000 tokens (>= 0); overrides performance.pricing. |
+| `--completion-cost-per-1k` |  |  |  | v0.6.0: completion token price per 1,000 tokens (>= 0); overrides performance.pricing. |
+| `--currency` |  |  |  | v0.6.0: currency code for CLI token pricing (default: USD); requires both cost flags. |
 | `--output` |  |  |  | Optional output directory to also write top-level .json/.md/.csv reports. |
 | `--repetitions` |  |  |  | *(v0.4.0)* number of independent repetitions (>= 2 creates a repeat group; overrides options.repeat_count). |
 | `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned request count without calling the model or writing files. |
@@ -206,6 +211,7 @@ Resume an interrupted or partial provider-executed experiment run.
 | `run_id` | yes |  |  |  |
 | `--experiments-dir` |  |  |  |  |
 | `--cache-dir` |  |  |  |  |
+| `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible run. The name is not stored with a run, so it is required when the run used a remote endpoint; local endpoints default to OPENAI_API_KEY. |
 
 ## `openbench runs compare`
 
@@ -456,6 +462,7 @@ v0.4.0: statistically compare stored runs, repeat groups or evaluation files (no
 | `--alpha` |  | `0.05` |  |  |
 | `--continuous-equivalence` |  | `descriptive` | `descriptive`, `empirical_bernstein` | v0.5.0: equivalence method for continuous metrics. 'empirical_bernstein' can establish equivalence (finite-sample guarantee, needs many items); 'descriptive' reports v0.4.0 values only. |
 | `--stratified-bootstrap` |  |  |  |  |
+| `--cluster-by` |  |  |  | Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). Items without an ID each form their own group. Incompatible with --stratified-bootstrap, --stratum-tests and --equivalence-margin. |
 | `--stratum-tests` |  |  |  |  |
 | `--exploratory` |  |  |  | Descriptive-only comparison of incompatible inputs. |
 | `--exploratory-reason` |  |  |  |  |

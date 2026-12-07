@@ -1,6 +1,6 @@
 # OpenBench AI roadmap: v0.6.0
 
-> **Status: planning.** v0.5.0 is released; see the [changelog](CHANGELOG.md). This page describes what v0.6.0 is meant to do. There are no dates: work lands when it meets its gate. Tell us what you would use in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
+> **Status: in progress.** v0.5.1 is the current release. The first v0.6.0 pieces are on `main` and listed under "Unreleased" in the [changelog](CHANGELOG.md); the progress table below shows what has landed. This page describes what v0.6.0 is meant to do. There are no dates: work lands when it meets its gate. Tell us what you would use in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
 
 **Goal:** OpenBench AI should be as useful to one person choosing a model for their own work as it is to a small team running evaluations every week, and it should spend as few of their credits as possible to get there.
 
@@ -62,6 +62,20 @@ The stages run in order, and each one ends with something usable. There are no f
 | **4. Smarter spending and variants** | Pilot-then-plan, early stopping, prompts and settings as named variants | A comparison stops early with a valid result |
 | **5. Routine for a lab** | Suite file, baseline check, trends, new adapters, Hub import, multi-turn tasks | A lab can run one command in CI |
 | **6. Harden and release** | Independent review of the new statistics, documentation, release candidate | Every release gate is green on GitHub Actions |
+
+## Progress
+
+On `main` so far (not yet released):
+
+| Theme | Landed |
+| --- | --- |
+| 2. Count the cost | Token prices on the command line, a dry run with an estimated cost ceiling, and tokens and cost in `runs show` and on the dashboard |
+| 3. Tasks without an answer key | Judge criteria presets ([#67](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/67)), the `regex_match` metric ([#79](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/79)), and the metric hook that the rubric judge ([#69](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/69)) builds on |
+| 5. Compare more than models | `--system-prompt`, `--temperature` and `--max-tokens` on `run` |
+| 6. Evaluation as a routine | Clustered intervals ([#90](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/90)), ranking against a baseline ([#71](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/71)), and a Docker image ([#89](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/89), released in v0.5.1) |
+| 7. First five minutes | `openbench doctor`, and Dependabot for the workflows ([#87](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/87), released in v0.5.1) |
+
+Themes 1 and 4 have not started.
 
 ## Release gates
 

@@ -16,6 +16,32 @@ MIN_RECOMMENDED_RESAMPLES = 1_000
 METHOD = "paired_percentile_bootstrap"
 
 
+def _cluster_totals(
+    values: Sequence[float], clusters: Sequence[str | int],
+) -> list[tuple[float, int]]:
+    """Return each cluster's sum and size, ordered by label for reproducible sampling."""
+    if isinstance(clusters, (str, bytes)) or len(clusters) != len(values):
+        raise ValueError("clusters must have one label per value")
+    groups: dict[str | int, list[float]] = {}
+    for label, value in zip(clusters, values, strict=True):
+        if isinstance(label, bool) or not isinstance(label, (int, str)) or (
+            isinstance(label, str) and not label.strip()
+        ):
+            raise ValueError("cluster labels must be non-empty strings or integers")
+        groups.setdefault(label, []).append(value)
+    # Integers and strings have distinct identities (e.g. 1 and "1").
+    ordered = sorted(groups, key=lambda label: (isinstance(label, str), label))
+    return [(math.fsum(groups[label]), len(groups[label])) for label in ordered]
+
+
+def cluster_warnings(count: int) -> list[StatWarning]:
+    """Warn when group-level inference relies on fewer than 20 independent clusters."""
+    if count < 20:
+        return [StatWarning("few_clusters", f"Only {count} independent clusters; "
+                            "inference can be unstable with fewer than 20.")]
+    return []
+
+
 def _validate(values: Sequence[float], confidence_level: float, resamples: int) -> list[float]:
     if not 0.5 <= confidence_level <= 0.999:
         raise ValueError("confidence_level must be within [0.5, 0.999]")
@@ -33,13 +59,15 @@ def bootstrap_mean_ci(
     arm_a: str = "",
     arm_b: str = "",
     strata: Sequence[str] | None = None,
+    clusters: Sequence[str | int] | None = None,
 ) -> ConfidenceInterval:
     """Percentile bootstrap CI for the mean of ``values``.
 
     ``values`` are per-item values (one model) or paired differences y_B - y_A, already
     aligned, filtered and sorted by item ID by the caller. With ``strata``, resampling is
     done within each stratum, keeping each stratum's size, using one stream per stratum
-    (purpose ``stratum:<label>``).
+    (purpose ``stratum:<label>``). With ``clusters``, draw whole clusters with replacement
+    and divide the sampled sum by the number of items in that draw.
     """
     data = _validate(values, confidence_level, resamples)
     require_int("analysis_seed", analysis_seed)
@@ -48,7 +76,12 @@ def bootstrap_mean_ci(
     labels = None if strata is None else [str(label) for label in strata]
     if labels is not None and len(labels) != n:
         raise ValueError("strata must have one label per value")
+    if clusters is not None and strata is not None:
+        raise ValueError("strata and clusters cannot be combined")
+    blocks = None if clusters is None else _cluster_totals(data, clusters)
     warnings: list[StatWarning] = []
+    if blocks is not None:
+        warnings.extend(cluster_warnings(len(blocks)))
     if resamples < MIN_RECOMMENDED_RESAMPLES:
         warnings.append(
             StatWarning(
@@ -59,23 +92,23 @@ def bootstrap_mean_ci(
         )
     common = {
         "confidence_level": confidence_level,
-        "method": METHOD,
+        "method": METHOD if blocks is None else "cluster_percentile_bootstrap",
         "resamples": resamples,
         "sample_count": n,
         "analysis_seed": analysis_seed,
         "stratified": strata is not None,
     }
-    if n < 2:
+    estimate = math.fsum(data) / n if n else None
+    if n < 2 or (blocks is not None and len(blocks) < 2):
         return ConfidenceInterval(
-            estimate=data[0] if n == 1 else None,
+            estimate=estimate,
             lower=None,
             upper=None,
             standard_error=None,
-            unavailable_reason="insufficient_items",
+            unavailable_reason="insufficient_items" if blocks is None else "insufficient_clusters",
             warnings=tuple(warnings),
             **common,
         )
-    estimate = math.fsum(data) / n
     if all(v == data[0] for v in data):
         warnings.append(
             StatWarning(
@@ -93,7 +126,13 @@ def bootstrap_mean_ci(
         )
 
     means: list[float] = []
-    if labels is None:
+    # One cluster per item is the item bootstrap, including its seeded draw order.
+    if blocks is not None and len(blocks) < n:
+        rng = derive_stream(analysis_seed, "cluster_bootstrap", metric, arm_a, arm_b)
+        for _ in range(resamples):
+            draw = [rng.choice(blocks) for _ in blocks]
+            means.append(math.fsum(total for total, _ in draw) / sum(size for _, size in draw))
+    elif labels is None:
         rng = derive_stream(analysis_seed, "bootstrap", metric, arm_a, arm_b)
         getrandbits = rng.getrandbits
         bit_len = n.bit_length()

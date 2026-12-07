@@ -490,7 +490,21 @@ def test_version_includes_python_and_platform(capsys):
     assert out.startswith("openbench ") and f"Python {platform.python_version()}" in out and "\n" not in out
 
 
-@pytest.mark.parametrize("argv", [["run"], ["analyze"], ["evaluate"], ["preferences", "create"]])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run"],
+        ["analyze"],
+        ["evaluate"],
+        ["validate-dataset"],
+        ["dataset-card"],
+        ["runs", "verify"],
+        ["runs", "resume"],
+        ["preferences", "create"],
+        ["preferences", "validate"],
+        ["preferences", "analyze"],
+    ],
+)
 def test_main_commands_show_examples(argv):
     parser = build_parser()
     sub = parser

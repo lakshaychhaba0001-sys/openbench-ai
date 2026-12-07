@@ -20,6 +20,7 @@ from openbench.performance import (
     PerformanceReport,
     PricingConfig,
     RequestTelemetry,
+    estimate_local_tokens,
 )
 from openbench.security import redact_prompt_if_private, sanitize_error_message
 
@@ -348,8 +349,8 @@ class ExecutionEngine:
                             t_tok = tok_usage.get("total_tokens")
                         elif self.config.estimate_missing_tokens:
                             tok_source = "locally_estimated"
-                            p_tok = max(1, int(round(len(record.prompt.split()) * 1.3)))
-                            c_tok = max(1, int(round(len(resp_item.response.split()) * 1.3)))
+                            p_tok = estimate_local_tokens(record.prompt)
+                            c_tok = estimate_local_tokens(resp_item.response)
                             t_tok = p_tok + c_tok
                             tok_usage = {
                                 "prompt_tokens": p_tok,

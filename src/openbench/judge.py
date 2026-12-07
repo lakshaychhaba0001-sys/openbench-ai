@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import string
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -88,13 +89,18 @@ JUDGE_LIMITATION = (
 
 
 def parse_verdict(text: str) -> str | None:
-    """Map judge output to '1', '2' or 'tie' (first match on the first non-empty line)."""
+    """Map judge output to '1', '2' or 'tie', or None when it cannot be read.
+
+    Only the first non-empty line is read. It must mention exactly one distinct verdict token
+    among ``1``, ``2`` and ``tie`` (case-insensitive); a repeated token counts once. A line with
+    none, or with two or more different tokens such as "2, not 1", is unparsed.
+    """
     for line in (text or "").splitlines():
         line = line.strip().strip("*").strip()
         if not line:
             continue
-        m = _VERDICT.search(line)
-        return m.group(1).lower() if m else None
+        tokens = {token.lower() for token in _VERDICT.findall(line.rstrip(string.punctuation))}
+        return tokens.pop() if len(tokens) == 1 else None
     return None
 
 
@@ -261,7 +267,7 @@ class PairwiseJudge:
             warnings.append({"code": "low_position_consistency", "message": f"{inconsistent} of {len(tasks)} pairs changed verdict when the order was swapped."})
         failed = sum(1 for t in tasks if t["status"] == "unparsed_or_failed")
         if failed:
-            warnings.append({"code": "unparsed_verdicts", "message": f"{failed} pair(s) had a failed request or an answer that was not 1, 2 or tie."})
+            warnings.append({"code": "unparsed_verdicts", "message": f"{failed} pair(s) had a failed request or a first line that did not name exactly one of 1, 2 or tie."})
         payload = {
             "analysis": "llm_judge_pairwise",
             "judge": {

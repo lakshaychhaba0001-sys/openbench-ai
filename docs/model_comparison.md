@@ -33,6 +33,8 @@ result = PairedComparisonEngine().compare(arms, ["exact_match", "f1"], Compariso
 
 ## Methods
 
+By default, the independent unit is a paired item.
+
 | [Metric kind](glossary.md#score-kind-score_kind) | [Confidence interval](glossary.md#confidence-interval) | Test of no difference | Effect sizes |
 | --- | --- | --- | --- |
 | `binary`, one repetition per arm | Paired percentile bootstrap | Exact [McNemar test](glossary.md#mcnemar-test) | [Discordant counts](glossary.md#discordance), risk difference, wins/losses/ties |
@@ -45,7 +47,9 @@ Every test of no difference across all pairs and metrics forms one family. Raw a
 
 Each category and difficulty breakdown entry carries `"descriptive_only": true` unless `--stratum-tests` is used. That means no multiplicity-adjusted hypothesis test was run for that stratum — it does **not** mean there is no interval: the entry still includes a bootstrap confidence interval. Use `--stratum-tests` to add the breakdowns to the test family (with multiplicity adjustment) instead of leaving them descriptive-only.
 
-When `--stratum-tests` is enabled, a stratum with only one paired item is still reported as `"descriptive_only": true`, because the `policy.stratum_tests and n >= 2` check in `PairedComparisonEngine._breakdown` requires at least two paired items before a category or difficulty group joins the test family.
+With `--stratum-tests`, the default item-wise analysis reports a stratum with one paired
+item as `"descriptive_only": true`. With `--cluster-by`, breakdowns are descriptive.
+A stratum needs at least two clusters for a confidence interval.
 
 The **failure-rate comparison** tests paired failure indicators (missing or invalid) per arm pair. It forms its own Holm family.
 
@@ -60,6 +64,52 @@ The **failure-rate comparison** tests paired failure indicators (missing or inva
 Wording rules: a non-significant difference is reported as "No statistically significant difference was detected (adjusted p = ...). The CI [L, U] is compatible with differences in this range." It is never reported as "equivalent" or "the same".
 
 See [statistical_methodology.md](statistical_methodology.md) for assumptions and exact or approximate status.
+
+### Questions that share a passage, conversation or source
+
+When several questions depend on the same passage, one model's advantage on that passage
+can affect all of its answers. Give each dataset record a field such as
+`"metadata": {"cluster_id": "passage-17"}`, using the same ID for questions from that passage.
+Pass the dotted field name when comparing two or more arms.
+
+```bash
+openbench analyze --results results/model_a.json results/model_b.json \
+  --metrics exact_match --cluster-by metadata.cluster_id --format markdown
+```
+
+Each question still counts once toward the mean difference, even when passages have
+different numbers of questions. The confidence interval resamples whole passages.
+The difference test for binary and continuous scores is `cluster_sign_flip`: swapping
+models swaps all answers from a passage together. Each comparison reports the item count,
+cluster count and number of items without a cluster ID. Fewer than 20 clusters trigger a
+warning. With fewer than two, the report gives the available descriptive scores and leaves
+the interval and p-value unavailable.
+
+`evaluate` and `run` automatically save `metadata.cluster_id` when present. For a custom
+path such as `metadata.passage_info.passage`, add `--save-item-metadata` when creating the results.
+This saves the record's metadata after redaction. The cluster ID belongs to the item.
+Its ID must be the same nonempty string or integer across arms and repetitions. A label
+present in one source and missing in another counts as a conflict. Conflicting IDs,
+invalid types and redacted values produce an error naming the item and field.
+
+When every source lacks an item's ID (field absent, null or blank), the item gets its own
+one-item cluster. The report warns whenever this happens and gives the number of affected
+items in `missing_cluster_id_count`. If every item lacks an ID, the report explicitly
+identifies the grouping as equivalent to an item-wise analysis.
+
+To recover the intended groups for older evaluation files, score the saved responses again
+against the labeled dataset. For example, the following regenerates one input offline. Repeat
+with the second model's response file and output path.
+
+```bash
+openbench evaluate --dataset questions.jsonl --responses responses_a.json \
+  --metrics exact_match --output results/model_a.json
+```
+
+Grouping applies to paired comparisons, including comparisons of repeat groups.
+For a standalone variability report, analyze one repeat group separately.
+`--cluster-by` cannot be combined with `--stratified-bootstrap`, `--stratum-tests` or
+`--equivalence-margin`.
 
 ### Equivalence for continuous metrics (v0.5.0)
 
@@ -110,4 +160,5 @@ The JSON output contains:
 - the multiplicity families;
 - limitations and provenance.
 
-Markdown and CSV are rendered from the same payload. When an arm is a repeat group, its variability report is included.
+Markdown, CSV and HTML are rendered from the same payload. Item-wise comparisons
+include a variability report for each arm that is a repeat group.

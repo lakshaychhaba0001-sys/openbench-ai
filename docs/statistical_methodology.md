@@ -18,9 +18,9 @@ analysed items.
 
 ## 1. Unit of analysis and estimands
 
-- The unit is the **dataset item**. With repeated runs, an item's value is the mean of its
-  metric over that model's valid repetitions. The effective sample size is the number of
-  items, never items × repetitions.
+- By default the independent unit is the **dataset item**. With repeated runs, an item's
+  value is the mean of its metric over that model's valid repetitions. Each item counts once.
+  With clustered paired analysis, the independent units are the groups of items (section 14).
 - **Paired difference:** d_i = y_B,i − y_A,i, with A the baseline and B the challenger. The
   estimand is the population mean difference Δ = E[d], treating the analysed items as a
   random sample from a larger population of similar items.
@@ -358,18 +358,63 @@ arguments above depends on them.
 ## 14. Paired comparison pipeline (`openbench analyze`)
 
 1. **Alignment.** Items are aligned on record IDs. An arm's per-item value is the mean of
-   its valid repetitions; the unit of analysis is the item, never item × repetition.
+   its valid repetitions. Each aligned item contributes one value to the point estimate.
 2. **Missing data.** `complete_case` (default) uses items valid in both arms;
    `missing_as_failure` scores missing or invalid outputs 0.0. The policy, the sample count
    and the exclusions by reason are recorded.
-3. **Method selection by `score_kind`** (section 2). Binary metrics with one repetition per
-   arm use exact McNemar. Continuous metrics and repeated binary metrics use the sign-flip
+3. **Default method selection by `score_kind`** (section 2). Binary metrics with one repetition
+   per arm use exact McNemar. Continuous metrics and repeated binary metrics use the sign-flip
    test. Unknown metrics get a CI only. The CI is always the paired percentile bootstrap.
 4. **Multiplicity.** Every difference test forms one family (Holm by default); equivalence
    forms a separate Holm family; failure-rate comparisons form a third. Category and
    difficulty breakdowns are descriptive unless stratum tests are requested.
 5. **Compatibility.** Hard incompatibilities (record content, metric version, options or
    normalization) block inference. The exploratory mode is descriptive only.
+
+### Clustered paired comparisons
+
+When `--cluster-by` names a metadata field, the sampling units are the **independent
+clusters**. Scores within a cluster may be dependent. Let `S_g` be the sum of the paired
+differences in cluster `g` and `n_g` its item count. The estimate is
+`sum(S_g) / sum(n_g)`, so larger clusters contribute more items. For the approximate
+percentile interval each bootstrap draw samples the observed number of clusters with
+replacement and computes this same ratio using the sizes of the sampled clusters.
+
+Each aligned item must agree across arms and repetitions on its cluster ID and on whether
+that ID is missing. An item whose ID is absent, null or blank in every source forms its
+own singleton. The report warns if any items needed this fallback and reports both the
+cluster count and the missing-ID item count for each comparison. With all IDs missing,
+the resampling units are the individual items and the analysis is equivalent to item-wise inference.
+
+The two-sided `cluster_sign_flip` test flips one sign on each whole-cluster sum `S_g`
+for binary and continuous metrics. Independent clusters and exchangeability of the two
+arms for each whole cluster give the sharp null under which sign randomization is exact.
+A zero mean difference alone gives an approximate justification. The enumeration limit
+applies to the number of nonzero cluster sums (20 by default). Above that limit, the
+test samples signs and applies the Monte Carlo correction from section 5. For single-run
+binary scores with one item per cluster, the number of positive discordances has an
+exact binomial distribution under sign flips. It gives the McNemar p-value at any size.
+
+With at least two clusters, all-zero cluster sums give p = 1 even when individual
+items differ. Fewer than 20 clusters trigger an instability warning and fewer than two
+leave the CI and test unavailable. Category, difficulty and failure-rate results show
+counts for their own items. Clustered breakdowns are descriptive. The CLI rejects
+`--stratum-tests` and `--stratified-bootstrap` with `--cluster-by`.
+
+**Null calibration.** A fixed-seed simulation (seed 90) generated 1,200 datasets of
+12 independent passages with four binary questions each. Each passage favored either
+model with equal probability. Each question independently followed its passage's sign
+with probability 0.85, giving zero marginal difference and within-passage correlation
+0.49. At a nominal 5% level the cluster test rejected in 41 trials (3.42%) and the
+item-wise exact McNemar test in 211 (17.58%). For a true 5% rejection rate, the 99.9th
+percentile is 85 rejections across 1,200 independent trials. The observed rates describe
+this simulation design.
+
+An exact check with nine independent passages and two identical differences per passage
+gave 20 clustered rejections versus 92 item-wise rejections across all 512 equiprobable
+null datasets. With the statistical reference dependencies installed, run
+`python -m pytest tests/reference/test_reference_clustered.py` to reproduce both checks
+and the independent bootstrap and permutation comparisons.
 
 ## 15. Repeated-run variability
 

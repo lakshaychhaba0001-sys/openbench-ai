@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from openbench import __version__
 from openbench.adapters import (
@@ -39,11 +40,12 @@ from openbench.evaluator import (
     Evaluator,
     ResponseLoader,
 )
-from openbench.exceptions import OpenBenchError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
 from openbench.experiments import ExperimentManager
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
+from openbench.performance import PricingConfig, estimate_local_tokens, format_cost_amount
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
 
@@ -99,6 +101,10 @@ _DOCTOR_EXTRAS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 )
 
 
+#: Names under which the OpenAI-compatible provider can be selected.
+_OPENAI_COMPATIBLE_NAMES = frozenset({"openai_compatible", "openai", "openai-compatible"})
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the OpenBench AI CLI argument parser (preserving all v0.1.0 & v0.2.0 commands + v0.3.0 commands)."""
     parser = argparse.ArgumentParser(
@@ -118,6 +124,11 @@ def build_parser() -> argparse.ArgumentParser:
     val_parser = subparsers.add_parser(
         "validate-dataset",
         help="Validate a JSONL dataset file or directory of JSONL files.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench validate-dataset datasets/reasoning/sample.jsonl",
+            "openbench validate-dataset datasets/reasoning --quality-checks --output audit.md",
+        ),
     )
     val_parser.add_argument(
         "dataset_path",
@@ -171,6 +182,11 @@ def build_parser() -> argparse.ArgumentParser:
         required=False,
         type=str,
         help="Path to a YAML evaluation configuration profile.",
+    )
+    eval_parser.add_argument(
+        "--save-item-metadata",
+        action="store_true",
+        help="Retain additional dataset metadata in per-item results for custom --cluster-by paths.",
     )
     eval_parser.add_argument(
         "--responses",
@@ -351,6 +367,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to a JSONL dataset file or directory.",
     )
     run_parser.add_argument(
+        "--save-item-metadata",
+        action="store_true",
+        help="Retain additional dataset metadata in per-item results for custom --cluster-by paths.",
+    )
+    run_parser.add_argument(
         "--provider",
         required=False,
         type=str,
@@ -449,6 +470,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Directory for storing experiment runs (default: experiments).",
     )
     run_parser.add_argument(
+        "--prompt-cost-per-1k",
+        type=float,
+        default=None,
+        help="v0.6.0: prompt token price per 1,000 tokens (>= 0); overrides performance.pricing.",
+    )
+    run_parser.add_argument(
+        "--completion-cost-per-1k",
+        type=float,
+        default=None,
+        help="v0.6.0: completion token price per 1,000 tokens (>= 0); overrides performance.pricing.",
+    )
+    run_parser.add_argument(
+        "--currency",
+        type=str,
+        default=None,
+        help="v0.6.0: currency code for CLI token pricing (default: USD); requires both cost flags.",
+    )
+    run_parser.add_argument(
         "--output",
         required=False,
         default=None,
@@ -518,6 +557,12 @@ def build_parser() -> argparse.ArgumentParser:
     runs_verify_p = runs_subparsers.add_parser(
         "verify",
         help="Verify cryptographic SHA-256 artifact checksums and provenance of a run.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench runs verify run_<id>",
+            "openbench runs verify run_<id> --quality-checks --audit-output audit.md",
+            "openbench runs verify grp_<id> --format json",
+        ),
     )
     runs_verify_p.add_argument("run_id", type=str)
     runs_verify_p.add_argument("--experiments-dir", type=str, default=None)
@@ -535,10 +580,25 @@ def build_parser() -> argparse.ArgumentParser:
     runs_resume_p = runs_subparsers.add_parser(
         "resume",
         help="Resume an interrupted or partial provider-executed experiment run.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench runs resume run_<id>",
+            "openbench runs resume run_<id> --experiments-dir experiments",
+            "openbench runs resume run_<id> --api-key-env MY_PROVIDER_KEY",
+        ),
     )
     runs_resume_p.add_argument("run_id", type=str)
     runs_resume_p.add_argument("--experiments-dir", type=str, default=None)
     runs_resume_p.add_argument("--cache-dir", type=str, default=None)
+    runs_resume_p.add_argument(
+        "--api-key-env",
+        dest="key_env_name",
+        type=str,
+        default=None,
+        help="v0.6.0: environment variable holding the API key for an openai_compatible run. "
+        "The name is not stored with a run, so it is required when the run used a remote "
+        "endpoint; local endpoints default to OPENAI_API_KEY.",
+    )
 
     runs_compare_p = runs_subparsers.add_parser(
         "compare",
@@ -703,6 +763,11 @@ def build_parser() -> argparse.ArgumentParser:
     card_parser = subparsers.add_parser(
         "dataset-card",
         help="v0.5.0: generate a dataset card (facts computed from the data, author sections left as TODO).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench dataset-card datasets/reasoning/sample.jsonl",
+            "openbench dataset-card datasets/reasoning/sample.jsonl --format html --output dataset-card.html",
+        ),
     )
     card_parser.add_argument("dataset_path", type=str)
     card_parser.add_argument(
@@ -764,6 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor_parser.add_argument(
         "--api-key-env",
+        dest="env_var_name",
         type=str,
         default=None,
         help="v0.6.0: environment variable that should hold the provider API key "
@@ -864,6 +930,12 @@ def build_parser() -> argparse.ArgumentParser:
         "equivalence (finite-sample guarantee, needs many items); 'descriptive' reports v0.4.0 values only.",
     )
     ana_parser.add_argument("--stratified-bootstrap", action="store_true")
+    ana_parser.add_argument(
+        "--cluster-by", metavar="METADATA_PATH",
+        help="Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). "
+        "Items without an ID each form their own group. Incompatible with --stratified-bootstrap, "
+        "--stratum-tests and --equivalence-margin.",
+    )
     ana_parser.add_argument("--stratum-tests", action="store_true")
     ana_parser.add_argument("--exploratory", action="store_true", help="Descriptive-only comparison of incompatible inputs.")
     ana_parser.add_argument("--exploratory-reason", type=str, default=None)
@@ -900,12 +972,28 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--show-reference", action="store_true", help="Include reference answers in tasks.")
     pc.add_argument("--csv", action="store_true", help="Also write tasks.csv.")
     pc.add_argument("--overwrite", action="store_true", help="Allow overwriting existing task files.")
-    pv = pref_sub.add_parser("validate", help="Validate completed annotation files against a task key.")
+    pv = pref_sub.add_parser(
+        "validate",
+        help="Validate completed annotation files against a task key.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench preferences validate --key prefs/tasks.key.json --annotations prefs/annotations.jsonl",
+            "openbench preferences validate --key prefs/tasks.key.json --annotations annotator_a.jsonl annotator_b.jsonl --format json",
+        ),
+    )
     pv.add_argument("--key", required=True, type=str)
     pv.add_argument("--annotations", required=True, nargs="+")
     pv.add_argument("--annotators", type=str, default=None, help="Optional roster file (one annotator ID per line).")
     pv.add_argument("--format", choices=["text", "json"], default="text")
-    pa = pref_sub.add_parser("analyze", help="Analyse validated annotations (win rates, agreement, optional Elo).")
+    pa = pref_sub.add_parser(
+        "analyze",
+        help="Analyse validated annotations (win rates, agreement, optional Elo).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_examples(
+            "openbench preferences analyze --key prefs/tasks.key.json --annotations prefs/annotations.jsonl",
+            "openbench preferences analyze --key prefs/tasks.key.json --annotations prefs/annotations.jsonl --elo --output preference-report.md",
+        ),
+    )
     pa.add_argument("--key", required=True, nargs="+")
     pa.add_argument("--annotations", required=True, nargs="+")
     pa.add_argument("--annotators", type=str, default=None)
@@ -1100,6 +1188,8 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
             ids_file=getattr(args, "ids_file", None),
         )
 
+    if getattr(args, "save_item_metadata", False):
+        config.save_item_metadata = True
     dataset = DatasetLoader.load(dataset_path)
     response_sets = ResponseLoader.load_all(args.responses)
     evaluator = Evaluator(config=config)
@@ -1591,6 +1681,40 @@ def _handle_run(args: argparse.Namespace) -> int:
         print("Error: --max-tokens must be >= 1.", file=sys.stderr)
         return 2
 
+    prompt_cost = getattr(args, "prompt_cost_per_1k", None)
+    completion_cost = getattr(args, "completion_cost_per_1k", None)
+    currency = getattr(args, "currency", None)
+    cli_pricing: PricingConfig | None = None
+    if (prompt_cost is None) != (completion_cost is None):
+        print(
+            "Error: Specify both --prompt-cost-per-1k and --completion-cost-per-1k together.",
+            file=sys.stderr,
+        )
+        return 2
+    if prompt_cost is not None and completion_cost is not None:
+        if not math.isfinite(prompt_cost) or not math.isfinite(completion_cost):
+            print("Error: Token pricing rates must be finite numbers >= 0.", file=sys.stderr)
+            return 2
+        curr = (currency if currency is not None else "USD").strip()
+        if not curr:
+            print("Error: --currency must be a non-empty string.", file=sys.stderr)
+            return 2
+        try:
+            cli_pricing = PricingConfig(
+                prompt_cost_per_1k_tokens=prompt_cost,
+                completion_cost_per_1k_tokens=completion_cost,
+                currency=curr,
+            )
+        except ConfigurationError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    elif currency is not None:
+        print(
+            "Error: --currency requires both --prompt-cost-per-1k and --completion-cost-per-1k.",
+            file=sys.stderr,
+        )
+        return 2
+
     profile = ProfileLoader.load_file(args.config) if args.config else None
 
     dataset_path = args.dataset or (profile.dataset_path if profile else None)
@@ -1614,11 +1738,7 @@ def _handle_run(args: argparse.Namespace) -> int:
 
     system_prompt = getattr(args, "system_prompt", None)
     if system_prompt is not None:
-        if str(provider_name).strip().lower() not in {
-            "openai_compatible",
-            "openai",
-            "openai-compatible",
-        }:
+        if str(provider_name).strip().lower() not in _OPENAI_COMPATIBLE_NAMES:
             print(
                 "Error: --system-prompt is only supported for the openai_compatible provider.",
                 file=sys.stderr,
@@ -1670,7 +1790,7 @@ def _handle_run(args: argparse.Namespace) -> int:
         use_cache=use_cache,
         estimate_missing_tokens=base_exec.estimate_missing_tokens,
         privacy_mode=base_exec.privacy_mode,
-        pricing=base_exec.pricing,
+        pricing=cli_pricing if cli_pricing is not None else base_exec.pricing,
         max_requests_per_minute=(
             args.max_requests_per_minute
             if getattr(args, "max_requests_per_minute", None) is not None
@@ -1689,13 +1809,34 @@ def _handle_run(args: argparse.Namespace) -> int:
     if getattr(args, "dry_run", False):
         dataset = DatasetLoader.load(dataset_path)
         item_count = len(dataset)
+        total_requests = item_count * repeat_count
         print("Dry run summary:")
         print(f"Provider: {provider_name}")
         print(f"Model: {model_name}")
         print(f"Dataset: {dataset_path}")
         print(f"Items: {item_count}")
         print(f"Repetitions: {repeat_count}")
-        print(f"Total requests: {item_count * repeat_count}")
+        print(f"Total requests: {total_requests}")
+        if exec_cfg.pricing is not None:
+            prompt_tokens = (
+                sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
+            )
+            # A system prompt is sent with every request (openai_compatible only).
+            system_text = (
+                prov_cfg.get("system_prompt")
+                if str(provider_name).strip().lower() in _OPENAI_COMPATIBLE_NAMES
+                else None
+            )
+            prompt_note = "prompt tokens estimated locally"
+            if system_text:
+                prompt_tokens += estimate_local_tokens(str(system_text)) * total_requests
+                prompt_note += ", system prompt included"
+            completion_tokens = total_requests * gen_cfg.max_tokens
+            cost = exec_cfg.pricing.estimate_cost(prompt_tokens, completion_tokens)
+            print(
+                f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
+                f"{cost['currency']} ({prompt_note}; completions counted at max_tokens)"
+            )
         print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
         return 0
 
@@ -1716,6 +1857,8 @@ def _handle_run(args: argparse.Namespace) -> int:
             metric_names=list(args.metrics) if args.metrics else list(DEFAULT_METRIC_NAMES)
         )
 
+    if getattr(args, "save_item_metadata", False):
+        eval_cfg.save_item_metadata = True
     dataset = DatasetLoader.load(dataset_path)
     cache_dir = args.cache_dir or (profile.cache_dir if profile else None)
     cache = ResponseCache(cache_dir=cache_dir, enabled=use_cache)
@@ -1868,18 +2011,10 @@ def _print_runs_export(runs: list[Any], *, output_format: str, wide: bool) -> No
 
 
 def _performance_lines(perf: Any) -> tuple[str, str]:
-    """Token and cost text for `runs show`; older runs may lack usable performance data."""
-    usage = perf.get("token_usage_summary") if isinstance(perf, dict) else None
-    if not isinstance(usage, dict) or usage.get("total_tokens") is None:
-        return "unavailable", "unavailable"
-    tokens = (
-        f"{usage['total_tokens']} total, {usage.get('total_prompt_tokens')} prompt, "
-        f"{usage.get('total_completion_tokens')} completion (source: {usage.get('source')})"
-    )
-    cost = perf.get("estimated_cost")
-    if not isinstance(cost, dict) or cost.get("estimated_total_cost") is None:
-        return tokens, "not estimated (no prices given)"
-    return tokens, f"{cost['estimated_total_cost']} {cost.get('currency', '')}".strip()
+    """Token and cost text for `runs show`; delegates to the shared formatter."""
+    from openbench.performance import format_performance_lines
+
+    return format_performance_lines(perf)
 
 
 def _handle_runs(args: argparse.Namespace) -> int:
@@ -1988,7 +2123,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
-        provider = _provider_from_stored_run(info)
+        try:
+            provider = _provider_from_stored_run(info, getattr(args, "key_env_name", None))
+        except _ResumeKeyVariableError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
         rec, _, _ = manager.resume_run(args.run_id, provider=provider, cache=cache)
         print(
@@ -2043,8 +2182,45 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
     )
 
 
-def _provider_from_stored_run(info: dict[str, Any]):
-    gen = info.get("generation_configuration") or {}
+#: Hosts for which a resumed run may fall back to the default key variable: this machine,
+#: and the API that the default variable is named after.
+_DEFAULT_KEY_VARIABLE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "api.openai.com"})
+
+
+class _ResumeKeyVariableError(ConfigurationError):
+    """`runs resume` cannot tell which environment variable holds the run's API key."""
+
+
+def _resume_key_variable(info: dict[str, Any], key_env_name: str | None) -> str | None:
+    """Return the key variable name to use when resuming a stored run, or None to keep the default.
+
+    A run does not store the name of its key variable. For a remote endpoint, falling back to
+    the default variable could send that key to a different provider, so the name must be given.
+    """
+    if key_env_name is not None:
+        key_env_name = key_env_name.strip()
+        if not key_env_name:
+            raise _ResumeKeyVariableError("--api-key-env must name an environment variable.")
+    if str(info.get("model_provider", "")).strip().lower() not in _OPENAI_COMPATIBLE_NAMES:
+        return None
+    if key_env_name is not None:
+        return key_env_name
+    endpoint = (info.get("generation_configuration") or {}).get("endpoint")
+    host = urlparse(str(endpoint)).hostname if endpoint else None
+    if host is None or host.lower() in _DEFAULT_KEY_VARIABLE_HOSTS:
+        return None
+    raise _ResumeKeyVariableError(
+        f"this run used the remote endpoint host '{host}', and the name of its API key variable "
+        "is not stored with a run. Pass --api-key-env NAME (for example --api-key-env "
+        f"{DEFAULT_API_KEY_ENV} if that is the variable you used) so the right key is sent."
+    )
+
+
+def _provider_from_stored_run(info: dict[str, Any], key_env_name: str | None = None):
+    gen = dict(info.get("generation_configuration") or {})
+    variable = _resume_key_variable(info, key_env_name)
+    if variable is not None:
+        gen["api_key_env"] = variable
     return _instantiate_provider_from_args_or_profile(
         provider_name=info["model_provider"],
         model_name=info["model_name"],
@@ -2126,7 +2302,11 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         print(f"Error: repeat group '{group_id}' has no member runs to resume from.", file=sys.stderr)
         return 1
     info = group["members"][0].to_dict()
-    provider = _provider_from_stored_run(info)
+    try:
+        provider = _provider_from_stored_run(info, getattr(args, "key_env_name", None))
+    except _ResumeKeyVariableError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
     result = manager.resume_group(group_id, provider=provider, cache=cache)
     for rec in result.records:
@@ -2202,6 +2382,9 @@ def _handle_analyze(args: argparse.Namespace) -> int:
 
     if len(arms) == 1:
         arm = arms[0]
+        if args.cluster_by is not None:
+            print("Error: --cluster-by requires at least two arms for a paired comparison.", file=sys.stderr)
+            return 2
         if arm.repetitions < 2:
             print(
                 "Error: analyze needs at least two arms to compare, or one repeat group "
@@ -2237,6 +2420,7 @@ def _handle_analyze(args: argparse.Namespace) -> int:
             baseline=args.baseline,
             selected_ids=selected,
             continuous_equivalence=getattr(args, "continuous_equivalence", "descriptive"),
+            cluster_by=args.cluster_by,
         )
         result = PairedComparisonEngine().compare(arms, args.metrics, policy)
         payload = result.to_dict()
@@ -2250,8 +2434,13 @@ def _handle_analyze(args: argparse.Namespace) -> int:
                 arm_label=arm.arm_id,
             )
             for arm in arms
-            if arm.repetitions >= 2
+            if arm.repetitions >= 2 and args.cluster_by is None
         }
+        if args.cluster_by is not None and any(arm.repetitions >= 2 for arm in arms):
+            payload["limitations"].append(
+                "The separate repeated-run variability analysis uses item-level resampling and "
+                "is omitted from clustered comparisons. Analyze a repeat group on its own to see it."
+            )
 
     payload = redact_sensitive_data(payload)
     output_format = args.format or _format_from_output_extension(
@@ -2477,19 +2666,20 @@ def _module_available(module: str) -> bool:
 
 def _handle_doctor(args: argparse.Namespace) -> int:
     """Check the local environment offline and print a fix for every failed check (#208, #216)."""
-    api_key_env = getattr(args, "api_key_env", None)
-    key_required = api_key_env is not None
-    if api_key_env is None:
-        api_key_env = "OPENAI_API_KEY"
-    api_key_env = api_key_env.strip()
-    if not api_key_env:
+    # Only the *name* of the environment variable is handled and printed here, never its value.
+    env_name = getattr(args, "env_var_name", None)
+    key_required = env_name is not None
+    if env_name is None:
+        env_name = "OPENAI_API_KEY"
+    env_name = env_name.strip()
+    if not env_name:
         print("Error: --api-key-env must name an environment variable.", file=sys.stderr)
         return 2
 
     version = sys.version_info
     python_version = f"{version[0]}.{version[1]}.{version[2]}"
     python_ok = (version[0], version[1]) >= _MIN_PYTHON_VERSION
-    key_set = bool(os.environ.get(api_key_env))
+    key_set = bool(os.environ.get(env_name))
 
     checks: list[dict[str, str | None]] = [
         {
@@ -2534,7 +2724,7 @@ def _handle_doctor(args: argparse.Namespace) -> int:
             {
                 "name": "api_key",
                 "status": "ok",
-                "detail": f"API key variable {api_key_env}: set",
+                "detail": f"API key variable {env_name}: set",
                 "fix": None,
             }
         )
@@ -2543,9 +2733,9 @@ def _handle_doctor(args: argparse.Namespace) -> int:
             {
                 "name": "api_key",
                 "status": "fail",
-                "detail": f"API key variable {api_key_env}: not set",
+                "detail": f"API key variable {env_name}: not set",
                 "fix": (
-                    f"export {api_key_env}=... (or set it in your shell or CI), "
+                    f"export {env_name}=... (or set it in your shell or CI), "
                     "or pass --api-key-env NAME for another variable."
                 ),
             }

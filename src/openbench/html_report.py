@@ -14,7 +14,7 @@ import html
 import math
 from typing import Any
 
-from openbench.reporting_v040 import REPORT_DOC_LINKS, fmt, fmt_ci, fmt_p
+from openbench.reporting_v040 import REPORT_DOC_LINKS, _cluster_cells, fmt, fmt_ci, fmt_p
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 
@@ -24,7 +24,7 @@ STYLE = """
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
 main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
-h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 18px; margin: 32px 0 8px; } h3 { font-size: 15px; margin: 20px 0 6px; }
+h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 18px; margin: 32px 0 8px; } h3 { font-size: 15px; margin: 20px 0 6px; } h4 { font-size: 14px; margin: 16px 0 4px; }
 .meta { color: var(--muted); font-size: 13px; }
 .banner { border:1px solid var(--warn); color: var(--warn); padding: 10px 12px; border-radius: 6px; margin: 16px 0; }
 .scroll { overflow-x: auto; }
@@ -147,6 +147,13 @@ def render_paired_html(p: dict[str, Any]) -> str:
     ))
     for c in p["comparisons"]:
         items = [esc(c.get("interpretation", ""))]
+        if params.get("cluster_by"):
+            method = (c.get("confidence_interval") or {}).get("method")
+            items.append(
+                f"Clusters: {esc(c['cluster_count'])} by <code>{esc(params['cluster_by'])}</code> "
+                f"({esc(c['sample_count'])} paired items). Missing cluster IDs: {esc(c.get('missing_cluster_id_count', 0))}. "
+                f"CI method: {esc(method)}."
+            )
         wlt = c["wins_losses_ties"]
         items.append(f"Wins / losses / ties (challenger vs baseline): {wlt['challenger_better']} / {wlt['baseline_better']} / {wlt['ties']}")
         eq = c.get("equivalence")
@@ -158,6 +165,32 @@ def render_paired_html(p: dict[str, Any]) -> str:
         for key, reason in sorted(c.get("unavailable", {}).items()):
             items.append(f"Unavailable <code>{esc(key)}</code>: {esc(reason)}")
         out.append(f"<h3>{esc(c['metric']['name'])}: {esc(c['baseline'])} → {esc(c['challenger'])}</h3><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
+        for dim in ("by_category", "by_difficulty"):
+            bd = c.get("breakdowns", {}).get(dim) or {}
+            if bd:
+                label = "tests included in the family" if params.get("stratum_tests") else "descriptive"
+                out.append(f"<h4>{esc(dim.replace('_', ' ').capitalize())} ({esc(label)})</h4>")
+                out.append(
+                    _table(
+                        ["Group", "n", "Baseline mean", "Challenger mean", "Difference", "CI", "p", "Adjusted p",
+                         *(["Clusters", "Missing cluster IDs", "Warnings"] if params.get("cluster_by") else [])],
+                        [
+                            [
+                                k,
+                                v["sample_count"],
+                                fmt(v["baseline_mean"]),
+                                fmt(v["challenger_mean"]),
+                                fmt(v["point_estimate"]),
+                                fmt_ci(v.get("confidence_interval")),
+                                fmt_p(v.get("p_value")),
+                                fmt_p(v.get("adjusted_p_value")),
+                                *(_cluster_cells(v) if params.get("cluster_by") else []),
+                            ]
+                            for k, v in bd.items()
+                        ],
+                        numeric={1, 2, 3, 4, 6, 7, 8, 9},
+                    )
+                )
         rows = c.get("top_disagreements") or c.get("disagreements") or []
         if rows:
             out.append(_table(["Record", "Baseline", "Challenger", "Difference"],

@@ -29,7 +29,7 @@ Wildcard IPv6 bind addresses use `[::1]` for the browser; other hosts stay uncha
 | Page | Shows |
 | --- | --- |
 | `/` | All runs (status, model, items, scores, group) and repeat groups; saved reports if `--reports-dir` is given. |
-| `/runs/<run_id>` | Run details, scores and every item: prompt, response, reference and metric scores. |
+| `/runs/<run_id>` | Run details (including token usage and estimated cost from `performance.json`), scores and every item: prompt, response, reference and metric scores. |
 | `/groups/<grp_id>` | Variability of a repeat group, including how much of the variation comes from re-running. |
 | `/reports/<file>` | A saved `.json` analysis rendered as HTML, or a saved `.html` report. |
 

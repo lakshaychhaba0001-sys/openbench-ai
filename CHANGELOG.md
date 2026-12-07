@@ -4,6 +4,39 @@ All notable changes to **OpenBench AI** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories, the built-in datasets or scores.
+
+### Added
+- **`openbench doctor`** checks the Python version, the optional extras and the API key variable offline, prints a fix for each problem, and has `--format json` (#208, #210, #214; #216, #218).
+- **`openbench run`:** `--dry-run` shows the number of requests without calling a model or writing files, with an estimated cost ceiling when prices are given (#217, #223, #225; #245, #247); `--prompt-cost-per-1k`, `--completion-cost-per-1k` and `--currency` set token prices on the command line (#212, #239); `--temperature` and `--max-tokens` (#206, #209); `--system-prompt` for `openai_compatible` (#211, #222).
+- **Cost in stored runs:** `runs show` and the dashboard run page show token usage and estimated cost (#220, #228; #249, #250).
+- **`analyze --cluster-by METADATA_PATH`** for questions that come in groups, such as several questions about one passage: whole groups are resampled and sign-flipped. `evaluate` and `run` keep `metadata.cluster_id` in per-item results, and `--save-item-metadata` keeps other metadata for custom paths (#90, #238).
+- **`rank --baseline ARM`** compares every other model with one reference model, with Holm correction across those comparisons and a direction-aware verdict (#71, #234, #236).
+- **`plan`:** reverse mode with a disagreement rate, `--items N --discordance RATE`, also estimated from pilot runs (#60, #219); `--format html` (#146, #198, #205).
+- **`judge --criteria-preset`** with `correctness`, `helpfulness`, `conciseness` and `safety` (#67, #204).
+- **`regex_match` metric:** scores a response against `metadata.answer_pattern`, with `fullmatch` and `ignore_case` options (#79, #167; #199, #201, #202).
+- **`import-dataset --format qa-json|mcq-json`** reads JSON array files (#58, #213, #215).
+- **`audit-contamination --fields`** chooses which dataset fields are checked (#57, #203).
+- **`runs resume --api-key-env NAME`** (#257).
+- **HTML `analyze` report:** category and difficulty tables, as in the Markdown report (#61, #241, #248).
+- **For metric authors:** an optional `prepare_items` hook and an opt-in "no result for this item" return value on `BaseMetric`. Existing metrics are unaffected (part of #69, #253).
+- `--help` examples for six more commands (#56, #246).
+
+### Changed
+- **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
+- **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
+
+### Fixed
+- `runs resume` keeps a run's token prices, request-rate limit and `Retry-After` cap. Before, they were dropped, so the cost estimate disappeared and the rate limit was ignored after a resume (#257).
+- Costs are never printed in exponent form, and the token line says when some requests had no token data (#257).
+- A `performance.json` that is not valid UTF-8 shows as unavailable in `runs show` and on the dashboard instead of raising (#257).
+
+### Documentation
+- Recipes for hosted OpenAI-compatible APIs and routers (#207, #224).
+- A cookbook for comparing models on grouped questions, with a teaching dataset in `examples/clustered_sample.jsonl` (#244, #252, #254).
+
 ## [0.5.1] - 2026-11-30
 
 Fixes, smaller commands and documentation from contributors since v0.5.0. The larger v0.6.0 themes are still planned in the [roadmap](ROADMAP.md). No breaking changes to commands, public Python names, run directories, datasets or scores; the core install still has no runtime dependencies. One behaviour change: several commands now choose their output format from the `--output` file name when `--format` isn't given (see **Changed**).
