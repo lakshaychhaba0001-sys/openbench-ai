@@ -70,7 +70,7 @@ On `main` so far (not yet released):
 | Theme | Landed |
 | --- | --- |
 | 2. Count the cost | Token prices on the command line, a dry run with an estimated cost ceiling, and tokens and cost in `runs show` and on the dashboard |
-| 3. Tasks without an answer key | Judge criteria presets ([#67](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/67)), the `regex_match` metric ([#79](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/79)), and the metric hook that the rubric judge ([#69](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/69)) builds on |
+| 3. Tasks without an answer key | Judge criteria presets ([#67](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/67)), the `regex_match` metric ([#79](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/79)), and the rubric judge metric `llm_judge` ([#69](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/69)) |
 | 5. Compare more than models | `--system-prompt`, `--temperature` and `--max-tokens` on `run` |
 | 6. Evaluation as a routine | Clustered intervals ([#90](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/90)), ranking against a baseline ([#71](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/71)), and a Docker image ([#89](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/89), released in v0.5.1) |
 | 7. First five minutes | `openbench doctor`, and Dependabot for the workflows ([#87](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/87), released in v0.5.1) |

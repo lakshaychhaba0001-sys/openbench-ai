@@ -52,7 +52,7 @@ METRIC_REGISTRY: dict[str, type[BaseMetric]] = {
     LexicalSimilarityMetric.name: LexicalSimilarityMetric,
     StructuredOutputMetric.name: StructuredOutputMetric,
     RegexMatchMetric.name: RegexMatchMetric,
-    # v0.5.x
+    # v0.6.0
     LLMJudgeMetric.name: LLMJudgeMetric,
 }
 

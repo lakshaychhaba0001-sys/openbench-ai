@@ -1,7 +1,7 @@
 """``llm_judge``: score each response with a judge model against a rubric (issue #69).
 
 The judge is another model's opinion, not ground truth; check it against people before relying
-on it (see ``docs/llm_judge_metric.md``).
+on it (see ``docs/llm_judge.md``).
 
 Calls are made once per response set in :meth:`LLMJudgeMetric.prepare_items`, through the
 ``ExecutionEngine`` (retries, rate limits, concurrency) with a judge cache that is separate from
@@ -223,7 +223,7 @@ class LLMJudgeMetric(BaseMetric):
         from openbench.cache import ResponseCache
         from openbench.dataset import Dataset
         from openbench.execution import ExecutionConfig, ExecutionEngine
-        from openbench.performance import estimate_local_tokens
+        from openbench.performance import estimate_local_tokens, format_cost_amount
 
         self._scores = {}
         self._judge_stats = {}
@@ -247,7 +247,8 @@ class LLMJudgeMetric(BaseMetric):
             prompt_tokens = sum(estimate_local_tokens(r.prompt) for r in records)
             completion_tokens = planned * int(self.judge.generation_config.max_tokens)
             est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
-            message += f"; estimated cost ceiling {est['estimated_total_cost']} {est['currency']} (estimate, not an invoice)"
+            amount = format_cost_amount(est["estimated_total_cost"])
+            message += f"; estimated cost ceiling {amount} {est['currency']} (estimate, not an invoice)"
         print(message, file=sys.stderr)
 
         dataset = Dataset(

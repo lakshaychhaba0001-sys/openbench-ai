@@ -21,12 +21,16 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **`audit-contamination --fields`** chooses which dataset fields are checked (#57, #203).
 - **`runs resume --api-key-env NAME`** (#257).
 - **HTML `analyze` report:** category and difficulty tables, as in the Markdown report (#61, #241, #248).
-- **For metric authors:** an optional `prepare_items` hook and an opt-in "no result for this item" return value on `BaseMetric`. Existing metrics are unaffected (part of #69, #253).
+- **`llm_judge` metric:** a judge model scores each response against a rubric on an integer scale, normalised to [0, 1], configured through `metric_options`. Judge calls have their own cache; a failed or unparsed judge call leaves the item out of the means, with a count and a warning, instead of scoring it 0. No built-in prices (#69, #253, #256).
+- **For metric authors:** an optional `prepare_items` hook and an opt-in "no result for this item" return value on `BaseMetric`. Existing metrics are unaffected. A category or difficulty group where no item has a result is shown as `n/a`, not `0.0` (#253, #256).
 - `--help` examples for six more commands (#56, #246).
 
 ### Changed
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
+
+### Performance
+- Ranking and Monte Carlo sign-flip tests are about 4.8 times faster on large comparisons, with bit-for-bit identical results for every seed (#73, #240).
 
 ### Fixed
 - `runs resume` keeps a run's token prices, request-rate limit and `Retry-After` cap. Before, they were dropped, so the cost estimate disappeared and the rate limit was ignored after a resume (#257).
@@ -35,6 +39,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 
 ### Documentation
 - Recipes for hosted OpenAI-compatible APIs and routers (#207, #224).
+- A walkthrough of cost from before a run to after it in `docs/performance_monitoring.md` (#255, #259).
 - A cookbook for comparing models on grouped questions, with a teaching dataset in `examples/clustered_sample.jsonl` (#244, #252, #254).
 
 ## [0.5.1] - 2026-11-30
