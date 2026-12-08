@@ -37,7 +37,7 @@ Changelog = "https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/CHA
 
 [project.optional-dependencies]
 dev = [
-    "mypy>=1.11",
+    "mypy>=1.11,<2",
     "pytest>=7.4.0,<9.0.0",
     "ruff>=0.4.0,<1.0.0",
     "PyYAML>=6.0,<7.0",
@@ -105,7 +105,8 @@ ignore = ["E501"]
 known-first-party = ["openbench"]
 
 [tool.mypy]
-python_version = "3.11"
+# The oldest Python the package supports, so newer-only syntax is caught.
+python_version = "3.10"
 # Grows module by module until it is src/openbench (#94, slice 1: quality.py).
 files = ["src/openbench/quality.py"]
 follow_imports = "silent"
