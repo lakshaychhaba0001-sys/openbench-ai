@@ -184,3 +184,49 @@ def test_dry_run_cost_ceiling_counts_the_system_prompt(tmp_path: Path, capsys) -
     ) in out
     assert not (tmp_path / "experiments").exists()
 
+
+def test_dry_run_counts_judge_calls_after_filters_without_a_judge(tmp_path: Path, capsys, monkeypatch) -> None:
+    def unexpected_judge(*_args, **_kwargs):
+        raise AssertionError("a dry run must not create the judge")
+
+    monkeypatch.setattr("openbench.metrics.llm_judge.LLMJudgeMetric.__init__", unexpected_judge)
+    dataset_path = tmp_path / "dataset.jsonl"
+    rows = [
+        {"id": "q1", "category": "math", "prompt": "one", "expected_answer": "1"},
+        {"id": "q2", "category": "math", "prompt": "two", "expected_answer": "2"},
+        {"id": "q3", "category": "logic", "prompt": "three", "expected_answer": "3"},
+    ]
+    dataset_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    config_path = tmp_path / "profile.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "name": "judged",
+                "dataset": {"path": str(dataset_path), "categories": ["math"]},
+                "provider": {"name": "mock", "model": "mock-model"},
+                "metrics": ["accuracy", "llm_judge"],
+                "metric_options": {"llm_judge": {"model": "judge-x"}},
+                "performance": {
+                    "pricing": {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert main(["run", "--config", str(config_path), "--repetitions", "2", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "Items: 2" in out
+    assert "Total requests: 4" in out
+    assert "Judge calls (llm_judge): up to 4 (openai_compatible/judge-x)" in out
+    assert "judge calls not included" in out
+
+
+def test_dry_run_says_when_the_judge_model_is_missing(capsys) -> None:
+    args = ["run", "--dataset", str(SAMPLE), "--provider", "mock", "--model", "m", "--dry-run"]
+
+    assert main(args) == 0
+    assert "Judge calls" not in capsys.readouterr().out
+
+    assert main([*args, "--metrics", "llm_judge"]) == 0
+    assert "metric_options.llm_judge.model is not set" in capsys.readouterr().out

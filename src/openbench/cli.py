@@ -45,6 +45,7 @@ from openbench.execution import ExecutionConfig, RetryPolicy
 from openbench.experiments import ExperimentManager
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
+from openbench.metrics import create_metric
 from openbench.performance import PricingConfig, estimate_local_tokens, format_cost_amount
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
@@ -504,8 +505,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="v0.6.0: load the dataset and print the planned request count without calling the model "
-        "or writing files.",
+        help="v0.6.0: load the dataset and print the planned request count (and llm_judge calls) without "
+        "calling the model or writing files.",
     )
     run_parser.add_argument(
         "--seed",
@@ -1808,6 +1809,14 @@ def _handle_run(args: argparse.Namespace) -> int:
 
     if getattr(args, "dry_run", False):
         dataset = DatasetLoader.load(dataset_path)
+        if profile is not None:
+            eval_cfg = profile.to_evaluation_config(override_metrics=args.metrics)
+        else:
+            eval_cfg = EvaluationConfig(metric_names=list(args.metrics or DEFAULT_METRIC_NAMES))
+        # A real run sends only the items the profile's filters keep. The stand-in metric keeps
+        # the selected metrics (and a judge provider) from being created here.
+        evaluator = Evaluator(config=eval_cfg, metrics=[create_metric("accuracy")])
+        dataset = evaluator._apply_configured_filters(dataset)
         item_count = len(dataset)
         total_requests = item_count * repeat_count
         print("Dry run summary:")
@@ -1817,6 +1826,18 @@ def _handle_run(args: argparse.Namespace) -> int:
         print(f"Items: {item_count}")
         print(f"Repetitions: {repeat_count}")
         print(f"Total requests: {total_requests}")
+        judged = any(name.strip().lower() == "llm_judge" for name in eval_cfg.metric_names)
+        if judged:
+            # llm_judge sends one call per response.
+            judge_calls = total_requests
+            options = eval_cfg.metric_options.get("llm_judge", {})
+            judge_model = options.get("model")
+            judge_label = (
+                f"{options.get('provider', 'openai_compatible')}/{judge_model}"
+                if judge_model
+                else "metric_options.llm_judge.model is not set; a real run requires it"
+            )
+            print(f"Judge calls (llm_judge): up to {judge_calls} ({judge_label})")
         if exec_cfg.pricing is not None:
             prompt_tokens = (
                 sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
@@ -1832,6 +1853,8 @@ def _handle_run(args: argparse.Namespace) -> int:
                 prompt_tokens += estimate_local_tokens(str(system_text)) * total_requests
                 prompt_note += ", system prompt included"
             completion_tokens = total_requests * gen_cfg.max_tokens
+            if judged:
+                prompt_note += ", judge calls not included"
             cost = exec_cfg.pricing.estimate_cost(prompt_tokens, completion_tokens)
             print(
                 f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "

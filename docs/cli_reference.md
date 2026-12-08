@@ -156,7 +156,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--currency` |  |  |  | v0.6.0: currency code for CLI token pricing (default: USD); requires both cost flags. |
 | `--output` |  |  |  | Optional output directory to also write top-level .json/.md/.csv reports. |
 | `--repetitions` |  |  |  | *(v0.4.0)* number of independent repetitions (>= 2 creates a repeat group; overrides options.repeat_count). |
-| `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned request count without calling the model or writing files. |
+| `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned request count (and llm_judge calls) without calling the model or writing files. |
 | `--seed` |  |  |  | *(v0.4.0)* generation base seed (repetition i uses seed + i); overrides generation.seed. |
 | `--experiment-id` |  |  |  | *(v0.4.0)* optional experiment ID recorded in run lineage. |
 | `--parent-experiment-id` |  |  |  | *(v0.4.0)* optional parent experiment ID recorded in run lineage. |

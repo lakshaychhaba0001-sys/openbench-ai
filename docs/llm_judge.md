@@ -99,7 +99,8 @@ metric_options:
 - **Empty and structurally invalid responses are not sent** to the judge and score 0 (missing
   responses are penalised as for every metric).
 - **Cost.** The number of planned judge calls is printed to stderr before any call, with an
-  estimate (marked as one) only when you supply prices. Token counts from the provider are in `details`.
+  estimate (marked as one) only when you supply prices. `openbench run --dry-run` prints the most
+  judge calls a run can make. Token counts from the provider are in `details`.
 - **Cache.** Judge calls are cached in their own directory (`cache_dir`, default
   `.openbench_judge_cache`), separate from the model cache. The key covers the judge provider,
   model, generation settings and the full prompt, so a different rubric, scale or `show_reference`
