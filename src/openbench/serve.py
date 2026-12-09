@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from openbench.experiments import ExperimentManager
 from openbench.html_report import CSP, _page, _table, esc, render_html
-from openbench.performance import format_cost_amount, format_performance_lines
+from openbench.performance import format_performance_lines
 from openbench.reporting_v040 import fmt
 
 RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_-]{1,80}$")
@@ -86,9 +86,8 @@ class Dashboard:
         rows = []
         for r in runs:
             scores = ", ".join(f"{k}={fmt(v)}" for k, v in sorted((r.aggregate_scores or {}).items()))
-            cost = self._estimated_cost(self._read_performance(r.run_id))
             rows.append([r.run_id, r.status, f"{r.model_provider}:{r.model_name}" + (" [mock]" if r.is_mock_provider else ""),
-                         f"{r.completed_items}/{r.total_items}", scores, cost, r.repeat_group_id or "-", r.created_at])
+                         f"{r.completed_items}/{r.total_items}", scores, r.repeat_group_id or "-", r.created_at])
         body = ["<h1>OpenBench AI dashboard</h1>",
                 f"<p class=\"meta\">Read-only view of <code>{esc(self.experiments_dir)}</code>. Nothing here changes your files.</p>",
                 f"<h2>Runs ({len(runs)})</h2>"]
@@ -117,8 +116,8 @@ class Dashboard:
         if all_groups:
             body.append(link_line("Group", "group", all_groups))
         if rows:
-            body.append(self._linked_table(["Run", "Status", "Model", "Items", "Scores", "Est. cost", "Group", "Created"], rows,
-                                           link_cols={0: "/runs/", 6: "/groups/"}))
+            body.append(self._linked_table(["Run", "Status", "Model", "Items", "Scores", "Group", "Created"], rows,
+                                           link_cols={0: "/runs/", 5: "/groups/"}))
         else:
             body.append("<p>No runs found.</p>")
         body.append(f"<h2>Repeat groups ({len(groups)})</h2>")
@@ -153,7 +152,15 @@ class Dashboard:
         if not 1 <= page_number <= page_count:
             page_number = 1
         start = (page_number - 1) * MAX_ITEMS_SHOWN
-        perf_data = self._read_performance(run_id)
+        perf_path = self.manager._run_dir(run_id) / "performance.json"
+        try:
+            perf_data: Any = (
+                json.loads(perf_path.read_text(encoding="utf-8"))
+                if perf_path.exists()
+                else {}
+            )
+        except (OSError, ValueError):  # unreadable, not UTF-8 or not JSON
+            perf_data = {}
         tokens_text, cost_text = format_performance_lines(perf_data)
         meta = [["Status", rec.status], ["Model", f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],
                 ["Mock provider", fmt(rec.is_mock_provider)], ["Dataset", f"{rec.dataset_identifier} v{rec.dataset_version}"],
@@ -243,29 +250,6 @@ class Dashboard:
                     cells.append(f"<td>{esc(c)}</td>")
             body.append("<tr>" + "".join(cells) + "</tr>")
         return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
-
-    def _read_performance(self, run_id: str) -> dict[str, Any]:
-        """Read a run's performance JSON, returning an empty dict for unavailable or invalid data."""
-        perf_path = self.manager._run_dir(run_id) / "performance.json"
-        try:
-            perf_data = json.loads(perf_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return perf_data if isinstance(perf_data, dict) else {}
-
-    @staticmethod
-    def _estimated_cost(perf_data: dict[str, Any]) -> str:
-        cost = perf_data.get("estimated_cost")
-        if not isinstance(cost, dict):
-            return "-"
-        amount = cost.get("estimated_total_cost")
-        if amount is None:
-            return "-"
-        currency = cost.get("currency")
-        formatted = format_cost_amount(amount)
-        if currency is None:
-            return formatted
-        return f"{formatted} {currency}".strip()
 
 
 def make_handler(dashboard: Dashboard) -> type[BaseHTTPRequestHandler]:
