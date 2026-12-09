@@ -21,7 +21,7 @@ CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 STYLE = """
 :root { --bg:#ffffff; --fg:#1d1d1f; --muted:#5f6368; --line:#d9dce1; --accent:#2f6fde; --warn:#b26a00; --zero:#9aa0a6; --soft:#f4f6f9; }
 @media (prefers-color-scheme: dark) { :root { --bg:#16181c; --fg:#e8eaed; --muted:#a0a6ad; --line:#3a3f45; --accent:#7aa7ff; --warn:#f0b35a; --zero:#6b7178; --soft:#1f2227; } }
-* { box-sizing: border-box; }
+- { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
 main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
 h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 18px; margin: 32px 0 8px; } h3 { font-size: 15px; margin: 20px 0 6px; } h4 { font-size: 14px; margin: 16px 0 4px; }
@@ -196,6 +196,39 @@ def render_paired_html(p: dict[str, Any]) -> str:
             out.append(_table(["Record", "Baseline", "Challenger", "Difference"],
                               [[r.get("id"), fmt(r.get("baseline")), fmt(r.get("challenger")), fmt(r.get("difference"))] for r in rows[:20]],
                               numeric={1, 2, 3}))
+    failure_comparisons = p.get("failure_rate_comparisons") or []
+    if failure_comparisons:
+        out.append("<h2>Failure-rate comparisons</h2>")
+        out.append(
+            _table(
+                [
+                    "Pair",
+                    "n",
+                    "Baseline failure rate",
+                    "Challenger failure rate",
+                    "Difference",
+                    "CI",
+                    "p",
+                    "Adjusted p (Holm)",
+                    *(["Clusters", "Missing cluster IDs", "Warnings"] if params.get("cluster_by") else []),
+                ],
+                [
+                    [
+                        f"{f['baseline']} → {f['challenger']}",
+                        f["sample_count"],
+                        fmt(f["failure_rate"][f["baseline"]]),
+                        fmt(f["failure_rate"][f["challenger"]]),
+                        fmt(f["difference"]),
+                        fmt_ci(f.get("confidence_interval")),
+                        fmt_p(f.get("p_value")),
+                        fmt_p(f.get("adjusted_p_value")),
+                        *(_cluster_cells(f) if params.get("cluster_by") else []),
+                    ]
+                    for f in failure_comparisons
+                ],
+                numeric={1, 2, 3, 4, 6, 7, 8, 9},
+            )
+        )
     out.append("<h2>Compatibility</h2>")
     for pair in p["pairs"]:
         comp = pair["compatibility"]
