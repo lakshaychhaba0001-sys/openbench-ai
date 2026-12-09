@@ -84,3 +84,42 @@ def test_serve_run_page_escapes_performance_values(tmp_path):
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "&lt;b&gt;USD&lt;/b&gt;" in html
+
+
+def test_serve_index_shows_estimated_cost_column(tmp_path):
+    exp, run_dir, run_id = _make_run(tmp_path)
+    perf = json.loads((run_dir / "performance.json").read_text(encoding="utf-8"))
+    perf["estimated_cost"] = {"currency": "USD", "estimated_total_cost": 0.0246}
+    (run_dir / "performance.json").write_text(json.dumps(perf), encoding="utf-8")
+
+    html = Dashboard(exp).index()
+    assert "<th>Scores</th><th>Est. cost</th>" in html
+    assert f"/runs/{run_id}" in html
+    assert "<td>0.0246 USD</td>" in html
+
+
+def test_serve_index_shows_dash_without_prices_or_invalid_performance(tmp_path):
+    exp, run_dir, _ = _make_run(tmp_path)
+    perf_path = run_dir / "performance.json"
+
+    assert "<td>-</td>" in Dashboard(exp).index()
+
+    perf_path.write_text(json.dumps({"estimated_cost": None}), encoding="utf-8")
+    assert "<td>-</td>" in Dashboard(exp).index()
+
+    perf_path.write_text("{not valid json", encoding="utf-8")
+    assert "<td>-</td>" in Dashboard(exp).index()
+
+    perf_path.write_bytes(b"\xff\xfe\x00 not text")
+    assert "<td>-</td>" in Dashboard(exp).index()
+
+
+def test_serve_index_escapes_estimated_cost(tmp_path):
+    exp, run_dir, _ = _make_run(tmp_path)
+    perf = json.loads((run_dir / "performance.json").read_text(encoding="utf-8"))
+    perf["estimated_cost"] = {"currency": "<b>USD</b>", "estimated_total_cost": 0.00005}
+    (run_dir / "performance.json").write_text(json.dumps(perf), encoding="utf-8")
+
+    html = Dashboard(exp).index()
+    assert "<td>0.00005 &lt;b&gt;USD&lt;/b&gt;</td>" in html
+    assert "<b>USD</b>" not in html
