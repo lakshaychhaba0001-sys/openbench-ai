@@ -25,6 +25,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **`llm_judge` metric:** a judge model scores each response against a rubric on an integer scale, normalised to [0, 1], configured through `metric_options`. Judge calls have their own cache; a failed or unparsed judge call leaves the item out of the means, with a count and a warning, instead of scoring it 0. No built-in prices (#69, #253, #256).
 - **For metric authors:** an optional `prepare_items` hook and an opt-in "no result for this item" return value on `BaseMetric`. Existing metrics are unaffected. A category or difficulty group where no item has a result is shown as `n/a`, not `0.0` (#253, #256).
 - `--help` examples for six more commands (#56, #246).
+- **Dashboard runs table:** shows estimated cost per run ([dashboard: show estimated cost in the runs table #273](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/273)).
 
 ### Changed
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).

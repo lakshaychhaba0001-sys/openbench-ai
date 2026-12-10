@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from openbench.cli import main
@@ -17,6 +18,17 @@ def _make_run(tmp_path: Path) -> tuple[Path, Path, str]:
                  "--experiments-dir", str(exp), "--cache-dir", str(tmp_path / "c")]) == 0
     run_dir = next(d for d in exp.iterdir() if d.is_dir())
     return exp, run_dir, run_dir.name
+
+
+def _run_cost_cell(html: str, run_id: str) -> str:
+    row_match = re.search(rf'<tr>(.*?<a href="/runs/{re.escape(run_id)}">.*?</a>.*?</tr>)', html, re.DOTALL)
+    if row_match is not None:
+        cells = re.findall(r'<td(?: [^>]*)?>.*?</td>', row_match.group(1), re.DOTALL)
+        assert len(cells) == 8
+        return cells[5]
+    detail_match = re.search(r'<td>Estimated cost</td><td>(.*?)</td>', html)
+    assert detail_match is not None
+    return detail_match.group(1)
 
 
 def test_serve_run_page_shows_tokens_and_estimated_cost(tmp_path):
@@ -35,6 +47,9 @@ def test_serve_run_page_shows_tokens_and_estimated_cost(tmp_path):
     assert html is not None
     assert "<td>Tokens</td><td>45 total, 30 prompt, 15 completion (source: provider_reported)</td>" in html
     assert "<td>Estimated cost</td><td>0.0246 USD</td>" in html
+
+    cost_cell = _run_cost_cell(html, run_id)
+    assert cost_cell == "0.0246 USD"
 
     perf["estimated_cost"] = None
     (run_dir / "performance.json").write_text(json.dumps(perf), encoding="utf-8")
@@ -95,27 +110,27 @@ def test_serve_index_shows_estimated_cost_column(tmp_path):
     html = Dashboard(exp).index()
     assert "<th>Scores</th><th>Est. cost</th>" in html
     assert f"/runs/{run_id}" in html
-    assert "<td>0.0246 USD</td>" in html
+    assert _run_cost_cell(html, run_id) == "<td>0.0246 USD</td>"
 
 
 def test_serve_index_shows_dash_without_prices_or_invalid_performance(tmp_path):
-    exp, run_dir, _ = _make_run(tmp_path)
+    exp, run_dir, run_id = _make_run(tmp_path)
     perf_path = run_dir / "performance.json"
 
-    assert "<td>-</td>" in Dashboard(exp).index()
+    assert _run_cost_cell(Dashboard(exp).index(), run_id) == "<td>-</td>"
 
     perf_path.write_text(json.dumps({"estimated_cost": None}), encoding="utf-8")
-    assert "<td>-</td>" in Dashboard(exp).index()
+    assert _run_cost_cell(Dashboard(exp).index(), run_id) == "<td>-</td>"
 
     perf_path.write_text("{not valid json", encoding="utf-8")
-    assert "<td>-</td>" in Dashboard(exp).index()
+    assert _run_cost_cell(Dashboard(exp).index(), run_id) == "<td>-</td>"
 
     perf_path.write_bytes(b"\xff\xfe\x00 not text")
-    assert "<td>-</td>" in Dashboard(exp).index()
+    assert _run_cost_cell(Dashboard(exp).index(), run_id) == "<td>-</td>"
 
 
 def test_serve_index_escapes_estimated_cost(tmp_path):
-    exp, run_dir, _ = _make_run(tmp_path)
+    exp, run_dir, run_id = _make_run(tmp_path)
     perf = json.loads((run_dir / "performance.json").read_text(encoding="utf-8"))
     perf["estimated_cost"] = {"currency": "<b>USD</b>", "estimated_total_cost": 0.00005}
     (run_dir / "performance.json").write_text(json.dumps(perf), encoding="utf-8")
@@ -123,3 +138,6 @@ def test_serve_index_escapes_estimated_cost(tmp_path):
     html = Dashboard(exp).index()
     assert "<td>0.00005 &lt;b&gt;USD&lt;/b&gt;</td>" in html
     assert "<b>USD</b>" not in html
+
+    cost_cell = _run_cost_cell(html, run_id)
+    assert cost_cell == "<td>0.00005 &lt;b&gt;USD&lt;/b&gt;</td>"
