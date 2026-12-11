@@ -23,6 +23,8 @@ from openbench.adapters import (
     DEFAULT_ANTHROPIC_API_KEY_ENV,
     DEFAULT_ANTHROPIC_ENDPOINT,
     DEFAULT_API_KEY_ENV,
+    DEFAULT_GEMINI_API_KEY_ENV,
+    DEFAULT_GEMINI_ENDPOINT,
     DEFAULT_OLLAMA_ENDPOINT,
     DEFAULT_OPENAI_COMPATIBLE_ENDPOINT,
     PROVIDER_REGISTRY,
@@ -114,7 +116,7 @@ _DOCTOR_EXTRAS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 #: Names under which the OpenAI-compatible provider can be selected.
 _OPENAI_COMPATIBLE_NAMES = frozenset({"openai_compatible", "openai", "openai-compatible"})
 #: Providers that accept --system-prompt / --system-prompt-file.
-_SYSTEM_PROMPT_PROVIDERS = _OPENAI_COMPATIBLE_NAMES | {"anthropic"}
+_SYSTEM_PROMPT_PROVIDERS = _OPENAI_COMPATIBLE_NAMES | {"anthropic", "gemini"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -472,20 +474,20 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="v0.5.0: environment variable holding the API key for hosted HTTP providers "
-        "(default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). "
-        "The key itself is never stored.",
+        "(default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic, "
+        "GEMINI_API_KEY for gemini). The key itself is never stored.",
     )
     run_parser.add_argument(
         "--system-prompt",
         type=str,
         default=None,
-        help="v0.6.0: system prompt for openai_compatible or anthropic; overrides provider.system_prompt.",
+        help="v0.6.0: system prompt for openai_compatible, anthropic, or gemini; overrides provider.system_prompt.",
     )
     run_parser.add_argument(
         "--system-prompt-file",
         type=str,
         default=None,
-        help="v0.6.0: read the system prompt from a UTF-8 file for openai_compatible or anthropic; "
+        help="v0.6.0: read the system prompt from a UTF-8 file for openai_compatible, anthropic, or gemini; "
         "cannot be combined with --system-prompt.",
     )
     run_parser.add_argument(
@@ -1216,6 +1218,7 @@ def build_parser() -> argparse.ArgumentParser:
 #: step with ``_default_api_key_env``.
 _DOCTOR_DEFAULT_VARIABLE_NAMES: dict[str, str] = {
     "anthropic": "ANTHROPIC_API_KEY",
+    "gemini": "GEMINI_API_KEY",
     **{name: "OPENAI_API_KEY" for name in _OPENAI_COMPATIBLE_NAMES},
 }
 _DOCTOR_FALLBACK_VARIABLE_NAME = "OPENAI_API_KEY"
@@ -1226,6 +1229,8 @@ def _default_api_key_env(provider: str) -> str | None:
     key = provider.strip().lower()
     if key == "anthropic":
         return DEFAULT_ANTHROPIC_API_KEY_ENV
+    if key == "gemini":
+        return DEFAULT_GEMINI_API_KEY_ENV
     if key in _OPENAI_COMPATIBLE_NAMES:
         return DEFAULT_API_KEY_ENV
     return None
@@ -1259,6 +1264,9 @@ def _instantiate_provider_from_args_or_profile(
         if key == "anthropic":
             default_endpoint = DEFAULT_ANTHROPIC_ENDPOINT
             adapter = "anthropic"
+        elif key == "gemini":
+            default_endpoint = DEFAULT_GEMINI_ENDPOINT
+            adapter = "gemini"
         else:
             default_endpoint = DEFAULT_OPENAI_COMPATIBLE_ENDPOINT
             adapter = "openai_compatible"
@@ -1960,7 +1968,7 @@ def _handle_run(args: argparse.Namespace) -> int:
     if system_prompt is not None:
         if str(provider_name).strip().lower() not in _SYSTEM_PROMPT_PROVIDERS:
             print(
-                "Error: --system-prompt is only supported for the openai_compatible and anthropic providers.",
+                "Error: --system-prompt is only supported for the openai_compatible, anthropic, and gemini providers.",
                 file=sys.stderr,
             )
             return 2
@@ -1968,7 +1976,7 @@ def _handle_run(args: argparse.Namespace) -> int:
     if system_prompt_file is not None:
         if str(provider_name).strip().lower() not in _SYSTEM_PROMPT_PROVIDERS:
             print(
-                "Error: --system-prompt-file is only supported for the openai_compatible and anthropic providers.",
+                "Error: --system-prompt-file is only supported for the openai_compatible, anthropic, and gemini providers.",
                 file=sys.stderr,
             )
             return 2
@@ -2114,7 +2122,7 @@ def _handle_run(args: argparse.Namespace) -> int:
             prompt_tokens = (
                 sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
             )
-            # A system prompt is sent with every request (openai_compatible / anthropic).
+            # A system prompt is sent with every request (openai_compatible / anthropic / gemini).
             system_text = (
                 prov_cfg.get("system_prompt")
                 if str(provider_name).strip().lower() in _SYSTEM_PROMPT_PROVIDERS
@@ -2486,6 +2494,13 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
 #: and the API that the default variable is named after.
 _DEFAULT_KEY_VARIABLE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "api.openai.com"})
 _ANTHROPIC_DEFAULT_KEY_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "api.anthropic.com"})
+_GEMINI_DEFAULT_KEY_HOSTS = frozenset(
+    {"localhost", "127.0.0.1", "::1", "generativelanguage.googleapis.com"}
+)
+_DEFAULT_KEY_HOSTS_BY_PROVIDER = {
+    "anthropic": _ANTHROPIC_DEFAULT_KEY_HOSTS,
+    "gemini": _GEMINI_DEFAULT_KEY_HOSTS,
+}
 
 
 class _ResumeKeyVariableError(ConfigurationError):
@@ -2506,9 +2521,7 @@ def _resume_key_variable(info: dict[str, Any], key_env_name: str | None) -> str 
     default_var = _default_api_key_env(provider_key)
     if default_var is None:
         return None
-    default_hosts = (
-        _ANTHROPIC_DEFAULT_KEY_HOSTS if provider_key == "anthropic" else _DEFAULT_KEY_VARIABLE_HOSTS
-    )
+    default_hosts = _DEFAULT_KEY_HOSTS_BY_PROVIDER.get(provider_key, _DEFAULT_KEY_VARIABLE_HOSTS)
     if key_env_name is not None:
         return key_env_name
     endpoint = (info.get("generation_configuration") or {}).get("endpoint")

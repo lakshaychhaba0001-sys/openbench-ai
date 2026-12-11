@@ -11,6 +11,7 @@ OpenBench AI provides a unified adapter architecture in `openbench.adapters` so 
 | `ollama` | `OllamaAdapter` | Local HTTP API | None (`urllib.request` stdlib) | Connects to a local Ollama server (`http://localhost:11434`). |
 | `openai_compatible` (`openai`, `openai-compatible`) | `OpenAICompatibleAdapter` | HTTP API (v0.5.0) | None (`urllib.request` stdlib) | Any server exposing `/v1/chat/completions`: vLLM, LM Studio, llama.cpp server, Ollama's OpenAI endpoint and hosted APIs. |
 | `anthropic` | `AnthropicAdapter` | Hosted HTTP API (v0.6.0) | None (`urllib.request` stdlib) | Native Anthropic Messages API (`POST /v1/messages`). |
+| `gemini` | `GeminiAdapter` | Hosted HTTP API (v0.6.0) | None (`urllib.request` stdlib) | Native Google Gemini `generateContent` API. |
 | `huggingface_transformers` (`huggingface`, `hf`) | `HuggingFaceAdapter` | Local Pipeline (Experimental) | `transformers`, `torch` (optional) | Runs local Hugging Face `text-generation` pipelines with `local_files_only=True` by default. |
 | `local_callable` | `LocalCallableAdapter` | In-Process Python Callable | None | Wraps any Python function `fn(prompt: str) -> str \| dict`. |
 | `mock` | `MockModelProvider` | Deterministic Test Mock | None | Offline mock provider (`is_mock=True`) for tests, CI, and failure simulation. Never represents a real model. |
@@ -89,6 +90,22 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider anthropic \
 
 - **Authentication:** Reads the key at request time from the variable named by `--api-key-env` (default `ANTHROPIC_API_KEY`) and sends it in the `x-api-key` header along with `anthropic-version: 2023-06-01`.
 - **System prompt & generation config:** Sends `--system-prompt` / `--system-prompt-file` in the top-level `system` field, passes `max_tokens` and `temperature`, joins all returned text blocks, and records `input_tokens` and `output_tokens` for cost estimation.
+- **Rate limits & retries:** Honours `--max-requests-per-minute` and `Retry-After` on HTTP 429 just like `openai_compatible`. Only text prompts and responses are supported (no streaming, tools, or images).
+
+---
+
+## Native Google Gemini API (`gemini`, v0.6.0)
+
+`gemini` sends text prompts directly to Gemini's `generateContent` endpoint (`POST {endpoint}/models/{model}:generateContent`, default `https://generativelanguage.googleapis.com/v1beta`) using only the Python standard library.
+
+```bash
+export GEMINI_API_KEY=...            # or another env var named with --api-key-env
+openbench run --dataset datasets/reasoning/sample.jsonl --provider gemini \
+  --model gemini-2.5-flash --system-prompt "Answer concisely." --max-requests-per-minute 60
+```
+
+- **Authentication:** Reads the key at request time from the variable named by `--api-key-env` (default `GEMINI_API_KEY`) and sends it in the `x-goog-api-key` header (never in the URL).
+- **System instruction & generation config:** Sends `--system-prompt` / `--system-prompt-file` in `systemInstruction`, passes `temperature` and `maxOutputTokens` in `generationConfig`, joins the text parts of the first candidate, and records `promptTokenCount` / `candidatesTokenCount` for cost estimation.
 - **Rate limits & retries:** Honours `--max-requests-per-minute` and `Retry-After` on HTTP 429 just like `openai_compatible`. Only text prompts and responses are supported (no streaming, tools, or images).
 
 ---

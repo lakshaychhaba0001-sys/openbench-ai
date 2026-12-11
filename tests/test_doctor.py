@@ -364,6 +364,7 @@ def test_doctor_reports_invalid_pricing_files(
 
 @pytest.mark.parametrize("provider, env_name", [
     ("anthropic", "ANTHROPIC_API_KEY"),
+    ("gemini", "GEMINI_API_KEY"),
     ("openai_compatible", "OPENAI_API_KEY"),
     ("openai", "OPENAI_API_KEY"),
     ("openai-compatible", "OPENAI_API_KEY"),
@@ -406,7 +407,7 @@ def test_doctor_rejects_unknown_provider(capsys):
     assert "Unknown model provider 'antropic'" in captured.err
     assert "Registered providers:" in captured.err
     assert "openai_compatible (aliases: openai, openai-compatible)" in captured.err
-    for name in ("anthropic", "mock", "ollama"):
+    for name in ("anthropic", "gemini", "mock", "ollama"):
         assert name in captured.err
 
 

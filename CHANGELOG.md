@@ -11,6 +11,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 ### Added
 - **Reasoning tokens:** when an OpenAI-compatible server reports them, runs keep the reasoning tokens counted within the completion tokens, including after a resume or a cache hit. `runs show` prints them as "of which N reasoning", and the performance summary adds `total_reasoning_tokens`. Output is unchanged when a server does not report them (#359, #367).
 - **Native `anthropic` provider:** standard-library-only adapter for Anthropic's `/v1/messages` API with `--api-key-env` (`ANTHROPIC_API_KEY` default), top-level `--system-prompt`, token usage reporting, and rate-limit/retry support (#282, #301).
+- **Native `gemini` provider:** standard-library-only adapter for Google Gemini's `generateContent` API with `--api-key-env` (`GEMINI_API_KEY` default, `x-goog-api-key` header), `systemInstruction` via `--system-prompt`, token usage reporting, and rate-limit/retry support (#285).
 - **Multilingual dataset:** 12 Hindi items (translation, simple QA, arithmetic, and reading comprehension) in `datasets/multilingual/indian_languages.jsonl` (#81, #300); the original multilingual snapshot is unchanged.
 - **Multilingual dataset:** 8 Gujarati items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#303, #345).
 - **Multilingual dataset:** 10 Telugu items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#349, #351).
