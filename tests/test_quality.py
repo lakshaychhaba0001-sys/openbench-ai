@@ -134,6 +134,56 @@ def test_prefix_filtering_matches_brute_force():
         assert s == pytest.approx(brute[p])
 
 
+@pytest.mark.parametrize("threshold", [0.85, 0.5, 0.2])
+def test_near_duplicate_pairs_and_max_matches_reference(threshold):
+    datasets = []
+    # 1. Random prompts with varying lengths
+    rng = random.Random(17)
+    words = ["alpha", "beta", "gamma", "delta", "eps", "zeta", "eta", "theta"]
+    datasets.append({f"r{i:02d}": " ".join(rng.choice(words) for _ in range(rng.randrange(3, 10))) for i in range(50)})
+    # 2. Templated prompts with sub-threshold similarities and ties
+    datasets.append({
+        f"t{i:02d}": f"Question {i}: what is {i} times {i % 5}?"
+        for i in range(40)
+    })
+    # 3. Exact ties at the maximum similarity pair below threshold
+    datasets.append({
+        "a1": "common prefix alpha beta gamma 11111",
+        "a2": "common prefix alpha beta gamma 22222",
+        "b1": "common prefix alpha beta gamma 11111",
+        "b2": "common prefix alpha beta gamma 22222",
+        "z9": "completely different prompt altogether",
+    })
+    # 4. Pairs above threshold with ties
+    datasets.append({
+        "x0": "the quick brown fox jumps over the lazy dog near river",
+        "x1": "the quick brown fox jumps over the lazy dog near rivers",
+        "x2": "the quick brown fox jumps over the lazy dog near rivera",
+        "y0": "unrelated math prompt about prime numbers",
+    })
+
+    auditor = DatasetAuditor(near_duplicate_threshold=threshold, use_review_notes=False)
+    for prompts in datasets:
+        sets = {k: shingles(normalise_prompt(v)) for k, v in prompts.items() if len(normalise_prompt(v)) >= 5}
+        ref_pairs = auditor._similar_pairs(sets)
+        ref_above = {p: s for p, s in ref_pairs.items() if s >= threshold}
+        ref_best = None
+        for (a, b), sim in sorted(ref_pairs.items()):
+            if ref_best is None or sim > ref_best[1] or (sim == ref_best[1] and (a, b) < ref_best[0]):
+                ref_best = ((a, b), sim)
+
+        got_above, got_best = auditor._near_duplicate_pairs_and_max(sets)
+        assert set(got_above) == set(ref_above)
+        for p, s in got_above.items():
+            assert s == pytest.approx(ref_above[p])
+        if ref_best is None:
+            assert got_best is None
+        else:
+            assert got_best is not None
+            assert got_best[0] == ref_best[0]
+            assert got_best[1] == pytest.approx(ref_best[1])
+
+
 def test_near_duplicate_skip_is_reported_not_silent(tmp_path):
     rep = _audit(_write(tmp_path / "d.jsonl", _many(40)), max_records_for_pairwise=10)
     skipped = [f for f in rep["findings"] if f["check_id"] == "DQ014"]

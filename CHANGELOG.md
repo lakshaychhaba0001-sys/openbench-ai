@@ -34,6 +34,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
 
 ### Performance
+- Dataset audit near-duplicate search (`DatasetAuditor._near_duplicate_pairs_and_max`) is ~20x–100x faster on templated datasets with exact identical DQ003 findings, `max_near_duplicate_similarity`, and `max_similarity_pair` (#290).
 - Ranking and Monte Carlo sign-flip tests are about 4.8 times faster on large comparisons, with bit-for-bit identical results for every seed (#73, #240).
 
 ### Fixed

@@ -419,19 +419,16 @@ class DatasetAuditor:
         if long_:
             out.append(AuditFinding("DQ014", "info", f"{len(long_)} prompt(s) longer than {MAX_PROMPT_CHARS_FOR_SHINGLES} characters were not compared for near-duplicates.", record_ids=tuple(long_), details={"reason": "long_prompts"}, remediation="Review long prompts manually."))
         sets = {rid: shingles(text) for rid, text in sorted(normalised.items()) if SHINGLE_SIZE <= len(text) <= MAX_PROMPT_CHARS_FOR_SHINGLES}
-        pairs = self._similar_pairs(sets)
-        best = None
+        pairs, best = self._near_duplicate_pairs_and_max(sets)
         for (a, b), sim in sorted(pairs.items()):
-            if best is None or sim > best[1] or (sim == best[1] and (a, b) < best[0]):
-                best = ((a, b), sim)
-            if sim >= self.threshold and (a, b) not in exact_pairs:
+            if (a, b) not in exact_pairs:
                 out.append(AuditFinding("DQ003", "warning", f"Possible near-duplicate (heuristic); review manually: '{a}' and '{b}' have character 5-gram Jaccard similarity {sim:.3f}.", record_ids=(a, b), details={"similarity": round(sim, 6), "threshold": self.threshold}, remediation="Review manually; a high lexical similarity is not proof of duplication."))
         if best is not None:
             summary["max_near_duplicate_similarity"] = round(best[1], 6)
             summary["max_similarity_pair"] = list(best[0])
         summary["near_duplicate_check"] = "completed"
         if self.embedding_provider is not None:
-            lexical_pairs = {(a, b) for (a, b), sim in pairs.items() if sim >= self.threshold}
+            lexical_pairs = set(pairs)
             sem_findings, sem_summary = self._semantic_pairs(normalised, records, exact_pairs | lexical_pairs)
             out += sem_findings
             summary["semantic"] = sem_summary
@@ -471,34 +468,111 @@ class DatasetAuditor:
             "findings": len(findings),
         }
 
+    @staticmethod
+    def _prepare_prefix_order(
+        sets: dict[str, frozenset[str]],
+    ) -> tuple[list[str], list[int], list[list[str]], list[int], list[frozenset[str]]]:
+        rids = sorted(sets)
+        freq = Counter(tok for s in sets.values() for tok in s)
+        order = sorted(range(len(rids)), key=lambda idx: (len(sets[rids[idx]]), rids[idx]))
+        ordered_toks = [sorted(sets[rids[i]], key=lambda t: (freq[t], t)) for i in range(len(rids))]
+        lens = [len(sets[rids[i]]) for i in range(len(rids))]
+        raw_sets = [sets[rids[i]] for i in range(len(rids))]
+        return rids, order, ordered_toks, lens, raw_sets
+
+    @staticmethod
+    def _scan_prefix_candidates(
+        prepared: tuple[list[str], list[int], list[list[str]], list[int], list[frozenset[str]]],
+        threshold: float,
+        *,
+        collect_all: bool,
+    ) -> tuple[dict[tuple[str, str], float], tuple[tuple[str, str], float] | None]:
+        rids, order, ordered_toks, lens, raw_sets = prepared
+        index: dict[str, list[int]] = {}
+        found: dict[tuple[str, str], float] = {}
+        best: tuple[tuple[str, str], float] | None = None
+        cur_t = threshold
+
+        for i in order:
+            toks = ordered_toks[i]
+            n = lens[i]
+            if n == 0:
+                continue
+            prefix = n - math.ceil(cur_t * n - 1e-9) + 1
+            if prefix <= 0:
+                continue
+            min_other = math.ceil(cur_t * n - 1e-9)
+            seen_j: set[int] = set()
+            sa = raw_sets[i]
+            for tok in toks[:prefix]:
+                postings = index.get(tok)
+                if postings:
+                    start = 0
+                    plen = len(postings)
+                    while start < plen and lens[postings[start]] < min_other:
+                        start += 1
+                    if start > 0:
+                        postings = postings[start:]
+                        index[tok] = postings
+                    seen_j.update(postings)
+                index.setdefault(tok, []).append(i)
+            for j in seen_j:
+                sb = raw_sets[j]
+                inter = len(sa & sb)
+                sim = inter / (n + lens[j] - inter)
+                if sim >= cur_t:
+                    pair = (rids[j], rids[i]) if rids[j] < rids[i] else (rids[i], rids[j])
+                    if collect_all:
+                        found[pair] = sim
+                    if best is None or sim > best[1] or (sim == best[1] and pair < best[0]):
+                        best = (pair, sim)
+                        if not collect_all and sim > cur_t:
+                            cur_t = sim
+                            min_other = math.ceil(cur_t * n - 1e-9)
+        return found, best
+
+    def _near_duplicate_pairs_and_max(
+        self,
+        sets: dict[str, frozenset[str]],
+    ) -> tuple[dict[tuple[str, str], float], tuple[tuple[str, str], float] | None]:
+        """Find all pairs >= threshold and the overall max-similarity pair (>= min(threshold, 0.3)).
+
+        First runs prefix filtering at ``self.threshold`` (which keeps only rare shingles in
+        each record's prefix on templated datasets). Only when no pair meets ``self.threshold``
+        does it probe descending thresholds down to ``min(self.threshold, 0.3)`` to locate
+        the maximum-similarity pair, stopping as soon as any probe finds a match.
+        """
+        if len(sets) < 2:
+            return {}, None
+        prepared = self._prepare_prefix_order(sets)
+        above, best = self._scan_prefix_candidates(prepared, self.threshold, collect_all=True)
+        floor = min(self.threshold, 0.3)
+        if best is not None or self.threshold <= floor:
+            return above, best
+        probes: list[float] = []
+        for cand in (0.7, 0.55, 0.42, floor):
+            if floor <= cand < self.threshold and (not probes or cand < probes[-1]):
+                probes.append(cand)
+        if not probes or probes[-1] > floor:
+            probes.append(floor)
+        for probe in probes:
+            _, best = self._scan_prefix_candidates(prepared, probe, collect_all=False)
+            if best is not None:
+                return above, best
+        return above, None
+
     def _similar_pairs(self, sets: dict[str, frozenset[str]]) -> dict[tuple[str, str], float]:
         """All pairs with Jaccard >= a low reporting floor, via exact prefix filtering.
 
         To also report the maximum similarity, candidate generation uses a floor of
         min(threshold, 0.3); pairs below the floor are never needed for findings.
         """
+        if len(sets) < 2:
+            return {}
         floor = min(self.threshold, 0.3)
-        freq = Counter(tok for s in sets.values() for tok in s)
-        ordered = {rid: sorted(s, key=lambda t: (freq[t], t)) for rid, s in sets.items()}
-        index: dict[str, list[str]] = {}
-        candidates: set[tuple[str, str]] = set()
-        for rid in sorted(ordered):
-            toks = ordered[rid]
-            n = len(toks)
-            prefix = n - math.ceil(floor * n - 1e-9) + 1
-            for tok in toks[: max(prefix, 0)]:
-                for other in index.get(tok, ()):
-                    candidates.add((other, rid) if other < rid else (rid, other))
-                index.setdefault(tok, []).append(rid)
-        out = {}
-        for a, b in candidates:
-            sa, sb = sets[a], sets[b]
-            if min(len(sa), len(sb)) < floor * max(len(sa), len(sb)):
-                continue
-            sim = jaccard(sa, sb)
-            if sim >= floor:
-                out[(a, b)] = sim
-        return out
+        prepared = self._prepare_prefix_order(sets)
+        found, _ = self._scan_prefix_candidates(prepared, floor, collect_all=True)
+        return found
 
     def _check_keywords(self, records: list[_RawRecord]) -> list[AuditFinding]:
         out = []
