@@ -61,7 +61,7 @@ dataset cards.
 
 ## The built-in datasets
 
-The audit of the 227 built-in records gives **0 errors, 6 warnings and 8 info**:
+The audit of the 239 built-in records gives **0 errors, 6 warnings and 8 info**:
 
 - **DQ007, documented historical exceptions** unchanged since v0.1.0:
   - `coding_003`, `coding_007`: explanatory "constant" and "logarithmic" keywords for Big-O answers;

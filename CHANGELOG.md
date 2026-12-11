@@ -6,9 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32.
+On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains `indian_languages.jsonl`, bringing its category total to 32.
 
 ### Added
+- **Multilingual dataset:** 12 Hindi items (translation, simple QA, arithmetic, and reading comprehension) in `datasets/multilingual/indian_languages.jsonl` (#81); the original multilingual snapshot is unchanged.
 - **Safety dataset:** 12 refusal and over-refusal examples in `datasets/safety/refusal.jsonl` (#83); the original safety snapshot is unchanged.
 - **Mathematics dataset:** 15 new medium and hard items (probability, combinatorics, ratios, multi-step word problems and algebra) in the new `datasets/mathematics/hard.jsonl` (#82). The v0.3.1 `sample.jsonl` snapshot is unchanged, so a pre-0.4.0 mathematics run still compares like for like.
 - **`openbench doctor`** checks the Python version, the optional extras and the API key variable offline, prints a fix for each problem, and has `--format json` (#208, #210, #214; #216, #218). `--experiments-dir` checks that the experiments folder can be written, or created, without writing anything (#231, #251).
