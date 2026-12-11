@@ -362,3 +362,10 @@ def test_cli_runs_verify_audit_output_without_quality_checks_notes_stderr(tmp_pa
     captured = capsys.readouterr()
     assert "--audit-output only applies with --quality-checks" in captured.err
     assert not output.exists()
+
+
+def test_audit_keeps_unicode_line_separators_in_prompts(tmp_path):
+    path = tmp_path / "unicode.jsonl"
+    row = _rec("a", prompt="one\u2028two")
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\r\n", encoding="utf-8")
+    assert "DQ012" not in _checks(_audit(path))

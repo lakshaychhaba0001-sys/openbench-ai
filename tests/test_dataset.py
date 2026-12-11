@@ -261,3 +261,11 @@ def test_utf8_bom_preserves_id_filters_and_checksum(
     assert with_bom.selected_ids == plain.selected_ids == ["r_001", "r_002"]
     assert with_bom.duplicate_ids_removed == plain.duplicate_ids_removed == ["r_001"]
     assert with_bom.checksum == plain.checksum
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_unicode_separators_inside_jsonl_strings(tmp_path: Path, separator: str) -> None:
+    prompt = f"first{separator}second"
+    row = {"id": "sample", "category": "text", "prompt": prompt, "expected_answer": "two"}
+    source = _write_lines(tmp_path / "text.jsonl", [json.dumps(row, ensure_ascii=False)])
+    assert DatasetLoader.load_file(source).records[0].prompt == prompt

@@ -579,3 +579,11 @@ def test_dashboard_refuses_remote_without_flag(tmp_path):
     with pytest.raises(ValueError, match="local-only"):
         create_server(tmp_path, host="0.0.0.0", port=0)
     assert "No runs found" in Dashboard(tmp_path / "missing").index()
+
+
+def test_import_jsonl_keeps_unicode_separator_in_question(tmp_path):
+    path = tmp_path / "qa.jsonl"
+    row = {"question": "one\u2028two", "answer": "two"}
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    result = import_benchmark(path, "qa-jsonl", category="text")
+    assert result.records[0]["prompt"] == row["question"]

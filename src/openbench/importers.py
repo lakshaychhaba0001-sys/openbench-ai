@@ -52,7 +52,7 @@ def _read_rows(path: Path, fmt: str) -> list[tuple[int, Any]]:
     text = path.read_text(encoding="utf-8-sig")
     if fmt.endswith("jsonl"):
         rows = []
-        for i, line in enumerate(text.splitlines(), start=1):
+        for i, line in enumerate(text.split("\n"), start=1):
             if not line.strip():
                 continue
             try:

@@ -401,7 +401,9 @@ class DatasetLoader:
         seen_ids: dict[str, int] = {}
 
         raw_text = target.read_text(encoding="utf-8-sig")
-        lines = raw_text.splitlines()
+        # splitlines() also splits on valid JSON string content such as U+2028.
+        # read_text normalizes CRLF. Keep interior blank records for validation.
+        lines = raw_text.removesuffix("\n").split("\n")
 
         if not lines or all(not line.strip() for line in lines):
             raise EmptyDatasetError(

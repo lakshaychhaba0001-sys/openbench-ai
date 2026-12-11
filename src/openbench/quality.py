@@ -293,12 +293,12 @@ class DatasetAuditor:
             raw_bytes = path.read_bytes()
             file_info.append({"path": str(path), "sha256": hashlib.sha256(raw_bytes).hexdigest()})
             try:
-                text = raw_bytes.decode("utf-8")
+                text = raw_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
             except UnicodeDecodeError as exc:
                 findings.append(AuditFinding("DQ012", "error", f"{path.name} is not valid UTF-8: {exc.reason}.", details={"file": str(path)}, remediation="Re-encode the file as UTF-8."))
                 continue
             parent = path.parent.name if is_dir and path.parent != target else None
-            for line_no, line in enumerate(text.splitlines(), start=1):
+            for line_no, line in enumerate(text.split("\n"), start=1):
                 if not line.strip():
                     continue
                 try:
