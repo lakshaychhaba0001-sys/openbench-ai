@@ -6,6 +6,7 @@ import json
 import os
 import socket
 from collections import namedtuple
+from pathlib import Path
 
 import pytest
 
@@ -248,3 +249,36 @@ def test_doctor_read_only_experiments_directory(
         assert "not writable" in output
     finally:
         experiments_dir.chmod(0o755)
+
+
+def test_doctor_missing_root_path_fails_without_looping(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    experiments_dir = tmp_path / "missing-experiments"
+
+    missing_paths = set()
+    path = experiments_dir
+
+    while True:
+        missing_paths.add(path)
+        if path.parent == path:
+            break
+        path = path.parent
+
+    original_exists = Path.exists
+
+    def fake_exists(path):
+        if path in missing_paths:
+            return False
+        return original_exists(path)
+
+    monkeypatch.setattr(Path, "exists", fake_exists)
+
+    assert main(["doctor", "--experiments-dir", str(experiments_dir)]) == 1
+
+    output = capsys.readouterr().out
+    assert "[fail] Experiments directory" in output
+    assert "no existing parent directory was found" in output
