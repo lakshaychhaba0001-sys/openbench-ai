@@ -11,7 +11,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 ### Added
 - **Safety dataset:** 12 refusal and over-refusal examples in `datasets/safety/refusal.jsonl` (#83); the original safety snapshot is unchanged.
 - **Mathematics dataset:** 15 new medium and hard items (probability, combinatorics, ratios, multi-step word problems and algebra) in the new `datasets/mathematics/hard.jsonl` (#82). The v0.3.1 `sample.jsonl` snapshot is unchanged, so a pre-0.4.0 mathematics run still compares like for like.
-- **`openbench doctor`** checks the Python version, the optional extras and the API key variable offline, prints a fix for each problem, and has `--format json` (#208, #210, #214; #216, #218).
+- **`openbench doctor`** checks the Python version, the optional extras and the API key variable offline, prints a fix for each problem, and has `--format json` (#208, #210, #214; #216, #218). `--experiments-dir` checks that the experiments folder can be written, or created, without writing anything (#231, #251).
 - **`openbench run`:** `--dry-run` shows the number of requests without calling a model or writing files, with an estimated cost ceiling when prices are given (#217, #223, #225; #245, #247), and the number of `llm_judge` calls when that metric is selected (#69). The dry run counts only the items the profile's filters keep, as a real run does; `--prompt-cost-per-1k`, `--completion-cost-per-1k` and `--currency` set token prices on the command line (#212, #239); `--temperature` and `--max-tokens` (#206, #209); `--system-prompt` for `openai_compatible` (#211, #222); `--system-prompt-file` reads a longer prompt from a file (#272).
 - **Cost in stored runs:** `runs show` and the dashboard run page show token usage and estimated cost (#220, #228; #249, #250).
 - **`analyze --cluster-by METADATA_PATH`** for questions that come in groups, such as several questions about one passage: whole groups are resampled and sign-flipped. `evaluate` and `run` keep `metadata.cluster_id` in per-item results, and `--save-item-metadata` keeps other metadata for custom paths (#90, #238).
@@ -34,7 +34,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
 
 ### Performance
-- Dataset audit near-duplicate search (`DatasetAuditor._near_duplicate_pairs_and_max`) is ~20x–100x faster on templated datasets with exact identical DQ003 findings, `max_near_duplicate_similarity`, and `max_similarity_pair` (#290).
+- The dataset audit's near-duplicate search is much faster on templated datasets: about 32 times at 1,000 records and 160 times at 3,000 in the timings on the pull request, with identical DQ003 findings, `max_near_duplicate_similarity` and `max_similarity_pair` (#290, #292).
 - Ranking and Monte Carlo sign-flip tests are about 4.8 times faster on large comparisons, with bit-for-bit identical results for every seed (#73, #240).
 
 ### Fixed
