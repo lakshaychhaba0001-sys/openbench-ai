@@ -2121,10 +2121,20 @@ def _print_runs_export(runs: list[Any], *, output_format: str, wide: bool) -> No
 
 
 def _performance_lines(perf: Any) -> tuple[str, str]:
-    """Token and cost text for `runs show`; delegates to the shared formatter."""
+    """Token and cost text for `runs show` and `runs compare`; delegates to the shared formatter."""
     from openbench.performance import format_performance_lines
 
     return format_performance_lines(perf)
+
+
+def _read_run_performance(manager: ExperimentManager, run_id: str) -> dict[str, Any]:
+    """Read a run's ``performance.json``; return ``{}`` when missing or unreadable."""
+    perf_path = manager._run_dir(run_id) / "performance.json"
+    try:
+        data = json.loads(perf_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _handle_runs(args: argparse.Namespace) -> int:
@@ -2273,6 +2283,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
             sys.stdout.write(ReportGenerator.to_csv(comparison).replace("\r\n", "\n"))
         else:
             print(ReportGenerator.comparison_to_markdown(comparison))
+            print("## Tokens and estimated cost")
+            print()
+            for run_id in args.run_ids:
+                tokens_line, cost_line = _performance_lines(_read_run_performance(manager, run_id))
+                print(f"- `{run_id}`: Tokens: {tokens_line} | Estimated cost: {cost_line}")
         return 0
 
     return 2
