@@ -20,7 +20,8 @@ openbench import-dataset mmlu_math.csv --format mcq-csv --category math \
 ```
 
 - Multiple-choice prompts list the options as `A. ...` lines and ask for the letter only, and the
-  reference answer is the letter, so `exact_match` scores them fairly.
+  reference answer is the letter, so `exact_match` scores them fairly. Questions with more than
+  26 options exceed the A-Z labels and are reported as skipped.
 - Each record keeps its original ID (`metadata.source_id`), position, file name and the
   `--source` and `--license` you give.
 - Rows that cannot be converted are skipped and listed with the reason and their line number

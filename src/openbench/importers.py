@@ -162,6 +162,8 @@ def import_benchmark(
                 choices = _mcq_choices(row, fmt)
                 if len(choices) < 2:
                     raise ValueError("fewer than two choices")
+                if len(choices) > len(LETTERS):
+                    raise ValueError(f"more than {len(LETTERS)} choices (A-Z)")
                 if any(not c for c in choices):
                     raise ValueError("empty choice text")
                 letter = _mcq_answer_letter(row.get(answer_field), choices)
