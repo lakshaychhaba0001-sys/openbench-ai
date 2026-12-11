@@ -37,6 +37,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Ranking and Monte Carlo sign-flip tests are about 4.8 times faster on large comparisons, with bit-for-bit identical results for every seed (#73, #240).
 
 ### Fixed
+- Keep Unicode line and paragraph separators (such as `U+2028`) inside JSONL records in the response cache, history store, run log reader, annotation importer and contamination corpus reader (#288).
 - `runs resume` keeps a run's token prices, request-rate limit and `Retry-After` cap. Before, they were dropped, so the cost estimate disappeared and the rate limit was ignored after a resume (#257).
 - Costs are never printed in exponent form, and the token line says when some requests had no token data (#257).
 - A `performance.json` that is not valid UTF-8 shows as unavailable in `runs show` and on the dashboard instead of raising (#257).

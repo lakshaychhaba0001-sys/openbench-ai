@@ -88,7 +88,7 @@ def iter_corpus_texts(path: str | Path) -> Iterator[tuple[str, str]]:
         text = f.read_text(encoding="utf-8-sig", errors="replace")
         suffix = f.suffix.lower()
         if suffix == ".jsonl":
-            for line in text.splitlines():
+            for line in text.split("\n"):
                 line = line.strip()
                 if not line:
                     continue

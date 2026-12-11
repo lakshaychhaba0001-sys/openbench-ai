@@ -359,3 +359,15 @@ def test_cli_create_validate_analyze(tmp_path, capsys):
     assert main(["preferences", "validate", "--key", str(out_dir / "tasks.key.json"), "--annotations", str(bad)]) == 1
     assert main(["preferences", "analyze", "--key", str(out_dir / "tasks.key.json"), "--annotations", str(bad)]) == 1
     assert main(["preferences", "create", "--runs", *ids, "--experiments-dir", str(exp), "--output", str(out_dir)]) == 1
+
+
+def test_import_jsonl_keeps_unicode_line_separator_in_rationale(tmp_path):
+    key = _key()
+    t0 = key["tasks"][0]["task_id"]
+    row = _ann(t0, "ann1", "tie", rationale="first\u2028second")
+    path = tmp_path / "ann.jsonl"
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    rep = prefs.AnnotationImporter(key).load([path])
+    assert rep.valid and len(rep.annotations) == 1
+    assert rep.annotations[0].rationale == "first\u2028second"

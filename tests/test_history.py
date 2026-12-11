@@ -252,3 +252,22 @@ def test_history_compare_entry_with_itself_shows_zero_changes(
     out = capsys.readouterr().out
     assert "change=+0.0000" in out
     assert out.count("change=+0.0000") == 2
+
+
+def test_history_list_entries_keeps_unicode_line_separators(tmp_path: Path) -> None:
+    import json
+
+    store_path = tmp_path / "history.jsonl"
+    row = {
+        "evaluation_id": "eval_u2028",
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "model_name": "model\u2028name",
+        "model_version": "1.0",
+        "dataset_name": "ds",
+        "result_summary": {"exact_match": 1.0},
+    }
+    store_path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    entries = ResultHistoryStore(store_path).list_entries()
+    assert len(entries) == 1
+    assert entries[0].model_name == "model\u2028name"

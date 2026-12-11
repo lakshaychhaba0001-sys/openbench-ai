@@ -97,7 +97,7 @@ class ResultHistoryStore:
             return []
 
         entries: list[HistoryEntry] = []
-        for idx, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), start=1):
+        for idx, line in enumerate(self.path.read_text(encoding="utf-8").split("\n"), start=1):
             stripped = line.strip()
             if not stripped:
                 continue

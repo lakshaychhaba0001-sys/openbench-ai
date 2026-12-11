@@ -359,3 +359,44 @@ def test_cli_runs_compare_format_csv(tmp_path: Path, capsys: pytest.CaptureFixtu
     captured = capsys.readouterr().out
     assert "\r" not in captured
     assert captured == file_content.replace("\r\n", "\n")
+
+
+def test_cli_run_first_error_keeps_unicode_line_separator_in_logs_jsonl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    import openbench.cli as cli_mod
+    from openbench.adapters import MockModelProvider
+    from openbench.dataset import DatasetRecord
+    from openbench.evaluator import ResponseItem
+
+    ds = tmp_path / "ds.jsonl"
+    ds.write_text(
+        json.dumps({"id": "r1", "category": "reasoning", "prompt": "2+2?", "expected_answer": "4"})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    class FailingMockProvider(MockModelProvider):
+        def generate_one(self, record: DatasetRecord) -> ResponseItem:
+            raise RuntimeError("bad\u2028error")
+
+    monkeypatch.setattr(
+        cli_mod,
+        "_instantiate_provider_from_args_or_profile",
+        lambda **kwargs: FailingMockProvider(model_name="fail-mock"),
+    )
+
+    rc = main([
+        "run",
+        "--dataset", str(ds),
+        "--provider", "mock",
+        "--model", "fail-mock",
+        "--experiments-dir", str(tmp_path / "exp"),
+        "--no-cache",
+        "--max-attempts", "1",
+    ])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "First error: [provider_error] bad\u2028error" in err

@@ -193,7 +193,8 @@ class ResponseCache:
         loaded: dict[str, CacheRecord] = {}
         with self._file_lock:
             text = self._index_path.read_text(encoding="utf-8")
-        for line_no, line in enumerate(text.splitlines(), start=1):
+        # splitlines() also splits on Unicode separators (e.g. U+2028) inside JSON strings.
+        for line_no, line in enumerate(text.split("\n"), start=1):
             stripped = line.strip()
             if not stripped:
                 continue
@@ -338,7 +339,7 @@ class ResponseCache:
             try:
                 count = len(self._ensure_loaded())
             except OpenBenchError:
-                count = sum(1 for line in self._index_path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
+                count = sum(1 for line in self._index_path.read_text(encoding="utf-8", errors="replace").split("\n") if line.strip())
             self._memory_map = {}
             if self._index_path.exists():
                 with self._file_lock:
@@ -397,7 +398,7 @@ class ResponseCache:
                 return PruneResult(0, 0, 0, dry_run)
             text = self._index_path.read_text(encoding="utf-8")
             latest: dict[str, tuple[int, str, Any, Any, Any]] = {}
-            for line_no, line in enumerate(text.splitlines(), start=1):
+            for line_no, line in enumerate(text.split("\n"), start=1):
                 stripped = line.strip()
                 if not stripped:
                     continue

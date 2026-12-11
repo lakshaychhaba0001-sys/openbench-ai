@@ -475,7 +475,7 @@ class AnnotationImporter:
                     continue
                 rows.append((line_no, AnnotationImporter._csv_row_to_record(row)))
             return rows
-        for line_no, line in enumerate(text.splitlines(), start=1):
+        for line_no, line in enumerate(text.split("\n"), start=1):
             if not line.strip():
                 continue
             try:

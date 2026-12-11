@@ -587,3 +587,14 @@ def test_import_jsonl_keeps_unicode_separator_in_question(tmp_path):
     path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
     result = import_benchmark(path, "qa-jsonl", category="text")
     assert result.records[0]["prompt"] == row["question"]
+
+
+def test_contamination_jsonl_corpus_keeps_unicode_line_separator(tmp_path):
+    from openbench.contamination import iter_corpus_texts
+
+    corpus = tmp_path / "corpus.jsonl"
+    row = {"text": "alpha beta\u2028gamma delta"}
+    corpus.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    items = list(iter_corpus_texts(corpus))
+    assert items == [(str(corpus), "alpha beta\u2028gamma delta")]

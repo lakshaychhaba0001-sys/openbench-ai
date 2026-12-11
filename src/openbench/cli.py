@@ -1974,7 +1974,7 @@ def _handle_run(args: argparse.Namespace) -> int:
         """v0.5.0: the first failure reason recorded in the run's logs, for the console."""
         logs = Path(rec.run_dir) / "logs.jsonl"
         try:
-            for line in logs.read_text(encoding="utf-8").splitlines():
+            for line in logs.read_text(encoding="utf-8").split("\n"):
                 entry = json.loads(line) if line.strip() else {}
                 if entry.get("event") == "failed":
                     return f"[{entry.get('error_type')}] {entry.get('error_message')}"

@@ -10,6 +10,7 @@ import pytest
 
 from openbench.cache import CacheRecord, PruneResult, ResponseCache
 from openbench.cli import main
+from openbench.evaluator import ResponseItem
 from openbench.exceptions import OpenBenchError
 
 NOW = datetime(2026, 6, 30, 12, 0, 0, tzinfo=timezone.utc)
@@ -339,3 +340,42 @@ def test_cli_cache_prune_no_filter_exits_with_code_2(tmp_path, capsys):
     assert "--older-than" in err
     assert "--provider" in err
     assert "--model" in err
+
+
+def test_cache_keeps_unicode_line_separators_across_reload_prune_and_clear(tmp_path):
+    response_text = "first\u2028second"
+    cache = ResponseCache(tmp_path / "cache")
+    cache.put(
+        provider_name="mock",
+        model_name="gpt-a",
+        model_version="1",
+        dataset_name="ds",
+        dataset_version="1",
+        record_id="r1",
+        prompt="hello",
+        response_item=ResponseItem(id="r1", response=response_text),
+        generation_config={},
+    )
+
+    reloaded = ResponseCache(tmp_path / "cache")
+    entry = reloaded.get(
+        provider_name="mock",
+        model_name="gpt-a",
+        model_version="1",
+        dataset_name="ds",
+        dataset_version="1",
+        record_id="r1",
+        prompt="hello",
+        generation_config={},
+    )
+    assert entry is not None and entry.response == response_text
+
+    result = reloaded.prune(provider="other", dry_run=True)
+    assert result == PruneResult(removed=0, kept=1, unknown_age=0, dry_run=True)
+
+    bad_cache_dir = tmp_path / "bad_cache"
+    bad_cache_dir.mkdir()
+    (bad_cache_dir / "cache_entries.jsonl").write_text(
+        '{"not_json": "first\u2028second"\n', encoding="utf-8"
+    )
+    assert ResponseCache(bad_cache_dir).clear() == 1
