@@ -120,17 +120,54 @@ def test_near_duplicates_threshold_boundary_and_short_prompts(tmp_path):
     assert "DQ002" in _checks(at)  # short exact duplicates still caught
 
 
+def _brute_near_duplicates(
+    sets: dict[str, frozenset[str]],
+    threshold: float,
+) -> tuple[
+    dict[tuple[str, str], float],
+    dict[tuple[str, str], float],
+    tuple[tuple[str, str], float] | None,
+]:
+    keys = sorted(sets)
+    floor = min(threshold, 0.3)
+    brute = {(a, b): jaccard(sets[a], sets[b]) for i, a in enumerate(keys) for b in keys[i + 1 :]}
+    above = {p: s for p, s in brute.items() if s >= threshold}
+    best: tuple[tuple[str, str], float] | None = None
+    for pair, sim in brute.items():
+        if sim >= floor and (best is None or sim > best[1] or (sim == best[1] and pair < best[0])):
+            best = (pair, sim)
+    return brute, above, best
+
+
+def _assert_near_duplicates_match_brute(
+    auditor: DatasetAuditor,
+    sets: dict[str, frozenset[str]],
+    threshold: float,
+) -> dict[tuple[str, str], float]:
+    brute, ref_above, ref_best = _brute_near_duplicates(sets, threshold)
+    got_above, got_best = auditor._near_duplicate_pairs_and_max(sets)
+    assert set(got_above) == set(ref_above)
+    for p, s in got_above.items():
+        assert s == pytest.approx(ref_above[p])
+    if ref_best is None:
+        assert got_best is None
+    else:
+        assert got_best is not None
+        assert got_best[0] == ref_best[0]
+        assert got_best[1] == pytest.approx(ref_best[1])
+    return brute
+
+
 def test_prefix_filtering_matches_brute_force():
     rng = random.Random(3)
     words = ["alpha", "beta", "gamma", "delta", "eps", "zeta", "eta", "theta"]
     prompts = {f"p{i:02d}": " ".join(rng.choice(words) for _ in range(rng.randrange(3, 9))) for i in range(60)}
     sets = {k: shingles(normalise_prompt(v)) for k, v in prompts.items() if len(normalise_prompt(v)) >= 5}
     auditor = DatasetAuditor(near_duplicate_threshold=0.5, use_review_notes=False)
-    fast = auditor._similar_pairs(sets)
-    keys = sorted(sets)
-    brute = {(a, b): jaccard(sets[a], sets[b]) for i, a in enumerate(keys) for b in keys[i + 1:]}
-    assert {p for p, s in brute.items() if s >= 0.3} == set(fast)
-    for p, s in fast.items():
+    brute = _assert_near_duplicates_match_brute(auditor, sets, 0.5)
+    fast_all, _ = auditor._scan_prefix_candidates(auditor._prepare_prefix_order(sets), 0.3, collect_all=True)
+    assert {p for p, s in brute.items() if s >= 0.3} == set(fast_all)
+    for p, s in fast_all.items():
         assert s == pytest.approx(brute[p])
 
 
@@ -165,23 +202,7 @@ def test_near_duplicate_pairs_and_max_matches_reference(threshold):
     auditor = DatasetAuditor(near_duplicate_threshold=threshold, use_review_notes=False)
     for prompts in datasets:
         sets = {k: shingles(normalise_prompt(v)) for k, v in prompts.items() if len(normalise_prompt(v)) >= 5}
-        ref_pairs = auditor._similar_pairs(sets)
-        ref_above = {p: s for p, s in ref_pairs.items() if s >= threshold}
-        ref_best = None
-        for (a, b), sim in sorted(ref_pairs.items()):
-            if ref_best is None or sim > ref_best[1] or (sim == ref_best[1] and (a, b) < ref_best[0]):
-                ref_best = ((a, b), sim)
-
-        got_above, got_best = auditor._near_duplicate_pairs_and_max(sets)
-        assert set(got_above) == set(ref_above)
-        for p, s in got_above.items():
-            assert s == pytest.approx(ref_above[p])
-        if ref_best is None:
-            assert got_best is None
-        else:
-            assert got_best is not None
-            assert got_best[0] == ref_best[0]
-            assert got_best[1] == pytest.approx(ref_best[1])
+        _assert_near_duplicates_match_brute(auditor, sets, threshold)
 
 
 def test_near_duplicate_skip_is_reported_not_silent(tmp_path):
