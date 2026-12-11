@@ -38,6 +38,8 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 
 ### Fixed
 - Keep Unicode line and paragraph separators (such as `U+2028`) inside JSONL records in the response cache, history store, run log reader, annotation importer and contamination corpus reader (#288).
+- JSONL dataset files keep Unicode line and paragraph separators (such as `U+2028`) inside a record: dataset loading, `import-dataset` and quality audits split records on newlines only (#286).
+- `import-dataset` skips a multiple-choice question with more than 26 options and lists it with the reason, instead of stopping the whole import (#287).
 - `runs resume` keeps a run's token prices, request-rate limit and `Retry-After` cap. Before, they were dropped, so the cost estimate disappeared and the rate limit was ignored after a resume (#257).
 - Costs are never printed in exponent form, and the token line says when some requests had no token data (#257).
 - A `performance.json` that is not valid UTF-8 shows as unavailable in `runs show` and on the dashboard instead of raising (#257).
@@ -46,6 +48,9 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Recipes for hosted OpenAI-compatible APIs and routers (#207, #224).
 - A walkthrough of cost from before a run to after it in `docs/performance_monitoring.md` (#255, #259).
 - A cookbook for comparing models on grouped questions, with a teaching dataset in `examples/clustered_sample.jsonl` (#244, #252, #254).
+
+### Maintenance
+- CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).
 
 ## [0.5.1] - 2026-11-30
 
