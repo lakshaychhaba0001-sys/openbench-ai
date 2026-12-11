@@ -1,0 +1,70 @@
+name: Dataset Proposal
+description: Propose new dataset items or a new evaluation category
+title: "[DATASET] "
+labels: ["datasets", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please review the dataset requirements in `CONTRIBUTING.md` before proposing new items: records must be original (or permissively licensed), have unique IDs, and use unambiguous reference answers.
+  - type: dropdown
+    id: proposal-type
+    attributes:
+      label: Proposal type
+      options:
+        - New dataset category
+        - Additional items for an existing category
+        - Correction to an existing dataset item
+    validations:
+      required: true
+  - type: textarea
+    id: what-it-tests
+    attributes:
+      label: What it tests
+      description: Describe the capability or task format being evaluated and why existing categories do not cover it.
+    validations:
+      required: true
+  - type: dropdown
+    id: licence-originality
+    attributes:
+      label: Licence and originality
+      description: Confirm where the prompts and reference answers come from.
+      options:
+        - Original items written by me (covered by repository licence)
+        - Public domain or permissive open licence (cite source and licence below)
+        - Other (explain below)
+    validations:
+      required: true
+  - type: input
+    id: licence-details
+    attributes:
+      label: Source / licence details
+      description: If adapted from an existing source, provide the URL and licence. Leave blank for purely original items.
+    validations:
+      required: false
+  - type: textarea
+    id: example-item
+    attributes:
+      label: Example item (JSONL schema)
+      description: Paste one example record matching the `datasets/*/sample.jsonl` schema.
+      value: |
+        {"id": "category_001", "category": "category", "prompt": "Your original prompt?", "expected_answer": "Unambiguous answer", "metadata": {"difficulty": "medium", "tags": ["example"], "keywords": ["answer"], "version": "0.6.0"}}
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: scoring-notes
+    attributes:
+      label: Scoring and ambiguity notes
+      description: Explain which metrics (`exact_match`, `accuracy`, `keyword_coverage`, etc.) should score this dataset and how ambiguity is avoided.
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Checklist
+      options:
+        - label: Items are original or permissively licensed (no copied copyrighted benchmark items).
+          required: true
+        - label: Reference answers are unambiguous and self-consistent under deterministic metrics.
+          required: true
