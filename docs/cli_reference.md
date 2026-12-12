@@ -408,6 +408,8 @@ v0.6.0: check Python, optional extras and the API key variable offline; print fi
 | `--provider` |  |  |  | Provider whose default API key variable should be checked. Hosted providers require a key; --api-key-env overrides the provider default. |
 | `--api-key-env` |  |  |  | v0.6.0: environment variable that should hold the provider API key (default: provider-specific, or OPENAI_API_KEY without --provider). Only its presence is reported, never its value. A missing key fails the check when this option or a hosted --provider is given. |
 | `--experiments-dir` |  | `./experiments` |  | v0.6.0: directory where experiment runs are stored (default: ./experiments). |
+| `--pricing-file` |  |  |  | v0.6.0: validate a JSON pricing file offline; requires --model. |
+| `--model` |  |  |  | v0.6.0: model entry to validate in --pricing-file. |
 | `--format` |  | `text` | `text`, `json` | v0.6.0: output format (default: text). |
 
 ## `openbench cache`

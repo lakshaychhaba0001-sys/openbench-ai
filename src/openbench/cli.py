@@ -877,6 +877,18 @@ def build_parser() -> argparse.ArgumentParser:
         default="./experiments",
         help="v0.6.0: directory where experiment runs are stored (default: ./experiments).",
     )
+    doctor_parser.add_argument(
+        "--pricing-file",
+        type=str,
+        default=None,
+        help="v0.6.0: validate a JSON pricing file offline; requires --model.",
+    )
+    doctor_parser.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        help="v0.6.0: model entry to validate in --pricing-file.",
+    )
 
     doctor_parser.add_argument(
         "--format",
@@ -2828,6 +2840,12 @@ def _module_available(module: str) -> bool:
 
 def _handle_doctor(args: argparse.Namespace) -> int:
     """Check the local environment offline and print a fix for every failed check (#208, #216)."""
+    pricing_file = getattr(args, "pricing_file", None)
+    pricing_model = getattr(args, "model", None)
+    if pricing_file is not None and not pricing_model:
+        print("Error: --pricing-file requires --model NAME.", file=sys.stderr)
+        return 2
+
     # Only the *name* of the environment variable is handled and printed here, never its value.
     env_name = getattr(args, "env_var_name", None)
     provider = (getattr(args, "provider", None) or "").strip().lower()
@@ -2969,6 +2987,31 @@ def _handle_doctor(args: argparse.Namespace) -> int:
             "fix": experiments_fix,
         }
     )
+
+    if pricing_file is not None:
+        try:
+            load_pricing_file(pricing_file, pricing_model)
+        except ConfigurationError as exc:
+            checks.append(
+                {
+                    "name": "pricing_file",
+                    "status": "fail",
+                    "detail": str(exc),
+                    "fix": (
+                        "See docs/performance_monitoring.md"
+                        "#prices-for-several-models-in-one-file and correct the pricing file."
+                    ),
+                }
+            )
+        else:
+            checks.append(
+                {
+                    "name": "pricing_file",
+                    "status": "ok",
+                    "detail": f"Pricing file {pricing_file}: valid for model {pricing_model!r}.",
+                    "fix": None,
+                }
+            )
 
     all_ok = all(check["status"] != "fail" for check in checks)
 

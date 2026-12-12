@@ -45,6 +45,22 @@ directory is not writable, and 0 otherwise; missing extras do not change the exi
 scripts and CI. For a real connectivity test, run `openbench providers check ollama --model llama3.2`
 (or your provider and model); that online step is never run by `doctor`.
 
+## Doctor reports that a pricing file is invalid
+
+Check a model's entry before starting a run:
+
+```bash
+openbench doctor --pricing-file prices.json --model my-model
+```
+
+A missing or invalid file, or a file without the named model, adds a failed `pricing_file` check
+and makes `doctor` exit 1. The same check appears with `--format json`. Pass both options together;
+`--pricing-file` without `--model` exits 2.
+
+**Fix:** correct the file and model name using the
+[pricing file format](performance_monitoring.md#prices-for-several-models-in-one-file), then run
+`doctor` again. The check is offline and uses the same validation as `openbench run`.
+
 ## Doctor reports that the experiments directory is not writable
 
 `openbench doctor` checks whether the experiments directory specified by
