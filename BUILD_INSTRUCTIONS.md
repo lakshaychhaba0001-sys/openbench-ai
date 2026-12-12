@@ -67,8 +67,10 @@ openbench-ai/
 │   │   ├── tests.yml
 │   │   └── lint.yml
 │   ├── ISSUE_TEMPLATE/
-│   │   ├── bug_report.md
-│   │   └── feature_request.md
+│   │   ├── bug_report.yml
+│   │   ├── config.yml
+│   │   ├── dataset_proposal.yml
+│   │   └── feature_request.yml
 │   └── pull_request_template.md
 ├── README.md
 ├── CONTRIBUTING.md

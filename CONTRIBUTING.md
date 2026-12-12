@@ -67,6 +67,10 @@ dataset digest tests will fail, and any correction needs its own documented revi
 
 ## 3. How to Add a Dataset
 
+If you're planning a new dataset category or a large dataset, you can open a
+[Dataset Proposal](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/new?template=dataset_proposal.yml)
+issue first so the maintainer can review the idea before you start writing records.
+
 Datasets live under `datasets/<category>/<name>.jsonl`. Every line must be a valid JSON object matching this schema:
 
 ```json
