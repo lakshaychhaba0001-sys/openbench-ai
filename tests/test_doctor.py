@@ -232,6 +232,10 @@ def test_doctor_experiments_path_is_a_file(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX-only permission test")
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root can write to read-only folders",
+)
 def test_doctor_read_only_experiments_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
 ) -> None:
