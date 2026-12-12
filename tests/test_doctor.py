@@ -355,3 +355,48 @@ def test_doctor_reports_invalid_pricing_files(
     assert check["status"] == "fail"
     assert message in check["detail"]
     assert "docs/performance_monitoring.md#prices-for-several-models-in-one-file" in check["fix"]
+
+
+@pytest.mark.parametrize("provider, env_name", [
+    ("anthropic", "ANTHROPIC_API_KEY"),
+    ("openai_compatible", "OPENAI_API_KEY"),
+    ("openai", "OPENAI_API_KEY"),
+    ("openai-compatible", "OPENAI_API_KEY"),
+])
+@pytest.mark.parametrize("present", [False, True])
+def test_doctor_provider_default_key(provider, env_name, present, monkeypatch, capsys):
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.delenv(env_name, raising=False)
+    if present:
+        monkeypatch.setenv(env_name, "test-secret-never-print")
+    assert main(["doctor", "--provider", provider, "--format", "json"]) == (0 if present else 1)
+    output = capsys.readouterr().out
+    check = next(c for c in json.loads(output)["checks"] if c["name"] == "api_key")
+    assert env_name in check["detail"]
+    assert check["status"] == ("ok" if present else "fail")
+    assert "test-secret-never-print" not in output
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_doctor_explicit_key_overrides_provider(present, monkeypatch, capsys):
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ignored-provider-secret")
+    monkeypatch.delenv("CUSTOM_DOCTOR_KEY", raising=False)
+    if present:
+        monkeypatch.setenv("CUSTOM_DOCTOR_KEY", "custom-secret-never-print")
+    assert main(["doctor", "--provider", "anthropic", "--api-key-env", "CUSTOM_DOCTOR_KEY",
+                 "--format", "json"]) == (0 if present else 1)
+    output = capsys.readouterr().out
+    check = next(c for c in json.loads(output)["checks"] if c["name"] == "api_key")
+    assert "CUSTOM_DOCTOR_KEY" in check["detail"]
+    assert check["status"] == ("ok" if present else "fail")
+    assert "ignored-provider-secret" not in output
+    assert "custom-secret-never-print" not in output
+
+
+@pytest.mark.parametrize("provider", ["mock", "ollama", "custom"])
+def test_doctor_other_provider_preserves_optional_key(provider, monkeypatch, capsys):
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert main(["doctor", "--provider", provider]) == 0
+    assert "OPENAI_API_KEY: not set (only needed for hosted providers)" in capsys.readouterr().out

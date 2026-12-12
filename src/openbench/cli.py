@@ -848,9 +848,17 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_examples(
             "openbench doctor",
+            "openbench doctor --provider anthropic",
             "openbench doctor --api-key-env MY_PROVIDER_KEY",
             "openbench doctor --format json",
         ),
+    )
+    doctor_parser.add_argument(
+        "--provider",
+        type=str,
+        default=None,
+        help="Provider whose default API key variable should be checked. Hosted providers "
+        "require a key; --api-key-env overrides the provider default.",
     )
     doctor_parser.add_argument(
         "--api-key-env",
@@ -858,8 +866,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help="v0.6.0: environment variable that should hold the provider API key "
-        "(default: OPENAI_API_KEY). Only its presence is reported, never its value. "
-        "A missing key fails the check only when this option is given.",
+        "(default: provider-specific, or OPENAI_API_KEY without --provider). "
+        "Only its presence is reported, never its value. "
+        "A missing key fails the check when this option or a hosted --provider is given.",
     )
 
     doctor_parser.add_argument(
@@ -2839,9 +2848,13 @@ def _handle_doctor(args: argparse.Namespace) -> int:
 
     # Only the *name* of the environment variable is handled and printed here, never its value.
     env_name = getattr(args, "env_var_name", None)
-    key_required = env_name is not None
+    provider = (getattr(args, "provider", None) or "").strip().lower()
+    hosted_provider = provider in _OPENAI_COMPATIBLE_NAMES or provider == "anthropic"
+    key_required = env_name is not None or hosted_provider
     if env_name is None:
-        env_name = "OPENAI_API_KEY"
+        env_name = (
+            DEFAULT_ANTHROPIC_API_KEY_ENV if provider == "anthropic" else DEFAULT_API_KEY_ENV
+        )
     env_name = env_name.strip()
     if not env_name:
         print("Error: --api-key-env must name an environment variable.", file=sys.stderr)

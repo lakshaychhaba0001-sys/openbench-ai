@@ -8,7 +8,7 @@ or ask in [Discussions](https://github.com/lakshaychhaba0001-sys/openbench-ai/di
 
 `openbench doctor` checks the local environment without network access: the Python version
 against the 3.10 minimum, the optional extras that change what OpenBench can do,
-whether the API key variable named by `--api-key-env` (default `OPENAI_API_KEY`)
+whether the API key variable selected by `--provider` or `--api-key-env`
 is set, and whether the experiments directory specified by `--experiments-dir`
 is writable or can be created. It prints only
 "set" or "not set" for the key, never its value.
@@ -35,8 +35,12 @@ Provider connectivity is not checked offline. To test one, run:
 extra is information, not a failure. Local providers such as `ollama` and `mock` need no key, so
 by default a missing `OPENAI_API_KEY` is reported as information too. When you name a variable
 with `--api-key-env` (for example `openbench doctor --api-key-env MY_PROVIDER_KEY`), a missing key
-fails the check. The command exits 1 when the Python version is too old or a key named with
-`--api-key-env` is not set, and 0 otherwise; missing extras do not change the exit code. Pass
+fails the check. `--provider anthropic` checks `ANTHROPIC_API_KEY`; OpenAI-compatible provider
+names check `OPENAI_API_KEY`. A missing key for these hosted providers also fails.
+`--api-key-env` always overrides the provider default. Other provider names preserve the
+informational default check. Without either option, the default remains `OPENAI_API_KEY`.
+The command exits 1 when Python is too old, a required key is missing, or the experiments
+directory is not writable, and 0 otherwise; missing extras do not change the exit code. Pass
 `--format json` (for example `openbench doctor --format json`) for machine-readable output in
 scripts and CI. For a real connectivity test, run `openbench providers check ollama --model llama3.2`
 (or your provider and model); that online step is never run by `doctor`.
