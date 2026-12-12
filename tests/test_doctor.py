@@ -394,9 +394,17 @@ def test_doctor_explicit_key_overrides_provider(present, monkeypatch, capsys):
     assert "custom-secret-never-print" not in output
 
 
-@pytest.mark.parametrize("provider", ["mock", "ollama", "custom"])
+@pytest.mark.parametrize("provider", ["mock", "ollama"])
 def test_doctor_other_provider_preserves_optional_key(provider, monkeypatch, capsys):
     monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert main(["doctor", "--provider", provider]) == 0
     assert "OPENAI_API_KEY: not set (only needed for hosted providers)" in capsys.readouterr().out
+
+
+def test_doctor_rejects_unknown_provider(capsys):
+    """doctor --provider with an unregistered name exits 2 and names the provider."""
+    assert main(["doctor", "--provider", "not-a-provider"]) == 2
+    err = capsys.readouterr().err
+    assert "unknown provider" in err
+    assert "not-a-provider" in err
