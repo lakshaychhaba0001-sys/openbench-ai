@@ -39,8 +39,9 @@ fails the check. `--provider anthropic` checks `ANTHROPIC_API_KEY`; OpenAI-compa
 names check `OPENAI_API_KEY`. A missing key for these hosted providers also fails.
 `--api-key-env` always overrides the provider default. Other provider names preserve the
 informational default check. Without either option, the default remains `OPENAI_API_KEY`.
-The command exits 1 when Python is too old, a required key is missing, or the experiments
-directory is not writable, and 0 otherwise; missing extras do not change the exit code. Pass
+The command exits 1 when Python is too old, a required key is missing, the experiments
+directory is not writable, or a pricing file check fails, and 0 otherwise; missing extras do
+not change the exit code. Pass
 `--format json` (for example `openbench doctor --format json`) for machine-readable output in
 scripts and CI. For a real connectivity test, run `openbench providers check ollama --model llama3.2`
 (or your provider and model); that online step is never run by `doctor`.
