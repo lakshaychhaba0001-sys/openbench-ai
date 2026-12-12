@@ -561,19 +561,6 @@ class DatasetAuditor:
                 return above, best
         return above, None
 
-    def _similar_pairs(self, sets: dict[str, frozenset[str]]) -> dict[tuple[str, str], float]:
-        """All pairs with Jaccard >= a low reporting floor, via exact prefix filtering.
-
-        To also report the maximum similarity, candidate generation uses a floor of
-        min(threshold, 0.3); pairs below the floor are never needed for findings.
-        """
-        if len(sets) < 2:
-            return {}
-        floor = min(self.threshold, 0.3)
-        prepared = self._prepare_prefix_order(sets)
-        found, _ = self._scan_prefix_candidates(prepared, floor, collect_all=True)
-        return found
-
     def _check_keywords(self, records: list[_RawRecord]) -> list[AuditFinding]:
         out = []
         for r in records:
