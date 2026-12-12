@@ -386,7 +386,7 @@ List all registered model provider adapters.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `--format` |  | `text` | `text`, `json` |  |
+| `--format` |  | `text` | `text`, `json` | Output format (default: text). |
 
 ## `openbench providers check`
 
@@ -395,9 +395,9 @@ Check connectivity/availability of a provider.
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `provider_name` | yes |  |  | Provider name (e.g. ollama, huggingface, mock). |
-| `--model` |  |  |  |  |
-| `--endpoint` |  |  |  |  |
-| `--format` |  | `text` | `text`, `json` |  |
+| `--model` |  |  |  | Model identifier to check (default: provider-specific). |
+| `--endpoint` |  |  |  | Optional provider HTTP endpoint (e.g. http://localhost:11434 for Ollama). |
+| `--format` |  | `text` | `text`, `json` | Output format (default: text). |
 
 ## `openbench doctor`
 

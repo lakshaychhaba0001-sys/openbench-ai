@@ -834,13 +834,24 @@ def build_parser() -> argparse.ArgumentParser:
     prov_subparsers = prov_parser.add_subparsers(dest="providers_action")
 
     prov_list_p = prov_subparsers.add_parser("list", help="List all registered model provider adapters.")
-    prov_list_p.add_argument("--format", choices=["text", "json"], default="text")
+    prov_list_p.add_argument(
+        "--format", choices=["text", "json"], default="text", help="Output format (default: text)."
+    )
 
     prov_check_p = prov_subparsers.add_parser("check", help="Check connectivity/availability of a provider.")
     prov_check_p.add_argument("provider_name", type=str, help="Provider name (e.g. ollama, huggingface, mock).")
-    prov_check_p.add_argument("--model", type=str, default=None)
-    prov_check_p.add_argument("--endpoint", type=str, default=None)
-    prov_check_p.add_argument("--format", choices=["text", "json"], default="text")
+    prov_check_p.add_argument(
+        "--model", type=str, default=None, help="Model identifier to check (default: provider-specific)."
+    )
+    prov_check_p.add_argument(
+        "--endpoint",
+        type=str,
+        default=None,
+        help="Optional provider HTTP endpoint (e.g. http://localhost:11434 for Ollama).",
+    )
+    prov_check_p.add_argument(
+        "--format", choices=["text", "json"], default="text", help="Output format (default: text)."
+    )
 
     # 11b. doctor (v0.6.0 new: offline environment checks)
     doctor_parser = subparsers.add_parser(
