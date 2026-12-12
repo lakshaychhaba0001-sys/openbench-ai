@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from openbench.adapters import PROVIDER_REGISTRY
 from openbench.cli import main
 
 FakeVersionInfo = namedtuple("FakeVersionInfo", "major minor micro")
@@ -394,9 +395,31 @@ def test_doctor_explicit_key_overrides_provider(present, monkeypatch, capsys):
     assert "custom-secret-never-print" not in output
 
 
-@pytest.mark.parametrize("provider", ["mock", "ollama", "custom"])
-def test_doctor_other_provider_preserves_optional_key(provider, monkeypatch, capsys):
+def test_doctor_rejects_unknown_provider(capsys):
+    assert main(["doctor", "--provider", "antropic"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Unknown model provider 'antropic'" in captured.err
+    assert "Registered providers:" in captured.err
+    for name in ("anthropic", "mock", "ollama"):
+        assert name in captured.err
+
+
+@pytest.mark.parametrize("provider", ["mock", "ollama"])
+def test_doctor_local_provider_preserves_optional_key(provider, monkeypatch, capsys):
     monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert main(["doctor", "--provider", provider]) == 0
+    assert "OPENAI_API_KEY: not set (only needed for hosted providers)" in capsys.readouterr().out
+
+
+def test_doctor_loads_plugin_provider(monkeypatch, capsys):
+    def load_provider_plugins(kind):
+        assert kind == "providers"
+        monkeypatch.setitem(PROVIDER_REGISTRY, "custom", PROVIDER_REGISTRY["mock"])
+
+    monkeypatch.setattr("openbench.plugins.load_plugins", load_provider_plugins)
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert main(["doctor", "--provider", "custom"]) == 0
     assert "OPENAI_API_KEY: not set (only needed for hosted providers)" in capsys.readouterr().out
