@@ -15,7 +15,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **Mathematics dataset:** 15 new medium and hard items (probability, combinatorics, ratios, multi-step word problems and algebra) in the new `datasets/mathematics/hard.jsonl` (#82). The v0.3.1 `sample.jsonl` snapshot is unchanged, so a pre-0.4.0 mathematics run still compares like for like.
 - **`openbench doctor`** checks the Python version, the optional extras and the API key variable offline, prints a fix for each problem, and has `--format json` (#208, #210, #214; #216, #218). `--experiments-dir` checks that the experiments folder can be written, or created, without writing anything (#231, #251).
 - **`openbench run`:** `--dry-run` shows the number of requests without calling a model or writing files, with an estimated cost ceiling when prices are given (#217, #223, #225; #245, #247), and the number of `llm_judge` calls when that metric is selected (#69). The dry run counts only the items the profile's filters keep, as a real run does; `--prompt-cost-per-1k`, `--completion-cost-per-1k` and `--currency` set token prices on the command line (#212, #239); `--temperature` and `--max-tokens` (#206, #209); `--system-prompt` for `openai_compatible` (#211, #222); `--system-prompt-file` reads a longer prompt from a file (#272).
-- **Cost in stored runs:** `runs show` and the dashboard run page show token usage and estimated cost (#220, #228; #249, #250).
+- **Cost in stored runs:** `runs show` and the dashboard run page show token usage and estimated cost (#220, #228; #249, #250), and `runs compare` lists them for each run (#271, #298).
 - **`analyze --cluster-by METADATA_PATH`** for questions that come in groups, such as several questions about one passage: whole groups are resampled and sign-flipped. `evaluate` and `run` keep `metadata.cluster_id` in per-item results, and `--save-item-metadata` keeps other metadata for custom paths (#90, #238).
 - **`rank --baseline ARM`** compares every other model with one reference model, with Holm correction across those comparisons and a direction-aware verdict (#71, #234, #236).
 - **`plan`:** reverse mode with a disagreement rate, `--items N --discordance RATE`, also estimated from pilot runs (#60, #219); `--format html` (#146, #198, #205).
@@ -54,6 +54,8 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 
 ### Maintenance
 - CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).
+- Issue templates are now GitHub issue forms, with a new form for proposing a dataset (#85, #299).
+- The near-duplicate search tests check against an all-pairs reference, and the old `_similar_pairs` helper is removed (#293, #297).
 
 ## [0.5.1] - 2026-11-30
 
