@@ -534,6 +534,12 @@ def build_parser() -> argparse.ArgumentParser:
         "calling the model or writing files.",
     )
     run_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="v0.6.0: evaluate only the first N items in dataset order (after filters).",
+    )
+    run_parser.add_argument(
         "--seed",
         type=int,
         default=None,
@@ -1936,6 +1942,11 @@ def _handle_run(args: argparse.Namespace) -> int:
             return 2
         repeat_count = args.repetitions
 
+    limit = getattr(args, "limit", None)
+    if limit is not None and limit < 1:
+        print("Error: --limit must be >= 1.", file=sys.stderr)
+        return 2
+
     if getattr(args, "dry_run", False):
         dataset = DatasetLoader.load(dataset_path)
         if profile is not None:
@@ -1946,6 +1957,8 @@ def _handle_run(args: argparse.Namespace) -> int:
         # the selected metrics (and a judge provider) from being created here.
         evaluator = Evaluator(config=eval_cfg, metrics=[create_metric("accuracy")])
         dataset = evaluator._apply_configured_filters(dataset)
+        if limit is not None:
+            dataset = dataset.limit(limit)
         item_count = len(dataset)
         total_requests = item_count * repeat_count
         print("Dry run summary:")
@@ -2012,6 +2025,10 @@ def _handle_run(args: argparse.Namespace) -> int:
     if getattr(args, "save_item_metadata", False):
         eval_cfg.save_item_metadata = True
     dataset = DatasetLoader.load(dataset_path)
+    if limit is not None:
+        dataset = Evaluator(
+            config=eval_cfg, metrics=[create_metric("accuracy")]
+        )._apply_configured_filters(dataset).limit(limit)
     cache_dir = args.cache_dir or (profile.cache_dir if profile else None)
     cache = ResponseCache(cache_dir=cache_dir, enabled=use_cache)
 

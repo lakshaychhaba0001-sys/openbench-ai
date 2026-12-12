@@ -315,6 +315,19 @@ class Dataset:
             version=self.version,
         )
 
+    def limit(self, count: int) -> Dataset:
+        """Return a new Dataset containing at most the first ``count`` records."""
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError("limit must be an integer >= 1")
+        if count >= len(self.records):
+            return self
+        return Dataset(
+            name=self.name,
+            records=self.records[:count],
+            source_path=self.source_path,
+            version=self.version,
+        )
+
     def summary(self) -> dict[str, Any]:
         """Return summary statistics for the dataset."""
         category_counts: dict[str, int] = {}
