@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+FIELD_TYPES = {"markdown", "input", "textarea", "dropdown", "checkboxes"}
+
 
 @pytest.fixture
 def issue_template_dir() -> Path:
@@ -33,7 +35,15 @@ def test_issue_forms(issue_template_dir: Path) -> None:
             assert isinstance(item, dict), f"{context}: expected a mapping"
             item_type = item.get("type")
             assert isinstance(item_type, str) and item_type.strip(), f"{context}: missing type"
+            assert item_type in FIELD_TYPES, f"{context}: unsupported type {item_type!r}"
+
+            attributes = item.get("attributes")
+            assert isinstance(attributes, dict), f"{context}: missing attributes"
             if item_type == "markdown":
+                value = attributes.get("value")
+                assert isinstance(value, str) and value.strip(), (
+                    f"{context}: expected a non-empty markdown value"
+                )
                 continue
 
             field_id = item.get("id")
@@ -41,10 +51,13 @@ def test_issue_forms(issue_template_dir: Path) -> None:
             assert field_id not in field_ids, f"{context}: duplicate id {field_id!r}"
             field_ids.add(field_id)
 
-            attributes = item.get("attributes")
-            assert isinstance(attributes, dict), f"{context}: missing attributes"
             label = attributes.get("label")
             assert isinstance(label, str) and label.strip(), f"{context}: missing label"
+            if item_type in {"dropdown", "checkboxes"}:
+                options = attributes.get("options")
+                assert isinstance(options, list) and options, (
+                    f"{context}: expected non-empty options for {item_type}"
+                )
 
 
 def test_issue_template_config(issue_template_dir: Path) -> None:
