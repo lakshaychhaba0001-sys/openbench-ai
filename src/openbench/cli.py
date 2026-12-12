@@ -30,6 +30,7 @@ from openbench.adapters import (
     create_provider,
     list_registered_providers,
 )
+from openbench.adapters.base import format_registered_providers
 from openbench.analytics import BenchmarkAnalytics
 from openbench.cache import ResponseCache
 from openbench.catalog import DatasetCatalog
@@ -2839,10 +2840,9 @@ def _handle_doctor(args: argparse.Namespace) -> int:
 
         load_plugins("providers")
         if provider not in PROVIDER_REGISTRY:
-            available = sorted({cls.provider_name for cls in PROVIDER_REGISTRY.values()})
             print(
                 f"Error: Unknown model provider '{provider_name}'. "
-                f"Registered providers: {', '.join(available)}",
+                f"Registered providers: {format_registered_providers()}",
                 file=sys.stderr,
             )
             return 2

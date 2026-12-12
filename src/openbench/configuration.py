@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from openbench.adapters.base import PROVIDER_REGISTRY, GenerationConfig
+from openbench.adapters.base import PROVIDER_REGISTRY, GenerationConfig, format_registered_providers
 from openbench.dataset import ALLOWED_DIFFICULTIES
 from openbench.evaluator import DEFAULT_METRIC_NAMES, EvaluationConfig
 from openbench.exceptions import ConfigurationError
@@ -387,7 +387,7 @@ class ProfileLoader:
             if p_name not in PROVIDER_REGISTRY:
                 raise ConfigurationError(
                     f"Unknown model provider '{p_name}' in profile{loc}. "
-                    f"Registered providers: {sorted(PROVIDER_REGISTRY.keys())}"
+                    f"Registered providers: {format_registered_providers()}"
                 )
 
         # 7. Generation section (v0.3.0)

@@ -179,6 +179,23 @@ def register_provider(adapter_cls: type[BaseModelAdapter], aliases: list[str] | 
         PROVIDER_REGISTRY[alias.strip().lower()] = adapter_cls
 
 
+def _provider_aliases(cls: type[BaseModelAdapter]) -> list[str]:
+    return sorted(
+        key for key, target in PROVIDER_REGISTRY.items()
+        if target is cls and key != cls.provider_name
+    )
+
+
+def format_registered_providers() -> str:
+    """Describe the current registry without triggering plugin discovery."""
+    providers = {cls.provider_name: cls for cls in PROVIDER_REGISTRY.values()}
+    labels = []
+    for name, cls in sorted(providers.items()):
+        aliases = _provider_aliases(cls)
+        labels.append(f"{name} (aliases: {', '.join(aliases)})" if aliases else name)
+    return ", ".join(labels)
+
+
 def create_provider(provider_name: str, **kwargs: Any) -> BaseModelAdapter:
     """Instantiate a registered provider adapter by name."""
     key = provider_name.strip().lower()
@@ -188,9 +205,9 @@ def create_provider(provider_name: str, **kwargs: Any) -> BaseModelAdapter:
 
         load_plugins("providers")
     if key not in PROVIDER_REGISTRY:
-        available = sorted({cls.provider_name for cls in PROVIDER_REGISTRY.values()})
         raise ConfigurationError(
-            f"Unknown model provider '{provider_name}'. Registered providers: {', '.join(available)}"
+            f"Unknown model provider '{provider_name}'. "
+            f"Registered providers: {format_registered_providers()}"
         )
     adapter_cls = PROVIDER_REGISTRY[key]
     sig = inspect.signature(adapter_cls.__init__)
@@ -222,7 +239,7 @@ def list_registered_providers() -> list[dict[str, Any]]:
         result.append(
             {
                 "provider_name": cls.provider_name,
-                "aliases": sorted(key for key, target in PROVIDER_REGISTRY.items() if target is cls and key != name),
+                "aliases": _provider_aliases(cls),
                 "description": cls.description,
                 "is_experimental": cls.is_experimental,
                 "is_mock": cls.is_mock,

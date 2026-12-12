@@ -405,6 +405,7 @@ def test_doctor_rejects_unknown_provider(capsys):
     assert captured.out == ""
     assert "Unknown model provider 'antropic'" in captured.err
     assert "Registered providers:" in captured.err
+    assert "openai_compatible (aliases: openai, openai-compatible)" in captured.err
     for name in ("anthropic", "mock", "ollama"):
         assert name in captured.err
 

@@ -16,6 +16,8 @@ from openbench.adapters import (
     create_provider,
     list_registered_providers,
 )
+from openbench.adapters.base import format_registered_providers
+from openbench.configuration import ProfileLoader
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
 
@@ -45,8 +47,26 @@ def test_provider_registry_lists_builtin_providers_and_creates_instances() -> No
     assert mock_inst.is_mock is True
     assert mock_inst.model_name == "unit-mock"
 
-    with pytest.raises(ConfigurationError, match="Unknown model provider"):
+    with pytest.raises(ConfigurationError, match="Unknown model provider") as exc:
         create_provider("non_existent_provider_xyz")
+    assert str(exc.value).endswith(f"Registered providers: {format_registered_providers()}")
+
+
+def test_format_registered_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = {
+        "ollama": OllamaAdapter,
+        "z": OllamaAdapter,
+        "mock": MockModelProvider,
+        "a": OllamaAdapter,
+    }
+    monkeypatch.setattr("openbench.adapters.base.PROVIDER_REGISTRY", registry)
+    assert format_registered_providers() == "mock, ollama (aliases: a, z)"
+
+
+def test_unknown_profile_provider_lists_aliases() -> None:
+    with pytest.raises(ConfigurationError) as exc:
+        ProfileLoader.validate_dict({"name": "test", "provider": {"name": "missing"}})
+    assert str(exc.value).endswith(f"Registered providers: {format_registered_providers()}")
 
 
 def test_mock_provider_deterministic_and_explicitly_labeled_mock() -> None:
