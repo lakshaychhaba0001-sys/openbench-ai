@@ -1,0 +1,160 @@
+"""Shared standard-library HTTP helpers for OpenBench HTTP model adapters."""
+
+from __future__ import annotations
+
+import email.utils
+import json
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from datetime import timezone
+from typing import Any
+
+from openbench.exceptions import OpenBenchError, ProviderRateLimitError
+from openbench.security import sanitize_error_message
+
+#: Transport signature for tests: ``(method, url, payload, headers, timeout) -> (status, headers, body_text)``.
+TransportFn = Callable[
+    [str, str, "dict[str, Any] | None", "dict[str, str]", float],
+    "tuple[int, dict[str, str], str]",
+]
+
+
+def parse_retry_after(value: str | None, now: float | None = None) -> float | None:
+    """Parse an HTTP ``Retry-After`` header (seconds or HTTP date) into seconds, or ``None``."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            parsed = email.utils.parsedate_to_datetime(text)
+        except (TypeError, ValueError, IndexError):
+            return None
+        if parsed is None:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        reference = now if now is not None else time.time()
+        seconds = parsed.timestamp() - reference
+    if seconds != seconds or seconds < 0:  # NaN or in the past
+        return 0.0
+    return seconds
+
+
+def extract_error_detail(body: str) -> str:
+    """Extract a concise, sanitized error message from an HTTP error response body."""
+    try:
+        parsed = json.loads(body)
+    except (json.JSONDecodeError, TypeError):
+        return sanitize_error_message(str(body)[:300])
+    if isinstance(parsed, dict):
+        err = parsed.get("error")
+        if isinstance(err, dict) and err.get("message"):
+            return sanitize_error_message(str(err["message"])[:300])
+        if isinstance(err, str):
+            return sanitize_error_message(err[:300])
+        if parsed.get("message"):
+            return sanitize_error_message(str(parsed["message"])[:300])
+    return sanitize_error_message(str(body)[:300])
+
+
+def handle_json_response(
+    url: str,
+    status: int,
+    headers: dict[str, str],
+    body: str,
+    *,
+    connection_error_cls: type[OpenBenchError],
+    api_key_env: str | None = None,
+) -> Any:
+    """Decode a JSON HTTP response or raise the appropriate OpenBench error."""
+    lower = {str(k).lower(): v for k, v in headers.items()}
+    if status == 429:
+        retry_after = parse_retry_after(lower.get("retry-after"))
+        raise ProviderRateLimitError(
+            f"Rate limited by {url} (HTTP 429): {extract_error_detail(body)}",
+            retry_after_seconds=retry_after,
+        )
+    if status in (401, 403):
+        hint = (
+            f" Set the API key in the {api_key_env} environment variable."
+            if api_key_env
+            else ""
+        )
+        raise connection_error_cls(
+            f"Request to {url} was rejected (HTTP {status}): {extract_error_detail(body)}.{hint}"
+        )
+    if status >= 400:
+        raise connection_error_cls(
+            f"Request to {url} failed with HTTP {status}: {extract_error_detail(body)}"
+        )
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise connection_error_cls(
+            f"Response from {url} was not valid JSON: {sanitize_error_message(str(body)[:200])}"
+        ) from exc
+
+
+def request_json(
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any] | None = None,
+    *,
+    timeout_seconds: float,
+    transport_fn: TransportFn | None,
+    connection_error_cls: type[OpenBenchError],
+    unreachable_template: str,
+    api_key_env: str | None = None,
+) -> Any:
+    """Send an HTTP JSON request using ``transport_fn`` (if given) or ``urllib.request``."""
+    if transport_fn is not None:
+        status, resp_headers, body = transport_fn(method, url, payload, headers, timeout_seconds)
+        return handle_json_response(
+            url,
+            status,
+            resp_headers or {},
+            body,
+            connection_error_cls=connection_error_cls,
+            api_key_env=api_key_env,
+        )
+
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+            body = resp.read().decode("utf-8")
+            return handle_json_response(
+                url,
+                resp.status,
+                dict(resp.headers.items()),
+                body,
+                connection_error_cls=connection_error_cls,
+                api_key_env=api_key_env,
+            )
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            body = str(exc.reason)
+        return handle_json_response(
+            url,
+            exc.code,
+            dict(exc.headers.items()) if exc.headers else {},
+            body,
+            connection_error_cls=connection_error_cls,
+            api_key_env=api_key_env,
+        )
+    except TimeoutError as exc:
+        raise TimeoutError(f"Request to {url} timed out after {timeout_seconds}s") from exc
+    except urllib.error.URLError as exc:
+        reason = sanitize_error_message(str(exc.reason))
+        if "timed out" in reason.lower():
+            raise TimeoutError(f"Request to {url} timed out after {timeout_seconds}s") from exc
+        raise connection_error_cls(unreachable_template.format(reason=reason)) from exc

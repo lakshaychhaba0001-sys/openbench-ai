@@ -20,6 +20,8 @@ from urllib.parse import urlparse
 
 from openbench import __version__
 from openbench.adapters import (
+    DEFAULT_ANTHROPIC_API_KEY_ENV,
+    DEFAULT_ANTHROPIC_ENDPOINT,
     DEFAULT_API_KEY_ENV,
     DEFAULT_OLLAMA_ENDPOINT,
     DEFAULT_OPENAI_COMPATIBLE_ENDPOINT,
@@ -109,6 +111,8 @@ _DOCTOR_EXTRAS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 
 #: Names under which the OpenAI-compatible provider can be selected.
 _OPENAI_COMPATIBLE_NAMES = frozenset({"openai_compatible", "openai", "openai-compatible"})
+#: Providers that accept --system-prompt / --system-prompt-file.
+_SYSTEM_PROMPT_PROVIDERS = _OPENAI_COMPATIBLE_NAMES | {"anthropic"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -437,20 +441,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--api-key-env",
         type=str,
         default=None,
-        help="v0.5.0: environment variable holding the API key for openai_compatible "
-        "(default: OPENAI_API_KEY). The key itself is never stored.",
+        help="v0.5.0: environment variable holding the API key for hosted HTTP providers "
+        "(default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). "
+        "The key itself is never stored.",
     )
     run_parser.add_argument(
         "--system-prompt",
         type=str,
         default=None,
-        help="v0.6.0: system prompt for openai_compatible; overrides provider.system_prompt.",
+        help="v0.6.0: system prompt for openai_compatible or anthropic; overrides provider.system_prompt.",
     )
     run_parser.add_argument(
         "--system-prompt-file",
         type=str,
         default=None,
-        help="v0.6.0: read the system prompt from a UTF-8 file for openai_compatible; "
+        help="v0.6.0: read the system prompt from a UTF-8 file for openai_compatible or anthropic; "
         "cannot be combined with --system-prompt.",
     )
     run_parser.add_argument(
@@ -1082,6 +1087,21 @@ def _instantiate_provider_from_args_or_profile(
             model_name=model_name,
             model_version=model_version,
             endpoint=endpoint or extra_prov_cfg.get("endpoint", DEFAULT_OPENAI_COMPATIBLE_ENDPOINT),
+            api_key_env=api_key_env,
+            system_prompt=extra_prov_cfg.get("system_prompt"),
+            generation_config=gen_cfg,
+            timeout_seconds=timeout_seconds,
+            allow_remote_http=bool(extra_prov_cfg.get("allow_remote_http", False)),
+        )
+    if key == "anthropic":
+        api_key_env = extra_prov_cfg.get("api_key_env", DEFAULT_ANTHROPIC_API_KEY_ENV)
+        if api_key_env == "[REDACTED]":  # stored runs never keep the variable name
+            api_key_env = DEFAULT_ANTHROPIC_API_KEY_ENV
+        return create_provider(
+            "anthropic",
+            model_name=model_name,
+            model_version=model_version,
+            endpoint=endpoint or extra_prov_cfg.get("endpoint", DEFAULT_ANTHROPIC_ENDPOINT),
             api_key_env=api_key_env,
             system_prompt=extra_prov_cfg.get("system_prompt"),
             generation_config=gen_cfg,
@@ -1773,17 +1793,17 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
         return 2
     if system_prompt is not None:
-        if str(provider_name).strip().lower() not in _OPENAI_COMPATIBLE_NAMES:
+        if str(provider_name).strip().lower() not in _SYSTEM_PROMPT_PROVIDERS:
             print(
-                "Error: --system-prompt is only supported for the openai_compatible provider.",
+                "Error: --system-prompt is only supported for the openai_compatible and anthropic providers.",
                 file=sys.stderr,
             )
             return 2
         prov_cfg["system_prompt"] = system_prompt
     if system_prompt_file is not None:
-        if str(provider_name).strip().lower() not in _OPENAI_COMPATIBLE_NAMES:
+        if str(provider_name).strip().lower() not in _SYSTEM_PROMPT_PROVIDERS:
             print(
-                "Error: --system-prompt-file is only supported for the openai_compatible provider.",
+                "Error: --system-prompt-file is only supported for the openai_compatible and anthropic providers.",
                 file=sys.stderr,
             )
             return 2
@@ -1929,10 +1949,10 @@ def _handle_run(args: argparse.Namespace) -> int:
             prompt_tokens = (
                 sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
             )
-            # A system prompt is sent with every request (openai_compatible only).
+            # A system prompt is sent with every request (openai_compatible / anthropic).
             system_text = (
                 prov_cfg.get("system_prompt")
-                if str(provider_name).strip().lower() in _OPENAI_COMPATIBLE_NAMES
+                if str(provider_name).strip().lower() in _SYSTEM_PROMPT_PROVIDERS
                 else None
             )
             prompt_note = "prompt tokens estimated locally"
@@ -2310,6 +2330,7 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
 #: Hosts for which a resumed run may fall back to the default key variable: this machine,
 #: and the API that the default variable is named after.
 _DEFAULT_KEY_VARIABLE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "api.openai.com"})
+_ANTHROPIC_DEFAULT_KEY_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "api.anthropic.com"})
 
 
 class _ResumeKeyVariableError(ConfigurationError):
@@ -2326,18 +2347,25 @@ def _resume_key_variable(info: dict[str, Any], key_env_name: str | None) -> str 
         key_env_name = key_env_name.strip()
         if not key_env_name:
             raise _ResumeKeyVariableError("--api-key-env must name an environment variable.")
-    if str(info.get("model_provider", "")).strip().lower() not in _OPENAI_COMPATIBLE_NAMES:
+    provider_key = str(info.get("model_provider", "")).strip().lower()
+    if provider_key in _OPENAI_COMPATIBLE_NAMES:
+        default_hosts = _DEFAULT_KEY_VARIABLE_HOSTS
+        default_var = DEFAULT_API_KEY_ENV
+    elif provider_key == "anthropic":
+        default_hosts = _ANTHROPIC_DEFAULT_KEY_HOSTS
+        default_var = DEFAULT_ANTHROPIC_API_KEY_ENV
+    else:
         return None
     if key_env_name is not None:
         return key_env_name
     endpoint = (info.get("generation_configuration") or {}).get("endpoint")
     host = urlparse(str(endpoint)).hostname if endpoint else None
-    if host is None or host.lower() in _DEFAULT_KEY_VARIABLE_HOSTS:
+    if host is None or host.lower() in default_hosts:
         return None
     raise _ResumeKeyVariableError(
         f"this run used the remote endpoint host '{host}', and the name of its API key variable "
         "is not stored with a run. Pass --api-key-env NAME (for example --api-key-env "
-        f"{DEFAULT_API_KEY_ENV} if that is the variable you used) so the right key is sent."
+        f"{default_var} if that is the variable you used) so the right key is sent."
     )
 
 

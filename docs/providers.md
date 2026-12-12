@@ -10,6 +10,7 @@ OpenBench AI provides a unified adapter architecture in `openbench.adapters` so 
 | :--- | :--- | :--- | :--- | :--- |
 | `ollama` | `OllamaAdapter` | Local HTTP API | None (`urllib.request` stdlib) | Connects to a local Ollama server (`http://localhost:11434`). |
 | `openai_compatible` (`openai`, `openai-compatible`) | `OpenAICompatibleAdapter` | HTTP API (v0.5.0) | None (`urllib.request` stdlib) | Any server exposing `/v1/chat/completions`: vLLM, LM Studio, llama.cpp server, Ollama's OpenAI endpoint and hosted APIs. |
+| `anthropic` | `AnthropicAdapter` | Hosted HTTP API (v0.6.0) | None (`urllib.request` stdlib) | Native Anthropic Messages API (`POST /v1/messages`). |
 | `huggingface_transformers` (`huggingface`, `hf`) | `HuggingFaceAdapter` | Local Pipeline (Experimental) | `transformers`, `torch` (optional) | Runs local Hugging Face `text-generation` pipelines with `local_files_only=True` by default. |
 | `local_callable` | `LocalCallableAdapter` | In-Process Python Callable | None | Wraps any Python function `fn(prompt: str) -> str \| dict`. |
 | `mock` | `MockModelProvider` | Deterministic Test Mock | None | Offline mock provider (`is_mock=True`) for tests, CI, and failure simulation. Never represents a real model. |
@@ -73,6 +74,22 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider openai_compat
 ```
 
 `--max-requests-per-minute` caps the request rate; set it to or below the selected provider or model's quota (the `60` above is only an example, and lower free tiers need a lower value). See [reliability.md](reliability.md). Model ids change over time, so check the provider's model list before a run.
+
+---
+
+## Native Anthropic Messages API (`anthropic`, v0.6.0)
+
+`anthropic` sends text prompts directly to Anthropic's Messages endpoint (`POST {endpoint}/messages`, default `https://api.anthropic.com/v1`) using only the Python standard library.
+
+```bash
+export ANTHROPIC_API_KEY=...         # or another env var named with --api-key-env
+openbench run --dataset datasets/reasoning/sample.jsonl --provider anthropic \
+  --model claude-sonnet-4-20250514 --system-prompt "Answer concisely." --max-requests-per-minute 60
+```
+
+- **Authentication:** Reads the key at request time from the variable named by `--api-key-env` (default `ANTHROPIC_API_KEY`) and sends it in the `x-api-key` header along with `anthropic-version: 2023-06-01`.
+- **System prompt & generation config:** Sends `--system-prompt` / `--system-prompt-file` in the top-level `system` field, passes `max_tokens` and `temperature`, joins all returned text blocks, and records `input_tokens` and `output_tokens` for cost estimation.
+- **Rate limits & retries:** Honours `--max-requests-per-minute` and `Retry-After` on HTTP 429 just like `openai_compatible`. Only text prompts and responses are supported (no streaming, tools, or images).
 
 ---
 
