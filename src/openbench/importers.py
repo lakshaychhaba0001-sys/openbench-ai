@@ -154,6 +154,8 @@ def import_benchmark(
                 raise ValueError(f"invalid JSON ({row})")
             if not isinstance(row, dict):
                 raise ValueError("row is not an object")
+            if None in row:
+                raise ValueError("row has more cells than the header")
             question = row.get(question_field)
             if not isinstance(question, str) or not question.strip():
                 raise ValueError(f"missing or empty '{question_field}'")

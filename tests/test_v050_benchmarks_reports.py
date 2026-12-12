@@ -27,6 +27,21 @@ ROOT = Path(__file__).resolve().parents[1]
 # ---------------------------------------------------------------------------------------------
 # Import (#35)
 # ---------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("fmt", "header", "row", "expected"), [
+    ("qa-csv", "question,answer", "What is 1,000 plus one?,1001", "1001"),
+    ("mcq-csv", "question,A,B,answer", "Pick A,A,B,A,B", "B"),
+])
+def test_import_csv_skips_extra_cells(tmp_path, fmt, header, row, expected):
+    src = tmp_path / "questions.csv"
+    valid = '"What is 1,000 plus one?",1001' if fmt == "qa-csv" else '"Pick A,A",B,A,B'
+    src.write_text(f"{header}\n{row}\n{valid}\n", encoding="utf-8")
+
+    result = import_benchmark(src, fmt, category="quiz")
+
+    assert [r["expected_answer"] for r in result.records] == [expected]
+    assert result.skipped == [{"line": 2, "reason": "row has more cells than the header"}]
+
+
 def test_import_mcq_csv_and_scoring(tmp_path, capsys):
     src = tmp_path / "mcq.csv"
     src.write_text(
