@@ -366,7 +366,9 @@ class DatasetLoader:
 
             ds = load_dataset_from_plugin(path)
         else:
-            target = Path(path)
+            from openbench.catalog import resolve_dataset_path
+
+            target = resolve_dataset_path(path)
             if not target.exists():
                 raise FileNotFoundError(f"Dataset path does not exist: {target}")
 
