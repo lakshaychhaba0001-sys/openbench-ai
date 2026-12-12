@@ -29,6 +29,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **`llm_judge` metric:** a judge model scores each response against a rubric on an integer scale, normalised to [0, 1], configured through `metric_options`. Judge calls have their own cache; a failed or unparsed judge call leaves the item out of the means, with a count and a warning, instead of scoring it 0. No built-in prices (#69, #253, #256).
 - **For metric authors:** an optional `prepare_items` hook and an opt-in "no result for this item" return value on `BaseMetric`. Existing metrics are unaffected. A category or difficulty group where no item has a result is shown as `n/a`, not `0.0` (#253, #256).
 - `--help` examples for six more commands (#56, #246).
+- **`providers list`** shows each provider's aliases, such as `openai` for `openai_compatible`, and `--format json` adds an `aliases` list (#324, #327).
 - **Dashboard runs table:** shows estimated cost per run ([dashboard: show estimated cost in the runs table #273](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/273)).
 
 ### Changed
@@ -45,6 +46,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - JSONL dataset files keep Unicode line and paragraph separators (such as `U+2028`) inside a record: dataset loading, `import-dataset` and quality audits split records on newlines only (#286).
 - `import-dataset` skips a multiple-choice question with more than 26 options and lists it with the reason, instead of stopping the whole import (#287).
 - `import-dataset` skips a CSV row with more cells than its header and lists it with the reason, instead of shifting a cell into the answer column (#320).
+- `import-dataset` and the preference importer skip a CSV row with fewer cells than its header and list it with the reason; a trailing comma still counts as an empty last cell (#322, #326).
 - `runs resume` keeps a run's token prices, request-rate limit and `Retry-After` cap. Before, they were dropped, so the cost estimate disappeared and the rate limit was ignored after a resume (#257).
 - Costs are never printed in exponent form, and the token line says when some requests had no token data (#257).
 - A `performance.json` that is not valid UTF-8 shows as unavailable in `runs show` and on the dashboard instead of raising (#257).
@@ -56,9 +58,10 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 
 ### Maintenance
 - CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).
-- Issue templates are now GitHub issue forms, with a new form for proposing a dataset (#85, #299). CONTRIBUTING and BUILD_INSTRUCTIONS describe the forms, and a test checks that every form is valid (#306, #307, #310, #311), including field types, options and markdown text (#315, #318).
+- Issue templates are now GitHub issue forms, with a new form for proposing a dataset (#85, #299). CONTRIBUTING and BUILD_INSTRUCTIONS describe the forms, and a test checks that every form is valid (#306, #307, #310, #311), including field types, options and markdown text (#315, #318), and field ids and required flags (#323, #328).
 - The near-duplicate search tests check against an all-pairs reference, and the old `_similar_pairs` helper is removed (#293, #297).
 - The read-only experiments folder test is skipped when the tests run as root, where the folder stays writable (#316, #317).
+- One helper picks a provider's default API key variable for `run`, `runs resume` and `doctor` (#314, #330).
 
 ## [0.5.1] - 2026-11-30
 
