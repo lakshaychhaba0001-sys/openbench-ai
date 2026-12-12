@@ -37,8 +37,10 @@ by default a missing `OPENAI_API_KEY` is reported as information too. When you n
 with `--api-key-env` (for example `openbench doctor --api-key-env MY_PROVIDER_KEY`), a missing key
 fails the check. `--provider anthropic` checks `ANTHROPIC_API_KEY`; OpenAI-compatible provider
 names check `OPENAI_API_KEY`. A missing key for these hosted providers also fails.
-`--api-key-env` always overrides the provider default. Other provider names preserve the
+`--api-key-env` always overrides the provider default. Other registered provider names preserve the
 informational default check. Without either option, the default remains `OPENAI_API_KEY`.
+An unknown `--provider` name makes the command list the registered providers and exit with
+code 2 before running its checks.
 The command exits 1 when Python is too old, a required key is missing, the experiments
 directory is not writable, or a pricing file check fails, and 0 otherwise; missing extras do
 not change the exit code. Pass

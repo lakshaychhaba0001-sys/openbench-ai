@@ -25,6 +25,7 @@ from openbench.adapters import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_OLLAMA_ENDPOINT,
     DEFAULT_OPENAI_COMPATIBLE_ENDPOINT,
+    PROVIDER_REGISTRY,
     GenerationConfig,
     create_provider,
     list_registered_providers,
@@ -2840,6 +2841,21 @@ def _module_available(module: str) -> bool:
 
 def _handle_doctor(args: argparse.Namespace) -> int:
     """Check the local environment offline and print a fix for every failed check (#208, #216)."""
+    provider_name = getattr(args, "provider", None)
+    provider = (provider_name or "").strip().lower()
+    if provider_name is not None and provider not in PROVIDER_REGISTRY:
+        from openbench.plugins import load_plugins
+
+        load_plugins("providers")
+        if provider not in PROVIDER_REGISTRY:
+            available = sorted({cls.provider_name for cls in PROVIDER_REGISTRY.values()})
+            print(
+                f"Error: Unknown model provider '{provider_name}'. "
+                f"Registered providers: {', '.join(available)}",
+                file=sys.stderr,
+            )
+            return 2
+
     pricing_file = getattr(args, "pricing_file", None)
     pricing_model = getattr(args, "model", None)
     if pricing_file is not None and not pricing_model:
@@ -2848,7 +2864,6 @@ def _handle_doctor(args: argparse.Namespace) -> int:
 
     # Only the *name* of the environment variable is handled and printed here, never its value.
     env_name = getattr(args, "env_var_name", None)
-    provider = (getattr(args, "provider", None) or "").strip().lower()
     hosted_provider = provider in _OPENAI_COMPATIBLE_NAMES or provider == "anthropic"
     key_required = env_name is not None or hosted_provider
     if env_name is None:
