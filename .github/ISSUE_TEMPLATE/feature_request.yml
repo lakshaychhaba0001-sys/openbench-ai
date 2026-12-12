@@ -1,0 +1,33 @@
+name: Feature Request
+description: Propose a new metric, adapter, or toolkit feature
+title: "[FEATURE] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Explain the evaluation challenge or workflow need that motivates this feature.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how the feature, metric, adapter, or CLI option should work.
+    validations:
+      required: true
+  - type: textarea
+    id: methodology
+    attributes:
+      label: Methodological and reproducibility considerations
+      description: If proposing a metric, statistical check, or dataset change, describe its deterministic rules and known limitations.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Describe any workarounds or alternative designs you considered.
+    validations:
+      required: false

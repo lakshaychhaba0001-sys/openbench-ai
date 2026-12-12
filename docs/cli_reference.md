@@ -144,9 +144,9 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or profile setting). |
 | `--concurrency` |  |  |  | Number of concurrent model requests (default: 1). |
 | `--max-requests-per-minute` |  |  |  | v0.5.0: limit provider requests per minute across all workers (for hosted APIs). |
-| `--api-key-env` |  |  |  | v0.5.0: environment variable holding the API key for openai_compatible (default: OPENAI_API_KEY). The key itself is never stored. |
-| `--system-prompt` |  |  |  | v0.6.0: system prompt for openai_compatible; overrides provider.system_prompt. |
-| `--system-prompt-file` |  |  |  | v0.6.0: read the system prompt from a UTF-8 file for openai_compatible; cannot be combined with --system-prompt. |
+| `--api-key-env` |  |  |  | v0.5.0: environment variable holding the API key for hosted HTTP providers (default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). The key itself is never stored. |
+| `--system-prompt` |  |  |  | v0.6.0: system prompt for openai_compatible or anthropic; overrides provider.system_prompt. |
+| `--system-prompt-file` |  |  |  | v0.6.0: read the system prompt from a UTF-8 file for openai_compatible or anthropic; cannot be combined with --system-prompt. |
 | `--timeout` |  |  |  | Per-request timeout in seconds (default: 30.0). |
 | `--max-attempts` |  |  |  | Maximum retry attempts per item (default: 3). |
 | `--no-cache` |  |  |  | Disable deterministic response caching for this run. |

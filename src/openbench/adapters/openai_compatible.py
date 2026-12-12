@@ -13,56 +13,37 @@ Security:
 
 from __future__ import annotations
 
-import email.utils
-import json
 import os
 import time
-import urllib.error
-import urllib.request
-from collections.abc import Callable
-from datetime import timezone
 from typing import Any
 
+from openbench.adapters._http import (
+    TransportFn,
+    extract_error_detail,
+    parse_retry_after,
+    request_json,
+)
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
-from openbench.exceptions import ConfigurationError, OpenBenchError, ProviderRateLimitError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.security import sanitize_error_message, validate_endpoint_url
 
 DEFAULT_OPENAI_COMPATIBLE_ENDPOINT = "http://localhost:8000/v1"
 DEFAULT_API_KEY_ENV = "OPENAI_API_KEY"
 
-#: Transport signature for tests: ``(method, url, payload, headers, timeout) -> (status, headers, body_text)``.
-TransportFn = Callable[[str, str, "dict[str, Any] | None", "dict[str, str]", float], "tuple[int, dict[str, str], str]"]
+__all__ = [
+    "DEFAULT_API_KEY_ENV",
+    "DEFAULT_OPENAI_COMPATIBLE_ENDPOINT",
+    "OpenAICompatibleAdapter",
+    "OpenAICompatibleConnectionError",
+    "TransportFn",
+    "parse_retry_after",
+]
 
 
 class OpenAICompatibleConnectionError(OpenBenchError):
     """Raised when an OpenAI-compatible server cannot be reached or returns an error."""
-
-
-def parse_retry_after(value: str | None, now: float | None = None) -> float | None:
-    """Parse an HTTP ``Retry-After`` header (seconds or HTTP date) into seconds, or ``None``."""
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        seconds = float(text)
-    except ValueError:
-        try:
-            parsed = email.utils.parsedate_to_datetime(text)
-        except (TypeError, ValueError, IndexError):
-            return None
-        if parsed is None:
-            return None
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        reference = now if now is not None else time.time()
-        seconds = parsed.timestamp() - reference
-    if seconds != seconds or seconds < 0:  # NaN or in the past
-        return 0.0
-    return seconds
 
 
 class OpenAICompatibleAdapter(BaseModelAdapter):
@@ -119,73 +100,24 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
         url = f"{self.endpoint}{path}"
         headers = self._headers()
-        if self._transport_fn is not None:
-            status, resp_headers, body = self._transport_fn(method, url, payload, headers, self.timeout_seconds)
-            return self._handle_response(url, status, resp_headers or {}, body)
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
-                body = resp.read().decode("utf-8")
-                return self._handle_response(url, resp.status, dict(resp.headers.items()), body)
-        except urllib.error.HTTPError as exc:
-            try:
-                body = exc.read().decode("utf-8", errors="replace")
-            except Exception:
-                body = str(exc.reason)
-            return self._handle_response(url, exc.code, dict(exc.headers.items()) if exc.headers else {}, body)
-        except TimeoutError as exc:
-            raise TimeoutError(f"Request to {url} timed out after {self.timeout_seconds}s") from exc
-        except urllib.error.URLError as exc:
-            reason = sanitize_error_message(str(exc.reason))
-            if "timed out" in reason.lower():
-                raise TimeoutError(f"Request to {url} timed out after {self.timeout_seconds}s") from exc
-            raise OpenAICompatibleConnectionError(
-                f"Could not connect to the OpenAI-compatible server at {self.endpoint} ({reason}). "
+        return request_json(
+            method,
+            url,
+            headers,
+            payload,
+            timeout_seconds=self.timeout_seconds,
+            transport_fn=self._transport_fn,
+            connection_error_cls=OpenAICompatibleConnectionError,
+            unreachable_template=(
+                f"Could not connect to the OpenAI-compatible server at {self.endpoint} ({{reason}}). "
                 "Check that the server is running and that --endpoint includes the /v1 prefix if the server needs it."
-            ) from exc
+            ),
+            api_key_env=self._api_key_env,
+        )
 
     @staticmethod
     def _error_detail(body: str) -> str:
-        try:
-            parsed = json.loads(body)
-        except (json.JSONDecodeError, TypeError):
-            return sanitize_error_message(str(body)[:300])
-        if isinstance(parsed, dict):
-            err = parsed.get("error")
-            if isinstance(err, dict) and err.get("message"):
-                return sanitize_error_message(str(err["message"])[:300])
-            if isinstance(err, str):
-                return sanitize_error_message(err[:300])
-        return sanitize_error_message(str(body)[:300])
-
-    def _handle_response(self, url: str, status: int, headers: dict[str, str], body: str) -> Any:
-        lower = {str(k).lower(): v for k, v in headers.items()}
-        if status == 429:
-            retry_after = parse_retry_after(lower.get("retry-after"))
-            raise ProviderRateLimitError(
-                f"Rate limited by {url} (HTTP 429): {self._error_detail(body)}",
-                retry_after_seconds=retry_after,
-            )
-        if status in (401, 403):
-            hint = (
-                f" Set the API key in the {self._api_key_env} environment variable."
-                if self._api_key_env
-                else ""
-            )
-            raise OpenAICompatibleConnectionError(
-                f"Request to {url} was rejected (HTTP {status}): {self._error_detail(body)}.{hint}"
-            )
-        if status >= 400:
-            raise OpenAICompatibleConnectionError(
-                f"Request to {url} failed with HTTP {status}: {self._error_detail(body)}"
-            )
-        try:
-            return json.loads(body)
-        except json.JSONDecodeError as exc:
-            raise OpenAICompatibleConnectionError(
-                f"Response from {url} was not valid JSON: {sanitize_error_message(str(body)[:200])}"
-            ) from exc
+        return extract_error_detail(body)
 
     # -- Provider interface ---------------------------------------------------------------------
     def check_connection(self) -> ProviderHealthStatus:

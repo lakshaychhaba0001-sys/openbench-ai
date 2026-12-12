@@ -44,6 +44,8 @@ openbench runs resume run_a1b2c3d4e5f6
 openbench runs compare run_a1b2c3d4e5f6 run_998877665544 --output results/run_comparison.md
 ```
 
+Terminal output from `openbench runs compare` (`--format text` and `--format markdown`) also prints a **Tokens and estimated cost** section per run ID after the comparison (`json`, `csv`, and `--output` files are unchanged).
+
 ## v0.4.0: lineage and repeat groups
 
 New runs record a `lineage` block in `config.json` and `reproducibility.json` (schema `0.4.0`). It holds the experiment and parent IDs, repeat group, repetition index and count, seeds and seed status, selected record IDs, per-record content hashes and cache provenance.
