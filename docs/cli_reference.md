@@ -405,7 +405,8 @@ v0.6.0: check Python, optional extras and the API key variable offline; print fi
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `--api-key-env` |  |  |  | v0.6.0: environment variable that should hold the provider API key (default: OPENAI_API_KEY). Only its presence is reported, never its value. A missing key fails the check only when this option is given. |
+| `--provider` |  |  |  | Provider whose default API key variable should be checked. Hosted providers require a key; --api-key-env overrides the provider default. |
+| `--api-key-env` |  |  |  | v0.6.0: environment variable that should hold the provider API key (default: provider-specific, or OPENAI_API_KEY without --provider). Only its presence is reported, never its value. A missing key fails the check when this option or a hosted --provider is given. |
 | `--experiments-dir` |  | `./experiments` |  | v0.6.0: directory where experiment runs are stored (default: ./experiments). |
 | `--format` |  | `text` | `text`, `json` | v0.6.0: output format (default: text). |
 
