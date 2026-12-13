@@ -46,6 +46,7 @@ A separate teaching file, `examples/clustered_sample.jsonl`, holds 32 reasoning 
 - `difficulty`: `"easy"`, `"medium"`, or `"hard"`.
 - `tags`: List of descriptive topic strings.
 - `keywords`: List of expected strings for `keyword_coverage`.
+- `accepted_answers`: Non-empty list of accepted alternative answer strings for `exact_match`.
 - `language`: ISO language code (default `"en"`).
 - `source`: Provenance citation or `"original"`.
 - `version`: Dataset record version string.

@@ -189,6 +189,14 @@ class DatasetRecord:
         return [cleaned]
 
     @property
+    def accepted_answers(self) -> list[str]:
+        """Return optional accepted alternative answers from metadata."""
+        raw = self.metadata.get("accepted_answers")
+        if isinstance(raw, list):
+            return [str(a) for a in raw if str(a).strip()]
+        return []
+
+    @property
     def language(self) -> str:
         """Return ISO language code from metadata, defaulting to 'en'."""
         val = self.metadata.get("language", "en")
@@ -587,6 +595,20 @@ class DatasetLoader:
             ):
                 raise DatasetValidationError(
                     "Metadata field 'keywords' must be a list of non-empty strings",
+                    file_path=file_path,
+                    line_number=line_number,
+                    record_id=record_id,
+                )
+
+        if "accepted_answers" in metadata and metadata["accepted_answers"] is not None:
+            accepted = metadata["accepted_answers"]
+            if (
+                not isinstance(accepted, list)
+                or not accepted
+                or not all(isinstance(a, str) and a.strip() for a in accepted)
+            ):
+                raise DatasetValidationError(
+                    "Metadata field 'accepted_answers' must be a non-empty list of non-empty strings",
                     file_path=file_path,
                     line_number=line_number,
                     record_id=record_id,
