@@ -150,7 +150,7 @@ duplicates, placeholders and broken keywords. See [dataset_catalog.md](dataset_c
 ## A provider name is not recognised
 
 ```text
-Validation/Evaluation Error: Unknown model provider 'nosuch'. Registered providers: huggingface_transformers, local_callable, local_lookup, mock, ollama, openai_compatible
+Validation/Evaluation Error: Unknown model provider 'nosuch'. Registered providers: anthropic, huggingface_transformers (aliases: hf, huggingface), local_callable, local_lookup, mock, ollama, openai_compatible (aliases: openai, openai-compatible)
 ```
 
 **Fix:** use one of the listed names (`openbench providers list`). If the provider comes from a
