@@ -6,9 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi and Gujarati items in `indian_languages.jsonl`, bringing its category total to 40.
+On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
 ### Added
+- **Multilingual dataset:** 10 Telugu items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#303).
 - **Multilingual dataset:** 8 Gujarati items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#303, #345).
 - **Native `anthropic` provider:** standard-library-only adapter for Anthropic's `/v1/messages` API with `--api-key-env` (`ANTHROPIC_API_KEY` default), top-level `--system-prompt`, token usage reporting, and rate-limit/retry support (#282).
 - **Multilingual dataset:** 12 Hindi items (translation, simple QA, arithmetic, and reading comprehension) in `datasets/multilingual/indian_languages.jsonl` (#81); the original multilingual snapshot is unchanged.
