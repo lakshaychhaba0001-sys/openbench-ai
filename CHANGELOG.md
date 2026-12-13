@@ -61,6 +61,8 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Help text for the `providers list` and `providers check` options, in `--help` and `docs/cli_reference.md` (#334, #338).
 - Help text for the `list-datasets`, `inspect-dataset` and `dataset-stats` options, in `--help` and `docs/cli_reference.md` (#339, #343).
 - Help text for the `runs list`, `show`, `verify`, `resume` and `compare` options, in `--help` and `docs/cli_reference.md` (#346, #352).
+- Help text for the `serve`, `dataset-card` and `judge` cache options, in `--help` and `docs/cli_reference.md` (#348, #356).
+- Help text for the `rank` and `plan` options, in `--help` and `docs/cli_reference.md` (#353, #361). `rank --ids-file` now says the file can be plain text with one ID per line or a JSON array.
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
 
 ### Maintenance
