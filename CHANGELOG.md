@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
 ### Added
+- **`openbench run --max-cost LIMIT`:** checks the pre-run estimated cost ceiling before making any model request and exits with code 2 if it exceeds `LIMIT` or if no prices are configured; with `--dry-run`, reports whether the ceiling is within `LIMIT` (#358).
 - **Multilingual dataset:** 10 Telugu items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#349, #351).
 - **Multilingual dataset:** 8 Gujarati items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#303, #345).
 - **Native `anthropic` provider:** standard-library-only adapter for Anthropic's `/v1/messages` API with `--api-key-env` (`ANTHROPIC_API_KEY` default), top-level `--system-prompt`, token usage reporting, and rate-limit/retry support (#282).
