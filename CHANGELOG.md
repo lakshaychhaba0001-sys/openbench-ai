@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi and Gujarati items in `indian_languages.jsonl`, bringing its category total to 40.
 
 ### Added
-- **Multilingual dataset:** 8 Gujarati items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#303).
+- **Multilingual dataset:** 8 Gujarati items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#303, #345).
 - **Native `anthropic` provider:** standard-library-only adapter for Anthropic's `/v1/messages` API with `--api-key-env` (`ANTHROPIC_API_KEY` default), top-level `--system-prompt`, token usage reporting, and rate-limit/retry support (#282).
 - **Multilingual dataset:** 12 Hindi items (translation, simple QA, arithmetic, and reading comprehension) in `datasets/multilingual/indian_languages.jsonl` (#81); the original multilingual snapshot is unchanged.
 - **Safety dataset:** 12 refusal and over-refusal examples in `datasets/safety/refusal.jsonl` (#83); the original safety snapshot is unchanged.
@@ -34,7 +34,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **Dashboard runs table:** shows estimated cost per run ([dashboard: show estimated cost in the runs table #273](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/273)).
 
 ### Changed
-- `ExperimentManager.load_performance(run_id)` reads stored performance data for `runs compare` and Python callers (#305).
+- `ExperimentManager.load_performance(run_id)` reads stored performance data for `runs compare`, the dashboard and Python callers (#305, #331, #342).
 - **Unknown-provider errors** from `create_provider`, `doctor` and profile validation now list the registered providers the same way, with each provider's aliases, such as `openai_compatible (aliases: openai, openai-compatible)` (#332, #337).
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
@@ -58,11 +58,12 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - A walkthrough of cost from before a run to after it in `docs/performance_monitoring.md` (#255, #259).
 - A cookbook for comparing models on grouped questions, with a teaching dataset in `examples/clustered_sample.jsonl` (#244, #252, #254).
 - Help text for the `providers list` and `providers check` options, in `--help` and `docs/cli_reference.md` (#334, #338).
+- Help text for the `list-datasets`, `inspect-dataset` and `dataset-stats` options, in `--help` and `docs/cli_reference.md` (#339, #343).
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
 
 ### Maintenance
 - CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).
-- Issue templates are now GitHub issue forms, with a new form for proposing a dataset (#85, #299). CONTRIBUTING and BUILD_INSTRUCTIONS describe the forms, and a test checks that every form is valid (#306, #307, #310, #311), including field types, options and markdown text (#315, #318), and field ids and required flags (#323, #328).
+- Issue templates are now GitHub issue forms, with a new form for proposing a dataset (#85, #299). CONTRIBUTING and BUILD_INSTRUCTIONS describe the forms, and a test checks that every form is valid (#306, #307, #310, #311), including field types, options and markdown text (#315, #318), and field ids and required flags (#323, #328). The same test checks the `contact_links` in `.github/ISSUE_TEMPLATE/config.yml` (#335, #344).
 - The near-duplicate search tests check against an all-pairs reference, and the old `_similar_pairs` helper is removed (#293, #297).
 - The read-only experiments folder test is skipped when the tests run as root, where the folder stays writable (#316, #317).
 - One helper picks a provider's default API key variable for `run`, `runs resume` and `doctor` (#314, #330).
