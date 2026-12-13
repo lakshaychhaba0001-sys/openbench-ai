@@ -723,7 +723,7 @@ def build_parser() -> argparse.ArgumentParser:
     rank_parser.add_argument("--experiments-dir", type=str, default=None,
                              help="Directory of runs to rank (default: experiments).")
     rank_parser.add_argument("--ids-file", type=str, default=None,
-                             help="Rank only the item IDs listed in this JSON file (default: every item).")
+                             help="Rank only the item IDs listed in this file: one ID per line, or a JSON array (default: every item).")
     rank_parser.add_argument("--alpha", type=float, default=0.05,
                              help="Significance level of the pairwise tests (default: 0.05).")
     rank_parser.add_argument("--confidence-level", type=float, default=0.95,
