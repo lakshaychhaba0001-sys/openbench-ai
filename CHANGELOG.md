@@ -34,6 +34,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 
 ### Changed
 - `ExperimentManager.load_performance(run_id)` reads stored performance data for `runs compare` and Python callers (#305).
+- **Unknown-provider errors** from `create_provider`, `doctor` and profile validation now list the registered providers the same way, with each provider's aliases, such as `openai_compatible (aliases: openai, openai-compatible)` (#332, #337).
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
 
@@ -55,6 +56,8 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Recipes for hosted OpenAI-compatible APIs and routers (#207, #224).
 - A walkthrough of cost from before a run to after it in `docs/performance_monitoring.md` (#255, #259).
 - A cookbook for comparing models on grouped questions, with a teaching dataset in `examples/clustered_sample.jsonl` (#244, #252, #254).
+- Help text for the `providers list` and `providers check` options, in `--help` and `docs/cli_reference.md` (#334, #338).
+- The troubleshooting example for an unknown provider shows the current message, with aliases.
 
 ### Maintenance
 - CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).
