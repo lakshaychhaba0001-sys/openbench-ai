@@ -9,15 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
 ### Added
-- OpenAI-compatible runs now show reported reasoning tokens within the completion count in `runs show` (#359).
-- **Multilingual dataset:** 10 Telugu items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#349, #351).
+- **Reasoning tokens:** when an OpenAI-compatible server reports them, runs keep the reasoning tokens counted within the completion tokens, including after a resume or a cache hit. `runs show` prints them as "of which N reasoning", and the performance summary adds `total_reasoning_tokens`. Output is unchanged when a server does not report them (#359, #367).
+- **Native `anthropic` provider:** standard-library-only adapter for Anthropic's `/v1/messages` API with `--api-key-env` (`ANTHROPIC_API_KEY` default), top-level `--system-prompt`, token usage reporting, and rate-limit/retry support (#282, #301).
+- **Multilingual dataset:** 12 Hindi items (translation, simple QA, arithmetic, and reading comprehension) in `datasets/multilingual/indian_languages.jsonl` (#81, #300); the original multilingual snapshot is unchanged.
 - **Multilingual dataset:** 8 Gujarati items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#303, #345).
-- **Native `anthropic` provider:** standard-library-only adapter for Anthropic's `/v1/messages` API with `--api-key-env` (`ANTHROPIC_API_KEY` default), top-level `--system-prompt`, token usage reporting, and rate-limit/retry support (#282).
-- **Multilingual dataset:** 12 Hindi items (translation, simple QA, arithmetic, and reading comprehension) in `datasets/multilingual/indian_languages.jsonl` (#81); the original multilingual snapshot is unchanged.
-- **Safety dataset:** 12 refusal and over-refusal examples in `datasets/safety/refusal.jsonl` (#83); the original safety snapshot is unchanged.
-- **Mathematics dataset:** 15 new medium and hard items (probability, combinatorics, ratios, multi-step word problems and algebra) in the new `datasets/mathematics/hard.jsonl` (#82). The v0.3.1 `sample.jsonl` snapshot is unchanged, so a pre-0.4.0 mathematics run still compares like for like.
+- **Multilingual dataset:** 10 Telugu items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#349, #351).
+- **Safety dataset:** 12 refusal and over-refusal examples in `datasets/safety/refusal.jsonl` (#83, #274); the original safety snapshot is unchanged.
+- **Mathematics dataset:** 15 new medium and hard items (probability, combinatorics, ratios, multi-step word problems and algebra) in the new `datasets/mathematics/hard.jsonl` (#82, #260). The v0.3.1 `sample.jsonl` snapshot is unchanged, so a pre-0.4.0 mathematics run still compares like for like.
 - **`openbench doctor`** checks the Python version, the optional extras and the API key variable offline, prints a fix for each problem, and has `--format json` (#208, #210, #214; #216, #218). `--experiments-dir` checks that the experiments folder can be written, or created, without writing anything (#231, #251). `--pricing-file` with `--model` checks a pricing file before a run (#294, #296), and `--provider` checks that provider's default key variable, so a missing `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` fails for a hosted provider (#304, #309). An unknown `--provider` name lists the registered providers and exits with code 2 (#313, #319).
-- **`openbench run`:** `--dry-run` shows the number of requests without calling a model or writing files, with an estimated cost ceiling when prices are given (#217, #223, #225; #245, #247), and the number of `llm_judge` calls when that metric is selected (#69). The dry run counts only the items the profile's filters keep, as a real run does; `--prompt-cost-per-1k`, `--completion-cost-per-1k` and `--currency` set token prices on the command line (#212, #239); `--temperature` and `--max-tokens` (#206, #209); `--system-prompt` for `openai_compatible` (#211, #222); `--system-prompt-file` reads a longer prompt from a file (#272).
+- **`openbench run`:** `--dry-run` shows the number of requests without calling a model or writing files, with an estimated cost ceiling when prices are given (#217, #223, #225; #245, #247), and the number of `llm_judge` calls when that metric is selected (#69). The dry run counts only the items the profile's filters keep, as a real run does; `--prompt-cost-per-1k`, `--completion-cost-per-1k` and `--currency` set token prices on the command line (#212, #239); `--temperature` and `--max-tokens` (#206, #209); `--system-prompt` for `openai_compatible` (#211, #222); `--system-prompt-file` reads a longer prompt from a file (#272, #281).
 - **Cost in stored runs:** `runs show` and the dashboard run page show token usage and estimated cost (#220, #228; #249, #250), and `runs compare` lists them for each run (#271, #298).
 - **`analyze --cluster-by METADATA_PATH`** for questions that come in groups, such as several questions about one passage: whole groups are resampled and sign-flipped. `evaluate` and `run` keep `metadata.cluster_id` in per-item results, and `--save-item-metadata` keeps other metadata for custom paths (#90, #238).
 - **`rank --baseline ARM`** compares every other model with one reference model, with Holm correction across those comparisons and a direction-aware verdict (#71, #234, #236).
@@ -27,16 +27,18 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **`import-dataset --format qa-json|mcq-json`** reads JSON array files (#58, #213, #215).
 - **`audit-contamination --fields`** chooses which dataset fields are checked (#57, #203).
 - **`runs resume --api-key-env NAME`** (#257).
-- **`run --pricing-file PATH`** reads token prices for the model from a JSON file keyed by model name, so one file prices every model you compare. A missing or invalid file, an entry that does not match `--model`, and a missing, negative, NaN or infinite rate all stop with exit code 2 and a message that names the file, the model and the key; the two cost flags override the file, the file overrides `performance.pricing`, and `--dry-run` prices the ceiling the same way (#280).
+- **`run --pricing-file PATH`** reads token prices for the model from a JSON file keyed by model name, so one file prices every model you compare. A missing or invalid file, an entry that does not match `--model`, and a missing, negative, NaN or infinite rate all stop with exit code 2 and a message that names the file, the model and the key; the two cost flags override the file, the file overrides `performance.pricing`, and `--dry-run` prices the ceiling the same way (#280, #283).
 - **HTML `analyze` report:** category and difficulty tables, as in the Markdown report (#61, #241, #248).
 - **`llm_judge` metric:** a judge model scores each response against a rubric on an integer scale, normalised to [0, 1], configured through `metric_options`. Judge calls have their own cache; a failed or unparsed judge call leaves the item out of the means, with a count and a warning, instead of scoring it 0. No built-in prices (#69, #253, #256).
 - **For metric authors:** an optional `prepare_items` hook and an opt-in "no result for this item" return value on `BaseMetric`. Existing metrics are unaffected. A category or difficulty group where no item has a result is shown as `n/a`, not `0.0` (#253, #256).
 - `--help` examples for six more commands (#56, #246).
 - **`providers list`** shows each provider's aliases, such as `openai` for `openai_compatible`, and `--format json` adds an `aliases` list (#324, #327).
-- **Dashboard runs table:** shows estimated cost per run ([dashboard: show estimated cost in the runs table #273](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/273)).
+- **Dashboard runs table:** shows estimated cost per run (#273, #277).
+- **HTML report:** a "Failure-rate comparisons" table, matching the Markdown report (#265, #269).
 
 ### Changed
-- `ExperimentManager.load_performance(run_id)` reads stored performance data for `runs compare`, the dashboard and Python callers (#305, #331, #342).
+- **`plan` no longer accepts `--discordance` together with `--pilot-runs`.** The pilot estimate used to replace a typed `--discordance` without a word; giving both is now a usage error with exit code 2 (#266, #270).
+- `ExperimentManager.load_performance(run_id)` reads stored performance data for `runs compare`, the dashboard and Python callers (#329; #305, #331, #342).
 - **Unknown-provider errors** from `create_provider`, `doctor` and profile validation now list the registered providers the same way, with each provider's aliases, such as `openai_compatible (aliases: openai, openai-compatible)` (#332, #337).
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
@@ -46,7 +48,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Ranking and Monte Carlo sign-flip tests are about 4.8 times faster on large comparisons, with bit-for-bit identical results for every seed (#73, #240).
 
 ### Fixed
-- Keep Unicode line and paragraph separators (such as `U+2028`) inside JSONL records in the response cache, history store, run log reader, annotation importer and contamination corpus reader (#288).
+- Keep Unicode line and paragraph separators (such as `U+2028`) inside JSONL records in the response cache, history store, run log reader, annotation importer and contamination corpus reader (#288, #289).
 - JSONL dataset files keep Unicode line and paragraph separators (such as `U+2028`) inside a record: dataset loading, `import-dataset` and quality audits split records on newlines only (#286).
 - `import-dataset` skips a multiple-choice question with more than 26 options and lists it with the reason, instead of stopping the whole import (#287).
 - `import-dataset` skips a CSV row with more cells than its header and lists it with the reason, instead of shifting a cell into the answer column (#320).
@@ -72,6 +74,9 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - The near-duplicate search tests check against an all-pairs reference, and the old `_similar_pairs` helper is removed (#293, #297).
 - The read-only experiments folder test is skipped when the tests run as root, where the folder stays writable (#316, #317).
 - One helper picks a provider's default API key variable for `run`, `runs resume` and `doctor` (#314, #330).
+- Property-based tests for the statistics module with Hypothesis, in a fixed, repeatable CI profile. `hypothesis` is added to the `dev` extra only (#74, #278).
+- CI type-checks `quality.py`, `paired.py` and the `stats` package with mypy, against Python 3.10 (#94; #261, #262, #264, #268).
+- The offline rank and plan example test passes on Windows: its subprocess now also gets `SystemDrive` (#368, #369).
 
 ## [0.5.1] - 2026-11-30
 
