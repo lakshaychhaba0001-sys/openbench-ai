@@ -97,7 +97,7 @@ The figure is a **ceiling**, not a forecast. Prompt tokens are estimated locally
 
 ### 2. Run it
 
-Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way:
+Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way. Pass `--max-cost LIMIT` to refuse the run before any model request if that estimated cost ceiling exceeds `LIMIT` (in the run's pricing currency):
 
 ```bash
 openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model m \

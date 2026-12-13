@@ -543,6 +543,13 @@ def build_parser() -> argparse.ArgumentParser:
         "two cost flags override it, and it overrides performance.pricing.",
     )
     run_parser.add_argument(
+        "--max-cost",
+        type=float,
+        default=None,
+        help="v0.6.0: refuse to start the run if the estimated cost ceiling exceeds this limit "
+        "(in the run's pricing currency); requires pricing.",
+    )
+    run_parser.add_argument(
         "--output",
         required=False,
         default=None,
@@ -1837,15 +1844,60 @@ def _handle_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _build_run_eval_config(
+    profile: Any,
+    metrics: list[str] | None,
+) -> EvaluationConfig:
+    if profile is not None:
+        return profile.to_evaluation_config(override_metrics=metrics)
+    return EvaluationConfig(metric_names=list(metrics) if metrics else list(DEFAULT_METRIC_NAMES))
+
+
+def _estimate_run_cost_ceiling(
+    dataset: Any,
+    *,
+    pricing: PricingConfig,
+    repeat_count: int,
+    max_tokens: int,
+    provider_name: str,
+    prov_cfg: dict[str, Any],
+    judged: bool,
+) -> tuple[dict[str, Any], str]:
+    """Compute the pre-run cost ceiling and explanatory note shared by --dry-run and --max-cost."""
+    total_requests = len(dataset) * repeat_count
+    prompt_tokens = (
+        sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
+    )
+    # A system prompt is sent with every request (openai_compatible / anthropic).
+    system_text = (
+        prov_cfg.get("system_prompt")
+        if str(provider_name).strip().lower() in _SYSTEM_PROMPT_PROVIDERS
+        else None
+    )
+    prompt_note = "prompt tokens estimated locally"
+    if system_text:
+        prompt_tokens += estimate_local_tokens(str(system_text)) * total_requests
+        prompt_note += ", system prompt included"
+    completion_tokens = total_requests * max_tokens
+    if judged:
+        prompt_note += ", judge calls not included"
+    cost = pricing.estimate_cost(prompt_tokens, completion_tokens)
+    return cost, prompt_note
+
+
 def _handle_run(args: argparse.Namespace) -> int:
     """Execute `openbench run` via ExecutionEngine and ExperimentManager."""
     temperature = getattr(args, "temperature", None)
     max_tokens = getattr(args, "max_tokens", None)
+    max_cost = getattr(args, "max_cost", None)
     if temperature is not None and (not math.isfinite(temperature) or temperature < 0):
         print("Error: --temperature must be a finite number >= 0.", file=sys.stderr)
         return 2
     if max_tokens is not None and max_tokens < 1:
         print("Error: --max-tokens must be >= 1.", file=sys.stderr)
+        return 2
+    if max_cost is not None and (not math.isfinite(max_cost) or max_cost < 0):
+        print("Error: --max-cost must be a finite number of 0 or more.", file=sys.stderr)
         return 2
 
     prompt_cost = getattr(args, "prompt_cost_per_1k", None)
@@ -2033,61 +2085,92 @@ def _handle_run(args: argparse.Namespace) -> int:
             return 2
         repeat_count = args.repetitions
 
-    if getattr(args, "dry_run", False):
-        dataset = DatasetLoader.load(dataset_path)
-        if profile is not None:
-            eval_cfg = profile.to_evaluation_config(override_metrics=args.metrics)
-        else:
-            eval_cfg = EvaluationConfig(metric_names=list(args.metrics or DEFAULT_METRIC_NAMES))
+    if max_cost is not None and exec_cfg.pricing is None:
+        print(
+            "Error: --max-cost requires token prices (--prompt-cost-per-1k and "
+            "--completion-cost-per-1k, --pricing-file, or performance.pricing).",
+            file=sys.stderr,
+        )
+        return 2
+
+    dry_run = bool(getattr(args, "dry_run", False))
+    if dry_run or max_cost is not None:
+        eval_cfg = _build_run_eval_config(profile, args.metrics)
+        raw_dataset = DatasetLoader.load(dataset_path)
         # A real run sends only the items the profile's filters keep. The stand-in metric keeps
         # the selected metrics (and a judge provider) from being created here.
-        evaluator = Evaluator(config=eval_cfg, metrics=[create_metric("accuracy")])
-        dataset = evaluator._apply_configured_filters(dataset)
-        item_count = len(dataset)
-        total_requests = item_count * repeat_count
-        print("Dry run summary:")
-        print(f"Provider: {provider_name}")
-        print(f"Model: {model_name}")
-        print(f"Dataset: {dataset_path}")
-        print(f"Items: {item_count}")
-        print(f"Repetitions: {repeat_count}")
-        print(f"Total requests: {total_requests}")
+        filtered_dataset = Evaluator(
+            config=eval_cfg,
+            metrics=[create_metric("accuracy")],
+        )._apply_configured_filters(raw_dataset)
         judged = any(name.strip().lower() == "llm_judge" for name in eval_cfg.metric_names)
-        if judged:
-            # llm_judge sends one call per response.
-            judge_calls = total_requests
-            options = eval_cfg.metric_options.get("llm_judge", {})
-            judge_model = options.get("model")
-            judge_label = (
-                f"{options.get('provider', 'openai_compatible')}/{judge_model}"
-                if judge_model
-                else "metric_options.llm_judge.model is not set; a real run requires it"
-            )
-            print(f"Judge calls (llm_judge): up to {judge_calls} ({judge_label})")
+
+        cost: dict[str, Any] | None = None
+        prompt_note = ""
         if exec_cfg.pricing is not None:
-            prompt_tokens = (
-                sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
+            cost, prompt_note = _estimate_run_cost_ceiling(
+                filtered_dataset,
+                pricing=exec_cfg.pricing,
+                repeat_count=repeat_count,
+                max_tokens=gen_cfg.max_tokens,
+                provider_name=str(provider_name),
+                prov_cfg=prov_cfg,
+                judged=judged,
             )
-            # A system prompt is sent with every request (openai_compatible / anthropic).
-            system_text = (
-                prov_cfg.get("system_prompt")
-                if str(provider_name).strip().lower() in _SYSTEM_PROMPT_PROVIDERS
-                else None
-            )
-            prompt_note = "prompt tokens estimated locally"
-            if system_text:
-                prompt_tokens += estimate_local_tokens(str(system_text)) * total_requests
-                prompt_note += ", system prompt included"
-            completion_tokens = total_requests * gen_cfg.max_tokens
+
+        if dry_run:
+            item_count = len(filtered_dataset)
+            total_requests = item_count * repeat_count
+            print("Dry run summary:")
+            print(f"Provider: {provider_name}")
+            print(f"Model: {model_name}")
+            print(f"Dataset: {dataset_path}")
+            print(f"Items: {item_count}")
+            print(f"Repetitions: {repeat_count}")
+            print(f"Total requests: {total_requests}")
             if judged:
-                prompt_note += ", judge calls not included"
-            cost = exec_cfg.pricing.estimate_cost(prompt_tokens, completion_tokens)
-            print(
-                f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
-                f"{cost['currency']} ({prompt_note}; completions counted at max_tokens)"
-            )
-        print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
-        return 0
+                # llm_judge sends one call per response.
+                judge_calls = total_requests
+                options = eval_cfg.metric_options.get("llm_judge", {})
+                judge_model = options.get("model")
+                judge_label = (
+                    f"{options.get('provider', 'openai_compatible')}/{judge_model}"
+                    if judge_model
+                    else "metric_options.llm_judge.model is not set; a real run requires it"
+                )
+                print(f"Judge calls (llm_judge): up to {judge_calls} ({judge_label})")
+            if cost is not None:
+                print(
+                    f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
+                    f"{cost['currency']} ({prompt_note}; completions counted at max_tokens)"
+                )
+                if max_cost is not None:
+                    ceiling = float(cost["estimated_total_cost"])
+                    verdict = (
+                        "within limit (would pass)"
+                        if ceiling <= max_cost
+                        else "exceeds limit (would fail)"
+                    )
+                    judge_clause = " (judge calls not included)" if judged else ""
+                    print(
+                        f"Max cost check: {format_cost_amount(ceiling)} {cost['currency']} "
+                        f"vs --max-cost {format_cost_amount(max_cost)} {cost['currency']}: "
+                        f"{verdict}{judge_clause}"
+                    )
+            print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
+            return 0
+
+        if max_cost is not None and cost is not None:
+            ceiling = float(cost["estimated_total_cost"])
+            if ceiling > max_cost:
+                judge_clause = "" if judged else "; judge calls not included"
+                print(
+                    f"Error: estimated cost ceiling {format_cost_amount(ceiling)} {cost['currency']} "
+                    f"exceeds --max-cost {format_cost_amount(max_cost)} {cost['currency']} "
+                    f"({prompt_note}; completions counted at max_tokens{judge_clause}).",
+                    file=sys.stderr,
+                )
+                return 2
 
     provider = _instantiate_provider_from_args_or_profile(
         provider_name=str(provider_name),
