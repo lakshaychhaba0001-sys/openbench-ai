@@ -661,7 +661,7 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench runs resume run_<id> --api-key-env MY_PROVIDER_KEY",
         ),
     )
-    runs_resume_p.add_argument("run_id", type=str, help="Run ID of the interrupted run to resume (run_...).")
+    runs_resume_p.add_argument("run_id", type=str, help="Run ID (run_...) or repeat group ID (grp_...) to resume.")
     runs_resume_p.add_argument(
         "--experiments-dir", type=str, default=None, help="Directory holding the experiment runs (default: experiments)."
     )
