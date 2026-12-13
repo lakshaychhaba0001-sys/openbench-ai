@@ -344,3 +344,35 @@ def test_regex_match_cli_list_and_evaluate(tmp_path: Path, capsys: pytest.Captur
     report_files = list(out_dir.glob("*.json"))
     assert report_files
     assert any("regex_match" in p.read_text(encoding="utf-8") for p in report_files)
+
+
+def test_exact_match_accepted_answers() -> None:
+    """ExactMatchMetric accepts expected_answer or any normalized entry in accepted_answers."""
+    record = DatasetRecord(
+        id="geo_001",
+        category="geography",
+        prompt="Abbreviate New York City.",
+        expected_answer="NYC",
+        metadata={"accepted_answers": ["New York City", "N.Y.C."]},
+    )
+    metric = ExactMatchMetric()
+
+    res_expected = metric.compute_item(record, "  nyc ")
+    assert res_expected.passed is True
+    assert res_expected.score == 1.0
+    assert res_expected.details["matched_answer"] == "NYC"
+
+    res_alt = metric.compute_item(record, "new   york city")
+    assert res_alt.passed is True
+    assert res_alt.score == 1.0
+    assert res_alt.details["matched_answer"] == "New York City"
+
+    res_miss = metric.compute_item(record, "Los Angeles")
+    assert res_miss.passed is False
+    assert res_miss.score == 0.0
+    assert res_miss.details["matched_answer"] is None
+
+    plain_record = _make_record(expected="180")
+    res_plain = metric.compute_item(plain_record, "180")
+    assert res_plain.passed is True
+    assert set(res_plain.details.keys()) == {"normalized_expected", "normalized_response"}
