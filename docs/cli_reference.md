@@ -237,7 +237,7 @@ v0.5.0: rank several stored runs, repeat groups or evaluation files with uncerta
 | `--metric` | yes |  |  |  |
 | `--baseline` |  |  |  | Compare every other arm against this arm (ID or label); Holm correction over the k-1 comparisons. |
 | `--experiments-dir` |  |  |  | Directory of runs to rank (default: experiments). |
-| `--ids-file` |  |  |  | Rank only the item IDs listed in this JSON file (default: every item). |
+| `--ids-file` |  |  |  | Rank only the item IDs listed in this file: one ID per line, or a JSON array (default: every item). |
 | `--alpha` |  | `0.05` |  | Significance level of the pairwise tests (default: 0.05). |
 | `--confidence-level` |  | `0.95` |  | Confidence level of the intervals (default: 0.95). |
 | `--resamples` |  | `10000` |  | Bootstrap resamples for the intervals (default: 10000). |
