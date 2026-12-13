@@ -210,7 +210,7 @@ Resume an interrupted or partial provider-executed experiment run.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `run_id` | yes |  |  | Run ID of the interrupted run to resume (run_...). |
+| `run_id` | yes |  |  | Run ID (run_...) or repeat group ID (grp_...) to resume. |
 | `--experiments-dir` |  |  |  | Directory holding the experiment runs (default: experiments). |
 | `--cache-dir` |  |  |  | Directory for the response cache (default: .openbench_cache). |
 | `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible run. The name is not stored with a run, so it is required when the run used a remote endpoint; local endpoints default to OPENAI_API_KEY. |
