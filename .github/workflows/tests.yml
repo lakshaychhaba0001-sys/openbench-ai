@@ -63,6 +63,9 @@ jobs:
           openbench runs list --experiments-dir results/core_exp
           python examples/v040_workflow.py results/core_only/workflow
 
+      - name: Verify the installable example plugin in a fresh environment
+        run: python scripts/check_example_plugin.py
+
   test-matrix:
     name: Pytest & CLI Smoke (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
