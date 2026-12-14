@@ -282,17 +282,17 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--criteria` |  |  |  | Text file with judging criteria (replaces the default). |
 | `--criteria-preset` |  |  | `conciseness`, `correctness`, `helpfulness`, `safety` | Built-in criteria preset: conciseness, correctness, helpfulness, safety. |
 | `--show-reference` |  |  |  | Show the reference answer to the judge. |
-| `--experiments-dir` |  |  |  | Directory holding the runs named by --runs (defaults to experiments). |
+| `--experiments-dir` |  |  |  | Directory holding the runs named by --runs (default: experiments). |
 | `--cache-dir` |  |  |  | Directory of cached judge responses (default: .openbench_cache in the current directory). |
 | `--no-cache` |  |  |  | Do not read or write the judge response cache. |
-| `--concurrency` |  | `1` |  | Maximum concurrent judge requests (defaults to 1). |
-| `--max-requests-per-minute` |  |  |  | Rate limit for judge requests per minute (unlimited by default). |
-| `--timeout` |  | `60.0` |  | Timeout in seconds for each judge request (defaults to 60). |
+| `--concurrency` |  | `1` |  | Maximum concurrent judge requests (default: 1). |
+| `--max-requests-per-minute` |  |  |  | Rate limit for judge requests per minute (default: no limit). |
+| `--timeout` |  | `60.0` |  | Timeout in seconds for each judge request (default: 60). |
 | `--key` |  |  |  | Preference task key for agreement with people. |
 | `--annotations` |  |  |  | Validated human annotation files for that key. |
-| `--seed` |  | `0` |  | Random seed for the analysis (defaults to 0). |
-| `--resamples` |  | `10000` |  | Number of bootstrap resamples for confidence intervals (defaults to 10,000). |
-| `--output` |  |  |  | Write the report to a file (defaults to stdout). |
+| `--seed` |  | `0` |  | Random seed for the analysis (default: 0). |
+| `--resamples` |  | `10000` |  | Number of bootstrap resamples for confidence intervals (default: 10000). |
+| `--output` |  |  |  | Write the report to this file instead of stdout. |
 | `--format` |  |  | `json`, `markdown`, `csv` | Judge report format. Defaults to Markdown unless --output ends in .json or .csv. |
 
 ## `openbench import-dataset`
