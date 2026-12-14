@@ -8,8 +8,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
-- Improve CLI help text for `rank`, `plan`, `runs resume`, and `doctor`.
-
 ### Added
 - **Reasoning tokens:** when an OpenAI-compatible server reports them, runs keep the reasoning tokens counted within the completion tokens, including after a resume or a cache hit. `runs show` prints them as "of which N reasoning", and the performance summary adds `total_reasoning_tokens`. Output is unchanged when a server does not report them (#359, #367).
 - **Native `anthropic` provider:** standard-library-only adapter for Anthropic's `/v1/messages` API with `--api-key-env` (`ANTHROPIC_API_KEY` default), top-level `--system-prompt`, token usage reporting, and rate-limit/retry support (#282, #301).
@@ -72,6 +70,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Help text for the `rank` and `plan` options, in `--help` and `docs/cli_reference.md` (#353, #361). `rank --ids-file` now says the file can be plain text with one ID per line or a JSON array.
 - Help text for the remaining `judge` options in `--help` and `docs/cli_reference.md` (#372).
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
+- Improve CLI help text for `rank`, `plan`, `runs resume`, and `doctor` (#370).
 
 ### Maintenance
 - CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).

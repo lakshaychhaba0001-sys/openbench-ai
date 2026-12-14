@@ -673,8 +673,10 @@ def build_parser() -> argparse.ArgumentParser:
         dest="key_env_name",
         type=str,
         default=None,
-        help="v0.6.0: Environment variable holding the API key for an openai_compatible or anthropic run. "
-             "The name is not stored with a run, so it is required when resuming a remote run.",
+        help="v0.6.0: environment variable holding the API key for an openai_compatible or anthropic run. "
+        "The name is not stored with a run, so it is required only when the stored endpoint is neither "
+        "local nor the provider's own API host "
+        "(default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic).",
     )
 
     runs_compare_p = runs_subparsers.add_parser(
@@ -711,7 +713,7 @@ def build_parser() -> argparse.ArgumentParser:
     rank_src = rank_parser.add_mutually_exclusive_group(required=True)
     rank_src.add_argument("--runs", nargs="+", default=None, help="Run IDs (run_...) or repeat group IDs (grp_...).")
     rank_src.add_argument("--results", nargs="+", default=None, help="Evaluation result JSON files.")
-    rank_parser.add_argument("--metric", required=True, type=str, help="Metric name to rank runs by (e.g., exact_match)")
+    rank_parser.add_argument("--metric", required=True, type=str, help="Metric name to rank runs by (e.g., exact_match).")
     rank_parser.add_argument(
         "--baseline",
         type=str,
@@ -974,7 +976,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 11b. doctor (v0.6.0 new: offline environment checks)
     doctor_parser = subparsers.add_parser(
         "doctor",
-        help="v0.6.0: Check Python, optional extras, experiments directory, provider configuration, pricing file, and API key environment variable offline; print fixes.",
+        help="v0.6.0: check Python, optional extras, the API key variable, the experiments folder and an optional pricing file offline; print fixes.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_examples(
             "openbench doctor",
@@ -987,7 +989,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         type=str,
         default=None,
-        help="v0.6.0: Provider whose default API key variable should be checked. Hosted providers "
+        help="v0.6.0: provider whose default API key variable should be checked. Hosted providers "
         "require a key; --api-key-env overrides the provider default.",
     )
     doctor_parser.add_argument(

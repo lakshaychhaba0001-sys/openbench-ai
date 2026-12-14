@@ -213,7 +213,7 @@ Resume an interrupted or partial provider-executed experiment run.
 | `run_id` | yes |  |  | Run ID (run_...) or repeat group ID (grp_...) to resume. |
 | `--experiments-dir` |  |  |  | Directory holding the experiment runs (default: experiments). |
 | `--cache-dir` |  |  |  | Directory for the response cache (default: .openbench_cache). |
-| `--api-key-env` |  |  |  | v0.6.0: Environment variable holding the API key for an openai_compatible or anthropic run. The name is not stored with a run, so it is required when resuming a remote run. |
+| `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible or anthropic run. The name is not stored with a run, so it is required only when the stored endpoint is neither local nor the provider's own API host (default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). |
 
 ## `openbench runs compare`
 
@@ -234,7 +234,7 @@ v0.5.0: rank several stored runs, repeat groups or evaluation files with uncerta
 | :--- | :---: | :--- | :--- | :--- |
 | `--runs` |  |  |  | Run IDs (run_...) or repeat group IDs (grp_...). |
 | `--results` |  |  |  | Evaluation result JSON files. |
-| `--metric` | yes |  |  | Metric name to rank runs by (e.g., exact_match) |
+| `--metric` | yes |  |  | Metric name to rank runs by (e.g., exact_match). |
 | `--baseline` |  |  |  | Compare every other arm against this arm (ID or label); Holm correction over the k-1 comparisons. |
 | `--experiments-dir` |  |  |  | Directory of runs to rank (default: experiments). |
 | `--ids-file` |  |  |  | Rank only the item IDs listed in this file: one ID per line, or a JSON array (default: every item). |
@@ -401,11 +401,11 @@ Check connectivity/availability of a provider.
 
 ## `openbench doctor`
 
-v0.6.0: Check Python, optional extras, experiments directory, provider configuration, pricing file, and API key environment variable offline; print fixes.
+v0.6.0: check Python, optional extras, the API key variable, the experiments folder and an optional pricing file offline; print fixes.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `--provider` |  |  |  | v0.6.0: Provider whose default API key variable should be checked. Hosted providers require a key; --api-key-env overrides the provider default. |
+| `--provider` |  |  |  | v0.6.0: provider whose default API key variable should be checked. Hosted providers require a key; --api-key-env overrides the provider default. |
 | `--api-key-env` |  |  |  | v0.6.0: environment variable that should hold the provider API key (default: provider-specific, or OPENAI_API_KEY without --provider). Only its presence is reported, never its value. A missing key fails the check when this option or a hosted --provider is given. |
 | `--experiments-dir` |  | `experiments` |  | v0.6.0: directory where experiment runs are stored (default: experiments). |
 | `--pricing-file` |  |  |  | v0.6.0: validate a JSON pricing file offline; requires --model. |
