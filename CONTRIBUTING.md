@@ -74,8 +74,10 @@ issue first so the maintainer can review the idea before you start writing recor
 Datasets live under `datasets/<category>/<name>.jsonl`. Every line must be a valid JSON object matching this schema:
 
 ```json
-{"id": "reasoning_021", "category": "reasoning", "prompt": "Your original evaluation prompt?", "expected_answer": "Unambiguous reference answer", "metadata": {"difficulty": "medium", "tags": ["logic"], "keywords": ["reference", "answer"], "version": "0.3.0"}}
+{"id": "reasoning_021", "category": "reasoning", "prompt": "Your original evaluation prompt?", "expected_answer": "Unambiguous reference answer", "metadata": {"difficulty": "medium", "tags": ["logic"], "keywords": ["reference", "answer"], "version": "0.2.0"}}
 ```
+
+`metadata.version` is the record schema version, not the OpenBench release. Use `"0.2.0"`, as every built-in record does, and the same value for every record in a file.
 
 ### Dataset Requirements
 1. **Originality**: Do not copy copyrighted or verbatim items from existing benchmarks without proper licensing. Write original, unambiguous test cases.

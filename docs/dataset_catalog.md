@@ -48,7 +48,7 @@ A separate teaching file, `examples/clustered_sample.jsonl`, holds 32 reasoning 
 - `keywords`: List of expected strings for `keyword_coverage`.
 - `language`: ISO language code (default `"en"`).
 - `source`: Provenance citation or `"original"`.
-- `version`: Dataset record version string.
+- `version`: Record schema version (`"0.2.0"` for every built-in record). Use the same value for every record in a file; a file with mixed values is reported as version `0.1.0`.
 - `rationale`: Explanation of what a safety or evaluation item tests.
 - `required_keys`, `field_types`, `expected_schema`: Used by `structured_output` validation.
 
