@@ -673,9 +673,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="key_env_name",
         type=str,
         default=None,
-        help="v0.6.0: environment variable holding the API key for an openai_compatible run. "
-        "The name is not stored with a run, so it is required when the run used a remote "
-        "endpoint; local endpoints default to OPENAI_API_KEY.",
+        help="v0.6.0: Environment variable holding the API key for an openai_compatible or anthropic run. "
+             "The name is not stored with a run, so it is required when resuming a remote run.",
     )
 
     runs_compare_p = runs_subparsers.add_parser(
@@ -712,7 +711,7 @@ def build_parser() -> argparse.ArgumentParser:
     rank_src = rank_parser.add_mutually_exclusive_group(required=True)
     rank_src.add_argument("--runs", nargs="+", default=None, help="Run IDs (run_...) or repeat group IDs (grp_...).")
     rank_src.add_argument("--results", nargs="+", default=None, help="Evaluation result JSON files.")
-    rank_parser.add_argument("--metric", required=True, type=str)
+    rank_parser.add_argument("--metric", required=True, type=str, help="Metric name to rank runs by (e.g., exact_match)")
     rank_parser.add_argument(
         "--baseline",
         type=str,
@@ -773,7 +772,7 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Power the plan must reach (default: 0.8).")
     plan_parser.add_argument("--output", type=str, default=None,
                              help="Write the plan to this file instead of stdout.")
-    plan_parser.add_argument("--format", choices=["json", "markdown", "csv", "html"], default="markdown")
+    plan_parser.add_argument("--format", choices=["json", "markdown", "csv", "html"], default="markdown", help="Output format (default: markdown).")
 
     judge_parser = subparsers.add_parser(
         "judge",
@@ -975,7 +974,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 11b. doctor (v0.6.0 new: offline environment checks)
     doctor_parser = subparsers.add_parser(
         "doctor",
-        help="v0.6.0: check Python, optional extras and the API key variable offline; print fixes.",
+        help="v0.6.0: Check Python, optional extras, experiments directory, provider configuration, pricing file, and API key environment variable offline; print fixes.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_examples(
             "openbench doctor",
@@ -988,7 +987,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider",
         type=str,
         default=None,
-        help="Provider whose default API key variable should be checked. Hosted providers "
+        help="v0.6.0: Provider whose default API key variable should be checked. Hosted providers "
         "require a key; --api-key-env overrides the provider default.",
     )
     doctor_parser.add_argument(
@@ -1005,8 +1004,8 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_parser.add_argument(
         "--experiments-dir",
         type=str,
-        default="./experiments",
-        help="v0.6.0: directory where experiment runs are stored (default: ./experiments).",
+        default="experiments",
+        help="v0.6.0: directory where experiment runs are stored (default: experiments).",
     )
     doctor_parser.add_argument(
         "--pricing-file",
