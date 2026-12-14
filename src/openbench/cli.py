@@ -1094,19 +1094,49 @@ def build_parser() -> argparse.ArgumentParser:
     ana_src = ana_parser.add_mutually_exclusive_group(required=True)
     ana_src.add_argument("--runs", nargs="+", default=None, help="Run IDs (run_...) or repeat group IDs (grp_...).")
     ana_src.add_argument("--results", nargs="+", default=None, help="Evaluation result JSON files.")
-    ana_parser.add_argument("--experiments-dir", type=str, default=None)
-    ana_parser.add_argument("--metrics", nargs="+", default=None)
+    ana_parser.add_argument(
+        "--experiments-dir", type=str, default=None,
+        help="Directory holding the stored runs (default: experiments).",
+    )
+    ana_parser.add_argument(
+        "--metrics", nargs="+", default=None,
+        help="Metric names to compare (default: all metrics shared by the inputs).",
+    )
     ana_parser.add_argument("--baseline", type=str, default=None, help="Arm ID or model name of the baseline.")
     ana_parser.add_argument("--ids-file", type=str, default=None, help="Restrict the analysis to these record IDs.")
-    ana_parser.add_argument("--confidence-level", type=float, default=0.95)
-    ana_parser.add_argument("--resamples", type=int, default=10_000)
-    ana_parser.add_argument("--permutations", type=int, default=9_999)
+    ana_parser.add_argument(
+        "--confidence-level", type=float, default=0.95,
+        help="Confidence level for bootstrap intervals (default: 0.95).",
+    )
+    ana_parser.add_argument(
+        "--resamples", type=int, default=10_000,
+        help="Number of bootstrap resamples (default: 10000).",
+    )
+    ana_parser.add_argument(
+        "--permutations", type=int, default=9_999,
+        help="Number of random sign flips to sample for permutation tests (default: 9999).",
+    )
     ana_parser.add_argument("--seed", type=int, default=0, help="Statistical analysis seed (default 0).")
-    ana_parser.add_argument("--missing-policy", choices=["complete_case", "missing_as_failure"], default="complete_case")
-    ana_parser.add_argument("--correction", choices=["holm", "bh", "none"], default="holm")
-    ana_parser.add_argument("--min-practical-difference", type=float, default=None)
+    ana_parser.add_argument(
+        "--missing-policy", choices=["complete_case", "missing_as_failure"], default="complete_case",
+        help="Use items valid in both arms (complete_case, default) or score missing and "
+        "invalid outputs as zero (missing_as_failure).",
+    )
+    ana_parser.add_argument(
+        "--correction", choices=["holm", "bh", "none"], default="holm",
+        help="Adjust difference-test p-values with holm for family-wise error, bh for false "
+        "discovery rate, or none for no adjustment (default: holm).",
+    )
+    ana_parser.add_argument(
+        "--min-practical-difference", type=float, default=None,
+        help="Threshold in metric units for interpreting practical importance (default: "
+        "unset).",
+    )
     ana_parser.add_argument("--equivalence-margin", type=float, default=None, help="Pre-specified TOST margin (metric units).")
-    ana_parser.add_argument("--alpha", type=float, default=0.05)
+    ana_parser.add_argument(
+        "--alpha", type=float, default=0.05,
+        help="Significance level for hypothesis tests (default: 0.05).",
+    )
     ana_parser.add_argument(
         "--continuous-equivalence",
         choices=["descriptive", "empirical_bernstein"],
@@ -1114,17 +1144,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="v0.5.0: equivalence method for continuous metrics. 'empirical_bernstein' can establish "
         "equivalence (finite-sample guarantee, needs many items); 'descriptive' reports v0.4.0 values only.",
     )
-    ana_parser.add_argument("--stratified-bootstrap", action="store_true")
+    ana_parser.add_argument(
+        "--stratified-bootstrap", action="store_true",
+        help="Resample items within each category during bootstrap (default: off).",
+    )
     ana_parser.add_argument(
         "--cluster-by", metavar="METADATA_PATH",
         help="Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). "
         "Items without an ID each form their own group. Incompatible with --stratified-bootstrap, "
         "--stratum-tests and --equivalence-margin.",
     )
-    ana_parser.add_argument("--stratum-tests", action="store_true")
+    ana_parser.add_argument(
+        "--stratum-tests", action="store_true",
+        help="Run tests by category and difficulty instead of only reporting summaries "
+        "(default: off).",
+    )
     ana_parser.add_argument("--exploratory", action="store_true", help="Descriptive-only comparison of incompatible inputs.")
-    ana_parser.add_argument("--exploratory-reason", type=str, default=None)
-    ana_parser.add_argument("--output", type=str, default=None)
+    ana_parser.add_argument(
+        "--exploratory-reason", type=str, default=None,
+        help="Explain why incompatible inputs are being compared (required with "
+        "--exploratory).",
+    )
+    ana_parser.add_argument(
+        "--output", type=str, default=None,
+        help="Write the analysis report to this path (default: stdout).",
+    )
     ana_parser.add_argument(
         "--format", choices=["json", "markdown", "csv", "html"], default=None,
         help="Report format. If omitted, infer it from --output (.html, .htm, .md, .markdown, "

@@ -453,26 +453,26 @@ v0.4.0: statistically compare stored runs, repeat groups or evaluation files (no
 | :--- | :---: | :--- | :--- | :--- |
 | `--runs` |  |  |  | Run IDs (run_...) or repeat group IDs (grp_...). |
 | `--results` |  |  |  | Evaluation result JSON files. |
-| `--experiments-dir` |  |  |  |  |
-| `--metrics` |  |  |  |  |
+| `--experiments-dir` |  |  |  | Directory holding the stored runs (default: experiments). |
+| `--metrics` |  |  |  | Metric names to compare (default: all metrics shared by the inputs). |
 | `--baseline` |  |  |  | Arm ID or model name of the baseline. |
 | `--ids-file` |  |  |  | Restrict the analysis to these record IDs. |
-| `--confidence-level` |  | `0.95` |  |  |
-| `--resamples` |  | `10000` |  |  |
-| `--permutations` |  | `9999` |  |  |
+| `--confidence-level` |  | `0.95` |  | Confidence level for bootstrap intervals (default: 0.95). |
+| `--resamples` |  | `10000` |  | Number of bootstrap resamples (default: 10000). |
+| `--permutations` |  | `9999` |  | Number of random sign flips to sample for permutation tests (default: 9999). |
 | `--seed` |  | `0` |  | Statistical analysis seed (default 0). |
-| `--missing-policy` |  | `complete_case` | `complete_case`, `missing_as_failure` |  |
-| `--correction` |  | `holm` | `holm`, `bh`, `none` |  |
-| `--min-practical-difference` |  |  |  |  |
+| `--missing-policy` |  | `complete_case` | `complete_case`, `missing_as_failure` | Use items valid in both arms (complete_case, default) or score missing and invalid outputs as zero (missing_as_failure). |
+| `--correction` |  | `holm` | `holm`, `bh`, `none` | Adjust difference-test p-values with holm for family-wise error, bh for false discovery rate, or none for no adjustment (default: holm). |
+| `--min-practical-difference` |  |  |  | Threshold in metric units for interpreting practical importance (default: unset). |
 | `--equivalence-margin` |  |  |  | Pre-specified TOST margin (metric units). |
-| `--alpha` |  | `0.05` |  |  |
+| `--alpha` |  | `0.05` |  | Significance level for hypothesis tests (default: 0.05). |
 | `--continuous-equivalence` |  | `descriptive` | `descriptive`, `empirical_bernstein` | v0.5.0: equivalence method for continuous metrics. 'empirical_bernstein' can establish equivalence (finite-sample guarantee, needs many items); 'descriptive' reports v0.4.0 values only. |
-| `--stratified-bootstrap` |  |  |  |  |
+| `--stratified-bootstrap` |  |  |  | Resample items within each category during bootstrap (default: off). |
 | `--cluster-by` |  |  |  | Resample and sign-flip whole groups in paired comparisons (e.g. metadata.cluster_id). Items without an ID each form their own group. Incompatible with --stratified-bootstrap, --stratum-tests and --equivalence-margin. |
-| `--stratum-tests` |  |  |  |  |
+| `--stratum-tests` |  |  |  | Run tests by category and difficulty instead of only reporting summaries (default: off). |
 | `--exploratory` |  |  |  | Descriptive-only comparison of incompatible inputs. |
-| `--exploratory-reason` |  |  |  |  |
-| `--output` |  |  |  |  |
+| `--exploratory-reason` |  |  |  | Explain why incompatible inputs are being compared (required with --exploratory). |
+| `--output` |  |  |  | Write the analysis report to this path (default: stdout). |
 | `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. If omitted, infer it from --output (.html, .htm, .md, .markdown, .csv, or .json). Other extensions and stdout default to JSON. |
 
 ## `openbench preferences`

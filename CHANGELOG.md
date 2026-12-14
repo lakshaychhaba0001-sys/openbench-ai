@@ -60,6 +60,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - A `performance.json` that is not valid UTF-8 shows as unavailable in `runs show` and on the dashboard instead of raising (#257).
 
 ### Documentation
+- Documented the remaining 13 options in `openbench analyze --help` and the CLI reference (#378).
 - Recipes for hosted OpenAI-compatible APIs and routers (#207, #224).
 - A walkthrough of cost from before a run to after it in `docs/performance_monitoring.md` (#255, #259).
 - A cookbook for comparing models on grouped questions, with a teaching dataset in `examples/clustered_sample.jsonl` (#244, #252, #254).
