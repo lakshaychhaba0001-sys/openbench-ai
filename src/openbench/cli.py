@@ -1175,6 +1175,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: Default key variable *names* that ``doctor`` checks, per provider. They are written out as
+#: literals so that ``doctor`` only ever handles and prints a variable name, which keeps static
+#: analysis from treating the printed check as a secret. ``tests/test_doctor.py`` keeps them in
+#: step with ``_default_api_key_env``.
+_DOCTOR_DEFAULT_VARIABLE_NAMES: dict[str, str] = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    **{name: "OPENAI_API_KEY" for name in _OPENAI_COMPATIBLE_NAMES},
+}
+_DOCTOR_FALLBACK_VARIABLE_NAME = "OPENAI_API_KEY"
+
+
 def _default_api_key_env(provider: str) -> str | None:
     """Return the default environment variable for a hosted provider."""
     key = provider.strip().lower()
@@ -2949,10 +2960,10 @@ def _handle_doctor(args: argparse.Namespace) -> int:
 
     # Only the *name* of the environment variable is handled and printed here, never its value.
     env_name = getattr(args, "env_var_name", None)
-    default_key_env = _default_api_key_env(provider)
-    key_required = env_name is not None or default_key_env is not None
+    default_name = _DOCTOR_DEFAULT_VARIABLE_NAMES.get(provider)
+    key_required = env_name is not None or default_name is not None
     if env_name is None:
-        env_name = default_key_env or DEFAULT_API_KEY_ENV
+        env_name = default_name or _DOCTOR_FALLBACK_VARIABLE_NAME
     env_name = env_name.strip()
     if not env_name:
         print("Error: --api-key-env must name an environment variable.", file=sys.stderr)

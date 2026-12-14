@@ -428,3 +428,19 @@ def test_doctor_loads_plugin_provider(monkeypatch, capsys):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert main(["doctor", "--provider", "custom"]) == 0
     assert "OPENAI_API_KEY: not set (only needed for hosted providers)" in capsys.readouterr().out
+
+
+def test_doctor_default_variable_names_match_the_provider_defaults():
+    # doctor keeps its own literal copy of the default variable names; it must not drift.
+    from openbench.adapters import DEFAULT_API_KEY_ENV
+    from openbench.cli import (
+        _DOCTOR_DEFAULT_VARIABLE_NAMES,
+        _DOCTOR_FALLBACK_VARIABLE_NAME,
+        _OPENAI_COMPATIBLE_NAMES,
+        _default_api_key_env,
+    )
+
+    names = set(PROVIDER_REGISTRY) | set(_OPENAI_COMPATIBLE_NAMES) | set(_DOCTOR_DEFAULT_VARIABLE_NAMES)
+    for provider in sorted(names):
+        assert _DOCTOR_DEFAULT_VARIABLE_NAMES.get(provider) == _default_api_key_env(provider), provider
+    assert _DOCTOR_FALLBACK_VARIABLE_NAME == DEFAULT_API_KEY_ENV
