@@ -73,6 +73,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Help text for the remaining `judge` options in `--help` and `docs/cli_reference.md` (#372).
 - Help text for the remaining 13 `analyze` options, in `--help` and the CLI reference (#378, #389).
 - Help text for `rank --metric` and `plan --format`, a clearer note on when `runs resume` needs `--api-key-env`, and a `doctor` description that matches what it checks (#370, #383).
+- Help text for the `history list`, `show` and `compare` options and arguments, in `--help` and `docs/cli_reference.md` (#340, #396).
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
 
 ### Maintenance
