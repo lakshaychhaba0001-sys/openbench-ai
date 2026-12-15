@@ -9,10 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
 ### Added
-- **Bundled wheel datasets:** wheel and sdist builds now package the built-in `datasets/` JSONL files under `openbench/datasets/` so `DatasetCatalog()` and `openbench list-datasets` work after `pip install openbench-ai` from any directory (#284).
+- **Bundled datasets:** the wheel now includes the built-in `datasets/` JSONL files under `openbench/datasets/` (the sdist ships them at its root), so `DatasetCatalog()`, `openbench list-datasets` and `validate-dataset` work after `pip install openbench-ai` from any directory (#284, #390).
 - **Reasoning tokens:** when an OpenAI-compatible server reports them, runs keep the reasoning tokens counted within the completion tokens, including after a resume or a cache hit. `runs show` prints them as "of which N reasoning", and the performance summary adds `total_reasoning_tokens`. Output is unchanged when a server does not report them (#359, #367).
 - **Native `anthropic` provider:** standard-library-only adapter for Anthropic's `/v1/messages` API with `--api-key-env` (`ANTHROPIC_API_KEY` default), top-level `--system-prompt`, token usage reporting, and rate-limit/retry support (#282, #301).
-- **Native `gemini` provider:** standard-library-only adapter for Google Gemini's `generateContent` API with `--api-key-env` (`GEMINI_API_KEY` default, `x-goog-api-key` header), `systemInstruction` via `--system-prompt`, token usage reporting, and rate-limit/retry support (#285).
+- **Native `gemini` provider:** standard-library-only adapter for Google Gemini's `generateContent` API with `--api-key-env` (`GEMINI_API_KEY` default, `x-goog-api-key` header), `systemInstruction` via `--system-prompt`, token usage reporting, and rate-limit/retry support (#285, #302).
 - **Multilingual dataset:** 12 Hindi items (translation, simple QA, arithmetic, and reading comprehension) in `datasets/multilingual/indian_languages.jsonl` (#81, #300); the original multilingual snapshot is unchanged.
 - **Multilingual dataset:** 8 Gujarati items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#303, #345).
 - **Multilingual dataset:** 10 Telugu items covering translation, short answers, arithmetic, and reading comprehension in `datasets/multilingual/indian_languages.jsonl` (#349, #351).
@@ -62,7 +62,6 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - A `performance.json` that is not valid UTF-8 shows as unavailable in `runs show` and on the dashboard instead of raising (#257).
 
 ### Documentation
-- Documented the remaining 13 options in `openbench analyze --help` and the CLI reference (#378).
 - Recipes for hosted OpenAI-compatible APIs and routers (#207, #224).
 - A walkthrough of cost from before a run to after it in `docs/performance_monitoring.md` (#255, #259).
 - A cookbook for comparing models on grouped questions, with a teaching dataset in `examples/clustered_sample.jsonl` (#244, #252, #254).
@@ -72,8 +71,9 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Help text for the `serve`, `dataset-card` and `judge` cache options, in `--help` and `docs/cli_reference.md` (#348, #356).
 - Help text for the `rank` and `plan` options, in `--help` and `docs/cli_reference.md` (#353, #361). `rank --ids-file` now says the file can be plain text with one ID per line or a JSON array.
 - Help text for the remaining `judge` options in `--help` and `docs/cli_reference.md` (#372).
+- Help text for the remaining 13 `analyze` options, in `--help` and the CLI reference (#378, #389).
+- Help text for `rank --metric` and `plan --format`, a clearer note on when `runs resume` needs `--api-key-env`, and a `doctor` description that matches what it checks (#370, #383).
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
-- Improve CLI help text for `rank`, `plan`, `runs resume`, and `doctor` (#370).
 
 ### Maintenance
 - CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).
@@ -84,6 +84,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Property-based tests for the statistics module with Hypothesis, in a fixed, repeatable CI profile. `hypothesis` is added to the `dev` extra only (#74, #278).
 - CI type-checks `quality.py`, `paired.py` and the `stats` package with mypy, against Python 3.10 (#94; #261, #262, #264, #268).
 - The offline rank and plan example test passes on Windows: its subprocess now also gets `SystemDrive` (#368, #369).
+- An optional pre-commit hook runs the Ruff lint check on each commit, and CI pins Ruff 0.17.6 so local and CI results agree (#84, #233).
 
 ## [0.5.1] - 2026-11-30
 
