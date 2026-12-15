@@ -99,13 +99,11 @@ Datasets live under `datasets/<category>/<name>.jsonl`. Every line must be a val
 
 ## Optional: pre-commit
 
-Ruff lint and format are checked in CI. To run the exact same hooks locally before pushing:
+Ruff lint is checked in CI. To run the same Ruff check automatically on each commit:
 
 ```bash
 pip install -e ".[dev]"
 pre-commit install
-pre-commit run --all-files
 ```
 
-The hooks use Ruff version 0.17.6, pinned in `.pre-commit-config.yaml` and in `.github/workflows/lint.yml`, so local and CI results agree.
-
+The hooks use Ruff version 0.17.6, pinned in `.pre-commit-config.yaml` and in both CI workflows, so local and CI results agree.
