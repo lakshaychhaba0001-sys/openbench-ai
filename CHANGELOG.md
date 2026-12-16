@@ -44,6 +44,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **Unknown-provider errors** from `create_provider`, `doctor` and profile validation now list the registered providers the same way, with each provider's aliases, such as `openai_compatible (aliases: openai, openai-compatible)` (#332, #337).
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
+- Moved historical release documents and manifests (`BUILD_INSTRUCTIONS.md`, `VALIDATION_CHECKLIST.md`, `FILE_MANIFEST.json`, `BACKWARD_COMPATIBILITY_REPORT.md`, and the `V0_2_0_*` and `V0_3_0_*` files) from the repository root into `docs/history/` with an index in `docs/history/README.md` (#394).
 
 ### Performance
 - The dataset audit's near-duplicate search is much faster on templated datasets: about 32 times at 1,000 records and 160 times at 3,000 in the timings on the pull request, with identical DQ003 findings, `max_near_duplicate_similarity` and `max_similarity_pair` (#290, #292).
