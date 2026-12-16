@@ -32,9 +32,12 @@ markdown_extensions:
       generic: true
 
 validation:
-  omitted_files: ignore
+  omitted_files: warn
   absolute_links: info
   unrecognized_links: warn
+
+not_in_nav: |
+    history/
 
 nav:
   - Home: index.md
