@@ -44,7 +44,6 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **Unknown-provider errors** from `create_provider`, `doctor` and profile validation now list the registered providers the same way, with each provider's aliases, such as `openai_compatible (aliases: openai, openai-compatible)` (#332, #337).
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
-- Moved historical release documents and manifests (`BUILD_INSTRUCTIONS.md`, `VALIDATION_CHECKLIST.md`, `FILE_MANIFEST.json`, `BACKWARD_COMPATIBILITY_REPORT.md`, and the `V0_2_0_*` and `V0_3_0_*` files) from the repository root into `docs/history/` with an index in `docs/history/README.md` (#394).
 
 ### Performance
 - The dataset audit's near-duplicate search is much faster on templated datasets: about 32 times at 1,000 records and 160 times at 3,000 in the timings on the pull request, with identical DQ003 findings, `max_near_duplicate_similarity` and `max_similarity_pair` (#290, #292).
@@ -72,10 +71,13 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Help text for the `serve`, `dataset-card` and `judge` cache options, in `--help` and `docs/cli_reference.md` (#348, #356).
 - Help text for the `rank` and `plan` options, in `--help` and `docs/cli_reference.md` (#353, #361). `rank --ids-file` now says the file can be plain text with one ID per line or a JSON array.
 - Help text for the remaining `judge` options in `--help` and `docs/cli_reference.md` (#372).
-- Help text for the `preferences` subcommand options (`create`, `validate`, and `analyze`) in `--help` and `docs/cli_reference.md` (#379).
 - Help text for the remaining 13 `analyze` options, in `--help` and the CLI reference (#378, #389).
 - Help text for `rank --metric` and `plan --format`, a clearer note on when `runs resume` needs `--api-key-env`, and a `doctor` description that matches what it checks (#370, #383).
 - Help text for the `history list`, `show` and `compare` options and arguments, in `--help` and `docs/cli_reference.md` (#340, #396).
+- Help text for the `preferences create`, `validate` and `analyze` options, in `--help` and `docs/cli_reference.md` (#379, #386).
+- Help text for the `import-dataset` and `audit-contamination` options, in `--help` and `docs/cli_reference.md` (#354, #401).
+- Help text for the `export`, `cache`, `metrics list` and `plugins list` options, in `--help` and `docs/cli_reference.md` (#347, #400).
+- The old release documents and manifests (`BUILD_INSTRUCTIONS.md`, `VALIDATION_CHECKLIST.md`, `FILE_MANIFEST.json`, `BACKWARD_COMPATIBILITY_REPORT.md`, and the `V0_2_0_*` and `V0_3_0_*` files) moved from the repository root to `docs/history/`, with an index in `docs/history/README.md` (#394, #399).
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
 
 ### Maintenance
