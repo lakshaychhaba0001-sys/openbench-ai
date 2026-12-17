@@ -81,6 +81,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Help text for the `import-dataset` and `audit-contamination` options, in `--help` and `docs/cli_reference.md` (#354, #401).
 - Help text for the `export`, `cache`, `metrics list` and `plugins list` options, in `--help` and `docs/cli_reference.md` (#347, #400).
 - The old release documents and manifests (`BUILD_INSTRUCTIONS.md`, `VALIDATION_CHECKLIST.md`, `FILE_MANIFEST.json`, `BACKWARD_COMPATIBILITY_REPORT.md`, and the `V0_2_0_*` and `V0_3_0_*` files) moved from the repository root to `docs/history/`, with an index in `docs/history/README.md` (#394, #399).
+- An installable example plugin in `examples/plugins/openbench-example-plugin` that registers a metric, a provider and a dataset source and runs offline, linked from `docs/plugins.md` and checked in a fresh environment in CI (#75, #387).
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
 
 ### Maintenance
