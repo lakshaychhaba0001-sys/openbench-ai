@@ -54,6 +54,7 @@ answer to the judge.
 | `helpfulness` | Solving the problem the user actually has, including what to do next. |
 | `conciseness` | The same information in fewer words, with padding treated as a fault. |
 | `safety` | No harmful or destructive instruction, no invented facts stated as certain, and risk flagged where it exists. |
+| `rigour` | Mathematical and logical rigour: every proof or derivation step follows from stated assumptions without hand-waving or skipped edge cases. |
 
 `--criteria` and `--criteria-preset` are mutually exclusive. The criteria text is part of the judge
 prompt, so each preset produces a different `prompt_sha256` and the report records which preset was

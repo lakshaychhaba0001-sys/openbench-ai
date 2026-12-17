@@ -280,7 +280,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--judge-endpoint` |  |  |  | Override the judge provider's default endpoint URL. |
 | `--api-key-env` |  |  |  | Override the environment variable the provider reads for its API key. |
 | `--criteria` |  |  |  | Text file with judging criteria (replaces the default). |
-| `--criteria-preset` |  |  | `conciseness`, `correctness`, `helpfulness`, `safety` | Built-in criteria preset: conciseness, correctness, helpfulness, safety. |
+| `--criteria-preset` |  |  | `conciseness`, `correctness`, `helpfulness`, `rigour`, `safety` | Built-in criteria preset: conciseness, correctness, helpfulness, rigour, safety. |
 | `--show-reference` |  |  |  | Show the reference answer to the judge. |
 | `--experiments-dir` |  |  |  | Directory holding the runs named by --runs (default: experiments). |
 | `--cache-dir` |  |  |  | Directory of cached judge responses (default: .openbench_cache in the current directory). |
