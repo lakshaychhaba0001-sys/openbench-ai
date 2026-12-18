@@ -92,8 +92,19 @@ def load_pricing_file(path: str | Path, model: str) -> PricingConfig:
     except UnicodeDecodeError:
         raise ConfigurationError(f"pricing file {pricing_path} is not valid UTF-8") from None
 
+    def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ConfigurationError(
+                    f"pricing file {pricing_path} repeats the key {key!r}; "
+                    "each model and each field may appear only once"
+                )
+            result[key] = value
+        return result
+
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
     except json.JSONDecodeError as exc:
         raise ConfigurationError(
             f"pricing file {pricing_path} is not valid JSON: {exc.msg} "

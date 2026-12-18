@@ -279,3 +279,33 @@ def test_pricing_file_with_nan_rate_exits_2(
 
     assert "must be a finite number >= 0" in capsys.readouterr().err
     assert not experiments_dir.exists()
+
+
+@pytest.mark.parametrize(
+    ("text", "repeated"),
+    [
+        (
+            '{"m": {"prompt_cost_per_1k_tokens": 0.5, "completion_cost_per_1k_tokens": 1.5},'
+            ' "m": {"prompt_cost_per_1k_tokens": 9, "completion_cost_per_1k_tokens": 9}}',
+            "'m'",
+        ),
+        (
+            '{"m": {"prompt_cost_per_1k_tokens": 0.5, "prompt_cost_per_1k_tokens": 9,'
+            ' "completion_cost_per_1k_tokens": 1.5}}',
+            "'prompt_cost_per_1k_tokens'",
+        ),
+    ],
+)
+def test_pricing_file_with_a_repeated_key_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, repeated: str
+) -> None:
+    # Python's json module keeps the last of two equal keys; a repeated price would
+    # otherwise replace the first one without a word.
+    pricing_file = tmp_path / "prices.json"
+    pricing_file.write_text(text, encoding="utf-8")
+    experiments_dir = tmp_path / "experiments"
+
+    assert main(_run_command(experiments_dir, "--pricing-file", str(pricing_file))) == 2
+
+    assert f"repeats the key {repeated}" in capsys.readouterr().err
+    assert not experiments_dir.exists()
