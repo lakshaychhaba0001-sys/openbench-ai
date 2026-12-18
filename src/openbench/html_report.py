@@ -488,6 +488,60 @@ def render_html(payload: dict[str, Any]) -> str:
     return render_generic_html(str(kind or "OpenBench report"), payload)
 
 
+def render_judge_html(p: dict[str, Any]) -> str:
+    """Render a stored pairwise judge result without calling the provider."""
+    j = p["judge"]
+    title = "OpenBench AI LLM-judge report"
+    body = [
+        f"<h1>{title}</h1><blockquote>{esc(p['limitations'])}</blockquote>",
+        _table(["Provider", "Judge", "Prompt version", "Prompt SHA256", "Criteria"],
+               [[j["provider"], j["model_name"], j["prompt_version"], j["prompt_sha256"], j.get("criteria", "")]]),
+        _table(["Side", "Run", "Model"], [
+            [side, model["source_id"], model["model_name"]]
+            for side, model in [("A", p["model_a"]), ("B", p["model_b"])]
+        ]),
+        _table(["Pairs judged", "Judge calls", "Cached calls"],
+               [[p["pairs_judged"], p["judge_calls"], p["cached_judge_calls"]]]),
+        "<h2>Measures</h2>",
+        _table(["Measure", "Value", "95% CI"], [
+            ["Win rate of A (ties count half)", fmt(p["win_rate_a"]), fmt_ci(p["win_rate_a_confidence_interval"])],
+            ["Position consistency", fmt(p["position_consistency_rate"]), fmt_ci(p.get("position_consistency_confidence_interval"))],
+            ["Position bias (first shown wins)", fmt(p["position_bias"]["share_first_shown_wins"]),
+             fmt_ci(p["position_bias"]["confidence_interval"])],
+            ["Length bias (longer wins)", fmt(p["length_bias"]["share_longer_wins"]),
+             fmt_ci(p["length_bias"]["confidence_interval"])],
+        ]),
+        "<h2>Outcomes</h2>",
+        _table(["A", "B", "Tie", "Inconsistent pairs included in ties"],
+               [[p["outcome_counts"][key] for key in ("A", "B", "tie")] + [p["inconsistent_pairs_scored_as_tie"]]]),
+    ]
+    agreement = p.get("human_agreement")
+    if agreement:
+        body.extend([
+            "<h2>Agreement with human annotations</h2>",
+            _table(["Tasks", "Percent agreement", "95% CI", "Cohen's kappa"], [[
+                agreement["tasks_compared"], fmt(agreement["percent_agreement"]),
+                fmt_ci(agreement["percent_agreement_confidence_interval"]),
+                fmt(agreement["cohens_kappa_vs_human_majority"]),
+            ]]),
+            f"<p>{esc(agreement['note'])}</p>",
+        ])
+    if p.get("warnings"):
+        body.extend(["<h2>Warnings</h2>", _table(["Code", "Message"], [
+            [w["code"], w["message"]] for w in p["warnings"]
+        ])])
+    body.extend([
+        "<h2>Per-pair results</h2>",
+        _table(["Record", "Category", "AB", "BA", "Status", "Verdict", "Length A", "Length B"], [
+            [t["record_id"], t["category"], t["verdict_order_ab"], t["verdict_order_ba"],
+             t["status"], t["verdict"], t["response_lengths"]["A"], t["response_lengths"]["B"]]
+            for t in p["tasks"]
+        ]),
+        f"<h2>Method</h2><p>{esc(p['methodology'])}</p>",
+    ])
+    return _page(title, "".join(body))
+
+
 def render_generic_html(title: str, payload: dict[str, Any]) -> str:
     """Escaped, readable dump of any payload (used for report types without a dedicated page)."""
     import json

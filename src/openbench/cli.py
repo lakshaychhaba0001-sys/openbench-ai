@@ -906,8 +906,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--output", type=str, default=None, help="Write the report to this file instead of stdout.",
     )
     judge_parser.add_argument(
-        "--format", choices=["json", "markdown", "csv"], default=None,
-        help="Judge report format. Defaults to Markdown unless --output ends in .json or .csv.",
+        "--format", choices=["json", "markdown", "csv", "html"], default=None,
+        help="Judge report format. Defaults to Markdown unless --output ends in .json, .csv, .html or .htm.",
     )
 
     # v0.5.0: benchmarks and reports
@@ -3716,7 +3716,7 @@ def _handle_judge(args: argparse.Namespace) -> int:
             automatic_name=f"judge:{args.judge_model}", analysis_seed=args.seed, resamples=args.resamples,
         )
     output_format = args.format or _format_from_output_extension(
-        args.output, ("markdown", "json", "csv"),
+        args.output, ("markdown", "json", "csv", "html"),
     )
     text = render_judge(redact_sensitive_data(result), output_format)
     _write_or_print(text, args.output, f"Judge report ({output_format})")

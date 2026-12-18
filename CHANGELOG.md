@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
 ### Added
+- **Judge reports:** export self-contained HTML with `openbench judge --format html` or `--output judge.html` (#398).
 - **Bradley-Terry ratings:** `preferences analyze --ratings bradley-terry` fits Bradley-Terry strengths by maximum likelihood (MM, no new dependencies): ties count as half a win, `neither` is excluded from the fit but kept in the summary, and disconnected graphs or pairs with no finite fit are reported instead of ranks. The default output is unchanged (#91, #385).
 - **`judge --criteria-preset rigour`:** evaluates mathematical and logical rigour in proofs and derivations (#402, #406).
 - **Bundled datasets:** the wheel now includes the built-in `datasets/` JSONL files under `openbench/datasets/` (the sdist ships them at its root), so `DatasetCatalog()`, `openbench list-datasets` and `validate-dataset` work after `pip install openbench-ai` from any directory (#284, #390).
