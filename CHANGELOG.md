@@ -43,6 +43,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 
 ### Changed
 - **`plan` no longer accepts `--discordance` together with `--pilot-runs`.** The pilot estimate used to replace a typed `--discordance` without a word; giving both is now a usage error with exit code 2 (#266, #270).
+- **A pricing file that repeats a model name or a field is now an error** (exit code 2, naming the key). Python's JSON reader kept the last copy without a word (#417).
 - `ExperimentManager.load_performance(run_id)` reads stored performance data for `runs compare`, the dashboard and Python callers (#329; #305, #331, #342).
 - **Unknown-provider errors** from `create_provider`, `doctor` and profile validation now list the registered providers the same way, with each provider's aliases, such as `openai_compatible (aliases: openai, openai-compatible)` (#332, #337).
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
