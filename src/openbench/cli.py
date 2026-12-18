@@ -417,10 +417,30 @@ def build_parser() -> argparse.ArgumentParser:
         "export",
         help="Export an existing JSON evaluation or comparison result into CSV or Markdown.",
     )
-    export_parser.add_argument("--input", required=True, type=str)
-    export_parser.add_argument("--format", required=True, choices=["csv", "markdown", "json"])
-    export_parser.add_argument("--mode", choices=["individual", "aggregate"], default="individual")
-    export_parser.add_argument("--output", required=True, type=str)
+    export_parser.add_argument(
+        "--input",
+        required=True,
+        type=str,
+        help="JSON evaluation or comparison result file to export.",
+    )
+    export_parser.add_argument(
+        "--format",
+        required=True,
+        choices=["csv", "markdown", "json"],
+        help="Format of the exported report.",
+    )
+    export_parser.add_argument(
+        "--mode",
+        choices=["individual", "aggregate"],
+        default="individual",
+        help=(
+            "CSV rows of an evaluation result: one per item (individual) or one per metric "
+            "(aggregate) (default: individual). Not used for other formats or comparisons."
+        ),
+    )
+    export_parser.add_argument(
+        "--output", required=True, type=str, help="Path of the report file to write."
+    )
 
     # 9. run (v0.3.0 new: Execute a model provider on a dataset and record an experiment run)
     run_parser = subparsers.add_parser(
@@ -900,18 +920,76 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench import-dataset qa.jsonl --format qa-jsonl --category trivia --question-field q --answer-field a --output trivia.jsonl",
         ),
     )
-    imp_parser.add_argument("input", type=str)
-    imp_parser.add_argument("--format", required=True, choices=["qa-jsonl", "qa-csv", "qa-json", "mcq-jsonl", "mcq-csv", "mcq-json"], dest="import_format")
-    imp_parser.add_argument("--category", required=True, type=str)
-    imp_parser.add_argument("--output", required=True, type=str)
-    imp_parser.add_argument("--id-prefix", type=str, default=None)
+    imp_parser.add_argument(
+        "input",
+        type=str,
+        help="Benchmark file to convert (a local JSONL, CSV or JSON file).",
+    )
+    imp_parser.add_argument(
+        "--format",
+        required=True,
+        choices=["qa-jsonl", "qa-csv", "qa-json", "mcq-jsonl", "mcq-csv", "mcq-json"],
+        dest="import_format",
+        help=(
+            "Layout of the input: question/answer pairs (qa-*) or multiple choice (mcq-*), "
+            "as JSON lines, CSV with a header row, or one JSON file."
+        ),
+    )
+    imp_parser.add_argument(
+        "--category",
+        required=True,
+        type=str,
+        help="Category written on every record; also the ID prefix unless --id-prefix is set.",
+    )
+    imp_parser.add_argument(
+        "--output",
+        required=True,
+        type=str,
+        help="Path of the JSONL dataset to write (an existing file needs --overwrite).",
+    )
+    imp_parser.add_argument(
+        "--id-prefix",
+        type=str,
+        default=None,
+        help="Prefix of the record IDs (default: the category).",
+    )
     imp_parser.add_argument("--source", type=str, default=None, help="Where the benchmark comes from (recorded in metadata).")
     imp_parser.add_argument("--license", type=str, default=None, dest="license_name", help="The benchmark's licence (recorded in metadata).")
-    imp_parser.add_argument("--difficulty", choices=["easy", "medium", "hard"], default=None)
-    imp_parser.add_argument("--question-field", type=str, default="question")
-    imp_parser.add_argument("--answer-field", type=str, default="answer")
-    imp_parser.add_argument("--id-field", type=str, default="id")
-    imp_parser.add_argument("--overwrite", action="store_true")
+    imp_parser.add_argument(
+        "--difficulty",
+        choices=["easy", "medium", "hard"],
+        default=None,
+        help="Difficulty recorded in every record's metadata (default: none).",
+    )
+    imp_parser.add_argument(
+        "--question-field",
+        type=str,
+        default="question",
+        help="Input field or column that holds the question (default: question).",
+    )
+    imp_parser.add_argument(
+        "--answer-field",
+        type=str,
+        default="answer",
+        help=(
+            "Input field or column that holds the answer; for multiple choice a letter, "
+            "a 0-based index or the text of the right choice (default: answer)."
+        ),
+    )
+    imp_parser.add_argument(
+        "--id-field",
+        type=str,
+        default="id",
+        help=(
+            "Input field or column with each row's own ID, used after the prefix; rows without "
+            "one are numbered by position (default: id)."
+        ),
+    )
+    imp_parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace the --output file if it already exists.",
+    )
 
     cont_parser = subparsers.add_parser(
         "audit-contamination",
@@ -922,11 +1000,36 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench audit-contamination my.jsonl --corpus public_benchmark.jsonl --ngram 8 --threshold 0.3 --output contamination.json",
         ),
     )
-    cont_parser.add_argument("dataset_path", type=str)
+    cont_parser.add_argument(
+        "dataset_path",
+        type=str,
+        help="Dataset file or directory to audit.",
+    )
     cont_parser.add_argument("--corpus", required=True, type=str, help="A text, Markdown, JSON, JSONL or CSV file, or a directory of them.")
-    cont_parser.add_argument("--ngram", type=int, default=13)
-    cont_parser.add_argument("--threshold", type=float, default=0.5)
-    cont_parser.add_argument("--min-words", type=int, default=8)
+    cont_parser.add_argument(
+        "--ngram",
+        type=int,
+        default=13,
+        help="Length in words of the n-grams compared with the corpus (default: 13; at least 2).",
+    )
+    cont_parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.5,
+        help=(
+            "Flag a record when the share of a field's n-grams found in the corpus reaches "
+            "this value, in (0, 1] (default: 0.5)."
+        ),
+    )
+    cont_parser.add_argument(
+        "--min-words",
+        type=int,
+        default=8,
+        help=(
+            "Fields with fewer words than this are skipped; shorter than --ngram but at least "
+            "this long are checked with n-grams of their own length (default: 8)."
+        ),
+    )
     cont_parser.add_argument(
         "--fields",
         nargs="+",
@@ -934,7 +1037,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=["prompt", "expected_answer"],
         help="Dataset fields to check for n-gram overlap (default: prompt expected_answer).",
     )
-    cont_parser.add_argument("--output", type=str, default=None)
+    cont_parser.add_argument(
+        "--output",
+        type=str,
+        default=None,
+        help=(
+            "Write the audit report to this file instead of printing it; without --format, "
+            "a .json or .csv name picks that format."
+        ),
+    )
     cont_parser.add_argument(
         "--format", choices=["json", "markdown", "csv"], default=None,
         help="Audit report format. Defaults to Markdown unless --output ends in .json or .csv.",
@@ -979,11 +1090,15 @@ def build_parser() -> argparse.ArgumentParser:
     met_parser = subparsers.add_parser("metrics", help="v0.5.0: list built-in and plugin metrics.")
     met_sub = met_parser.add_subparsers(dest="metrics_action")
     met_list = met_sub.add_parser("list", help="List registered metrics and where they come from.")
-    met_list.add_argument("--format", choices=["text", "json"], default="text")
+    met_list.add_argument(
+        "--format", choices=["text", "json"], default="text", help="Output format (default: text)."
+    )
     plug_parser = subparsers.add_parser("plugins", help="v0.5.0: list installed OpenBench plugins.")
     plug_sub = plug_parser.add_subparsers(dest="plugins_action")
     plug_list = plug_sub.add_parser("list", help="Discover and list installed plugins (this imports them).")
-    plug_list.add_argument("--format", choices=["text", "json"], default="text")
+    plug_list.add_argument(
+        "--format", choices=["text", "json"], default="text", help="Output format (default: text)."
+    )
 
     # 11. providers (v0.3.0 new: list, check)
     prov_parser = subparsers.add_parser(
@@ -1076,7 +1191,12 @@ def build_parser() -> argparse.ArgumentParser:
     cache_subparsers = cache_parser.add_subparsers(dest="cache_action")
 
     cache_clear_p = cache_subparsers.add_parser("clear", help="Clear all cached responses.")
-    cache_clear_p.add_argument("--cache-dir", type=str, default=None)
+    cache_clear_p.add_argument(
+        "--cache-dir",
+        type=str,
+        default=None,
+        help="Response cache directory (default: .openbench_cache in the current directory).",
+    )
 
     cache_prune_p = cache_subparsers.add_parser(
         "prune",
@@ -1110,13 +1230,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Remove entries belonging to model NAME.",
     )
     cache_prune_p.add_argument("--dry-run", action="store_true", help="Only report what would be removed.")
-    cache_prune_p.add_argument("--cache-dir", type=str, default=None)
+    cache_prune_p.add_argument(
+        "--cache-dir",
+        type=str,
+        default=None,
+        help="Response cache directory (default: .openbench_cache in the current directory).",
+    )
 
     cache_stats_p = cache_subparsers.add_parser(
         "stats",
         help="Show what is in the cache: entries per provider and model, and how old they are.",
     )
-    cache_stats_p.add_argument("--cache-dir", type=str, default=None)
+    cache_stats_p.add_argument(
+        "--cache-dir",
+        type=str,
+        default=None,
+        help="Response cache directory (default: .openbench_cache in the current directory).",
+    )
     cache_stats_p.add_argument("--format", choices=["json", "text"], default="json", help="Output format (default: json).")
 
     # 13. analyze (v0.4.0 new: paired comparison / repeated-run variability of stored results)
@@ -1231,9 +1361,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     pc_src = pc.add_mutually_exclusive_group(required=True)
-    pc_src.add_argument("--runs", nargs=2, default=None, metavar=("RUN_A", "RUN_B"))
-    pc_src.add_argument("--results", nargs=2, default=None, metavar=("EVAL_A", "EVAL_B"))
-    pc.add_argument("--experiments-dir", type=str, default=None)
+    pc_src.add_argument(
+        "--runs", nargs=2, default=None, metavar=("RUN_A", "RUN_B"),
+        help="Two run IDs to pair, looked up under --experiments-dir.",
+    )
+    pc_src.add_argument(
+        "--results", nargs=2, default=None, metavar=("EVAL_A", "EVAL_B"),
+        help="Two evaluation result files to compare.",
+    )
+    pc.add_argument(
+        "--experiments-dir", type=str, default=None,
+        help="Directory holding the runs named by --runs (default: experiments).",
+    )
     pc.add_argument("--seed", type=int, default=0, help="Preference-order seed (default 0).")
     pc.add_argument("--output", required=True, type=str, help="Output directory for tasks.jsonl.")
     pc.add_argument("--key-output", type=str, default=None, help="Key file path (default OUTPUT/tasks.key.json).")
@@ -1250,10 +1389,19 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench preferences validate --key prefs/tasks.key.json --annotations annotator_a.jsonl annotator_b.jsonl --format json",
         ),
     )
-    pv.add_argument("--key", required=True, type=str)
-    pv.add_argument("--annotations", required=True, nargs="+")
+    pv.add_argument(
+        "--key", required=True, type=str,
+        help="Preference task key for agreement with people.",
+    )
+    pv.add_argument(
+        "--annotations", required=True, nargs="+",
+        help="Annotation files to check against the key.",
+    )
     pv.add_argument("--annotators", type=str, default=None, help="Optional roster file (one annotator ID per line).")
-    pv.add_argument("--format", choices=["text", "json"], default="text")
+    pv.add_argument(
+        "--format", choices=["text", "json"], default="text",
+        help="Output format (default: text).",
+    )
     pa = pref_sub.add_parser(
         "analyze",
         help="Analyse validated annotations (win rates, agreement, optional Elo).",
@@ -1263,13 +1411,38 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench preferences analyze --key prefs/tasks.key.json --annotations prefs/annotations.jsonl --elo --output preference-report.md",
         ),
     )
-    pa.add_argument("--key", required=True, nargs="+")
-    pa.add_argument("--annotations", required=True, nargs="+")
-    pa.add_argument("--annotators", type=str, default=None)
-    pa.add_argument("--seed", type=int, default=0)
-    pa.add_argument("--confidence-level", type=float, default=0.95)
-    pa.add_argument("--resamples", type=int, default=10_000)
+    pa.add_argument(
+        "--key", required=True, nargs="+",
+        help="One or more preference task key files; several pairs are analysed together.",
+    )
+    pa.add_argument(
+        "--annotations", required=True, nargs="+",
+        help="Validated human annotation files for that key.",
+    )
+    pa.add_argument(
+        "--annotators", type=str, default=None,
+        help="Optional roster file (one annotator ID per line).",
+    )
+    pa.add_argument(
+        "--seed", type=int, default=0,
+        help="Bootstrap resampling seed (default: 0).",
+    )
+    pa.add_argument(
+        "--confidence-level", type=float, default=0.95,
+        help="Confidence interval level between 0.5 and 0.999 (default: 0.95).",
+    )
+    pa.add_argument(
+        "--resamples", type=int, default=10_000,
+        help="Number of bootstrap resamples (default: 10000).",
+    )
     pa.add_argument("--elo", action="store_true", help="Also report Elo ratings (relative; see limitations).")
+    pa.add_argument(
+        "--ratings",
+        choices=["bradley-terry"],
+        default=None,
+        help="v0.6.0: include maximum-likelihood Bradley-Terry ratings in JSON and Markdown "
+        "(not CSV). Ties count as half a win.",
+    )
     pa.add_argument(
         "--compare-metric",
         type=str,
@@ -1284,7 +1457,10 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("EVAL_A", "EVAL_B"),
         help="v0.5.0: evaluation files for models A and B when the key was built from --results.",
     )
-    pa.add_argument("--output", type=str, default=None)
+    pa.add_argument(
+        "--output", type=str, default=None,
+        help="Write the report to this file instead of stdout.",
+    )
     pa.add_argument(
         "--format", choices=["json", "markdown", "csv"], default=None,
         help="Report format. If omitted, infer it from --output (.md, .markdown, .csv, or .json). "
@@ -2982,7 +3158,8 @@ def _handle_preferences(args: argparse.Namespace) -> int:
             print(f"  [{e['code']}] {e.get('file', '')}:{e.get('line')}: {e['message']}", file=sys.stderr)
         return 1
     analysis = prefs.PreferenceAnalyzer(keys, analysis_seed=args.seed, confidence_level=args.confidence_level,
-                                        resamples=args.resamples).analyze(report.annotations, elo=args.elo)
+                                        resamples=args.resamples).analyze(report.annotations, elo=args.elo,
+                                                                          ratings=getattr(args, "ratings", None))
     analysis["validation_warnings"] = report.warnings
     if getattr(args, "compare_metric", None):
         try:

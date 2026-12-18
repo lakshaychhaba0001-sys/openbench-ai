@@ -23,7 +23,9 @@ Workflow:
    rates with task-clustered bootstrap CIs, tie and neither rates, position bias,
    per-category, per-difficulty and per-annotator summaries, inter-annotator agreement
    (percent agreement, Cohen's and Fleiss' kappa in display and model space) and,
-   optionally, Elo ratings with their limitations.
+   optionally, Elo ratings with their limitations. ``analyze(..., ratings="bradley-terry")``
+   (CLI: ``preferences analyze --ratings bradley-terry``) additionally fits dependency-free
+   Bradley-Terry maximum-likelihood ratings (see :func:`fit_bradley_terry`).
 
 No network access is used; no hosted service is involved.
 """
@@ -69,6 +71,20 @@ DEFAULT_INSTRUCTIONS = (
 ELO_LIMITATION = (
     "Elo ratings are relative to this pool of models, prompts and annotators, depend on update "
     "order, and are not absolute measures of answer quality."
+)
+#: Bradley--Terry fit controls (``fit_bradley_terry``). The iteration stops when the largest
+#: change in any model's log strength between successive MM updates is below the tolerance,
+#: or after the iteration limit, whichever comes first.
+BRADLEY_TERRY_TOLERANCE = 1e-10
+BRADLEY_TERRY_MAX_ITERATIONS = 10_000
+#: Allow for stopping error without widening ties when callers loosen the solver tolerance.
+BRADLEY_TERRY_RANK_TOLERANCE = 1e-9
+BRADLEY_TERRY_LIMITATION = (
+    "Bradley-Terry log strengths are relative to this pool of models, prompts and annotators. "
+    "Ties count as half a win for each model and 'neither' annotations are excluded from the "
+    "fit (they remain in the win-rate summary). Comparisons are treated as independent; task "
+    "clustering and annotator effects are not modelled, so no uncertainty intervals are "
+    "reported yet."
 )
 BLINDING_NOTE = (
     "tasks.jsonl is the blind presentation file. tasks.key.json maps tasks to models and must "
@@ -708,6 +724,253 @@ def fleiss_kappa(table: Sequence[Sequence[int]]) -> float | None:
 
 
 # ---------------------------------------------------------------------------
+# Bradley-Terry ratings (v0.6.0, #91)
+# ---------------------------------------------------------------------------
+
+
+def _strongly_connected_components(nodes: list[str], edges: dict[str, set[str]]) -> list[list[str]]:
+    """Kosaraju strongly connected components, in stable (sorted) order."""
+    visited: set[str] = set()
+    finish_order: list[str] = []
+    for start in nodes:
+        if start in visited:
+            continue
+        stack: list[tuple[str, bool]] = [(start, False)]
+        while stack:
+            node, closing = stack.pop()
+            if closing:
+                finish_order.append(node)
+                continue
+            if node in visited:
+                continue
+            visited.add(node)
+            stack.append((node, True))
+            for nxt in sorted(edges.get(node, set()), reverse=True):
+                if nxt not in visited:
+                    stack.append((nxt, False))
+    reverse_edges: dict[str, set[str]] = {n: set() for n in nodes}
+    for src in nodes:
+        for dst in edges.get(src, set()):
+            reverse_edges[dst].add(src)
+    seen: set[str] = set()
+    components: list[list[str]] = []
+    for start in reversed(finish_order):
+        if start in seen:
+            continue
+        component: list[str] = []
+        stack = [start]
+        seen.add(start)
+        while stack:
+            node = stack.pop()
+            component.append(node)
+            for nxt in sorted(reverse_edges.get(node, set()), reverse=True):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        components.append(sorted(component))
+    return sorted(components)
+
+
+def fit_bradley_terry(
+    models: Sequence[str],
+    comparisons: Sequence[tuple[str, str, float]],
+    *,
+    tolerance: float = BRADLEY_TERRY_TOLERANCE,
+    max_iterations: int = BRADLEY_TERRY_MAX_ITERATIONS,
+) -> dict[str, Any]:
+    """Fit Bradley-Terry strengths by maximum likelihood with the MM algorithm.
+
+    ``comparisons`` holds one ``(model_a, model_b, score_for_a)`` triple per judgement,
+    with score 1.0 (a wins), 0.0 (b wins) or 0.5 (tie, half a win for each side). Models are
+    processed in sorted order, so the result does not depend on input order. No finite
+    maximum-likelihood fit exists when the comparison graph is disconnected, or when the
+    win digraph (an edge a -> b when a scored > 0 against b) is not strongly connected --
+    for example a model that never wins or never loses. Those cases are reported
+    (``available`` is false, ratings and ranks are ``None``) instead of returning
+    misleading numbers. Iterations stop when the largest per-iteration change in log
+    strength is below ``tolerance`` or after ``max_iterations`` updates. Models within
+    1e-9 of the highest log strength in their rank share that rank (e.g. 1, 1, 3).
+    """
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not 0 < tolerance < 1:
+        raise ValueError("tolerance must be a number in (0, 1)")
+    if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
+        raise ValueError("max_iterations must be a positive integer")
+    ordered = sorted(models)
+    if len(set(ordered)) != len(ordered):
+        raise ValueError("model names must be distinct")
+    index = {m: i for i, m in enumerate(ordered)}
+    n = len(ordered)
+    counts = [[0.0] * n for _ in range(n)]  # comparisons between i and j
+    scores = [[0.0] * n for _ in range(n)]  # score of i against j
+    for a, b, score in comparisons:
+        if a not in index or b not in index:
+            raise ValueError(f"comparison names an unknown model: {a!r}, {b!r}")
+        if a == b:
+            raise ValueError(f"a model cannot be compared with itself: {a!r}")
+        if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score) or score not in (0.0, 0.5, 1.0):
+            raise ValueError("comparison score must be 0.0, 0.5 or 1.0")
+        i, j = index[a], index[b]
+        counts[i][j] += 1
+        counts[j][i] += 1
+        scores[i][j] += float(score)
+        scores[j][i] += 1.0 - float(score)
+    win_scores = [math.fsum(scores[i][j] for j in range(n) if j != i) for i in range(n)]
+    played = [math.fsum(counts[i][j] for j in range(n) if j != i) for i in range(n)]
+    # Undirected comparison graph components (edges are usable comparisons only).
+    undirected: dict[str, set[str]] = {m: set() for m in ordered}
+    for i in range(n):
+        for j in range(i + 1, n):
+            if counts[i][j] > 0:
+                undirected[ordered[i]].add(ordered[j])
+                undirected[ordered[j]].add(ordered[i])
+    components: list[list[str]] = []
+    unvisited = set(ordered)
+    for start in ordered:
+        if start not in unvisited:
+            continue
+        component, stack = [], [start]
+        unvisited.discard(start)
+        while stack:
+            node = stack.pop()
+            component.append(node)
+            for nxt in sorted(undirected[node], reverse=True):
+                if nxt in unvisited:
+                    unvisited.discard(nxt)
+                    stack.append(nxt)
+        components.append(sorted(component))
+    components.sort()
+    win_edges: dict[str, set[str]] = {
+        ordered[i]: {ordered[j] for j in range(n) if j != i and scores[i][j] > 0} for i in range(n)
+    }
+    sccs = _strongly_connected_components(ordered, win_edges) if n else []
+    problems: list[dict[str, Any]] = []
+    total = int(math.fsum(counts[i][j] for i in range(n) for j in range(i + 1, n)))
+    if total == 0:
+        problems.append({
+            "code": "no_usable_comparisons",
+            "message": "No usable comparisons (every outcome was 'neither' or there are no annotations).",
+            "models": list(ordered),
+        })
+    elif len(components) > 1:
+        problems.append({
+            "code": "disconnected_graph",
+            "message": "The comparison graph is disconnected; strengths across components are not comparable.",
+            "models": list(ordered),
+        })
+    elif len(sccs) > 1:
+        problems.append({
+            "code": "no_finite_fit",
+            "message": (
+                "No finite Bradley-Terry fit exists: the win digraph is not strongly connected "
+                "(some model or group of models never records a win against the rest, or never "
+                "concedes one), so a strength would diverge to +/- infinity."
+            ),
+            "models": list(ordered),
+        })
+    no_wins = [ordered[i] for i in range(n) if played[i] > 0 and win_scores[i] == 0]
+    no_losses = [ordered[i] for i in range(n) if played[i] > 0 and win_scores[i] == played[i]]
+    if total and len(components) == 1 and no_wins:
+        problems.append({
+            "code": "model_with_no_wins",
+            "message": "Model(s) with no wins (ties count half a win) have no finite strength.",
+            "models": no_wins,
+        })
+    if total and len(components) == 1 and no_losses:
+        problems.append({
+            "code": "model_with_no_losses",
+            "message": "Model(s) with no losses (ties count half a win) have no finite strength.",
+            "models": no_losses,
+        })
+    result: dict[str, Any] = {
+        "method": "bradley_terry_mm_mle",
+        "available": False,
+        "problems": problems,
+        "models": list(ordered),
+        "comparisons": total,
+        "comparisons_per_model": {ordered[i]: int(played[i]) for i in range(n)},
+        "win_scores_per_model": {ordered[i]: win_scores[i] for i in range(n)},
+        "pairwise_counts": [
+            {
+                "models": [ordered[i], ordered[j]],
+                "comparisons": int(counts[i][j]),
+                "score_for_first": scores[i][j],
+                "score_for_second": scores[j][i],
+            }
+            for i in range(n) for j in range(i + 1, n) if counts[i][j] > 0
+        ],
+        "components": components,
+        "win_digraph_strongly_connected_components": sccs,
+        "ratings": {m: None for m in ordered},
+        "strengths": {m: None for m in ordered},
+        "ranks": {m: None for m in ordered},
+        "order": [],
+        "convergence": {
+            "converged": False,
+            "iterations": 0,
+            "tolerance": float(tolerance),
+            "max_iterations": int(max_iterations),
+            "final_max_log_change": None,
+        },
+        "tie_handling": "each tie counts as half a win for each model",
+        "limitations": BRADLEY_TERRY_LIMITATION,
+    }
+    if problems:
+        return result
+    # MM iteration (Hunter 2004): pi_i <- W_i / sum_j n_ij / (pi_i + pi_j), normalised.
+    pi = [1.0 / n] * n
+    converged = False
+    iterations = 0
+    final_change: float | None = None
+    while iterations < int(max_iterations):
+        iterations += 1
+        new_pi = []
+        for i in range(n):
+            denominator = math.fsum(
+                counts[i][j] / (pi[i] + pi[j]) for j in range(n) if j != i and counts[i][j] > 0
+            )
+            new_pi.append(win_scores[i] / denominator)
+        scale = math.fsum(new_pi)
+        new_pi = [v / scale for v in new_pi]
+        final_change = max(abs(math.log(new_pi[i] / pi[i])) for i in range(n))
+        pi = new_pi
+        if final_change < tolerance:
+            converged = True
+            break
+    result["convergence"] = {
+        "converged": converged,
+        "iterations": iterations,
+        "tolerance": float(tolerance),
+        "max_iterations": int(max_iterations),
+        "final_max_log_change": final_change,
+    }
+    if not converged:
+        result["problems"] = [{
+            "code": "did_not_converge",
+            "message": f"MM iteration did not converge within {int(max_iterations)} iterations (tolerance {float(tolerance)}).",
+            "models": list(ordered),
+        }]
+        return result
+    mean_log = math.fsum(math.log(v) for v in pi) / n
+    log_ratings = {ordered[i]: math.log(pi[i]) - mean_log for i in range(n)}
+    ranking = sorted(ordered, key=lambda m: (-log_ratings[m], m))
+    ranks: dict[str, int] = {}
+    rank = 1
+    for pos, model in enumerate(ranking, start=1):
+        # Compare with the first model in the rank to avoid chaining near-ties.
+        if log_ratings[ranking[rank - 1]] - log_ratings[model] > BRADLEY_TERRY_RANK_TOLERANCE:
+            rank = pos
+        ranks[model] = rank
+    result.update({
+        "available": True,
+        "ratings": {m: log_ratings[m] for m in ordered},
+        "strengths": {ordered[i]: pi[i] for i in range(n)},
+        "ranks": {m: ranks[m] for m in ordered},
+        "order": ranking,
+    })
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Analysis
 # ---------------------------------------------------------------------------
 
@@ -862,7 +1125,33 @@ class PreferenceAnalyzer:
             "warnings": [{"code": "single_ordering", "message": "Ratings come from one update ordering; their sensitivity to order is not quantified."}],
         }
 
-    def analyze(self, annotations: Sequence[PreferenceAnnotation], *, elo: bool = False) -> dict[str, Any]:
+    def _bradley_terry(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        comparisons: list[tuple[str, str, float]] = []
+        neither = 0
+        ties = 0
+        for r in rows:
+            outcome = r["outcome_model_space"]
+            if outcome == "neither":
+                neither += 1
+                continue
+            if outcome == "tie":
+                ties += 1
+                score = 0.5
+            elif outcome == "A":
+                score = 1.0
+            else:
+                score = 0.0
+            comparisons.append((r["model_a_id"], r["model_b_id"], score))
+        fit = fit_bradley_terry(sorted(self.models), comparisons)
+        fit["excluded_neither"] = neither
+        fit["ties"] = ties
+        fit["neither_handling"] = "'neither' annotations are excluded from the fit but kept in the win-rate summary"
+        return fit
+
+    def analyze(self, annotations: Sequence[PreferenceAnnotation], *, elo: bool = False,
+                ratings: str | None = None) -> dict[str, Any]:
+        if ratings not in (None, "bradley-terry"):
+            raise ConfigurationError(f"Unknown ratings option {ratings!r}; expected 'bradley-terry' or None")
         rows = self._join(annotations)
         warnings: list[dict[str, Any]] = []
         annotated_tasks = {r["task_id"] for r in rows}
@@ -933,10 +1222,16 @@ class PreferenceAnalyzer:
             "warnings": warnings,
         }
         result["elo"] = self._elo(rows) if elo else None
+        if ratings == "bradley-terry":
+            # Only present when requested, so the default output is exactly as before.
+            result["bradley_terry"] = self._bradley_terry(rows)
         from openbench.provenance import provenance_block
 
+        provenance_parameters: dict[str, Any] = {"confidence_level": self.confidence_level, "resamples": self.resamples, "elo": elo}
+        if ratings is not None:
+            provenance_parameters["ratings"] = ratings
         result["provenance"] = provenance_block(
-            parameters={"confidence_level": self.confidence_level, "resamples": self.resamples, "elo": elo},
+            parameters=provenance_parameters,
             inputs=[{"key_tasks_jsonl_sha256": k.get("tasks_jsonl_sha256"), "preference_order_seed": k.get("preference_order_seed")} for k in self.keys],
             analysis_seed=self.seed,
         )

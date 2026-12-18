@@ -405,6 +405,30 @@ def render_preferences(payload: dict[str, Any], fmt_name: str) -> str:
         lines += ["", "## Elo (optional, relative)", ""]
         lines += _table(["Model", "Rating", "Comparisons"], [[m, fmt(r, 1), e["comparisons_per_model"][m]] for m, r in e["ratings"].items()])
         lines += ["", f"_{e['limitations']}_"]
+    if p.get("bradley_terry"):
+        bt = p["bradley_terry"]
+        lines += ["", "## Bradley-Terry ratings (optional, relative)", ""]
+        if bt.get("available"):
+            lines += _table(
+                ["Rank", "Model", "Log strength", "Strength", "Comparisons"],
+                [[bt["ranks"][m], m, fmt(bt["ratings"][m], 4), fmt(bt["strengths"][m], 4), bt["comparisons_per_model"][m]] for m in bt["order"]],
+            )
+            cv = bt["convergence"]
+            lines += ["", f"- Comparisons used: {bt['comparisons']}; ties (half a win each): {bt.get('ties', 0)}; "
+                      f"'neither' excluded: {bt.get('excluded_neither', 0)}. MM converged in {cv['iterations']} "
+                      f"iteration(s) (tolerance {cv['tolerance']}, limit {cv['max_iterations']})."]
+        else:
+            lines += ["Bradley-Terry ratings are **unavailable** for this pool; no ratings or ranks are shown."]
+            for problem in bt.get("problems", []):
+                lines.append(f"- `{problem['code']}`: {problem['message']}")
+            components = bt.get("components") or []
+            if components:
+                lines.append("- Comparison graph components:")
+                for component in components:
+                    lines.append(f"  - {', '.join(component)}")
+            else:
+                lines.append("- Comparison graph components: none")
+        lines += ["", f"_{bt['limitations']}_"]
     if p.get("metric_agreement"):
         from openbench.reporting_v050 import render_agreement_md
 

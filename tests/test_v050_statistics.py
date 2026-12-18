@@ -776,6 +776,14 @@ def test_judge_criteria_presets_change_the_prompt_hash():
     assert PairwiseJudge(adapter, resamples=200).judge_sources(a, b).to_dict()["judge"]["criteria_preset"] is None
 
 
+def test_rigour_criteria_preset_is_accepted_and_recorded():
+    a, b = _sources()
+    adapter = LocalCallableAdapter("judge-x", _correctness_judge)
+    out = PairwiseJudge(adapter, criteria_preset="rigour", resamples=200).judge_sources(a, b).to_dict()
+    assert out["judge"]["criteria_preset"] == "rigour"
+    assert out["judge"]["criteria"] == CRITERIA_PRESETS["rigour"]
+
+
 def test_unknown_criteria_preset_is_refused():
     with pytest.raises(ConfigurationError, match="Unknown criteria preset"):
         PairwiseJudge(LocalCallableAdapter("judge-x", _correctness_judge), criteria_preset="nope")
