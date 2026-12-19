@@ -40,6 +40,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **`providers list`** shows each provider's aliases, such as `openai` for `openai_compatible`, and `--format json` adds an `aliases` list (#324, #327).
 - **Dashboard runs table:** shows estimated cost per run (#273, #277).
 - **HTML report:** a "Failure-rate comparisons" table, matching the Markdown report (#265, #269).
+- **Pricing example file:** Added example `examples/pricing_example_2026-12.json` (dated, 2026-12-19) for `--pricing-file`, with a docs note and a test (#357).
 
 ### Changed
 - **`plan` no longer accepts `--discordance` together with `--pilot-runs`.** The pilot estimate used to replace a typed `--discordance` without a word; giving both is now a usage error with exit code 2 (#266, #270).

@@ -69,6 +69,7 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 - The currency comes from the file's entry. `--currency` works only with the two cost flags, so to use another currency, change the entry or pass both cost flags.
 - JSON only, so the core install keeps no new dependency.
 
+An example file of the expected format exists: [example_file](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/examples/pricing_example_2026-12.json). These prices were checked at 2026-12-19. Prices change and the file is not kept up to date. The file serves as an example you could copy and edit, so you can add your own models. Make sure to update the prices of the models as well. OpenBench AI has no built-in prices, the file is only read when you pass it with `--pricing-fie`
 ---
 
 ## 4. Before and After a Run
