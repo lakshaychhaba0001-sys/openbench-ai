@@ -876,7 +876,13 @@ def test_cli_judge_output_format(tmp_path, capsys, monkeypatch, filename, format
     elif expected == "html":
         assert text.startswith("<!doctype html>")
         assert "Content-Security-Policy" in text
-        assert "Position consistency" in text and "Win rate of A" in text
+        for label in (
+            "Win rate of A (A = 1, tie = 0.5)",
+            "Position consistency (same verdict in both orders)",
+            "Share of decisive verdicts for the first-shown response",
+            "Share of consistent decisive wins by the longer response",
+        ):
+            assert f"<td>{label}</td>" in text
         assert "Per-pair results" in text
     elif expected == "csv":
         assert next(csv.DictReader(text.splitlines()))["verdict"] == "tie"

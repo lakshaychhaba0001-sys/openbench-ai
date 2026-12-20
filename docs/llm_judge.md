@@ -1,9 +1,5 @@
 # LLM-as-judge with bias controls
 
-Use `--format html` to share a self-contained report with warnings and per-pair verdicts.
-An output ending in `.html` or `.htm` selects HTML unless you explicitly set `--format`.
-A missing confidence interval appears as `n/a`.
-
 `openbench judge` asks a third model which of two responses is better, for every item two
 runs share. It is built to be **measured, not trusted**: it reports how consistent and how
 biased the judge is, and how well it agrees with people when you have human annotations.
@@ -18,8 +14,10 @@ openbench judge --runs run_<a> run_<b> \
   --key prefs/tasks.key.json --annotations annotations.jsonl
 ```
 
-Unless you pass `--format`, the judge writes JSON for `.json`, CSV for `.csv`, and Markdown for
-other filenames or terminal output.
+Unless you pass `--format`, the judge writes JSON for `.json`, CSV for `.csv`, HTML for
+`.html` or `.htm`, and Markdown for other filenames or terminal output. Use `--format html`
+to explicitly select a self-contained report with warnings and per-pair verdicts. In HTML,
+a missing confidence interval appears as `n/a`.
 
 ## What it does
 

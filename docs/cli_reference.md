@@ -293,7 +293,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--seed` |  | `0` |  | Random seed for the analysis (default: 0). |
 | `--resamples` |  | `10000` |  | Number of bootstrap resamples for confidence intervals (default: 10000). |
 | `--output` |  |  |  | Write the report to this file instead of stdout. |
-| `--format` |  |  | `json`, `markdown`, `csv` | Judge report format. Defaults to Markdown unless --output ends in .json or .csv. |
+| `--format` |  |  | `json`, `markdown`, `csv`, `html` | Judge report format. Defaults to Markdown unless --output ends in .json, .csv, .html or .htm. |
 
 ## `openbench import-dataset`
 
