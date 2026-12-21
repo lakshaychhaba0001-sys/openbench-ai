@@ -14,7 +14,7 @@ Statistically sound LLM benchmarking in Python: any model, paired comparison and
 [![Runtime dependencies: none](https://img.shields.io/badge/runtime%20dependencies-none-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Full documentation: [OpenBench AI docs](https://lakshaychhaba0001-sys.github.io/openbench-ai/).
+[Web dashboard](#web-dashboard) · [Quick start](#quick-start) · [Full documentation](https://lakshaychhaba0001-sys.github.io/openbench-ai/)
 
 <img src="docs/assets/demo.gif" alt="Terminal demo: a read-only dataset audit, then the end-to-end example running repeated runs, a paired comparison with an adjusted p-value and confidence interval, variability, blinded preferences and a group audit" width="860">
 
@@ -33,17 +33,43 @@ Most model comparisons report two averages and pick the higher one. On a benchma
 | Which answers do people prefer? | `openbench preferences`: blinded A/B task files, validated annotations, clustered win rates, position bias and inter-annotator agreement. |
 | Can I trust an LLM judge? | `openbench judge`: both display orders, position and length bias checks, and agreement with people. |
 | Can I trust the dataset and the runs? | `--quality-checks`, `audit-contamination`, `dataset-card`: read-only audits for duplicates (lexical or semantic), overlap with a corpus, broken references, incomplete runs and integrity failures. |
-| Can someone else check my numbers? | JSON, Markdown, CSV and self-contained HTML reports with provenance (input SHA-256s, seeds, parameters, environment), and a read-only local dashboard (`openbench serve`). |
+| Can someone else check my numbers? | JSON, Markdown, CSV and self-contained HTML reports with provenance (input SHA-256s, seeds, parameters, environment), and a read-only [web dashboard](#web-dashboard). |
 
-Try the whole workflow in under a minute, with no API keys and no network:
+The example runs offline after installation and needs no API key.
 
 ```bash
-git clone https://github.com/lakshaychhaba0001-sys/openbench-ai.git && cd openbench-ai
+git clone https://github.com/lakshaychhaba0001-sys/openbench-ai.git
+cd openbench-ai
 python -m pip install -e .
-python examples/v040_workflow.py demo   # writes comparison, variability, preference and audit reports to demo/
+python examples/v040_workflow.py results/demo   # writes comparison, variability, preference and audit reports
 ```
 
 > **Note**: OpenBench AI is maintained by its project owner, and its initial development was AI-assisted. Contributions, bug reports, and new datasets are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), the [good first issues](https://github.com/lakshaychhaba0001-sys/openbench-ai/labels/good%20first%20issue) and the [roadmap](ROADMAP.md).
+
+---
+
+## Web dashboard
+
+Which answers got worse even as the overall score went up? The read-only dashboard
+lets you follow a score change down to individual answers. It runs locally with no
+API key or frontend build.
+
+![Offline example showing exact match rising from 70% to 75% to 80% across three runs](docs/assets/dashboard.jpg)
+
+**Already have runs in `experiments/`?** Start the dashboard with `openbench serve --open`.
+For a first look, run these commands from the repository root after [installing from source](#installation).
+Skip the first line if you ran the example above. The demo server chooses a free local port.
+
+```bash
+python examples/v040_workflow.py results/demo
+openbench serve --experiments-dir results/demo/experiments --reports-dir results/demo --port 0 --open
+```
+
+Open **Repeat groups** → **example-model-a** → **Compare first & last** → **Lower**.
+In this simulated example, exact match rose from 70% to 80%, yet four answers lost
+points. See [both answers to the same question](docs/dashboard.md#follow-a-score-change-to-the-answers).
+
+Select **中文** to switch languages. Press Ctrl+C in the terminal to stop the dashboard.
 
 ---
 
