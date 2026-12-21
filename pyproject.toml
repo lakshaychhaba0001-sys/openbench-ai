@@ -90,7 +90,7 @@ openbench = "openbench.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-openbench = ["py.typed", "quality_notes.json"]
+openbench = ["py.typed", "quality_notes.json", "dashboard.css"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
