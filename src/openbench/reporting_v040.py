@@ -19,6 +19,7 @@ import json
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.performance import format_cost_amount
 from openbench.reporting import escape_markdown_cell
 from openbench.security import csv_safe
 
@@ -192,6 +193,32 @@ def paired_csv(payload: dict[str, Any]) -> str:
     return _csv(headers, paired_rows(payload))
 
 
+def _arms_table(arms: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
+    """Keep the Markdown and HTML columns in sync, including for older saved reports."""
+    headers = ["Arm", "Model", "Version", "Provider", "Source", "Repetitions", "Mock"]
+    show_performance = any("estimated_cost" in arm for arm in arms)
+    if show_performance:
+        headers.extend(["Est. cost", "Median latency (ms)"])
+    rows = []
+    for arm in arms:
+        row = [
+            arm["arm_id"], arm["model_name"], arm["model_version"], arm["model_provider"],
+            arm["source"], arm["repetitions"], fmt(arm["is_mock_provider"]),
+        ]
+        if show_performance:
+            cost = "-"
+            amount = arm.get("estimated_cost")
+            if amount is not None:
+                cost = f"{format_cost_amount(amount)} {arm.get('cost_currency') or ''}".strip()
+                priced = arm.get("priced_runs", arm["repetitions"])
+                if priced < arm["repetitions"]:
+                    cost += f" ({priced}/{arm['repetitions']} runs)"
+            latency = arm.get("median_latency_ms")
+            row.extend([cost, latency if latency is not None else "-"])
+        rows.append(row)
+    return headers, rows
+
+
 def paired_markdown(p: dict[str, Any]) -> str:
     params = p["parameters"]
     cluster_headers = ["Clusters", "Missing cluster IDs", "Warnings"] if params.get("cluster_by") else []
@@ -209,10 +236,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
         "## Arms",
         "",
     ]
-    lines += _table(
-        ["Arm", "Model", "Version", "Provider", "Source", "Repetitions", "Mock"],
-        [[a["arm_id"], a["model_name"], a["model_version"], a["model_provider"], a["source"], a["repetitions"], fmt(a["is_mock_provider"])] for a in p["arms"]],
-    )
+    lines += _table(*_arms_table(p["arms"]))
     lines += ["", "## Compatibility", ""]
     for pair in p["pairs"]:
         comp = pair["compatibility"]

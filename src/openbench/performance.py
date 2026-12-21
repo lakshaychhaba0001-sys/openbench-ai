@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
@@ -390,6 +392,35 @@ class PerformanceMonitor:
             per_request_telemetry=list(telemetry_items),
             category_latency=category_latency,
         )
+
+
+def summarize_arm_performance(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Sum comparable run costs and take the median of the available run medians."""
+    amounts: list[float] = []
+    currencies: set[str] = set()
+    medians: list[float] = []
+    for record in records:
+        cost = record.get("estimated_cost")
+        if isinstance(cost, dict):
+            amount = cost.get("estimated_total_cost")
+            if type(amount) in (int, float) and 0 <= amount < math.inf:
+                amounts.append(amount)
+                currencies.add(str(cost.get("currency") or "").strip())
+        latency = record.get("latency_summary")
+        if isinstance(latency, dict) and latency.get("available", True):
+            value = latency.get("median_ms")
+            if type(value) in (int, float) and 0 <= value < math.inf:
+                medians.append(value)
+
+    # Costs have six decimal places. Averaging two millisecond medians can add a
+    # fourth decimal place to the three stored by PerformanceMonitor.
+    comparable = len(currencies) == 1
+    return {
+        "estimated_cost": round(sum(amounts), 6) if comparable else None,
+        "cost_currency": next(iter(currencies)) if comparable else None,
+        "priced_runs": len(amounts),
+        "median_latency_ms": round(median(medians), 4) if medians else None,
+    }
 
 
 def format_cost_amount(value: Any) -> str:

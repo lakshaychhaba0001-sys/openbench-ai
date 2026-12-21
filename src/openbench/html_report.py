@@ -18,6 +18,7 @@ from openbench.comparison import ComparisonResult
 from openbench.reporting_v040 import (
     MD_DISPLAY_LIMIT,
     REPORT_DOC_LINKS,
+    _arms_table,
     _cluster_cells,
     _variability_summary,
     fmt,
@@ -157,25 +158,7 @@ def render_paired_html(p: dict[str, Any]) -> str:
         "<p>Difference = challenger − baseline; higher is better for every metric. "
         "A difference that is not significant is not evidence that the models are equivalent.</p>"
     )
-    out.append(
-        "<h2>Arms</h2>"
-        + _table(
-            ["Arm", "Model", "Version", "Provider", "Source", "Repetitions", "Mock"],
-            [
-                [
-                    a["arm_id"],
-                    a["model_name"],
-                    a["model_version"],
-                    a["model_provider"],
-                    a["source"],
-                    a["repetitions"],
-                    fmt(a["is_mock_provider"]),
-                ]
-                for a in p["arms"]
-            ],
-            numeric={5},
-        )
-    )
+    out.append("<h2>Arms</h2>" + _table(*_arms_table(p["arms"]), numeric={5, 7, 8}))
     out.append("<h2>Results</h2>")
     chart = _ci_chart(
         [

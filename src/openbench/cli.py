@@ -57,6 +57,7 @@ from openbench.performance import (
     estimate_local_tokens,
     format_cost_amount,
     load_pricing_file,
+    summarize_arm_performance,
 )
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
@@ -3017,6 +3018,11 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         )
         result = PairedComparisonEngine().compare(arms, args.metrics, policy)
         payload = result.to_dict()
+        if args.runs:
+            # Display only: keep performance out of the statistical inputs and analysis ID.
+            for summary in payload["arms"]:
+                records = (manager.load_performance(run_id) for run_id in summary["run_ids"])
+                summary.update(summarize_arm_performance(records))
         payload["variability"] = {
             arm.arm_id: decompose_variability(
                 arm.evaluations,

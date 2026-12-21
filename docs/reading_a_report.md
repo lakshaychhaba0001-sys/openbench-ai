@@ -29,6 +29,21 @@ A positive difference favours the challenger; a negative difference favours the 
 
 The comparison uses 20 aligned dataset items. For the repeat group, each item's score is averaged across its valid repetitions. The [unit of analysis](glossary.md#estimand-unit-of-analysis) is the dataset item, so the sample size is 20.
 
+### Compare cost and latency
+
+When you compare stored runs with `openbench analyze --runs`, the **Arms** table in Markdown
+and HTML includes two columns from each run's `performance.json`.
+
+- **Est. cost** shows the run's estimated total in its recorded currency. For a repeat group,
+  it adds the available estimates and shows how many runs contributed if any are missing.
+  If the currencies differ, the table shows `-` instead of adding them.
+- **Median latency (ms)** shows the median request latency. For a repeat group, it is the
+  median of the runs' medians. Each run with a measurement has equal weight.
+
+Missing values appear as `-` in the table and `null` in JSON. Each JSON arm includes
+`estimated_cost`, `cost_currency`, `priced_runs` and `median_latency_ms`. These values do
+not affect the statistics. Comparisons from `--results` omit the columns.
+
 ## 3. Read the difference and confidence interval
 
 Here is an excerpt from the generated report:
