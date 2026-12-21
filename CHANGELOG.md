@@ -35,6 +35,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **`runs resume --api-key-env NAME`** (#257).
 - **`run --pricing-file PATH`** reads token prices for the model from a JSON file keyed by model name, so one file prices every model you compare. A missing or invalid file, an entry that does not match `--model`, and a missing, negative, NaN or infinite rate all stop with exit code 2 and a message that names the file, the model and the key; the two cost flags override the file, the file overrides `performance.pricing`, and `--dry-run` prices the ceiling the same way (#280, #283).
 - **HTML `analyze` report:** category and difficulty tables, as in the Markdown report (#61, #241, #248).
+- **`analyze`** now renders a single repeat group as an HTML report with per-metric variability, response identity, failures and latency (#432).
 - **`llm_judge` metric:** a judge model scores each response against a rubric on an integer scale, normalised to [0, 1], configured through `metric_options`. Judge calls have their own cache; a failed or unparsed judge call leaves the item out of the means, with a count and a warning, instead of scoring it 0. No built-in prices (#69, #253, #256).
 - **For metric authors:** an optional `prepare_items` hook and an opt-in "no result for this item" return value on `BaseMetric`. Existing metrics are unaffected. A category or difficulty group where no item has a result is shown as `n/a`, not `0.0` (#253, #256).
 - `--help` examples for six more commands (#56, #246).

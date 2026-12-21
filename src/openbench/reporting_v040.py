@@ -322,21 +322,36 @@ def variability_csv(v: dict[str, Any]) -> str:
     return _csv(["metric", "record_id", "category", "difficulty", "repetitions_used", "mean", "sd", "min", "max", "changed", "repetition_values", "repetition_statuses"], variability_rows(v))
 
 
-def variability_markdown(v: dict[str, Any], heading: bool = True) -> str:
-    lines = []
-    if heading:
-        lines += ["# OpenBench AI repeated-run variability", ""]
-    lines += [f"- Repetitions: {v['repetitions']}; analysis seed: {v['analysis_seed']}; unit of analysis: {v['parameters']['unit_of_analysis']}", ""]
+def _variability_summary(v: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    """The per-metric summary shared by the Markdown and HTML reports."""
+    headers = [
+        "Metric", "Items", "Mean of item means", "Question-level CI", "Item spread (SD)",
+        "Within-item variance", "Items changing", "Pairwise agreement", "Run mean", "Run SD",
+        "Run range",
+    ]
     rows = []
     for metric, m in v["metrics"].items():
         gen, item = m["generation_variability"], m["item_variation"]
         rd = m["run_distribution"]["headline_summary"]
         rows.append([
-            metric, m["items_with_valid_values"], fmt(item["mean_of_item_means"]), fmt_ci(item["question_level_confidence_interval"]),
-            fmt(item["item_spread_sd"]), fmt(gen["within_item_variance_mean"]), fmt(gen["items_with_any_change_rate"]),
-            fmt(gen.get("mean_pairwise_agreement")), fmt(rd["mean"]), fmt(rd["sd"]), f"{fmt(rd['min'])} to {fmt(rd['max'])}",
+            metric, m["items_with_valid_values"], fmt(item["mean_of_item_means"]),
+            fmt_ci(item["question_level_confidence_interval"]), fmt(item["item_spread_sd"]),
+            fmt(gen["within_item_variance_mean"]), fmt(gen["items_with_any_change_rate"]),
+            fmt(gen.get("mean_pairwise_agreement")), fmt(rd["mean"]), fmt(rd["sd"]),
+            f"{fmt(rd['min'])} to {fmt(rd['max'])}",
         ])
-    lines += _table(["Metric", "Items", "Mean of item means", "Question-level CI", "Item spread (SD)", "Within-item variance", "Items changing", "Pairwise agreement", "Run mean", "Run SD", "Run range"], rows)
+    return headers, rows
+
+
+def variability_markdown(v: dict[str, Any], heading: bool = True) -> str:
+    lines = []
+    if heading:
+        lines += ["# OpenBench AI repeated-run variability", ""]
+    lines += [
+        f"- Repetitions: {v['repetitions']}; analysis seed: {v['analysis_seed']}; "
+        f"unit of analysis: {v['parameters']['unit_of_analysis']}", "",
+    ]
+    lines += _table(*_variability_summary(v))
     ri = v["response_identity"]
     lines += ["", f"- Exact response identity across repetitions: {fmt(ri['exact_response_identity_rate'])} ({ri['items_with_identical_responses']}/{ri['items_with_response_in_every_repetition']} items)"]
     fail = v["failures"]

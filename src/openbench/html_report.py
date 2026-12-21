@@ -15,7 +15,15 @@ import math
 from typing import Any
 
 from openbench.comparison import ComparisonResult
-from openbench.reporting_v040 import REPORT_DOC_LINKS, _cluster_cells, fmt, fmt_ci, fmt_p
+from openbench.reporting_v040 import (
+    MD_DISPLAY_LIMIT,
+    REPORT_DOC_LINKS,
+    _cluster_cells,
+    _variability_summary,
+    fmt,
+    fmt_ci,
+    fmt_p,
+)
 from openbench.security import redact_sensitive_data
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
@@ -535,6 +543,60 @@ def render_ranking_html(p: dict[str, Any]) -> str:
     return _page("OpenBench model ranking", "".join(out))
 
 
+def render_variability_html(p: dict[str, Any]) -> str:
+    """Render the analysis of one repeat group, including per-repetition diagnostics."""
+    title = "Repeated-run variability"
+    out = [f"<h1>{title}</h1>"]
+    arm = p.get("arm")
+    if arm:
+        out.append(
+            f'<p>Model <strong>{esc(arm.get("model_name"))}</strong> · '
+            f'group <code>{esc(arm.get("arm_id"))}</code></p>'
+        )
+    headers, rows = _variability_summary(p)
+    out.extend([
+        f'<p class="meta">Repetitions {esc(p["repetitions"])} · '
+        f'analysis seed {esc(p["analysis_seed"])} · '
+        f'unit of analysis {esc(p["parameters"]["unit_of_analysis"])}</p>',
+        "<h2>Metrics</h2>",
+        _table(headers, rows, numeric=set(range(1, len(headers)))),
+    ])
+
+    identity = p["response_identity"]
+    out.append(
+        "<p>Exact response identity across repetitions: "
+        f'{esc(fmt(identity["exact_response_identity_rate"]))} '
+        f'({esc(identity["items_with_identical_responses"])}/'
+        f'{esc(identity["items_with_response_in_every_repetition"])} items)</p>'
+    )
+    failures = p["failures"]
+    latency = (p.get("latency_and_tokens") or {}).get("latency_ms") or {}
+    means = latency.get("per_repetition_mean") if latency.get("available") else None
+    columns = ["Repetition", "Missing", "Invalid"]
+    if means:
+        columns.append("Mean latency (ms)")
+    repetitions = []
+    for rep in failures["per_repetition"]:
+        index = rep["repetition_index"]
+        row = [f"#{index}", rep["missing"], rep["invalid"]]
+        if means:
+            row.append(fmt(means[index] if index < len(means) else None, 2))
+        repetitions.append(row)
+    out.append("<h2>Failures per repetition</h2>")
+    out.append(_table(columns, repetitions, numeric=set(range(1, len(columns)))))
+    failed = failures["items_failing_in_some_repetitions"]
+    if failed:
+        ids = ", ".join(esc(item) for item in failed[:MD_DISPLAY_LIMIT])
+        out.append(f"<p>Items failing in some repetitions: {ids}</p>")
+
+    out.append(f'<h2>Interpretation</h2><p>{esc(p["interpretation"])}</p>')
+    if p.get("limitations"):
+        notes = "".join(f"<li>{esc(note)}</li>" for note in p["limitations"])
+        out.append(f"<h2>Limitations</h2><ul>{notes}</ul>")
+    out.append(_provenance(p.get("provenance")))
+    return _page(title, "".join(out))
+
+
 def render_html(payload: dict[str, Any]) -> str:
     kind = payload.get("analysis")
     if kind == "paired_comparison":
@@ -542,7 +604,7 @@ def render_html(payload: dict[str, Any]) -> str:
     if kind == "model_ranking":
         return render_ranking_html(payload)
     if kind == "repeated_run_variability":
-        return render_generic_html("Repeated-run variability", payload)
+        return render_variability_html(payload)
     return render_generic_html(str(kind or "OpenBench report"), payload)
 
 
