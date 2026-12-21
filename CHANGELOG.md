@@ -45,7 +45,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **Dashboard runs table:** shows estimated cost per run (#273, #277).
 - **Dashboard runs table:** a Tokens column next to Est. cost; totals that include local estimates are marked `(est.)` (#403, #430).
 - **HTML report:** a "Failure-rate comparisons" table, matching the Markdown report (#265, #269).
-- **Pricing example file:** Added example `examples/pricing_example_2026-12.json` (dated, 2026-12-19) for `--pricing-file`, with a docs note and a test (#357).
+- **Pricing example file:** `examples/pricing_example_2026-12.json`, a dated example for `--pricing-file` with USD prices checked on 2026-12-21, to copy and check before use, with a docs note and a test (#357, #429).
 
 ### Changed
 - **`plan` no longer accepts `--discordance` together with `--pilot-runs`.** The pilot estimate used to replace a typed `--discordance` without a word; giving both is now a usage error with exit code 2 (#266, #270).
