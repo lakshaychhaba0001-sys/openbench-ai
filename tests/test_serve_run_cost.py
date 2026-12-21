@@ -1,4 +1,4 @@
-"""`openbench serve` run page renders token usage and estimated cost from performance.json."""
+"""`openbench serve` renders token usage and estimated cost from performance.json."""
 
 from __future__ import annotations
 
@@ -6,26 +6,29 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from openbench.cli import main
 from openbench.serve import Dashboard
 
 DATASET = Path(__file__).resolve().parents[1] / "datasets" / "reasoning" / "sample.jsonl"
 
 
-def _make_run(tmp_path: Path) -> tuple[Path, Path, str]:
+def _make_run(tmp_path: Path, *extra: str) -> tuple[Path, Path, str]:
     exp = tmp_path / "exp"
     assert main(["run", "--dataset", str(DATASET), "--provider", "mock", "--model", "m",
-                 "--experiments-dir", str(exp), "--cache-dir", str(tmp_path / "c")]) == 0
+                 "--experiments-dir", str(exp), "--cache-dir", str(tmp_path / "c"), *extra]) == 0
     run_dir = next(d for d in exp.iterdir() if d.is_dir())
     return exp, run_dir, run_dir.name
 
 
 def _run_cost_cell(html: str, run_id: str) -> str:
-    row_match = re.search(rf'<tr>(.*?<a href="/runs/{re.escape(run_id)}">.*?</a>.*?</tr>)', html, re.DOTALL)
+    row_match = re.search(rf'<tr><td><a href="/runs/{re.escape(run_id)}">.*?</tr>', html, re.DOTALL)
     if row_match is not None:
-        cells = re.findall(r'<td(?: [^>]*)?>.*?</td>', row_match.group(1), re.DOTALL)
-        assert len(cells) == 8
-        return cells[5]
+        cells = re.findall(r'<td(?: [^>]*)?>.*?</td>', row_match.group(), re.DOTALL)
+        headers = re.findall(r"<th>(.*?)</th>", html.partition("</thead>")[0])
+        assert len(cells) == len(headers)
+        return cells[headers.index("Est. cost")]
     detail_match = re.search(r'<td>Estimated cost</td><td>(.*?)</td>', html)
     assert detail_match is not None
     return detail_match.group(1)
@@ -111,6 +114,41 @@ def test_serve_index_shows_estimated_cost_column(tmp_path):
     assert "<th>Scores</th><th>Est. cost</th>" in html
     assert f"/runs/{run_id}" in html
     assert _run_cost_cell(html, run_id) == "<td>0.0246 USD</td>"
+
+
+@pytest.mark.parametrize(
+    ("usage", "expected"),
+    [
+        ({"source": "provider_reported", "total_tokens": 45}, "45"),
+        ({"source": "provider_reported", "total_tokens": 0}, "0"),
+        ({"source": "locally_estimated", "total_tokens": 32}, "32 (est.)"),
+        ({"source": "mixed_provider_and_estimated", "total_tokens": 57}, "57 (est.)"),
+        ({"source": "unavailable", "total_tokens": None}, "-"),
+        ({"total_tokens": "<b>42</b>"}, "&lt;b&gt;42&lt;/b&gt;"),
+    ],
+)
+def test_serve_index_shows_token_totals_next_to_cost(tmp_path, usage, expected):
+    exp, run_dir, _ = _make_run(tmp_path)
+    perf = {
+        "token_usage_summary": usage,
+        "estimated_cost": {"estimated_total_cost": 0.125, "currency": "USD"},
+    }
+    (run_dir / "performance.json").write_text(json.dumps(perf), encoding="utf-8")
+
+    html = Dashboard(exp).index()
+    assert "<th>Est. cost</th><th>Tokens</th><th>Group</th>" in html
+    assert f"<td>0.125 USD</td><td>{expected}</td>" in html
+
+
+def test_serve_index_keeps_group_link_when_performance_file_is_missing(tmp_path):
+    exp, run_dir, run_id = _make_run(tmp_path, "--repetitions", "2")
+    (run_dir / "performance.json").unlink()
+
+    dashboard = Dashboard(exp)
+    group = dashboard.manager.load_run_record(run_id).repeat_group_id
+    html = dashboard.index()
+    assert "<th>Est. cost</th><th>Tokens</th>" in html
+    assert f'<td>-</td><td>-</td><td><a href="/groups/{group}">{group}</a></td>' in html
 
 
 def test_serve_index_shows_dash_without_prices_or_invalid_performance(tmp_path):

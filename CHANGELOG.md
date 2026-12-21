@@ -39,6 +39,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - `--help` examples for six more commands (#56, #246).
 - **`providers list`** shows each provider's aliases, such as `openai` for `openai_compatible`, and `--format json` adds an `aliases` list (#324, #327).
 - **Dashboard runs table:** shows estimated cost per run (#273, #277).
+- **Dashboard token totals** appear next to estimated cost. Totals that include local estimates are marked `(est.)` (#403).
 - **HTML report:** a "Failure-rate comparisons" table, matching the Markdown report (#265, #269).
 
 ### Changed
