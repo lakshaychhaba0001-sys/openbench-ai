@@ -563,7 +563,7 @@ def render_judge_html(p: dict[str, Any]) -> str:
         "<h2>Measures</h2>",
         _table(["Measure", "Value", "95% CI"], [
             ["Win rate of A (A = 1, tie = 0.5)", fmt(p["win_rate_a"]), fmt_ci(p["win_rate_a_confidence_interval"])],
-            ["Position consistency (same verdict in both orders)", fmt(p["position_consistency_rate"]), fmt_ci(p.get("position_consistency_confidence_interval"))],
+            ["Position consistency (same verdict in both orders)", fmt(p["position_consistency_rate"]), ""],
             ["Share of decisive verdicts for the first-shown response", fmt(p["position_bias"]["share_first_shown_wins"]),
              fmt_ci(p["position_bias"]["confidence_interval"])],
             ["Share of consistent decisive wins by the longer response", fmt(p["length_bias"]["share_longer_wins"]),

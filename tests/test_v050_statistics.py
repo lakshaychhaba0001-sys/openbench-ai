@@ -883,6 +883,8 @@ def test_cli_judge_output_format(tmp_path, capsys, monkeypatch, filename, format
             "Share of consistent decisive wins by the longer response",
         ):
             assert f"<td>{label}</td>" in text
+        # No interval is computed for position consistency; like the Markdown report, leave it blank.
+        assert re.search(r"<td>Position consistency \(same verdict in both orders\)</td><td>[^<]*</td><td></td></tr>", text)
         assert "Per-pair results" in text
     elif expected == "csv":
         assert next(csv.DictReader(text.splitlines()))["verdict"] == "tie"
