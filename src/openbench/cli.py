@@ -2745,15 +2745,9 @@ def _handle_runs(args: argparse.Namespace) -> int:
             payload = json.loads(ReportGenerator.to_json(comparison))
             for (rid, _, _, stats), entry in zip(run_perf_rows, payload["models"], strict=True):
                 entry["run_id"] = rid
-                entry["median_latency_ms"] = (
-                    stats["median_latency_ms"] if stats["median_latency_ms"] is not None else "n/a"
-                )
-                entry["p95_latency_ms"] = (
-                    stats["p95_latency_ms"] if stats["p95_latency_ms"] is not None else "n/a"
-                )
-                entry["cost_per_item"] = (
-                    stats["cost_per_item"] if stats["cost_per_item"] is not None else "n/a"
-                )
+                entry["median_latency_ms"] = stats["median_latency_ms"]
+                entry["p95_latency_ms"] = stats["p95_latency_ms"]
+                entry["cost_per_item"] = stats["cost_per_item"]
                 if stats["currency"]:
                     entry["cost_per_item_currency"] = stats["currency"]
             json_report = json.dumps(payload, indent=2, sort_keys=False) + "\n"
@@ -2778,12 +2772,17 @@ def _handle_runs(args: argparse.Namespace) -> int:
             buf = _io.StringIO()
             writer = _csv.writer(buf)
             if rows_in:
-                writer.writerow(
-                    [*rows_in[0], "cost_per_item", "median_latency_ms", "p95_latency_ms"]
-                )
+                writer.writerow([
+                    *rows_in[0],
+                    "cost_per_item",
+                    "cost_per_item_currency",
+                    "median_latency_ms",
+                    "p95_latency_ms",
+                ])
                 for base_row, (_, _, _, stats) in zip(rows_in[1:], run_perf_rows, strict=True):
                     extra = [
-                        csv_safe(stats["cost_per_item_text"]),
+                        csv_safe(stats["cost_per_item_csv"]),
+                        csv_safe(stats["cost_per_item_currency_csv"]),
                         csv_safe(stats["median_latency_csv"]),
                         csv_safe(stats["p95_latency_csv"]),
                     ]

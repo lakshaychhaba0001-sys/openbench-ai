@@ -459,8 +459,12 @@ def extract_run_latency_and_cost_per_item(
     p95_text = f"{p95_csv} ms" if p95_ms is not None else "n/a"
     if cost_per_item is not None:
         amount = _format_cost_per_item_amount(cost_per_item)
+        cost_csv = amount
+        cost_currency_csv = currency or "n/a"
         cost_text = f"{amount} {currency}".strip()
     else:
+        cost_csv = "n/a"
+        cost_currency_csv = "n/a"
         cost_text = "n/a"
 
     return {
@@ -470,6 +474,8 @@ def extract_run_latency_and_cost_per_item(
         "currency": currency,
         "median_latency_csv": median_csv,
         "p95_latency_csv": p95_csv,
+        "cost_per_item_csv": cost_csv,
+        "cost_per_item_currency_csv": cost_currency_csv,
         "median_latency_text": median_text,
         "p95_latency_text": p95_text,
         "cost_per_item_text": cost_text,

@@ -236,10 +236,12 @@ def test_runs_compare_latency_percentiles_and_cost_per_item_all_formats(
     assert len(csv_rows) == 2
     assert csv_rows[0]["median_latency_ms"] == "12.5"
     assert csv_rows[0]["p95_latency_ms"] == "48.25"
-    assert float(csv_rows[0]["cost_per_item"].split()[0]) == pytest.approx(expected_cpi_a)
+    assert float(csv_rows[0]["cost_per_item"]) == pytest.approx(expected_cpi_a)
+    assert csv_rows[0]["cost_per_item_currency"] == "USD"
     assert csv_rows[1]["median_latency_ms"] == "30"
     assert csv_rows[1]["p95_latency_ms"] == "95.125"
-    assert float(csv_rows[1]["cost_per_item"].split()[0]) == pytest.approx(expected_cpi_b)
+    assert float(csv_rows[1]["cost_per_item"]) == pytest.approx(expected_cpi_b)
+    assert csv_rows[1]["cost_per_item_currency"] == "USD"
 
     # Text and Markdown (stdout and --output .md)
     for fmt_args in ([], ["--format", "text"], ["--format", "markdown"]):
@@ -290,22 +292,24 @@ def test_runs_compare_unpriced_and_missing_latency_show_na(
     # JSON
     payload = json.loads(_compare_out(exp_dir, [id_unpriced, id_nolat], capsys, "--format", "json"))
     m_unpriced, m_nolat = payload["models"]
-    assert m_unpriced["cost_per_item"] == "n/a"
+    assert m_unpriced["cost_per_item"] is None
     assert m_unpriced["median_latency_ms"] == 14.2
     assert m_unpriced["p95_latency_ms"] == 27.8
-    assert m_nolat["median_latency_ms"] == "n/a"
-    assert m_nolat["p95_latency_ms"] == "n/a"
+    assert m_nolat["median_latency_ms"] is None
+    assert m_nolat["p95_latency_ms"] is None
     assert isinstance(m_nolat["cost_per_item"], float)
 
     # CSV
     csv_text = _compare_out(exp_dir, [id_unpriced, id_nolat], capsys, "--format", "csv")
     csv_rows = list(csv.DictReader(io.StringIO(csv_text)))
     assert csv_rows[0]["cost_per_item"] == "n/a"
+    assert csv_rows[0]["cost_per_item_currency"] == "n/a"
     assert csv_rows[0]["median_latency_ms"] == "14.2"
     assert csv_rows[0]["p95_latency_ms"] == "27.8"
     assert csv_rows[1]["median_latency_ms"] == "n/a"
     assert csv_rows[1]["p95_latency_ms"] == "n/a"
-    assert csv_rows[1]["cost_per_item"] != "n/a"
+    assert float(csv_rows[1]["cost_per_item"]) > 0
+    assert csv_rows[1]["cost_per_item_currency"] == "USD"
 
     # Text / Markdown
     out = _compare_out(exp_dir, [id_unpriced, id_nolat], capsys, "--format", "text")
