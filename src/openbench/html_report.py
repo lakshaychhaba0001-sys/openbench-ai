@@ -376,19 +376,35 @@ def render_paired_html(p: dict[str, Any]) -> str:
 
 
 def render_run_comparison_html(
-    comparison: ComparisonResult, usage: list[tuple[str, str, str]],
+    comparison: ComparisonResult, usage: list[tuple[str, ...]],
 ) -> str:
-    """Render stored runs with their formatted token and cost lines in input order."""
+    """Render stored runs with their formatted token, cost, and latency columns in input order."""
     metrics = comparison.metrics_compared
     headers = ["Run", "Model", "Version", "Evaluated / Total", "Missing", *metrics]
     rows = []
-    for model, (run_id, _, _) in zip(comparison.models, usage, strict=True):
+    for model, usage_row in zip(comparison.models, usage, strict=True):
+        run_id = usage_row[0]
         scores = [model.metric_scores.get(metric) for metric in metrics]
         rows.append([
             run_id, model.model_name, model.model_version,
             f"{model.evaluated_items} / {model.total_dataset_items}", model.missing_responses_count,
             *[f"{s * 100:.2f}% ({s:.4f})" if s is not None else "N/A" for s in scores],
         ])
+
+    has_latency_and_per_item = any(len(row) >= 6 for row in usage)
+    if has_latency_and_per_item:
+        usage_headers = [
+            "Run", "Tokens", "Estimated cost", "Cost / item", "Median latency", "p95 latency",
+        ]
+        usage_rows = [
+            list(row[:6]) if len(row) >= 6 else [*row[:3], "n/a", "n/a", "n/a"]
+            for row in usage
+        ]
+        usage_numeric = {3, 4, 5}
+    else:
+        usage_headers = ["Run", "Tokens", "Estimated cost"]
+        usage_rows = [list(row[:3]) for row in usage]
+        usage_numeric = set()
 
     title = f"Run comparison: {comparison.dataset_name}"
     body = [
@@ -402,7 +418,7 @@ def render_run_comparison_html(
         "<h2>Model Comparison Table</h2>",
         _table(headers, rows, numeric=set(range(3, len(headers)))),
         "<h2>Tokens and estimated cost</h2>",
-        _table(["Run", "Tokens", "Estimated cost"], [list(row) for row in usage]),
+        _table(usage_headers, usage_rows, numeric=usage_numeric),
         "<h2>Highest Score by Metric</h2>",
         _table(
             ["Metric", "Highest Score", "Margin Over Runner-Up", "Leading Model(s)"],

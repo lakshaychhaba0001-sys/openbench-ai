@@ -2713,38 +2713,107 @@ def _handle_runs(args: argparse.Namespace) -> int:
             report_format = _format_from_output_extension(
                 args.output, ("markdown", "json", "csv", "html"),
             )
+
+        from openbench.performance import extract_run_latency_and_cost_per_item
+
+        run_perf_rows: list[tuple[str, str, str, dict[str, Any]]] = []
+        for rid, model in zip(args.run_ids, comparison.models, strict=True):
+            perf_data = manager.load_performance(rid)
+            tokens_line, cost_line = _performance_lines(perf_data)
+            stats = extract_run_latency_and_cost_per_item(perf_data, model.evaluated_items)
+            run_perf_rows.append((rid, tokens_line, cost_line, stats))
+
         if report_format == "html":
             from openbench.html_report import render_run_comparison_html
 
             usage = [
-                (rid, *_performance_lines(manager.load_performance(rid))) for rid in args.run_ids
+                (
+                    rid,
+                    tokens_line,
+                    cost_line,
+                    stats["cost_per_item_text"],
+                    stats["median_latency_text"],
+                    stats["p95_latency_text"],
+                )
+                for rid, tokens_line, cost_line, stats in run_perf_rows
             ]
             report = render_run_comparison_html(comparison, usage)
             _write_or_print(report, args.output, "Run comparison (html)")
             return 0
 
-        if args.output:
-            out_p = Path(args.output)
-            if report_format == "json":
-                ReportGenerator.save_json(comparison, out_p)
-            elif report_format == "csv":
-                ReportGenerator.save_csv(comparison, out_p)
+        if report_format == "json":
+            payload = json.loads(ReportGenerator.to_json(comparison))
+            for (rid, _, _, stats), entry in zip(run_perf_rows, payload["models"], strict=True):
+                entry["run_id"] = rid
+                entry["median_latency_ms"] = (
+                    stats["median_latency_ms"] if stats["median_latency_ms"] is not None else "n/a"
+                )
+                entry["p95_latency_ms"] = (
+                    stats["p95_latency_ms"] if stats["p95_latency_ms"] is not None else "n/a"
+                )
+                entry["cost_per_item"] = (
+                    stats["cost_per_item"] if stats["cost_per_item"] is not None else "n/a"
+                )
+                if stats["currency"]:
+                    entry["cost_per_item_currency"] = stats["currency"]
+            json_report = json.dumps(payload, indent=2, sort_keys=False) + "\n"
+            if args.output:
+                out_p = Path(args.output)
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json_report, encoding="utf-8")
+                print(f"Saved run comparison report to: {out_p}")
             else:
-                ReportGenerator.save_markdown(comparison, out_p)
-            print(f"Saved run comparison report to: {out_p}")
+                print(json_report, end="")
             return 0
 
-        if report_format == "json":
-            print(ReportGenerator.to_json(comparison))
-        elif report_format == "csv":
-            sys.stdout.write(ReportGenerator.to_csv(comparison).replace("\r\n", "\n"))
+        if report_format == "csv":
+            import csv as _csv
+            import io as _io
+
+            from openbench.security import csv_safe
+
+            base_csv = ReportGenerator.to_csv(comparison)
+            reader = _csv.reader(_io.StringIO(base_csv))
+            rows_in = list(reader)
+            buf = _io.StringIO()
+            writer = _csv.writer(buf)
+            if rows_in:
+                writer.writerow(
+                    [*rows_in[0], "cost_per_item", "median_latency_ms", "p95_latency_ms"]
+                )
+                for base_row, (_, _, _, stats) in zip(rows_in[1:], run_perf_rows, strict=True):
+                    extra = [
+                        csv_safe(stats["cost_per_item_text"]),
+                        csv_safe(stats["median_latency_csv"]),
+                        csv_safe(stats["p95_latency_csv"]),
+                    ]
+                    writer.writerow([*base_row, *extra])
+            csv_report = buf.getvalue()
+            if args.output:
+                out_p = Path(args.output)
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(csv_report, encoding="utf-8", newline="")
+                print(f"Saved run comparison report to: {out_p}")
+            else:
+                sys.stdout.write(csv_report.replace("\r\n", "\n"))
+            return 0
+
+        perf_section_lines = ["## Tokens and estimated cost", ""]
+        for rid, tokens_line, cost_line, stats in run_perf_rows:
+            perf_section_lines.append(
+                f"- `{rid}`: Tokens: {tokens_line} | Estimated cost: {cost_line}"
+                f" | Cost/item: {stats['cost_per_item_text']}"
+                f" | Median latency: {stats['median_latency_text']}"
+                f" | p95 latency: {stats['p95_latency_text']}"
+            )
+        md_report = ReportGenerator.comparison_to_markdown(comparison) + "\n" + "\n".join(perf_section_lines) + "\n"
+        if args.output:
+            out_p = Path(args.output)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(md_report, encoding="utf-8")
+            print(f"Saved run comparison report to: {out_p}")
         else:
-            print(ReportGenerator.comparison_to_markdown(comparison))
-            print("## Tokens and estimated cost")
-            print()
-            for run_id in args.run_ids:
-                tokens_line, cost_line = _performance_lines(manager.load_performance(run_id))
-                print(f"- `{run_id}`: Tokens: {tokens_line} | Estimated cost: {cost_line}")
+            print(md_report, end="")
         return 0
 
     return 2
