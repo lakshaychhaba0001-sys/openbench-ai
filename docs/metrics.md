@@ -31,7 +31,7 @@ Otherwise returns `0.0` (`passed=False`). If `metadata.accepted_answers` is set 
 Example record with alternative answers:
 
 ```json
-{"id": "geo_001", "category": "geography", "prompt": "Abbreviate New York City.", "expected_answer": "NYC", "metadata": {"accepted_answers": ["New York City", "N.Y.C."]}}
+{"id": "sci_001", "category": "science", "prompt": "Which gas do plants take in for photosynthesis?", "expected_answer": "carbon dioxide", "metadata": {"accepted_answers": ["CO2"]}}
 ```
 
 ### When to Use
