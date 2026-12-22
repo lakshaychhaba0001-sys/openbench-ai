@@ -46,6 +46,7 @@ A separate teaching file, `examples/clustered_sample.jsonl`, holds 32 reasoning 
 - `difficulty`: `"easy"`, `"medium"`, or `"hard"`.
 - `tags`: List of descriptive topic strings.
 - `keywords`: List of expected strings for `keyword_coverage`.
+- `accepted_answers`: Non-empty list of accepted alternative answer strings for `exact_match`.
 - `language`: ISO language code (default `"en"`).
 - `source`: Provenance citation or `"original"`.
 - `version`: Record schema version (`"0.2.0"` for every built-in record). Use the same value for every record in a file; a file with mixed values is reported as version `0.1.0`.

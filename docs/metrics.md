@@ -26,7 +26,13 @@ Returns `1.0` (`passed=True`) if and only if:
 normalize_text(model_response) == normalize_text(expected_answer)
 ```
 
-Otherwise returns `0.0` (`passed=False`).
+Otherwise returns `0.0` (`passed=False`). If `metadata.accepted_answers` is set to a non-empty list of alternative answers, `exact_match` also passes when the normalized response matches any entry in `accepted_answers` and records the matching string in `details["matched_answer"]`.
+
+Example record with alternative answers:
+
+```json
+{"id": "sci_001", "category": "science", "prompt": "Which gas do plants take in for photosynthesis?", "expected_answer": "carbon dioxide", "metadata": {"accepted_answers": ["CO2"]}}
+```
 
 ### When to Use
 - Short factual outputs, strict formatting tasks (`instruction_following`), or single-token answers where extra conversational text is undesirable.

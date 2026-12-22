@@ -269,3 +269,64 @@ def test_unicode_separators_inside_jsonl_strings(tmp_path: Path, separator: str)
     row = {"id": "sample", "category": "text", "prompt": prompt, "expected_answer": "two"}
     source = _write_lines(tmp_path / "text.jsonl", [json.dumps(row, ensure_ascii=False)])
     assert DatasetLoader.load_file(source).records[0].prompt == prompt
+
+
+def test_accepted_answers_valid_and_omitted(tmp_path: Path) -> None:
+    """Valid accepted_answers loads cleanly; records without it remain unchanged."""
+    ds_file = tmp_path / "accepted.jsonl"
+    records = [
+        {
+            "id": "r_001",
+            "category": "science",
+            "prompt": "Which gas do plants take in for photosynthesis?",
+            "expected_answer": "carbon dioxide",
+            "metadata": {"accepted_answers": ["CO2"]},
+        },
+        {
+            "id": "r_002",
+            "category": "geography",
+            "prompt": "Capital of France?",
+            "expected_answer": "Paris",
+        },
+    ]
+    _write_lines(ds_file, [json.dumps(r) for r in records])
+
+    dataset = DatasetLoader.load_file(ds_file)
+    assert dataset.records[0].accepted_answers == ["CO2"]
+    assert dataset.records[1].accepted_answers == []
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        [],
+        "CO2",
+        [123],
+        ["valid", ""],
+        ["valid", "   "],
+    ],
+)
+def test_accepted_answers_invalid_raises_validation_error(tmp_path: Path, bad_value: object) -> None:
+    """Empty or badly typed accepted_answers fails validation with record id and line number."""
+    ds_file = tmp_path / "bad_accepted.jsonl"
+    valid_row = {
+        "id": "r_ok",
+        "category": "geography",
+        "prompt": "Capital of Japan?",
+        "expected_answer": "Tokyo",
+    }
+    bad_row = {
+        "id": "r_bad",
+        "category": "science",
+        "prompt": "Which gas do plants take in for photosynthesis?",
+        "expected_answer": "carbon dioxide",
+        "metadata": {"accepted_answers": bad_value},
+    }
+    _write_lines(ds_file, [json.dumps(valid_row), json.dumps(bad_row)])
+
+    with pytest.raises(DatasetValidationError) as exc_info:
+        DatasetLoader.load_file(ds_file)
+
+    assert exc_info.value.line_number == 2
+    assert exc_info.value.record_id == "r_bad"
+    assert "accepted_answers" in str(exc_info.value)

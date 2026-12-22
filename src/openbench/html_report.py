@@ -143,6 +143,11 @@ def _provenance(prov: dict[str, Any] | None) -> str:
 
 
 def render_paired_html(p: dict[str, Any]) -> str:
+    return _page("OpenBench paired comparison", paired_html_body(p))
+
+
+def paired_html_body(p: dict[str, Any]) -> str:
+    """Escaped report content shared by the standalone page and dashboard."""
     params = p["parameters"]
     level = f"{round(params['confidence_level'] * 100, 3):g}%"
     out = [
@@ -363,7 +368,7 @@ def render_paired_html(p: dict[str, Any]) -> str:
             + "</ul>"
         )
     out.append(_provenance(p.get("provenance")))
-    return _page("OpenBench paired comparison", "".join(out))
+    return "".join(out)
 
 
 def render_run_comparison_html(
@@ -439,6 +444,11 @@ def render_run_comparison_html(
 
 
 def render_ranking_html(p: dict[str, Any]) -> str:
+    return _page("OpenBench model ranking", ranking_html_body(p))
+
+
+def ranking_html_body(p: dict[str, Any]) -> str:
+    """Escaped report content shared by the standalone page and dashboard."""
     out = [
         "<h1>Model ranking</h1>",
         f'<p class="meta">Metric <code>{esc(p["metric"])}</code> ({esc(p["score_kind"])}) · {esc(p["items"])} items · '
@@ -539,7 +549,7 @@ def render_ranking_html(p: dict[str, Any]) -> str:
             + "</ul>"
         )
     out.append(_provenance(p.get("provenance")))
-    return _page("OpenBench model ranking", "".join(out))
+    return "".join(out)
 
 
 def render_variability_html(p: dict[str, Any]) -> str:
@@ -663,10 +673,14 @@ def render_judge_html(p: dict[str, Any]) -> str:
 
 def render_generic_html(title: str, payload: dict[str, Any]) -> str:
     """Escaped, readable dump of any payload (used for report types without a dedicated page)."""
+    return _page(title, generic_html_body(title, payload))
+
+
+def generic_html_body(title: str, payload: dict[str, Any]) -> str:
     import json
 
     text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False)
-    return _page(title, f'<h1>{esc(title)}</h1><div class="scroll"><pre>{esc(text)}</pre></div>')
+    return f'<h1>{esc(title)}</h1><div class="scroll"><pre>{esc(text)}</pre></div>'
 
 
 def finite(value: Any) -> bool:

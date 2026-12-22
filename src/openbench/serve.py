@@ -23,10 +23,22 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlencode, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
-from openbench.experiments import ExperimentManager
-from openbench.html_report import CSP, _page, _table, esc, render_html
+from openbench.dashboard_compare import compare_runs
+from openbench.dashboard_ui import View, icon, metric_name, report_scores, score_panel, status_badge
+from openbench.exceptions import OpenBenchError
+from openbench.experiments import ExperimentManager, ExperimentRecord
+from openbench.html_report import (
+    CSP,
+    _page,
+    _table,
+    esc,
+    generic_html_body,
+    paired_html_body,
+    ranking_html_body,
+    render_html,
+)
 from openbench.performance import format_cost_amount, format_performance_lines
 from openbench.reporting_v040 import fmt
 
@@ -52,170 +64,503 @@ class Dashboard:
         self.reports_dir = Path(reports_dir) if reports_dir else None
 
     # -- pages ---------------------------------------------------------------------------------
-    def index(self, status: str = "", provider: str = "", group: str = "", model: str = "", dataset: str = "") -> str:
-        status = status.strip()
-        provider = provider.strip()
-        group = group.strip()
-        model = model.strip()
-        dataset = dataset.strip()
-        if self.experiments_dir.exists():
-            runs = self.manager.list_runs(status=status or None, provider=provider or None,
-                                          model=model or None, repeat_group_id=group or None, dataset=dataset or None)
-            all_runs = self.manager.list_runs()
-        else:
-            runs = []
-            all_runs = []
-        groups = sorted({r.repeat_group_id for r in runs if r.repeat_group_id})
-        statuses = sorted({r.status for r in all_runs if r.status})
-        providers = sorted({r.model_provider for r in all_runs if r.model_provider})
-        models = sorted({r.model_name for r in all_runs if r.model_name})
-        datasets = sorted({getattr(r, "dataset_identifier", "") for r in all_runs if getattr(r, "dataset_identifier", "")})
-        all_groups = sorted({r.repeat_group_id for r in all_runs if r.repeat_group_id})
-
-        def filter_url(**changes: str) -> str:
-            params = {"status": status, "provider": provider, "group": group, "model": model, "dataset": dataset}
-            params.update(changes)
-            query = urlencode({k: v for k, v in params.items() if v})
-            return f"/?{query}" if query else "/"
-
-        def link_line(label: str, key: str, values: list[str]) -> str:
-            links = " · ".join(
-                f"<a href=\"{esc(filter_url(**{key: v}))}\">{esc(v)}</a>" for v in values
+    def index(
+        self,
+        status: str = "",
+        provider: str = "",
+        group: str = "",
+        model: str = "",
+        dataset: str = "",
+        *,
+        q: str = "",
+        metric: str = "",
+        sort: str = "",
+        lang: str = "",
+    ) -> str:
+        filters = {
+            "status": status.strip(),
+            "provider": provider.strip(),
+            "group": group.strip(),
+            "model": model.strip(),
+            "dataset": dataset.strip(),
+        }
+        q = q.strip()
+        v = View(lang, **filters, q=q, metric=metric, sort=sort)
+        t = v.tr
+        all_runs = self.manager.list_runs()
+        runs = (
+            self.manager.list_runs(
+                status=filters["status"] or None,
+                provider=filters["provider"] or None,
+                repeat_group_id=filters["group"] or None,
+                model=filters["model"] or None,
+                dataset=filters["dataset"] or None,
             )
-            return f"<p class=\"meta\">{label}: {links}</p>"
-        rows = []
-        for r in runs:
-            scores = ", ".join(f"{k}={fmt(v)}" for k, v in sorted((r.aggregate_scores or {}).items()))
-            perf_data = self.manager.load_performance(r.run_id)
-            cost = self._estimated_cost(perf_data)
-            tokens = self._token_total(perf_data)
-            rows.append([
-                r.run_id, r.status,
-                f"{r.model_provider}:{r.model_name}" + (" [mock]" if r.is_mock_provider else ""),
-                f"{r.completed_items}/{r.total_items}", scores, cost, tokens,
-                r.repeat_group_id or "-", r.created_at,
-            ])
-        body = ["<h1>OpenBench AI dashboard</h1>",
-                f"<p class=\"meta\">Read-only view of <code>{esc(self.experiments_dir)}</code>. Nothing here changes your files.</p>",
-                f"<h2>Runs ({len(runs)})</h2>"]
-        active = []
-        if status:
-            active.append(f"status={esc(status)}")
-        if provider:
-            active.append(f"provider={esc(provider)}")
-        if group:
-            active.append(f"group={esc(group)}")
-        if model:
-            active.append(f"model={esc(model)}")
-        if dataset:
-            active.append(f"dataset={esc(dataset)}")
-        if active:
-            body.append(f"<p class=\"meta\">Active filters: {', '.join(active)}."
-                        f" <a href=\"/\">Show all runs</a></p>")
-        if statuses:
-            body.append(link_line("Status", "status", statuses))
-        if providers:
-            body.append(link_line("Provider", "provider", providers))
-        if models:
-            body.append(link_line("Model", "model", models))
-        if datasets:
-            body.append(link_line("Dataset", "dataset", datasets))
-        if all_groups:
-            body.append(link_line("Group", "group", all_groups))
-        if rows:
-            headers = [
-                "Run", "Status", "Model", "Items", "Scores",
-                "Est. cost", "Tokens", "Group", "Created",
+            if any(filters.values())
+            else list(all_runs)
+        )
+        if q:
+            runs = [
+                r
+                for r in runs
+                if q.casefold()
+                in " ".join(
+                    (
+                        r.run_id,
+                        r.model_name,
+                        r.model_provider,
+                        r.repeat_group_id or "",
+                        getattr(r, "dataset_identifier", ""),
+                    )
+                ).casefold()
             ]
-            links = {headers.index("Run"): "/runs/", headers.index("Group"): "/groups/"}
-            body.append(self._linked_table(headers, rows, link_cols=links))
+        runs.sort(
+            key=lambda r: (r.created_at, getattr(r, "repetition_index", 0), r.run_id),
+            reverse=sort != "oldest",
+        )
+        labels = {
+            "status": (t("status"), "status"),
+            "provider": (t("provider"), "model_provider"),
+            "model": (t("model"), "model_name"),
+            "dataset": (t("dataset"), "dataset_identifier"),
+            "group": (t("group"), "repeat_group_id"),
+        }
+        options = {}
+        quick = []
+        for key, (caption, attr) in labels.items():
+            values = sorted({getattr(r, attr) for r in all_runs if getattr(r, attr, None)})
+            options[key] = values
+            if values:
+                links = " · ".join(
+                    f'<a href="{v.current(**{key: value})}">{esc(value)}</a>' for value in values
+                )
+                quick.append(f"<p>{caption}: {links}</p>")
+        active = [f"{k}={esc(val)}" for k, val in filters.items() if val]
+        if q:
+            active.append("q=" + esc(q))
+        active_line = ""
+        if active:
+            active_line = (
+                f'<p class="active-filters">{t("active_filters")}: {", ".join(active)}. '
+                f'<a href="{v.url()}">{t("show_all_runs")}</a></p>'
+            )
+        filter_menu = (
+            f'<details name="menus" class="picker"><summary class="btn">{icon("filter")}{t("filters")}'
+            f"{' · ' + str(len(active)) if active else ''}</summary>"
+            f'<div class="popup filters">{"".join(quick) or t("no_filters")}</div></details>'
+        )
+        all_datasets = t("all_datasets")
+        datasets = v.picker(
+            "/",
+            "dataset",
+            filters["dataset"] or all_datasets,
+            [("", all_datasets)] + [(d, d) for d in options["dataset"]],
+            prefix="data",
+        )
+        # A filtered view should open the visible runs, even when displayed oldest first.
+        base = candidate = ""
+        if runs and active:
+            recent = runs[::-1] if sort == "oldest" else runs
+            latest = recent[0]
+            candidate = latest.run_id
+            base = next(
+                (r.run_id for r in recent[1:] if r.dataset_checksum == latest.dataset_checksum),
+                "",
+            )
+        compare = (
+            f'<a class="btn primary" href="{v.url("/compare", base=base, candidate=candidate, metric=metric)}">'
+            f"{icon('compare')}{t('compare_runs')}</a>"
+        )
+        models = len({(r.model_provider, r.model_name) for r in runs})
+        items = sum(r.completed_items for r in runs)
+        counts = [
+            ("runs", v.run_count(len(runs))),
+            ("groups", t("one_model" if models == 1 else "model_count", count=models)),
+            ("data", t("one_item" if items == 1 else "item_count", count=items)),
+        ]
+        summary = (
+            '<div class="facts">'
+            + "".join(f"<span>{icon(key)}{label}</span>" for key, label in counts)
+            + "</div>"
+        )
+        title = t("evaluation_overview")
+        body = [v.title(title, summary, datasets + compare), score_panel(v, runs)]
+        sort_picker = v.picker(
+            "/",
+            "sort",
+            t("oldest_first") if sort == "oldest" else t("newest_first"),
+            [
+                ("", t("newest_first")),
+                ("oldest", t("oldest_first")),
+            ],
+            prefix="sort",
+        )
+        body.append(
+            f'<section class="panel runs" id="runs"><div class="row table-top">'
+            f'<h2>{t("runs")} ({len(runs)})</h2><div class="actions">'
+            f"{v.search('/', t('search_runs'))}{filter_menu}{sort_picker}</div>"
+            f"</div>{active_line}"
+        )
+        if not runs:
+            body.append(
+                v.empty(
+                    t("no_runs"),
+                    t("no_runs_hint"),
+                )
+            )
         else:
-            body.append("<p>No runs found.</p>")
-        body.append(f"<h2>Repeat groups ({len(groups)})</h2>")
-        if groups:
-            body.append("<ul>"+"".join(
-                f"<li><a href=\"/groups/{esc(g)}\">{esc(g)}</a>"
-                f" (<a href=\"{esc(filter_url(group=g))}\">show only this group's runs</a>)</li>"
-                for g in groups
-            ) + "</ul>")
-        else:
-            body.append("<p>No repeat groups.</p>")
-        if self.reports_dir is not None:
-            reports = self._reports()
-            body.append(f"<h2>Reports ({len(reports)})</h2>")
-            body.append("<ul>" + "".join(f"<li><a href=\"/reports/{esc(n)}\">{esc(n)}</a></li>" for n in reports) + "</ul>"
-                        if reports else f"<p>No .json or .html reports in <code>{esc(self.reports_dir)}</code>.</p>")
-        return _page("OpenBench dashboard", "".join(body))
+            body.append(self._runs_table(v, runs))
+        body.append("</section>")
+        if runs:
+            body.append(self._collections(v, runs))
+        elif self.reports_dir:
+            body.append(self._collections(v, [], "reports"))
+        return v.frame(title, "".join(body))
 
-    def run(self, run_id: str, page: str = "1") -> str | None:
-        if not RUN_ID_RE.match(run_id):
+    def _runs_table(self, v: View, runs: list[ExperimentRecord]) -> str:
+        headers = (
+            "model_run",
+            "status",
+            "dataset",
+            "items",
+            "scores",
+            "est_cost",
+            "tokens",
+            "group",
+            "created",
+        )
+        head = "".join(f"<th>{esc(v.tr(key))}</th>" for key in headers)
+        rows = []
+        allow_selection = len(runs) > 1
+        for r in runs:
+            perf = self.manager.load_performance(r.run_id)
+            scores = "".join(
+                f'<div class="score"><span>{esc(metric_name(k))}</span><b>{esc(fmt(value))}</b></div>'
+                for k, value in sorted((r.aggregate_scores or {}).items())
+            )
+            provider = esc(r.model_provider)
+            model = f"<b>{esc(r.model_name)}</b>"
+            group = "-"
+            if r.repeat_group_id:
+                gid = r.repeat_group_id
+                rep = r.repetition_index + 1
+                label = v.tr("rep_number", number=rep)
+                model += f'<span class="rep">{label}</span>'
+                group = f'<a href="{v.group_url(gid)}">{esc(gid)}</a>'
+            run = (
+                f'<a href="{v.url("/runs/" + r.run_id)}">{model}<small>{esc(r.run_id)}</small></a>'
+            )
+            if allow_selection:
+                run += (
+                    f'<input form="select-runs" type="checkbox" name="pick" value="{esc(r.run_id)}" '
+                    f'aria-label="{esc(v.tr("select"))} {esc(r.run_id)}">'
+                )
+            when = esc(r.created_at)
+            date = esc(r.created_at.split("T")[0])
+            clock = esc(r.created_at[11:19]) if "T" in r.created_at else ""
+            cells = [
+                run,
+                status_badge(r.status, v),
+                f"{esc(getattr(r, 'dataset_identifier', '') or '—')}<small>{provider}</small>",
+                f"{esc(r.completed_items)}/{esc(r.total_items)}",
+                scores or "—",
+                esc(self._estimated_cost(perf)),
+                esc(self._token_total(perf, v)),
+                group,
+                f'<time datetime="{when}" title="{when}">{date}<small>{clock}</small></time>',
+            ]
+            rows.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
+        control = ""
+        if allow_selection:
+            control = (
+                '<form class="selection" action="/compare" method="get" id="select-runs">'
+                f"{v.hidden('status', 'provider', 'group', 'model', 'dataset', 'q', 'sort')}"
+                f"<span>{v.tr('selected')}</span>"
+                f'<button type="reset" aria-label="{esc(v.tr("clear_selection"))}">{icon("close")}</button>'
+                f'<button type="submit" class="btn primary">{icon("compare")}{v.tr("compare_selected")}</button></form>'
+            )
+        return (
+            f'<div class="scroll"><table class="run-table"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{''.join(rows)}</tbody></table></div>{control}"
+        )
+
+    def _collections(self, v: View, runs: list[ExperimentRecord], section: str = "") -> str:
+        t = v.tr
+        panels = []
+        if section != "reports":
+            groups: dict[str, list[ExperimentRecord]] = {}
+            for r in runs:
+                if r.repeat_group_id:
+                    groups.setdefault(r.repeat_group_id, []).append(r)
+            entries = []
+            only_label = t("only_group")
+            for gid, members in groups.items():
+                link = v.group_url(gid)
+                only = v.current(group=gid) if not section else v.url(group=gid)
+                entries.append(
+                    f'<div class="entry"><a href="{link}">{icon("groups")}<span>'
+                    f"<b>{esc(members[0].model_name)}</b><small>{esc(gid)} · "
+                    f"{v.run_count(len(members))}</small></span></a>"
+                    f'<small>(<a href="{only}">{only_label}</a>)</small></div>'
+                )
+            panels.append(
+                f'<section class="panel collection"><h2>{t("repeat_groups")} ({len(groups)})</h2>'
+                + ("".join(entries) or v.empty(t("no_groups")))
+                + "</section>"
+            )
+        if section == "reports" or (self.reports_dir and not section):
+            reports = self._reports()
+            entries = []
+            for name in sorted(reports, key=lambda f: not f.endswith(".json")):
+                detail = (
+                    t("dashboard_view") + " · JSON"
+                    if name.endswith(".json")
+                    else t("static_snapshot") + " · HTML"
+                )
+                entries.append(
+                    f'<div class="entry"><a href="{v.url("/reports/" + name)}">{icon("reports")}'
+                    f"<span><b>{esc(name)}</b><small>{detail}</small></span>{icon('arrow')}</a></div>"
+                )
+            panels.append(
+                f'<section class="panel collection"><h2>{t("reports")} ({len(reports)})</h2>'
+                + (
+                    "".join(entries)
+                    or v.empty(
+                        t("no_reports"),
+                        t("no_reports_hint"),
+                    )
+                )
+                + "</section>"
+            )
+        return f'<div class="collections">{"".join(panels)}</div>'
+
+    def collection(self, section: str, lang: str = "") -> str:
+        v = View(lang)
+        title = v.tr("nav_groups") if section == "groups" else v.tr("saved_reports")
+        runs = self.manager.list_runs() if section == "groups" else []
+        return v.frame(
+            title,
+            v.title(title) + self._collections(v, runs, section),
+            active=section,
+            path="/" + section,
+        )
+
+    def compare(
+        self,
+        base: str = "",
+        candidate: str = "",
+        metric: str = "",
+        change: str = "",
+        q: str = "",
+        page: str = "",
+        lang: str = "",
+        pick: list[str] | None = None,
+    ) -> str:
+        view = View(
+            lang, base=base, candidate=candidate, metric=metric, change=change, q=q, page=page
+        )
+        return compare_runs(
+            self.manager, view, base, candidate, metric, change, q.strip(), page, pick
+        )
+
+    def run(
+        self,
+        run_id: str,
+        page: str = "",
+        *,
+        q: str = "",
+        outcome: str = "",
+        lang: str = "",
+    ) -> str | None:
+        if not RUN_ID_RE.fullmatch(run_id):
             return None
         try:
             rec = self.manager.load_run_record(run_id)
             ev = self.manager.load_evaluation(run_id)
-        except (KeyError, FileNotFoundError, ValueError):
+        except (OSError, KeyError, ValueError, OpenBenchError):
             return None
-        page_count = max(1, (len(ev.individual_results) + MAX_ITEMS_SHOWN - 1) // MAX_ITEMS_SHOWN)
-        try:
-            page_number = int(page)
-        except ValueError:
-            page_number = 1
-        if not 1 <= page_number <= page_count:
-            page_number = 1
-        start = (page_number - 1) * MAX_ITEMS_SHOWN
-        perf_data = self.manager.load_performance(run_id)
-        tokens_text, cost_text = format_performance_lines(perf_data)
-        meta = [["Status", rec.status], ["Model", f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],
-                ["Mock provider", fmt(rec.is_mock_provider)], ["Dataset", f"{rec.dataset_identifier} v{rec.dataset_version}"],
-                ["Dataset checksum", rec.dataset_checksum], ["Items", f"{rec.completed_items}/{rec.total_items} completed"],
-                ["Tokens", tokens_text], ["Estimated cost", cost_text],
-                ["Repeat group", rec.repeat_group_id or "-"], ["Created", rec.created_at], ["OpenBench version", rec.openbench_version]]
-        scores = [[k, fmt(v)] for k, v in sorted((rec.aggregate_scores or {}).items())]
-        items = []
-        for item in ev.individual_results[start:start + MAX_ITEMS_SHOWN]:
-            metric_text = ", ".join(f"{k}={fmt(v.score)}" for k, v in sorted(item.metrics.items()))
-            items.append([item.id, item.category, _short(item.prompt), _short(item.model_response), _short(item.expected_answer), metric_text])
-        body = [f"<p><a href=\"/\">← all runs</a></p><h1>Run {esc(rec.run_id)}</h1>",
-                _table(["Field", "Value"], meta), "<h2>Scores</h2>", _table(["Metric", "Score"], scores, numeric={1}),
-                f"<h2>Items ({len(ev.individual_results)})</h2>",
-                _table(["ID", "Category", "Prompt", "Response", "Reference", "Metrics"], items)]
-        if page_count > 1:
-            links = []
-            if page_number > 1:
-                links.append(f'<a href="/runs/{esc(run_id)}?page={page_number - 1}">Previous</a>')
-            links.append(f"<span>Page {page_number} of {page_count}</span>")
-            if page_number < page_count:
-                links.append(f'<a href="/runs/{esc(run_id)}?page={page_number + 1}">Next</a>')
-            body.append('<nav aria-label="Item pages">' + " ".join(links) + "</nav>")
-        return _page(f"Run {rec.run_id}", "".join(body))
+        v = View(lang, q=q.strip(), outcome=outcome, page=page)
+        t = v.tr
+        path = "/runs/" + run_id
+        perf = self.manager.load_performance(run_id)
+        tokens_text, cost_text = format_performance_lines(perf)
+        meta = [
+            [t("status"), rec.status],
+            [t("model"), f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],
+            [t("mock_provider"), fmt(rec.is_mock_provider)],
+            [t("dataset"), f"{rec.dataset_identifier} v{rec.dataset_version}"],
+            [t("dataset_checksum"), rec.dataset_checksum],
+            [t("items"), f"{rec.completed_items}/{rec.total_items}"],
+            [t("tokens"), tokens_text],
+            [t("estimated_cost"), cost_text],
+            [t("repeat_group"), rec.repeat_group_id or "-"],
+            [t("created"), rec.created_at],
+            [t("openbench_version"), rec.openbench_version],
+        ]
+        compare = f'<a class="btn primary" href="{v.url("/compare", candidate=run_id)}">{icon("compare")}{t("compare_run")}</a>'
+        group_link = ""
+        if rec.repeat_group_id:
+            group_link = (
+                f'<a class="btn" href="{v.url("/groups/" + rec.repeat_group_id)}">'
+                f"{icon('groups')}{t('group_link')}</a>"
+            )
+        subtitle = (
+            f'<div class="facts">{status_badge(rec.status, v)}<code>{esc(rec.run_id)}</code>'
+            f"<span>{esc(rec.dataset_identifier)}</span></div>"
+        )
+        body = [
+            f'<a class="back" href="{v.url()}">{icon("back")}{t("all_runs")}</a>',
+            v.title(rec.model_name, subtitle, group_link + compare),
+        ]
+        scores = "".join(
+            f"<div><span>{esc(metric_name(k))}</span><b>{esc(fmt(val))}</b></div>"
+            for k, val in sorted((rec.aggregate_scores or {}).items())
+        )
+        body.append(
+            f'<section class="panel summary">{scores}'
+            f"<div><span>{t('tokens')}</span><b>{esc(self._token_total(perf, v))}</b></div>"
+            f"<div><span>{t('estimated_cost')}</span><b>{esc(self._estimated_cost(perf))}</b></div></section>"
+            f'<details class="panel metadata"><summary>{icon("data")}{t("run_details")}{icon("down")}</summary>'
+            + _table([t("field"), t("value")], meta)
+            + "</details>"
+        )
+        filtered = []
+        needle = q.strip().casefold()
+        for item in ev.individual_results:
+            if needle and not any(
+                needle in str(value).casefold()
+                for value in (
+                    item.id,
+                    item.category,
+                    item.prompt,
+                    item.model_response,
+                    item.expected_answer,
+                )
+            ):
+                continue
+            valid = (
+                item.status == "evaluated"
+                and item.is_valid_response
+                and item.model_response is not None
+            )
+            if outcome == "miss" and not (
+                valid and any(not m.passed for m in item.metrics.values())
+            ):
+                continue
+            if outcome == "invalid" and valid:
+                continue
+            filtered.append(item)
+        start, pager = v.pagination(path, page, len(filtered), MAX_ITEMS_SHOWN)
+        rows = []
+        for item in filtered[start : start + MAX_ITEMS_SHOWN]:
+            metrics = "".join(
+                f'<div class="score"><span>{esc(metric_name(key))}</span><b class="{"positive" if m.passed else "negative"}">'
+                f"{esc(fmt(m.score))}</b></div>"
+                for key, m in sorted(item.metrics.items())
+            )
+            cells = [esc(item.id), esc(item.category)]
+            for value in (item.prompt, item.model_response, item.expected_answer):
+                text = "" if value is None else str(value)
+                if len(text) > MAX_TEXT:
+                    cells.append(
+                        f"<details><summary>{esc(_short(text))}</summary>{esc(text[MAX_TEXT:])}</details>"
+                    )
+                else:
+                    cells.append(esc(text) if text else "—")
+            cells.append(metrics or "—")
+            rows.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
+        modes = [
+            ("", t("all_samples")),
+            ("miss", t("failed_metric")),
+            ("invalid", t("invalid_answer")),
+        ]
+        pick = v.picker(
+            path, "outcome", dict(modes).get(outcome, modes[0][1]), modes, prefix="filter"
+        )
+        body.append(
+            f'<section class="panel"><div class="row table-top"><h2>{t("samples")} ({len(filtered)})</h2>'
+            f'<div class="actions">{v.search(path, t("search_samples"))}{pick}</div></div>'
+        )
+        headers = ("item_id", "category", "prompt", "response", "reference", "metrics")
+        head = "".join(f"<th>{esc(t(key))}</th>" for key in headers)
+        body.append(
+            f'<div class="scroll"><table class="items"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{''.join(rows)}</tbody></table></div>{pager}"
+            if rows
+            else v.empty(t("no_matching_samples"))
+        )
+        body.append("</section>")
+        return v.frame(rec.model_name, "".join(body), path=path)
 
-    def group(self, group_id: str) -> str | None:
-        if not GROUP_ID_RE.match(group_id):
+    def group(self, group_id: str, *, metric: str = "", lang: str = "") -> str | None:
+        if not GROUP_ID_RE.fullmatch(group_id):
             return None
         try:
             evaluations = self.manager.load_group_evaluations(group_id)
             members = self.manager.list_runs(repeat_group_id=group_id)
-        except (KeyError, FileNotFoundError, ValueError):
+        except (OSError, KeyError, ValueError, OpenBenchError):
             return None
         from openbench.stats import decompose_variability
 
+        v = View(lang, metric=metric)
+        t = v.tr
+        path = "/groups/" + group_id
         analysis = decompose_variability(evaluations, resamples=1_000, arm_label=group_id)
         rows = []
-        for metric, m in analysis["metrics"].items():
+        for name, m in analysis["metrics"].items():
             vc = m.get("variance_components") or {}
             ci = m["item_variation"]["question_level_confidence_interval"]
-            rows.append([metric, fmt(m["item_variation"]["mean_of_item_means"]), f"[{fmt(ci.get('lower'))}, {fmt(ci.get('upper'))}]",
-                         fmt((vc.get("components") or {}).get("share_repetition")), vc.get("summary", "n/a")])
-        member_rows = [[r.run_id, r.repetition_index, r.status, f"{r.completed_items}/{r.total_items}"]
-                       for r in sorted(members, key=lambda r: r.repetition_index)]
-        body = [f"<p><a href=\"/\">← all runs</a></p><h1>Repeat group {esc(group_id)}</h1>",
-                f"<p class=\"meta\">{len(evaluations)} repetition(s). Variability computed on the fly with 1,000 bootstrap resamples (seed 0).</p>",
-                "<h2>Variability</h2>",
-                _table(["Metric", "Mean of item means", "95% CI (questions)", "Share from re-running", "Summary"], rows),
-                "<h2>Members</h2>", self._linked_table(["Run", "Repetition", "Status", "Items"], member_rows, link_cols={0: "/runs/"})]
-        return _page(f"Group {group_id}", "".join(body))
+            components = vc.get("components") or {}
+            share = components.get("share_repetition")
+            if share is not None:
+                explanation = t("variation_split", repeat=share, items=1 - share)
+            elif "share_repetition" in components and not components.get("unavailable_reason"):
+                # The estimator returns an explicit null share when total variance is zero.
+                explanation = t("no_variation")
+            else:
+                explanation = t("insufficient_data")
+            rows.append(
+                [
+                    metric_name(name),
+                    fmt(m["item_variation"]["mean_of_item_means"]),
+                    f"[{fmt(ci.get('lower'))}, {fmt(ci.get('upper'))}]",
+                    fmt(share),
+                    explanation,
+                ]
+            )
+        members.sort(key=lambda r: r.repetition_index)
+        headers = [
+            t("metric"),
+            t("mean_of_item_means"),
+            t("question_ci"),
+            t("repetition_share"),
+            t("summary"),
+        ]
+        info = (
+            f"<p>{esc(group_id)} · {len(evaluations)} {t('repetitions')} · "
+            f"{t('bootstrap_settings')}</p>"
+        )
+        link = ""
+        if len(members) > 1:
+            url = v.url(
+                "/compare", base=members[0].run_id, candidate=members[-1].run_id, metric=metric
+            )
+            link = f'<a class="btn primary" href="{url}">{icon("compare")}{t("compare_first_last")}</a>'
+        title = members[0].model_name if members else group_id
+        body = (
+            f'<a class="back" href="{v.url("/groups")}">{icon("back")}{t("repeat_groups")}</a>'
+            + v.title(title, info, link)
+            + score_panel(v, members, path, analysis=analysis)
+            + f'<section class="panel"><h2 class="table-top">{t("variability")}</h2>'
+            + _table(headers, rows)
+            + "</section>"
+            + f'<section class="panel"><h2 class="table-top">{t("members")}</h2>'
+            + self._runs_table(v, members)
+            + "</section>"
+        )
+        return v.frame(title, body, active="groups", path=path)
 
-    def report(self, name: str) -> tuple[str, str] | None:
+    def report(self, name: str, *, lang: str = "", view: str = "") -> tuple[str, str] | None:
         """Return ``(content_type, body)`` for a report file, or ``None``."""
         if self.reports_dir is None or not REPORT_RE.match(name):
             return None
@@ -226,42 +571,68 @@ class Dashboard:
         text = path.read_text(encoding="utf-8", errors="replace")
         if name.endswith(".html"):
             return "text/html; charset=utf-8", text
+        v = View(lang)
+        link = f'<a class="back" href="{v.url("/reports")}">{icon("back")}{v.tr("reports")} / {esc(name)}</a>'
+        route = "/reports/" + name
+
         try:
             payload = json.loads(text)
-        except json.JSONDecodeError:
-            return "text/html; charset=utf-8", _page(name, f"<h1>{esc(name)}</h1><p>Not valid JSON.</p>")
-        if not isinstance(payload, dict):
-            return None
-        return "text/html; charset=utf-8", render_html(payload)
+            if not isinstance(payload, dict):
+                return None
+            if view == "standalone":
+                return "text/html; charset=utf-8", render_html(payload)
+
+            actions = (
+                f'<a class="btn" href="{v.url(route, view="standalone")}">'
+                f"{v.tr('standalone_report')}{icon('arrow')}</a>"
+            )
+            kind = payload.get("analysis")
+            if kind == "repeated_run_variability":
+                content = report_scores(v, payload) or v.empty(v.tr("no_saved_scores"))
+                gid = (payload.get("arm") or {}).get("repeat_group_id")
+                if (
+                    isinstance(gid, str)
+                    and GROUP_ID_RE.fullmatch(gid)
+                    and self.manager.list_runs(repeat_group_id=gid)
+                ):
+                    actions += (
+                        f'<a class="btn" href="{v.url("/groups/" + gid)}">{icon("groups")}'
+                        f"{v.tr('view_current_group')}{icon('arrow')}</a>"
+                    )
+            else:
+                if kind == "paired_comparison":
+                    report = paired_html_body(payload)
+                elif kind == "model_ranking":
+                    report = ranking_html_body(payload)
+                else:
+                    report = generic_html_body(str(kind or "OpenBench report"), payload)
+                content = f'<article class="report panel" lang="en">{report}</article>'
+            body = (
+                f'<div class="row report-links">{link}<div class="actions">{actions}</div></div>'
+                + content
+            )
+            rendered = v.frame(name, body, active="reports", path=route)
+        except (KeyError, ValueError, IndexError, TypeError, AttributeError, OverflowError):
+            warning = v.tr("incomplete_report")
+            rendered = v.frame(name, link + v.empty(warning), active="reports", path=route)
+        return "text/html; charset=utf-8", rendered
 
     # -- helpers -------------------------------------------------------------------------------
     def _reports(self) -> list[str]:
         if self.reports_dir is None or not self.reports_dir.is_dir():
             return []
-        return sorted(p.name for p in self.reports_dir.iterdir() if p.is_file() and REPORT_RE.match(p.name))
+        return sorted(
+            p.name for p in self.reports_dir.iterdir() if p.is_file() and REPORT_RE.match(p.name)
+        )
 
     @staticmethod
-    def _linked_table(headers: list[str], rows: list[list[Any]], link_cols: dict[int, str]) -> str:
-        head = "".join(f"<th>{esc(h)}</th>" for h in headers)
-        body = []
-        for row in rows:
-            cells = []
-            for i, c in enumerate(row):
-                if i in link_cols and c not in (None, "-"):
-                    cells.append(f"<td><a href=\"{link_cols[i]}{esc(c)}\">{esc(c)}</a></td>")
-                else:
-                    cells.append(f"<td>{esc(c)}</td>")
-            body.append("<tr>" + "".join(cells) + "</tr>")
-        return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
-
-    @staticmethod
-    def _token_total(perf_data: dict[str, Any]) -> str:
+    def _token_total(perf_data: dict[str, Any], view: View) -> str:
         usage = perf_data.get("token_usage_summary")
         if not isinstance(usage, dict) or usage.get("total_tokens") is None:
             return "-"
         total = str(usage["total_tokens"])
         if usage.get("source") in ("locally_estimated", "mixed_provider_and_estimated"):
-            return f"{total} (est.)"
+            return view.tr("estimated_tokens", total=total)
         return total
 
     @staticmethod
@@ -287,7 +658,13 @@ def make_handler(dashboard: Dashboard) -> type[BaseHTTPRequestHandler]:
         def log_message(self, fmt_str: str, *args: Any) -> None:  # quiet by default
             pass
 
-        def _send(self, status: int, body: str, content_type: str = "text/html; charset=utf-8", head: bool = False) -> None:
+        def _send(
+            self,
+            status: int,
+            body: str,
+            content_type: str = "text/html; charset=utf-8",
+            head: bool = False,
+        ) -> None:
             data = body.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -303,32 +680,61 @@ def make_handler(dashboard: Dashboard) -> type[BaseHTTPRequestHandler]:
         def _route(self, head: bool = False) -> None:
             target = urlparse(self.path)
             path = unquote(target.path)
+            query = parse_qs(target.query, keep_blank_values=True)
+
+            def parameters(*names: str) -> dict[str, str]:
+                return {key: query[key][0] for key in (*names, "lang") if key in query}
+
+            page: str | None
             try:
                 if path in ("/", "/index.html"):
-                    query = parse_qs(target.query, keep_blank_values=True)
-                    return self._send(200, dashboard.index(
-                        status=query.get("status", [""])[0],
-                        provider=query.get("provider", [""])[0],
-                        group=query.get("group", [""])[0],
-                        model=query.get("model", [""])[0],
-                        dataset=query.get("dataset", [""])[0],
-                    ), head=head)
-                if path.startswith("/runs/"):
-                    requested_page = parse_qs(target.query, keep_blank_values=True).get("page", ["1"])[0]
-                    page = dashboard.run(path[len("/runs/"):], requested_page)
+                    page = dashboard.index(
+                        **parameters(
+                            "status",
+                            "provider",
+                            "group",
+                            "model",
+                            "dataset",
+                            "q",
+                            "metric",
+                            "sort",
+                        )
+                    )
+                elif path == "/compare":
+                    page = dashboard.compare(
+                        pick=query.get("pick"),
+                        **parameters("base", "candidate", "metric", "q", "change", "page"),
+                    )
+                elif path in {"/groups", "/reports"}:
+                    page = dashboard.collection(path[1:], **parameters())
+                elif path.startswith("/runs/"):
+                    page = dashboard.run(
+                        path[len("/runs/") :], **parameters("page", "q", "outcome")
+                    )
                 elif path.startswith("/groups/"):
-                    page = dashboard.group(path[len("/groups/"):])
+                    page = dashboard.group(path[len("/groups/") :], **parameters("metric"))
                 elif path.startswith("/reports/"):
-                    found = dashboard.report(path[len("/reports/"):])
+                    found = dashboard.report(path[len("/reports/") :], **parameters("view"))
                     if found:
                         return self._send(200, found[1], found[0], head=head)
                     page = None
                 else:
                     page = None
             except Exception as exc:  # never leak a traceback to the browser
-                return self._send(500, _page("Error", f"<h1>Error</h1><p>{esc(type(exc).__name__)}</p>"), head=head)
+                return self._send(
+                    500,
+                    _page("Error", f"<h1>Error</h1><p>{esc(type(exc).__name__)}</p>"),
+                    head=head,
+                )
             if page is None:
-                return self._send(404, _page("Not found", "<h1>Not found</h1><p><a href=\"/\">Back to the dashboard</a></p>"), head=head)
+                return self._send(
+                    404,
+                    _page(
+                        "Not found",
+                        '<h1>Not found</h1><p><a href="/">Back to the dashboard</a></p>',
+                    ),
+                    head=head,
+                )
             return self._send(200, page, head=head)
 
         def do_GET(self) -> None:  # noqa: N802
@@ -338,17 +744,30 @@ def make_handler(dashboard: Dashboard) -> type[BaseHTTPRequestHandler]:
             self._route(head=True)
 
         def _refuse(self) -> None:
-            self._send(405, _page("Read-only", "<h1>Read-only</h1><p>This dashboard only answers GET requests.</p>"))
+            self._send(
+                405,
+                _page(
+                    "Read-only",
+                    "<h1>Read-only</h1><p>This dashboard only answers GET requests.</p>",
+                ),
+            )
 
         do_POST = do_PUT = do_DELETE = do_PATCH = _refuse  # noqa: N815
 
     return Handler
 
 
-def create_server(experiments_dir: str | Path, reports_dir: str | Path | None = None, host: str = "127.0.0.1",
-                  port: int = 8765, allow_remote: bool = False) -> ThreadingHTTPServer:
+def create_server(
+    experiments_dir: str | Path,
+    reports_dir: str | Path | None = None,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    allow_remote: bool = False,
+) -> ThreadingHTTPServer:
     if host not in LOOPBACK and not allow_remote:
-        raise ValueError(f"Refusing to listen on {host}: the dashboard is local-only unless --allow-remote is given")
+        raise ValueError(
+            f"Refusing to listen on {host}: the dashboard is local-only unless --allow-remote is given"
+        )
     return ThreadingHTTPServer((host, port), make_handler(Dashboard(experiments_dir, reports_dir)))
 
 

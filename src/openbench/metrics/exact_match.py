@@ -28,11 +28,33 @@ class ExactMatchMetric(BaseMetric):
         self.normalization = normalization or NormalizationConfig()
 
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
-        """Compare normalized expected answer and response text."""
+        """Compare normalized expected answer (and any accepted alternatives) with response text."""
         norm_expected = normalize_text(record.expected_answer, self.normalization)
         norm_response = normalize_text(response_text, self.normalization)
-        matched = norm_expected == norm_response
 
+        accepted = record.accepted_answers
+        if not accepted:
+            matched = norm_expected == norm_response
+            return MetricResult(
+                metric_name=self.name,
+                score=1.0 if matched else 0.0,
+                passed=matched,
+                details={
+                    "normalized_expected": norm_expected,
+                    "normalized_response": norm_response,
+                },
+            )
+
+        matched_answer: str | None = None
+        if norm_expected == norm_response:
+            matched_answer = record.expected_answer
+        else:
+            for candidate in accepted:
+                if normalize_text(candidate, self.normalization) == norm_response:
+                    matched_answer = candidate
+                    break
+
+        matched = matched_answer is not None
         return MetricResult(
             metric_name=self.name,
             score=1.0 if matched else 0.0,
@@ -40,6 +62,7 @@ class ExactMatchMetric(BaseMetric):
             details={
                 "normalized_expected": norm_expected,
                 "normalized_response": norm_response,
+                "matched_answer": matched_answer,
             },
         )
 
