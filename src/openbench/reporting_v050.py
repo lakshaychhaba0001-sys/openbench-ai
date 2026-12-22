@@ -171,6 +171,11 @@ def render_plan(payload: dict[str, Any], fmt_name: str) -> str:
 
 
 def render_judge(payload: dict[str, Any], fmt_name: str) -> str:
+    if fmt_name == "html":
+        from openbench.html_report import render_judge_html
+
+        return render_judge_html(payload)
+
     _check_format(fmt_name)
     if fmt_name == "json":
         return to_json(payload)

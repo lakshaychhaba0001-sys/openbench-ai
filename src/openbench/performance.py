@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
@@ -92,8 +94,19 @@ def load_pricing_file(path: str | Path, model: str) -> PricingConfig:
     except UnicodeDecodeError:
         raise ConfigurationError(f"pricing file {pricing_path} is not valid UTF-8") from None
 
+    def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ConfigurationError(
+                    f"pricing file {pricing_path} repeats the key {key!r}; "
+                    "each model and each field may appear only once"
+                )
+            result[key] = value
+        return result
+
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
     except json.JSONDecodeError as exc:
         raise ConfigurationError(
             f"pricing file {pricing_path} is not valid JSON: {exc.msg} "
@@ -177,9 +190,10 @@ class RequestTelemetry:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "record_id": self.record_id,
             "category": self.category,
             "difficulty": self.difficulty,
@@ -196,6 +210,9 @@ class RequestTelemetry:
             "completion_tokens": self.completion_tokens,
             "total_tokens": self.total_tokens,
         }
+        if self.reasoning_tokens is not None:
+            data["reasoning_tokens"] = self.reasoning_tokens
+        return data
 
 
 @dataclass
@@ -344,6 +361,11 @@ class PerformanceMonitor:
             "total_tokens": total_tok if overall_source != "unavailable" else None,
             "tokens_per_second": tokens_per_sec,
         }
+        reasoning = [
+            t.reasoning_tokens for t in provider_reported_items if t.reasoning_tokens is not None
+        ]
+        if reasoning:
+            token_usage_summary["total_reasoning_tokens"] = sum(reasoning)
         if overall_source in {"locally_estimated", "mixed_provider_and_estimated"}:
             token_usage_summary["estimation_disclaimer"] = (
                 "Contains locally estimated token counts (~1.3 tokens/word heuristic); "
@@ -372,12 +394,123 @@ class PerformanceMonitor:
         )
 
 
+def summarize_arm_performance(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Sum comparable run costs and take the median of the available run medians."""
+    amounts: list[float] = []
+    currencies: set[str] = set()
+    medians: list[float] = []
+    for record in records:
+        cost = record.get("estimated_cost")
+        if isinstance(cost, dict):
+            amount = cost.get("estimated_total_cost")
+            if type(amount) in (int, float) and 0 <= amount < math.inf:
+                amounts.append(amount)
+                currencies.add(str(cost.get("currency") or "").strip())
+        latency = record.get("latency_summary")
+        if isinstance(latency, dict) and latency.get("available", True):
+            value = latency.get("median_ms")
+            if type(value) in (int, float) and 0 <= value < math.inf:
+                medians.append(value)
+
+    # Costs have six decimal places. Averaging two millisecond medians can add a
+    # fourth decimal place to the three stored by PerformanceMonitor.
+    comparable = len(currencies) == 1
+    return {
+        "estimated_cost": round(sum(amounts), 6) if comparable else None,
+        "cost_currency": next(iter(currencies)) if comparable else None,
+        "priced_runs": len(amounts),
+        "median_latency_ms": round(median(medians), 4) if medians else None,
+    }
+
+
 def format_cost_amount(value: Any) -> str:
     """Return a cost as plain decimal text, never in exponent form (``0.00005``, not ``5e-05``)."""
     text = str(value)
     if isinstance(value, float) and "e" in text.lower() and math.isfinite(value):
         text = f"{value:.6f}".rstrip("0").rstrip(".") or "0"
     return text
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        fval = float(value)
+        if math.isfinite(fval):
+            return fval
+    return None
+
+
+def _format_latency_number(value: float) -> str:
+    return f"{value:.3f}".rstrip("0").rstrip(".") or "0"
+
+
+def _format_cost_per_item_amount(value: float) -> str:
+    if value == 0.0:
+        return "0"
+    if abs(value) >= 1e-6:
+        return format_cost_amount(round(value, 6))
+    return f"{value:.10f}".rstrip("0").rstrip(".") or "0"
+
+
+def extract_run_latency_and_cost_per_item(
+    perf: Any,
+    scored_items: int,
+) -> dict[str, Any]:
+    """Return median/p95 latency (ms) and estimated cost per scored item from performance data.
+
+    Missing values are ``None`` in the numeric keys (``median_latency_ms``, ``p95_latency_ms``,
+    ``cost_per_item``) and ``"n/a"`` in the display keys (``median_latency_text``,
+    ``p95_latency_text``, ``cost_per_item_text``) and CSV keys.
+    """
+    median_ms: float | None = None
+    p95_ms: float | None = None
+    if isinstance(perf, dict):
+        lat = perf.get("latency_summary")
+        if isinstance(lat, dict) and lat.get("available") is not False:
+            median_ms = _finite_number(lat.get("median_ms"))
+            p95_ms = _finite_number(lat.get("p95_ms"))
+
+    cost_per_item: float | None = None
+    currency = ""
+    if (
+        isinstance(perf, dict)
+        and isinstance(scored_items, int)
+        and not isinstance(scored_items, bool)
+        and scored_items > 0
+    ):
+        cost = perf.get("estimated_cost")
+        if isinstance(cost, dict):
+            total_cost = _finite_number(cost.get("estimated_total_cost"))
+            if total_cost is not None:
+                cost_per_item = total_cost / scored_items
+                currency = str(cost.get("currency", "")).strip()
+
+    median_csv = _format_latency_number(median_ms) if median_ms is not None else "n/a"
+    p95_csv = _format_latency_number(p95_ms) if p95_ms is not None else "n/a"
+    median_text = f"{median_csv} ms" if median_ms is not None else "n/a"
+    p95_text = f"{p95_csv} ms" if p95_ms is not None else "n/a"
+    if cost_per_item is not None:
+        amount = _format_cost_per_item_amount(cost_per_item)
+        cost_csv = amount
+        cost_currency_csv = currency or "n/a"
+        cost_text = f"{amount} {currency}".strip()
+    else:
+        cost_csv = "n/a"
+        cost_currency_csv = "n/a"
+        cost_text = "n/a"
+
+    return {
+        "median_latency_ms": median_ms,
+        "p95_latency_ms": p95_ms,
+        "cost_per_item": cost_per_item,
+        "currency": currency,
+        "median_latency_csv": median_csv,
+        "p95_latency_csv": p95_csv,
+        "cost_per_item_csv": cost_csv,
+        "cost_per_item_currency_csv": cost_currency_csv,
+        "median_latency_text": median_text,
+        "p95_latency_text": p95_text,
+        "cost_per_item_text": cost_text,
+    }
 
 
 def format_performance_lines(perf: Any) -> tuple[str, str]:
@@ -387,8 +520,12 @@ def format_performance_lines(perf: Any) -> tuple[str, str]:
         return "unavailable", "unavailable"
     tokens = (
         f"{usage['total_tokens']} total, {usage.get('total_prompt_tokens')} prompt, "
-        f"{usage.get('total_completion_tokens')} completion (source: {usage.get('source')})"
+        f"{usage.get('total_completion_tokens')} completion"
     )
+    reasoning = usage.get("total_reasoning_tokens")
+    if reasoning is not None:
+        tokens += f", of which {reasoning} reasoning"
+    tokens += f" (source: {usage.get('source')})"
     without_data = usage.get("unavailable_count")
     if isinstance(without_data, int) and not isinstance(without_data, bool) and without_data > 0:
         tokens += f"; {without_data} request(s) had no token data and are not counted"

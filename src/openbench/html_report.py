@@ -14,7 +14,18 @@ import html
 import math
 from typing import Any
 
-from openbench.reporting_v040 import REPORT_DOC_LINKS, _cluster_cells, fmt, fmt_ci, fmt_p
+from openbench.comparison import ComparisonResult
+from openbench.reporting_v040 import (
+    MD_DISPLAY_LIMIT,
+    REPORT_DOC_LINKS,
+    _arms_table,
+    _cluster_cells,
+    _variability_summary,
+    fmt,
+    fmt_ci,
+    fmt_p,
+)
+from openbench.security import redact_sensitive_data
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 
@@ -147,25 +158,7 @@ def render_paired_html(p: dict[str, Any]) -> str:
         "<p>Difference = challenger − baseline; higher is better for every metric. "
         "A difference that is not significant is not evidence that the models are equivalent.</p>"
     )
-    out.append(
-        "<h2>Arms</h2>"
-        + _table(
-            ["Arm", "Model", "Version", "Provider", "Source", "Repetitions", "Mock"],
-            [
-                [
-                    a["arm_id"],
-                    a["model_name"],
-                    a["model_version"],
-                    a["model_provider"],
-                    a["source"],
-                    a["repetitions"],
-                    fmt(a["is_mock_provider"]),
-                ]
-                for a in p["arms"]
-            ],
-            numeric={5},
-        )
-    )
+    out.append("<h2>Arms</h2>" + _table(*_arms_table(p["arms"]), numeric={5, 7, 8}))
     out.append("<h2>Results</h2>")
     chart = _ci_chart(
         [
@@ -373,6 +366,78 @@ def render_paired_html(p: dict[str, Any]) -> str:
     return _page("OpenBench paired comparison", "".join(out))
 
 
+def render_run_comparison_html(
+    comparison: ComparisonResult, usage: list[tuple[str, ...]],
+) -> str:
+    """Render stored runs with their formatted token, cost, and latency columns in input order."""
+    metrics = comparison.metrics_compared
+    headers = ["Run", "Model", "Version", "Evaluated / Total", "Missing", *metrics]
+    rows = []
+    for model, usage_row in zip(comparison.models, usage, strict=True):
+        run_id = usage_row[0]
+        scores = [model.metric_scores.get(metric) for metric in metrics]
+        rows.append([
+            run_id, model.model_name, model.model_version,
+            f"{model.evaluated_items} / {model.total_dataset_items}", model.missing_responses_count,
+            *[f"{s * 100:.2f}% ({s:.4f})" if s is not None else "N/A" for s in scores],
+        ])
+
+    has_latency_and_per_item = any(len(row) >= 6 for row in usage)
+    if has_latency_and_per_item:
+        usage_headers = [
+            "Run", "Tokens", "Estimated cost", "Cost / item", "Median latency", "p95 latency",
+        ]
+        usage_rows = [
+            list(row[:6]) if len(row) >= 6 else [*row[:3], "n/a", "n/a", "n/a"]
+            for row in usage
+        ]
+        usage_numeric = {3, 4, 5}
+    else:
+        usage_headers = ["Run", "Tokens", "Estimated cost"]
+        usage_rows = [list(row[:3]) for row in usage]
+        usage_numeric = set()
+
+    title = f"Run comparison: {comparison.dataset_name}"
+    body = [
+        f"<h1>{esc(title)}</h1>",
+        f"<p>{esc(len(rows))} runs · {esc(comparison.total_dataset_items)} test cases · "
+        f"{esc(comparison.comparison_timestamp)}</p>",
+    ]
+    for warning in comparison.warnings:
+        body.append(f'<p class="warn">Warning: {esc(redact_sensitive_data(warning))}</p>')
+    body.extend([
+        "<h2>Model Comparison Table</h2>",
+        _table(headers, rows, numeric=set(range(3, len(headers)))),
+        "<h2>Tokens and estimated cost</h2>",
+        _table(usage_headers, usage_rows, numeric=usage_numeric),
+        "<h2>Highest Score by Metric</h2>",
+        _table(
+            ["Metric", "Highest Score", "Margin Over Runner-Up", "Leading Model(s)"],
+            [
+                [
+                    name, f"{leader.highest_score * 100:.2f}% ({leader.highest_score:.4f})",
+                    "Tie (0.0000)" if len(leader.leading_models) > 1
+                    else f"+{leader.score_margin:.4f}",
+                    ", ".join(leader.leading_models),
+                ]
+                for name, leader in comparison.highest_by_metric.items()
+            ],
+            numeric={1, 2},
+        ),
+    ])
+    if comparison.relative_performance:
+        body.append("<h2>Relative Performance Summary</h2>")
+        body.extend(f"<p>{esc(line)}</p>" for line in comparison.relative_performance)
+    body.extend([
+        "<h2>Methodology &amp; Limitations</h2>",
+        f"<p>{esc(comparison.methodology_note)}</p>",
+        "<p>Keyword coverage measures lexical overlap only and does not imply semantic "
+        "correctness. Reference-based deterministic metrics do not capture stylistic quality "
+        "or open-ended reasoning depth.</p>",
+    ])
+    return _page(title, "".join(body))
+
+
 def render_ranking_html(p: dict[str, Any]) -> str:
     out = [
         "<h1>Model ranking</h1>",
@@ -477,6 +542,60 @@ def render_ranking_html(p: dict[str, Any]) -> str:
     return _page("OpenBench model ranking", "".join(out))
 
 
+def render_variability_html(p: dict[str, Any]) -> str:
+    """Render the analysis of one repeat group, including per-repetition diagnostics."""
+    title = "Repeated-run variability"
+    out = [f"<h1>{title}</h1>"]
+    arm = p.get("arm")
+    if arm:
+        out.append(
+            f'<p>Model <strong>{esc(arm.get("model_name"))}</strong> · '
+            f'group <code>{esc(arm.get("arm_id"))}</code></p>'
+        )
+    headers, rows = _variability_summary(p)
+    out.extend([
+        f'<p class="meta">Repetitions {esc(p["repetitions"])} · '
+        f'analysis seed {esc(p["analysis_seed"])} · '
+        f'unit of analysis {esc(p["parameters"]["unit_of_analysis"])}</p>',
+        "<h2>Metrics</h2>",
+        _table(headers, rows, numeric=set(range(1, len(headers)))),
+    ])
+
+    identity = p["response_identity"]
+    out.append(
+        "<p>Exact response identity across repetitions: "
+        f'{esc(fmt(identity["exact_response_identity_rate"]))} '
+        f'({esc(identity["items_with_identical_responses"])}/'
+        f'{esc(identity["items_with_response_in_every_repetition"])} items)</p>'
+    )
+    failures = p["failures"]
+    latency = (p.get("latency_and_tokens") or {}).get("latency_ms") or {}
+    means = latency.get("per_repetition_mean") if latency.get("available") else None
+    columns = ["Repetition", "Missing", "Invalid"]
+    if means:
+        columns.append("Mean latency (ms)")
+    repetitions = []
+    for rep in failures["per_repetition"]:
+        index = rep["repetition_index"]
+        row = [f"#{index}", rep["missing"], rep["invalid"]]
+        if means:
+            row.append(fmt(means[index] if index < len(means) else None, 2))
+        repetitions.append(row)
+    out.append("<h2>Failures per repetition</h2>")
+    out.append(_table(columns, repetitions, numeric=set(range(1, len(columns)))))
+    failed = failures["items_failing_in_some_repetitions"]
+    if failed:
+        ids = ", ".join(esc(item) for item in failed[:MD_DISPLAY_LIMIT])
+        out.append(f"<p>Items failing in some repetitions: {ids}</p>")
+
+    out.append(f'<h2>Interpretation</h2><p>{esc(p["interpretation"])}</p>')
+    if p.get("limitations"):
+        notes = "".join(f"<li>{esc(note)}</li>" for note in p["limitations"])
+        out.append(f"<h2>Limitations</h2><ul>{notes}</ul>")
+    out.append(_provenance(p.get("provenance")))
+    return _page(title, "".join(out))
+
+
 def render_html(payload: dict[str, Any]) -> str:
     kind = payload.get("analysis")
     if kind == "paired_comparison":
@@ -484,8 +603,62 @@ def render_html(payload: dict[str, Any]) -> str:
     if kind == "model_ranking":
         return render_ranking_html(payload)
     if kind == "repeated_run_variability":
-        return render_generic_html("Repeated-run variability", payload)
+        return render_variability_html(payload)
     return render_generic_html(str(kind or "OpenBench report"), payload)
+
+
+def render_judge_html(p: dict[str, Any]) -> str:
+    """Render a stored pairwise judge result without calling the provider."""
+    j = p["judge"]
+    title = "OpenBench AI LLM-judge report"
+    body = [
+        f"<h1>{title}</h1><blockquote>{esc(p['limitations'])}</blockquote>",
+        _table(["Provider", "Judge", "Prompt version", "Prompt SHA256", "Criteria"],
+               [[j["provider"], j["model_name"], j["prompt_version"], j["prompt_sha256"], j.get("criteria", "")]]),
+        _table(["Side", "Run", "Model"], [
+            [side, model["source_id"], model["model_name"]]
+            for side, model in [("A", p["model_a"]), ("B", p["model_b"])]
+        ]),
+        _table(["Pairs judged", "Judge calls", "Cached calls"],
+               [[p["pairs_judged"], p["judge_calls"], p["cached_judge_calls"]]]),
+        "<h2>Measures</h2>",
+        _table(["Measure", "Value", "95% CI"], [
+            ["Win rate of A (A = 1, tie = 0.5)", fmt(p["win_rate_a"]), fmt_ci(p["win_rate_a_confidence_interval"])],
+            ["Position consistency (same verdict in both orders)", fmt(p["position_consistency_rate"]), ""],
+            ["Share of decisive verdicts for the first-shown response", fmt(p["position_bias"]["share_first_shown_wins"]),
+             fmt_ci(p["position_bias"]["confidence_interval"])],
+            ["Share of consistent decisive wins by the longer response", fmt(p["length_bias"]["share_longer_wins"]),
+             fmt_ci(p["length_bias"]["confidence_interval"])],
+        ]),
+        "<h2>Outcomes</h2>",
+        _table(["A", "B", "Tie", "Inconsistent pairs included in ties"],
+               [[p["outcome_counts"][key] for key in ("A", "B", "tie")] + [p["inconsistent_pairs_scored_as_tie"]]]),
+    ]
+    agreement = p.get("human_agreement")
+    if agreement:
+        body.extend([
+            "<h2>Agreement with human annotations</h2>",
+            _table(["Tasks", "Percent agreement", "95% CI", "Cohen's kappa"], [[
+                agreement["tasks_compared"], fmt(agreement["percent_agreement"]),
+                fmt_ci(agreement["percent_agreement_confidence_interval"]),
+                fmt(agreement["cohens_kappa_vs_human_majority"]),
+            ]]),
+            f"<p>{esc(agreement['note'])}</p>",
+        ])
+    if p.get("warnings"):
+        body.extend(["<h2>Warnings</h2>", _table(["Code", "Message"], [
+            [w["code"], w["message"]] for w in p["warnings"]
+        ])])
+    body.extend([
+        "<h2>Per-pair results</h2>",
+        _table(["Record", "Category", "AB", "BA", "Status", "Verdict", "Length A", "Length B"], [
+            [t["record_id"], t["category"], t["verdict_order_ab"], t["verdict_order_ba"],
+             t["status"], t["verdict"], t["response_lengths"]["A"], t["response_lengths"]["B"]]
+            for t in p["tasks"]
+        ]),
+        f"<h2>Method</h2><p>{esc(p['methodology'])}</p>",
+    ])
+    return _page(title, "".join(body))
 
 
 def render_generic_html(title: str, payload: dict[str, Any]) -> str:

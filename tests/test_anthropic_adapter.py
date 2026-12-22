@@ -78,6 +78,14 @@ def _anthropic_ok(
     return 200, {}, json.dumps(body)
 
 
+def _model_page(model_id: str, *, has_more: bool) -> tuple[int, dict[str, str], str]:
+    return 200, {}, json.dumps({
+        "data": [{"id": model_id}],
+        "has_more": has_more,
+        "last_id": model_id,
+    })
+
+
 def test_anthropic_adapter_is_registered() -> None:
     names = [p["provider_name"] for p in list_registered_providers()]
     assert "anthropic" in names
@@ -257,8 +265,10 @@ def test_anthropic_check_connection_and_cli_helpers(monkeypatch: pytest.MonkeyPa
     health = AnthropicAdapter(model_name="claude-sonnet-4-20250514", transport_fn=transport).check_connection()
     assert health.available is True
     assert health.details["model_listed"] is True
+    assert health.details["available_models"] == ["claude-sonnet-4-20250514"]
+    assert len(transport.calls) == 1
     assert transport.calls[0]["method"] == "GET"
-    assert transport.calls[0]["url"] == f"{DEFAULT_ANTHROPIC_ENDPOINT}/models"
+    assert transport.calls[0]["url"] == f"{DEFAULT_ANTHROPIC_ENDPOINT}/models?limit=1000"
 
     inst = _instantiate_provider_from_args_or_profile(
         provider_name="anthropic",
@@ -282,3 +292,60 @@ def test_anthropic_check_connection_and_cli_helpers(monkeypatch: pytest.MonkeyPa
             {"model_provider": "anthropic", "generation_configuration": {"endpoint": "https://proxy.example.com/v1"}},
             None,
         )
+
+
+def test_anthropic_check_connection_finds_model_on_second_page() -> None:
+    transport = _FakeTransport([
+        _model_page("first+page", has_more=True),
+        _model_page("wanted-model", has_more=True),
+    ])
+    adapter = AnthropicAdapter(
+        model_name="wanted-model", api_key_env=None, transport_fn=transport
+    )
+
+    health = adapter.check_connection()
+
+    assert health.available is True
+    assert health.details["model_listed"] is True
+    assert health.details["available_models"] == ["first+page", "wanted-model"]
+    assert [call["url"] for call in transport.calls] == [
+        f"{DEFAULT_ANTHROPIC_ENDPOINT}/models?limit=1000",
+        f"{DEFAULT_ANTHROPIC_ENDPOINT}/models?limit=1000&after_id=first%2Bpage",
+    ]
+
+
+def test_anthropic_check_connection_exhausts_pages_for_missing_model() -> None:
+    transport = _FakeTransport([
+        _model_page("first-model", has_more=True),
+        _model_page("last-model", has_more=False),
+    ])
+    adapter = AnthropicAdapter(
+        model_name="missing-model", api_key_env=None, transport_fn=transport
+    )
+
+    health = adapter.check_connection()
+
+    assert health.available is True
+    assert health.details["model_listed"] is False
+    assert health.details["available_models"] == ["first-model", "last-model"]
+    assert "not in its model list" in health.message
+    assert len(transport.calls) == 2
+
+
+@pytest.mark.parametrize("repeated_cursor", [False, True])
+def test_anthropic_check_connection_reports_an_incomplete_listing(
+    repeated_cursor: bool,
+) -> None:
+    model_ids = ["same-model"] * 2 if repeated_cursor else [f"model-{i}" for i in range(10)]
+    transport = _FakeTransport([_model_page(model_id, has_more=True) for model_id in model_ids])
+    adapter = AnthropicAdapter(
+        model_name="missing-model", api_key_env=None, transport_fn=transport
+    )
+
+    health = adapter.check_connection()
+
+    assert health.available is True
+    assert health.details["model_listed"] is False
+    assert health.details["available_models"] == model_ids
+    assert "model list is incomplete" in health.message
+    assert len(transport.calls) == len(model_ids)

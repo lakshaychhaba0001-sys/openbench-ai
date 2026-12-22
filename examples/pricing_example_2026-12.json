@@ -1,0 +1,26 @@
+{
+  "claude-sonnet-5-5": {
+    "prompt_cost_per_1k_tokens": 0.002,
+    "completion_cost_per_1k_tokens": 0.010,
+    "currency": "USD"
+  },
+  "gpt-6.3-astra": {
+    "prompt_cost_per_1k_tokens": 0.008,
+    "completion_cost_per_1k_tokens": 0.040,
+    "currency": "USD"
+  },
+  "kimi-k3": {
+    "prompt_cost_per_1k_tokens": 0.003,
+    "completion_cost_per_1k_tokens": 0.015,
+    "currency": "USD"
+  },
+  "deepseek-v4-pro": {
+    "prompt_cost_per_1k_tokens": 0.00132,
+    "completion_cost_per_1k_tokens": 0.00396,
+    "currency": "USD"
+  },
+  "llama3.2": {
+    "prompt_cost_per_1k_tokens": 0.0,
+    "completion_cost_per_1k_tokens": 0.0
+  }
+}

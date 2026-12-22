@@ -15,6 +15,7 @@ from openbench.cli import _default_api_key_env, _version_string, main
     ("provider", "expected"),
     [
         ("anthropic", "ANTHROPIC_API_KEY"),
+        ("gemini", "GEMINI_API_KEY"),
         ("openai_compatible", "OPENAI_API_KEY"),
         ("openai", "OPENAI_API_KEY"),
         ("openai-compatible", "OPENAI_API_KEY"),

@@ -432,6 +432,7 @@ class ExperimentManager:
                         prompt_tokens=ri.token_usage.get("prompt_tokens") if ri.token_usage else None,
                         completion_tokens=ri.token_usage.get("completion_tokens") if ri.token_usage else None,
                         total_tokens=ri.token_usage.get("total_tokens") if ri.token_usage else None,
+                        reasoning_tokens=(ri.token_usage or {}).get("reasoning_tokens"),
                     )
                 )
             else:

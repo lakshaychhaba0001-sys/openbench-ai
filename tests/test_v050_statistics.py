@@ -776,6 +776,14 @@ def test_judge_criteria_presets_change_the_prompt_hash():
     assert PairwiseJudge(adapter, resamples=200).judge_sources(a, b).to_dict()["judge"]["criteria_preset"] is None
 
 
+def test_rigour_criteria_preset_is_accepted_and_recorded():
+    a, b = _sources()
+    adapter = LocalCallableAdapter("judge-x", _correctness_judge)
+    out = PairwiseJudge(adapter, criteria_preset="rigour", resamples=200).judge_sources(a, b).to_dict()
+    assert out["judge"]["criteria_preset"] == "rigour"
+    assert out["judge"]["criteria"] == CRITERIA_PRESETS["rigour"]
+
+
 def test_unknown_criteria_preset_is_refused():
     with pytest.raises(ConfigurationError, match="Unknown criteria preset"):
         PairwiseJudge(LocalCallableAdapter("judge-x", _correctness_judge), criteria_preset="nope")
@@ -824,6 +832,10 @@ def test_judge_self_preference_and_unparsed():
 @pytest.mark.parametrize(
     ("filename", "format_args", "expected"),
     [
+        ("judge.html", [], "html"),
+        ("judge.htm", [], "html"),
+        ("judge.html", ["--format", "markdown"], "markdown"),
+        ("judge.txt", ["--format", "html"], "html"),
         ("judge.json", [], "json"),
         ("judge.csv", [], "csv"),
         ("judge.csv", ["--format", "json"], "json"),
@@ -850,7 +862,30 @@ def test_cli_judge_output_format(tmp_path, capsys, monkeypatch, filename, format
         assert capsys.readouterr().out == f"Judge report ({expected}) written to: {output}\n"
         text = output.read_text(encoding="utf-8")
     if expected == "json":
-        assert json.loads(text)["tasks"][0]["verdict"] == "tie"
+        from openbench.reporting_v050 import render_judge
+
+        stored = json.loads(text)
+        assert stored["tasks"][0]["verdict"] == "tie"
+        stored["judge"]["criteria"] = "<script>criteria</script>"
+        stored["model_a"]["model_name"] = "<script>model</script>"
+        stored["warnings"] = [{"code": "sample", "message": "Small <sample>"}]
+        page = render_judge(stored, "html")
+        assert "Small &lt;sample&gt;" in page
+        assert "&lt;script&gt;model" in page and "&lt;script&gt;criteria" in page
+        assert "<script" not in page
+    elif expected == "html":
+        assert text.startswith("<!doctype html>")
+        assert "Content-Security-Policy" in text
+        for label in (
+            "Win rate of A (A = 1, tie = 0.5)",
+            "Position consistency (same verdict in both orders)",
+            "Share of decisive verdicts for the first-shown response",
+            "Share of consistent decisive wins by the longer response",
+        ):
+            assert f"<td>{label}</td>" in text
+        # No interval is computed for position consistency; like the Markdown report, leave it blank.
+        assert re.search(r"<td>Position consistency \(same verdict in both orders\)</td><td>[^<]*</td><td></td></tr>", text)
+        assert "Per-pair results" in text
     elif expected == "csv":
         assert next(csv.DictReader(text.splitlines()))["verdict"] == "tie"
     else:

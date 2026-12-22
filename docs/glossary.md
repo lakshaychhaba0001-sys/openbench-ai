@@ -24,7 +24,7 @@ An equivalence margin is the largest absolute difference that is still considere
 
 See [Significance, practical importance and equivalence](statistical_methodology.md#7-significance-practical-importance-and-equivalence-are-separate).
 
-## Estimand / unit of analysis
+## Estimand (unit of analysis)
 
 The unit of analysis is the dataset item. With repeated runs, an item's value is the mean of its metric over that model's valid repetitions, so the effective sample size is the number of items. The estimand for a paired comparison is the population mean of the within-item differences, treating the analysed items as a random sample from a larger population of similar items.
 

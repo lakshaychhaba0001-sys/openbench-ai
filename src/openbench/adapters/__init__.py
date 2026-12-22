@@ -16,6 +16,12 @@ from openbench.adapters.base import (
     list_registered_providers,
     register_provider,
 )
+from openbench.adapters.gemini import (
+    DEFAULT_GEMINI_API_KEY_ENV,
+    DEFAULT_GEMINI_ENDPOINT,
+    GeminiAdapter,
+    GeminiConnectionError,
+)
 from openbench.adapters.huggingface import HuggingFaceAdapter
 from openbench.adapters.local import DeterministicLookupAdapter, LocalCallableAdapter
 from openbench.adapters.mock import MockModelProvider
@@ -32,6 +38,7 @@ register_provider(MockModelProvider)
 register_provider(OllamaAdapter)
 register_provider(OpenAICompatibleAdapter, aliases=["openai", "openai-compatible"])
 register_provider(AnthropicAdapter)
+register_provider(GeminiAdapter)
 register_provider(HuggingFaceAdapter, aliases=["huggingface", "hf"])
 register_provider(LocalCallableAdapter)
 register_provider(DeterministicLookupAdapter)
@@ -44,9 +51,13 @@ __all__ = [
     "DEFAULT_ANTHROPIC_ENDPOINT",
     "DEFAULT_ANTHROPIC_VERSION",
     "DEFAULT_API_KEY_ENV",
+    "DEFAULT_GEMINI_API_KEY_ENV",
+    "DEFAULT_GEMINI_ENDPOINT",
     "DEFAULT_OLLAMA_ENDPOINT",
     "DEFAULT_OPENAI_COMPATIBLE_ENDPOINT",
     "DeterministicLookupAdapter",
+    "GeminiAdapter",
+    "GeminiConnectionError",
     "GenerationConfig",
     "HuggingFaceAdapter",
     "LocalCallableAdapter",

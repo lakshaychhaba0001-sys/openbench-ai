@@ -74,7 +74,8 @@ CONTINUOUS_ASSUMPTIONS = (
     "Items are independent and form a random sample from a population of items.",
     "Finite variance (automatic for bounded metrics).",
     "Asymptotic only; second-order accuracy needs a non-lattice distribution.",
-    "Not validated by the v0.4.0 calibration: descriptive only, never an equivalence claim.",
+    "By default, continuous values are descriptive and never an equivalence claim "
+    "(use --continuous-equivalence to opt in).",
 )
 INTERVAL_LABEL = (
     "{pct}% interval for this comparison alone (not adjusted for multiple comparisons). "
@@ -803,7 +804,8 @@ def tost_bootstrap_t(
     warnings.append(
         StatWarning(
             "method_not_validated",
-            "Continuous equivalence testing is disabled in v0.4.0; values are descriptive.",
+            "By default, continuous values are descriptive and never an equivalence claim "
+            "(use --continuous-equivalence to opt in).",
         )
     )
     k = math.floor(alpha * (resamples + 1) + 1e-9)

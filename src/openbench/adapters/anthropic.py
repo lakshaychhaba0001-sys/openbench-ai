@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import time
 from typing import Any
+from urllib.parse import urlencode
 
 from openbench.adapters._http import TransportFn, request_json
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
@@ -26,6 +27,7 @@ from openbench.security import sanitize_error_message, validate_endpoint_url
 DEFAULT_ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1"
 DEFAULT_ANTHROPIC_API_KEY_ENV = "ANTHROPIC_API_KEY"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
+_MAX_MODEL_PAGES = 10
 
 
 class AnthropicConnectionError(OpenBenchError):
@@ -111,11 +113,37 @@ class AnthropicAdapter(BaseModelAdapter):
             api_key_env=self._api_key_env,
         )
 
+    def _list_models(self) -> tuple[list[str], bool]:
+        """Collect model IDs and indicate whether the listing was exhausted."""
+        names: list[str] = []
+        params = {"limit": "1000"}
+        seen_cursors: set[str] = set()
+        for _ in range(_MAX_MODEL_PAGES):
+            payload = self._request("GET", f"/models?{urlencode(params)}")
+            if not isinstance(payload, dict):
+                return names, True
+            data = payload.get("data", [])
+            page_names = [str(model.get("id", "")) for model in data if isinstance(model, dict)]
+            names.extend(page_names)
+
+            if not payload.get("has_more"):
+                return names, True
+            if self.model_name in page_names:
+                break
+
+            cursor = payload.get("last_id")
+            if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+                break
+            seen_cursors.add(cursor)
+            params["after_id"] = cursor
+
+        return names, False
+
     def check_connection(self) -> ProviderHealthStatus:
         """Check connectivity via ``GET {endpoint}/models`` and verify the configured model."""
         details: dict[str, Any] = {"endpoint": self.endpoint, "model_name": self.model_name}
         try:
-            payload = self._request("GET", "/models")
+            names, complete = self._list_models()
         except Exception as exc:
             return ProviderHealthStatus(
                 provider_name=self.provider_name,
@@ -123,15 +151,17 @@ class AnthropicAdapter(BaseModelAdapter):
                 message=sanitize_error_message(str(exc)),
                 details=details,
             )
-        data = payload.get("data", []) if isinstance(payload, dict) else []
-        names = [str(m.get("id", "")) for m in data if isinstance(m, dict)]
         found = self.model_name in names
         details.update({"model_listed": found, "available_models": names})
-        msg = (
-            f"Connected to {self.endpoint}; model '{self.model_name}' is available."
-            if found
-            else f"Connected to {self.endpoint}, but model '{self.model_name}' is not in its model list ({names})."
-        )
+        if found:
+            msg = f"Connected to {self.endpoint}; model '{self.model_name}' is available."
+        elif complete:
+            msg = f"Connected to {self.endpoint}, but model '{self.model_name}' is not in its model list ({names})."
+        else:
+            msg = (
+                f"Connected to {self.endpoint}. Could not confirm model '{self.model_name}' "
+                "because the model list is incomplete."
+            )
         return ProviderHealthStatus(provider_name=self.provider_name, available=True, message=msg, details=details)
 
     def build_payload(self, record: DatasetRecord) -> dict[str, Any]:

@@ -12,6 +12,10 @@ A Python package can add metrics, model providers and dataset sources to OpenBen
 | `openbench.providers` | a subclass of `openbench.adapters.base.BaseModelAdapter` | `--provider NAME`, `openbench providers list` |
 | `openbench.datasets` | a callable `load(argument: str) -> openbench.dataset.Dataset` | `--dataset plugin:NAME[:ARGUMENT]` |
 
+## Try an installable example
+
+The [example plugin package](https://github.com/lakshaychhaba0001-sys/openbench-ai/tree/main/examples/plugins/openbench-example-plugin) registers all three extension points. Its README shows how to install it and run a two-question benchmark without API keys or a GPU.
+
 ## A minimal plugin
 
 `pyproject.toml`:

@@ -26,7 +26,7 @@ def test_v050_rank_and_plan_example_runs(tmp_path, output_args):
     copy2(ROOT / script, checkout / script)
     before = set(tmp_path.rglob("*"))
 
-    env = {key: os.environ[key] for key in ("SystemRoot",) if key in os.environ}
+    env = {key: os.environ[key] for key in ("SystemRoot", "SystemDrive") if key in os.environ}
     result = subprocess.run(
         [sys.executable, str(script), *output_args],
         capture_output=True,

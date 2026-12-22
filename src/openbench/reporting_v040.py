@@ -19,6 +19,7 @@ import json
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.performance import format_cost_amount
 from openbench.reporting import escape_markdown_cell
 from openbench.security import csv_safe
 
@@ -192,6 +193,32 @@ def paired_csv(payload: dict[str, Any]) -> str:
     return _csv(headers, paired_rows(payload))
 
 
+def _arms_table(arms: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
+    """Keep the Markdown and HTML columns in sync, including for older saved reports."""
+    headers = ["Arm", "Model", "Version", "Provider", "Source", "Repetitions", "Mock"]
+    show_performance = any("estimated_cost" in arm for arm in arms)
+    if show_performance:
+        headers.extend(["Est. cost", "Median latency (ms)"])
+    rows = []
+    for arm in arms:
+        row = [
+            arm["arm_id"], arm["model_name"], arm["model_version"], arm["model_provider"],
+            arm["source"], arm["repetitions"], fmt(arm["is_mock_provider"]),
+        ]
+        if show_performance:
+            cost = "-"
+            amount = arm.get("estimated_cost")
+            if amount is not None:
+                cost = f"{format_cost_amount(amount)} {arm.get('cost_currency') or ''}".strip()
+                priced = arm.get("priced_runs", arm["repetitions"])
+                if priced < arm["repetitions"]:
+                    cost += f" ({priced}/{arm['repetitions']} runs)"
+            latency = arm.get("median_latency_ms")
+            row.extend([cost, latency if latency is not None else "-"])
+        rows.append(row)
+    return headers, rows
+
+
 def paired_markdown(p: dict[str, Any]) -> str:
     params = p["parameters"]
     cluster_headers = ["Clusters", "Missing cluster IDs", "Warnings"] if params.get("cluster_by") else []
@@ -209,10 +236,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
         "## Arms",
         "",
     ]
-    lines += _table(
-        ["Arm", "Model", "Version", "Provider", "Source", "Repetitions", "Mock"],
-        [[a["arm_id"], a["model_name"], a["model_version"], a["model_provider"], a["source"], a["repetitions"], fmt(a["is_mock_provider"])] for a in p["arms"]],
-    )
+    lines += _table(*_arms_table(p["arms"]))
     lines += ["", "## Compatibility", ""]
     for pair in p["pairs"]:
         comp = pair["compatibility"]
@@ -322,21 +346,36 @@ def variability_csv(v: dict[str, Any]) -> str:
     return _csv(["metric", "record_id", "category", "difficulty", "repetitions_used", "mean", "sd", "min", "max", "changed", "repetition_values", "repetition_statuses"], variability_rows(v))
 
 
-def variability_markdown(v: dict[str, Any], heading: bool = True) -> str:
-    lines = []
-    if heading:
-        lines += ["# OpenBench AI repeated-run variability", ""]
-    lines += [f"- Repetitions: {v['repetitions']}; analysis seed: {v['analysis_seed']}; unit of analysis: {v['parameters']['unit_of_analysis']}", ""]
+def _variability_summary(v: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    """The per-metric summary shared by the Markdown and HTML reports."""
+    headers = [
+        "Metric", "Items", "Mean of item means", "Question-level CI", "Item spread (SD)",
+        "Within-item variance", "Items changing", "Pairwise agreement", "Run mean", "Run SD",
+        "Run range",
+    ]
     rows = []
     for metric, m in v["metrics"].items():
         gen, item = m["generation_variability"], m["item_variation"]
         rd = m["run_distribution"]["headline_summary"]
         rows.append([
-            metric, m["items_with_valid_values"], fmt(item["mean_of_item_means"]), fmt_ci(item["question_level_confidence_interval"]),
-            fmt(item["item_spread_sd"]), fmt(gen["within_item_variance_mean"]), fmt(gen["items_with_any_change_rate"]),
-            fmt(gen.get("mean_pairwise_agreement")), fmt(rd["mean"]), fmt(rd["sd"]), f"{fmt(rd['min'])} to {fmt(rd['max'])}",
+            metric, m["items_with_valid_values"], fmt(item["mean_of_item_means"]),
+            fmt_ci(item["question_level_confidence_interval"]), fmt(item["item_spread_sd"]),
+            fmt(gen["within_item_variance_mean"]), fmt(gen["items_with_any_change_rate"]),
+            fmt(gen.get("mean_pairwise_agreement")), fmt(rd["mean"]), fmt(rd["sd"]),
+            f"{fmt(rd['min'])} to {fmt(rd['max'])}",
         ])
-    lines += _table(["Metric", "Items", "Mean of item means", "Question-level CI", "Item spread (SD)", "Within-item variance", "Items changing", "Pairwise agreement", "Run mean", "Run SD", "Run range"], rows)
+    return headers, rows
+
+
+def variability_markdown(v: dict[str, Any], heading: bool = True) -> str:
+    lines = []
+    if heading:
+        lines += ["# OpenBench AI repeated-run variability", ""]
+    lines += [
+        f"- Repetitions: {v['repetitions']}; analysis seed: {v['analysis_seed']}; "
+        f"unit of analysis: {v['parameters']['unit_of_analysis']}", "",
+    ]
+    lines += _table(*_variability_summary(v))
     ri = v["response_identity"]
     lines += ["", f"- Exact response identity across repetitions: {fmt(ri['exact_response_identity_rate'])} ({ri['items_with_identical_responses']}/{ri['items_with_response_in_every_repetition']} items)"]
     fail = v["failures"]
@@ -405,6 +444,30 @@ def render_preferences(payload: dict[str, Any], fmt_name: str) -> str:
         lines += ["", "## Elo (optional, relative)", ""]
         lines += _table(["Model", "Rating", "Comparisons"], [[m, fmt(r, 1), e["comparisons_per_model"][m]] for m, r in e["ratings"].items()])
         lines += ["", f"_{e['limitations']}_"]
+    if p.get("bradley_terry"):
+        bt = p["bradley_terry"]
+        lines += ["", "## Bradley-Terry ratings (optional, relative)", ""]
+        if bt.get("available"):
+            lines += _table(
+                ["Rank", "Model", "Log strength", "Strength", "Comparisons"],
+                [[bt["ranks"][m], m, fmt(bt["ratings"][m], 4), fmt(bt["strengths"][m], 4), bt["comparisons_per_model"][m]] for m in bt["order"]],
+            )
+            cv = bt["convergence"]
+            lines += ["", f"- Comparisons used: {bt['comparisons']}; ties (half a win each): {bt.get('ties', 0)}; "
+                      f"'neither' excluded: {bt.get('excluded_neither', 0)}. MM converged in {cv['iterations']} "
+                      f"iteration(s) (tolerance {cv['tolerance']}, limit {cv['max_iterations']})."]
+        else:
+            lines += ["Bradley-Terry ratings are **unavailable** for this pool; no ratings or ranks are shown."]
+            for problem in bt.get("problems", []):
+                lines.append(f"- `{problem['code']}`: {problem['message']}")
+            components = bt.get("components") or []
+            if components:
+                lines.append("- Comparison graph components:")
+                for component in components:
+                    lines.append(f"  - {', '.join(component)}")
+            else:
+                lines.append("- Comparison graph components: none")
+        lines += ["", f"_{bt['limitations']}_"]
     if p.get("metric_agreement"):
         from openbench.reporting_v050 import render_agreement_md
 

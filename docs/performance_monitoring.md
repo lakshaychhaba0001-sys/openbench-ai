@@ -20,6 +20,8 @@ OpenBench AI strictly distinguishes three token usage states in `token_usage_sum
 2. **`"locally_estimated"`**: Heuristic word-based estimates (`~1.3 tokens/word`), computed **only** when `estimate_missing_tokens: true` is explicitly enabled in configuration, and accompanied by an explicit `estimation_disclaimer`.
 3. **`"unavailable"`**: Reported as `null` when the provider does not return token counts and estimation is disabled. OpenBench AI never fabricates missing token numbers.
 
+When an OpenAI-compatible provider reports reasoning tokens, `total_reasoning_tokens` sums only the reported counts. `runs show` displays this subtotal within completion tokens, so the estimated cost stays the same.
+
 ---
 
 ## 3. Optional User-Supplied Cost Estimation (`PricingConfig`)
@@ -63,8 +65,11 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 - The run uses the entry whose key matches `--model` exactly. `currency` is optional and defaults to `USD`.
 - The two cost flags win over the file, and the file wins over `performance.pricing` in a profile. When both cost flags are given, the file is not read at all.
 - The file affects `--dry-run` too, so the cost ceiling uses the file's prices.
-- The run stops with exit code 2, before any request, when the file is missing, is not valid JSON, is not an object of objects, has no entry for the run's model (the message lists the keys the file does have), has a rate that is missing, not a number, negative, NaN or infinite, has an unknown key inside an entry (so a typo such as `currncy` fails instead of being ignored), or has an empty `currency`.
+- The run stops with exit code 2, before any request, when the file is missing, is not valid JSON, is not an object of objects, has no entry for the run's model (the message lists the keys the file does have), has a rate that is missing, not a number, negative, NaN or infinite, has an unknown key inside an entry (so a typo such as `currncy` fails instead of being ignored), repeats a model name or a field, or has an empty `currency`.
+- The currency comes from the file's entry. `--currency` works only with the two cost flags, so to use another currency, change the entry or pass both cost flags.
 - JSON only, so the core install keeps no new dependency.
+
+An example file in this format is [`examples/pricing_example_2026-12.json`](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/examples/pricing_example_2026-12.json). Its prices were checked on 2026-12-21. Prices change and the file is not kept up to date, so copy it, check each price before using it, and add your own models. OpenBench AI has no built-in prices: the file is only read when you pass it with `--pricing-file`. The DeepSeek entry uses its peak-hour rates; off-peak rates are half of those.
 
 ---
 

@@ -35,8 +35,9 @@ Provider connectivity is not checked offline. To test one, run:
 extra is information, not a failure. Local providers such as `ollama` and `mock` need no key, so
 by default a missing `OPENAI_API_KEY` is reported as information too. When you name a variable
 with `--api-key-env` (for example `openbench doctor --api-key-env MY_PROVIDER_KEY`), a missing key
-fails the check. `--provider anthropic` checks `ANTHROPIC_API_KEY`; OpenAI-compatible provider
-names check `OPENAI_API_KEY`. A missing key for these hosted providers also fails.
+fails the check. `--provider anthropic` checks `ANTHROPIC_API_KEY`; `--provider gemini` checks
+`GEMINI_API_KEY`; OpenAI-compatible provider names check `OPENAI_API_KEY`. A missing key for
+these hosted providers also fails.
 `--api-key-env` always overrides the provider default. Other registered provider names preserve the
 informational default check. Without either option, the default remains `OPENAI_API_KEY`.
 An unknown `--provider` name makes the command list the registered providers and exit with
@@ -150,7 +151,7 @@ duplicates, placeholders and broken keywords. See [dataset_catalog.md](dataset_c
 ## A provider name is not recognised
 
 ```text
-Validation/Evaluation Error: Unknown model provider 'nosuch'. Registered providers: anthropic, huggingface_transformers (aliases: hf, huggingface), local_callable, local_lookup, mock, ollama, openai_compatible (aliases: openai, openai-compatible)
+Validation/Evaluation Error: Unknown model provider 'nosuch'. Registered providers: anthropic, gemini, huggingface_transformers (aliases: hf, huggingface), local_callable, local_lookup, mock, ollama, openai_compatible (aliases: openai, openai-compatible)
 ```
 
 **Fix:** use one of the listed names (`openbench providers list`). If the provider comes from a
