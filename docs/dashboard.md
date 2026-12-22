@@ -10,6 +10,10 @@ openbench analyze --runs run_<a> grp_<b> --format html --output comparison.html
 openbench rank --runs run_<a> run_<b> run_<c> --metric exact_match --format html --output ranking.html
 ```
 
+`openbench analyze --runs grp_<id> --output variability.html` shows how scores vary across
+repetitions, how often responses stay identical, and each repetition's failures and mean latency
+when available.
+
 - It is rendered from the same payload as the JSON and Markdown reports, so the numbers match.
 - Differences and means are drawn with their confidence intervals as inline SVG.
 - There are no scripts or external files. Every value, including model names, is HTML-escaped,

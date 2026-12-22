@@ -69,6 +69,8 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 - The currency comes from the file's entry. `--currency` works only with the two cost flags, so to use another currency, change the entry or pass both cost flags.
 - JSON only, so the core install keeps no new dependency.
 
+An example file in this format is [`examples/pricing_example_2026-12.json`](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/examples/pricing_example_2026-12.json). Its prices were checked on 2026-12-21. Prices change and the file is not kept up to date, so copy it, check each price before using it, and add your own models. OpenBench AI has no built-in prices: the file is only read when you pass it with `--pricing-file`. The DeepSeek entry uses its peak-hour rates; off-peak rates are half of those.
+
 ---
 
 ## 4. Before and After a Run

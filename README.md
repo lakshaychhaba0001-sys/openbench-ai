@@ -14,7 +14,7 @@ Statistically sound LLM benchmarking in Python: any model, paired comparison and
 [![Runtime dependencies: none](https://img.shields.io/badge/runtime%20dependencies-none-blue.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[Web dashboard](#web-dashboard) · [Quick start](#quick-start) · [Full documentation](https://lakshaychhaba0001-sys.github.io/openbench-ai/)
+Full documentation: [OpenBench AI docs](https://lakshaychhaba0001-sys.github.io/openbench-ai/).
 
 <img src="docs/assets/demo.gif" alt="Terminal demo: a read-only dataset audit, then the end-to-end example running repeated runs, a paired comparison with an adjusted p-value and confidence interval, variability, blinded preferences and a group audit" width="860">
 
@@ -33,45 +33,37 @@ Most model comparisons report two averages and pick the higher one. On a benchma
 | Which answers do people prefer? | `openbench preferences`: blinded A/B task files, validated annotations, clustered win rates, position bias and inter-annotator agreement. |
 | Can I trust an LLM judge? | `openbench judge`: both display orders, position and length bias checks, and agreement with people. |
 | Can I trust the dataset and the runs? | `--quality-checks`, `audit-contamination`, `dataset-card`: read-only audits for duplicates (lexical or semantic), overlap with a corpus, broken references, incomplete runs and integrity failures. |
-| Can someone else check my numbers? | JSON, Markdown, CSV and self-contained HTML reports with provenance (input SHA-256s, seeds, parameters, environment), and a read-only [web dashboard](#web-dashboard). |
+| Can someone else check my numbers? | JSON, Markdown, CSV and self-contained HTML reports with provenance (input SHA-256s, seeds, parameters, environment), and a read-only local dashboard (`openbench serve`). |
 
-The example runs offline after installation and needs no API key.
+Try the whole workflow in under a minute, with no API keys and no network:
 
 ```bash
-git clone https://github.com/lakshaychhaba0001-sys/openbench-ai.git
-cd openbench-ai
+git clone https://github.com/lakshaychhaba0001-sys/openbench-ai.git && cd openbench-ai
 python -m pip install -e .
-python examples/v040_workflow.py results/demo   # writes comparison, variability, preference and audit reports
+python examples/v040_workflow.py demo   # writes comparison, variability, preference and audit reports to demo/
 ```
 
 > **Note**: OpenBench AI is maintained by its project owner, and its initial development was AI-assisted. Contributions, bug reports, and new datasets are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), the [good first issues](https://github.com/lakshaychhaba0001-sys/openbench-ai/labels/good%20first%20issue) and the [roadmap](ROADMAP.md).
 
 ---
 
-## Web dashboard
+## Coming in v0.6.0
 
-Which answers got worse even as the overall score went up? The read-only dashboard
-lets you follow a score change down to individual answers. It runs locally with no
-API key or frontend build.
+v0.6.0 is in progress on `main` and not yet on PyPI. Its goal is to make OpenBench AI as useful to one person choosing a model for their own work as it is to a team running evaluations every week, while spending as few model calls as possible. The [roadmap](ROADMAP.md) lists what v0.6.0 will do at least; more can still be added from your ideas in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
 
-![Offline example showing exact match rising from 70% to 75% to 80% across three runs](docs/assets/dashboard.jpg)
+Planned:
 
-**Already have runs in `experiments/`?** Start the dashboard with `openbench serve --open`.
-For a first look, run these commands from the repository root after [installing from source](#installation).
-Skip the first line if you ran the example above. The demo server chooses a free local port.
+- **Which model for my work?** Bring a few of your own tasks and candidate models, and get one report with quality, tokens, cost, time and run-to-run noise side by side, which says honestly when a few tasks can't separate the models.
+- **Count the cost.** Tokens, cost and time in every comparison, with budget caps and a dry run that shows the estimate first. Prices are never built in.
+- **Tasks without an answer key**, **spending less to learn the same**, **comparing prompts and settings as well as models**, and **evaluation as a weekly routine** with a baseline check for CI.
 
-```bash
-python examples/v040_workflow.py results/demo
-openbench serve --experiments-dir results/demo/experiments --reports-dir results/demo --port 0 --open
-```
+Already on `main` (see "Unreleased" in the [changelog](CHANGELOG.md)):
 
-Open **Repeat groups** → **example-model-a** → **Compare first & last** → **Lower**.
-In this simulated example, exact match rose from 70% to 80%, yet four answers lost
-points. See [both answers to the same question](docs/dashboard.md#follow-a-score-change-to-the-answers).
-
-Select **中文** to switch languages. Press Ctrl+C in the terminal to stop the dashboard.
-
----
+- Token prices from the command line or a `--pricing-file`, `run --dry-run` with an estimated cost ceiling, reasoning tokens, and tokens and cost in `runs show`, `runs compare` and the dashboard.
+- The rubric judge metric `llm_judge`, judge criteria presets and the `regex_match` metric.
+- Native `anthropic` and `gemini` providers, clustered intervals, `rank --baseline`, and Bradley–Terry ratings for blind preferences.
+- HTML for `plan`, `judge`, `runs compare` and repeated-run variability.
+- `openbench doctor`, the built-in datasets inside the installed package, and 57 more built-in records, including Hindi, Gujarati and Telugu items.
 
 ## What's new in v0.5.0
 
