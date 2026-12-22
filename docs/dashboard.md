@@ -30,8 +30,10 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 openbench serve --open
 ```
 
-The mock provider gives the same answers on all three runs. To explore changing scores,
-use the offline example in the repository instead.
+The command above uses the default mock provider, which gives the same answers on
+all three runs. To see scores change, try the offline example below. It gives each
+answer from `example-model-a` a 25% chance of a simulated error. The seed is fixed,
+so rerunning the example reproduces the same pattern of errors. Both examples run offline.
 
 ```bash
 python examples/v040_workflow.py results/demo
