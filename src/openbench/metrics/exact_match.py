@@ -32,8 +32,8 @@ class ExactMatchMetric(BaseMetric):
         norm_expected = normalize_text(record.expected_answer, self.normalization)
         norm_response = normalize_text(response_text, self.normalization)
 
-        raw_accepted = record.metadata.get("accepted_answers")
-        if raw_accepted is None:
+        accepted = record.accepted_answers
+        if not accepted:
             matched = norm_expected == norm_response
             return MetricResult(
                 metric_name=self.name,
@@ -49,9 +49,9 @@ class ExactMatchMetric(BaseMetric):
         if norm_expected == norm_response:
             matched_answer = record.expected_answer
         else:
-            for candidate in raw_accepted:
-                if normalize_text(str(candidate), self.normalization) == norm_response:
-                    matched_answer = str(candidate)
+            for candidate in accepted:
+                if normalize_text(candidate, self.normalization) == norm_response:
+                    matched_answer = candidate
                     break
 
         matched = matched_answer is not None
