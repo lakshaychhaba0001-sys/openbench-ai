@@ -290,12 +290,74 @@ def test_doctor_missing_root_path_fails_without_looping(
     assert "no existing parent directory was found" in output
 
 
-def test_doctor_pricing_file_requires_model(tmp_path, capsys: pytest.CaptureFixture[str]) -> None:
-    pricing_file = tmp_path / "prices.json"
-    pricing_file.write_text("{}", encoding="utf-8")
+def test_doctor_pricing_file_without_model_checks_every_entry(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    pricing_file = Path(__file__).resolve().parents[1] / "examples" / "pricing_example_2026-12.json"
+    entries = json.loads(pricing_file.read_text(encoding="utf-8"))
 
-    assert main(["doctor", "--pricing-file", str(pricing_file)]) == 2
-    assert "--pricing-file requires --model" in capsys.readouterr().err
+    assert main(["doctor", "--pricing-file", str(pricing_file)]) == 0
+    assert (
+        f"[ok] Pricing file {pricing_file}: {len(entries)} of {len(entries)} entries valid."
+        in capsys.readouterr().out
+    )
+
+
+def test_doctor_pricing_file_without_model_names_a_bad_entry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    pricing_file = tmp_path / "prices.json"
+    pricing_file.write_text(
+        json.dumps(
+            {
+                "good-model": {
+                    "prompt_cost_per_1k_tokens": 0.1,
+                    "completion_cost_per_1k_tokens": 0.2,
+                },
+                "bad-model": {"prompt_cost_per_1k_tokens": -1},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert main(["doctor", "--pricing-file", str(pricing_file), "--format", "json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    check = next(item for item in payload["checks"] if item["name"] == "pricing_file")
+    assert check["status"] == "fail"
+    assert "1 of 2 entries valid" in check["detail"]
+    assert "'bad-model'" in check["detail"]
+    assert "docs/performance_monitoring.md#prices-for-several-models-in-one-file" in check["fix"]
+
+
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    [
+        ("{}", "no entries to check"),
+        ("[]", "must be a JSON object keyed by model name"),
+        ("not json", "is not valid JSON"),
+    ],
+)
+def test_doctor_pricing_file_without_model_reports_an_unusable_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    capsys: pytest.CaptureFixture[str],
+    contents: str,
+    message: str,
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    pricing_file = tmp_path / "prices.json"
+    pricing_file.write_text(contents, encoding="utf-8")
+
+    assert main(["doctor", "--pricing-file", str(pricing_file), "--format", "json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    check = next(item for item in payload["checks"] if item["name"] == "pricing_file")
+    assert check["status"] == "fail"
+    assert message in check["detail"]
 
 
 def test_doctor_accepts_a_valid_pricing_file(

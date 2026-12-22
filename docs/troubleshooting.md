@@ -51,15 +51,16 @@ scripts and CI. For a real connectivity test, run `openbench providers check oll
 
 ## Doctor reports that a pricing file is invalid
 
-Check a model's entry before starting a run:
+Check every entry in a pricing file before starting a run:
 
 ```bash
-openbench doctor --pricing-file prices.json --model my-model
+openbench doctor --pricing-file prices.json
 ```
 
-A missing or invalid file, or a file without the named model, adds a failed `pricing_file` check
-and makes `doctor` exit 1. The same check appears with `--format json`. Pass both options together;
-`--pricing-file` without `--model` exits 2.
+The `pricing_file` check says how many entries are valid and names each invalid entry with its
+error. Add `--model my-model` to check only that model's entry, as before. A missing or invalid
+file, a file with no entries, or a file without the named model adds a failed `pricing_file` check
+and makes `doctor` exit 1. The same check appears with `--format json`.
 
 **Fix:** correct the file and model name using the
 [pricing file format](performance_monitoring.md#prices-for-several-models-in-one-file), then run

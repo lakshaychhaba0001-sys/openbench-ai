@@ -1169,13 +1169,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--pricing-file",
         type=str,
         default=None,
-        help="v0.6.0: validate a JSON pricing file offline; requires --model.",
+        help="v0.6.0: validate a JSON pricing file offline; without --model, every entry "
+        "in the file is checked.",
     )
     doctor_parser.add_argument(
         "--model",
         type=str,
         default=None,
-        help="v0.6.0: model entry to validate in --pricing-file.",
+        help="v0.6.0: model entry to validate in --pricing-file (default: every entry).",
     )
 
     doctor_parser.add_argument(
@@ -3333,6 +3334,85 @@ def _module_available(module: str) -> bool:
         return False
 
 
+_DOCTOR_PRICING_FILE_FIX = (
+    "See docs/performance_monitoring.md"
+    "#prices-for-several-models-in-one-file and correct the pricing file."
+)
+
+
+def _doctor_pricing_file_check(pricing_file: str, pricing_model: str | None) -> dict[str, str | None]:
+    """Build the doctor `pricing_file` check for one model, or for every entry (#447)."""
+    if pricing_model:
+        try:
+            load_pricing_file(pricing_file, pricing_model)
+        except ConfigurationError as exc:
+            return {
+                "name": "pricing_file",
+                "status": "fail",
+                "detail": str(exc),
+                "fix": _DOCTOR_PRICING_FILE_FIX,
+            }
+        return {
+            "name": "pricing_file",
+            "status": "ok",
+            "detail": f"Pricing file {pricing_file}: valid for model {pricing_model!r}.",
+            "fix": None,
+        }
+
+    # No --model: enumerate the entries, then validate each one through
+    # load_pricing_file so the rules (including repeated keys) stay in one place.
+    try:
+        data = json.loads(Path(pricing_file).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = None
+    if not isinstance(data, dict):
+        # Not readable as a JSON object: let load_pricing_file name the problem.
+        try:
+            load_pricing_file(pricing_file, "")
+        except ConfigurationError as exc:
+            detail = str(exc)
+        else:  # pragma: no cover - load_pricing_file always raises here
+            detail = f"Pricing file {pricing_file}: could not be checked."
+        return {
+            "name": "pricing_file",
+            "status": "fail",
+            "detail": detail,
+            "fix": _DOCTOR_PRICING_FILE_FIX,
+        }
+    if not data:
+        return {
+            "name": "pricing_file",
+            "status": "fail",
+            "detail": f"Pricing file {pricing_file}: no entries to check; "
+            "add at least one model entry.",
+            "fix": _DOCTOR_PRICING_FILE_FIX,
+        }
+
+    failures: list[str] = []
+    for name in data:
+        try:
+            load_pricing_file(pricing_file, name)
+        except ConfigurationError as exc:
+            failures.append(f"{name!r}: {exc}")
+    total = len(data)
+    valid = total - len(failures)
+    noun = "entry" if total == 1 else "entries"
+    if failures:
+        return {
+            "name": "pricing_file",
+            "status": "fail",
+            "detail": f"Pricing file {pricing_file}: {valid} of {total} {noun} valid. "
+            f"Invalid: {'; '.join(failures)}",
+            "fix": _DOCTOR_PRICING_FILE_FIX,
+        }
+    return {
+        "name": "pricing_file",
+        "status": "ok",
+        "detail": f"Pricing file {pricing_file}: {valid} of {total} {noun} valid.",
+        "fix": None,
+    }
+
+
 def _handle_doctor(args: argparse.Namespace) -> int:
     """Check the local environment offline and print a fix for every failed check (#208, #216)."""
     provider_name = getattr(args, "provider", None)
@@ -3351,9 +3431,6 @@ def _handle_doctor(args: argparse.Namespace) -> int:
 
     pricing_file = getattr(args, "pricing_file", None)
     pricing_model = getattr(args, "model", None)
-    if pricing_file is not None and not pricing_model:
-        print("Error: --pricing-file requires --model NAME.", file=sys.stderr)
-        return 2
 
     # Only the *name* of the environment variable is handled and printed here, never its value.
     env_name = getattr(args, "env_var_name", None)
@@ -3495,29 +3572,7 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     )
 
     if pricing_file is not None:
-        try:
-            load_pricing_file(pricing_file, pricing_model)
-        except ConfigurationError as exc:
-            checks.append(
-                {
-                    "name": "pricing_file",
-                    "status": "fail",
-                    "detail": str(exc),
-                    "fix": (
-                        "See docs/performance_monitoring.md"
-                        "#prices-for-several-models-in-one-file and correct the pricing file."
-                    ),
-                }
-            )
-        else:
-            checks.append(
-                {
-                    "name": "pricing_file",
-                    "status": "ok",
-                    "detail": f"Pricing file {pricing_file}: valid for model {pricing_model!r}.",
-                    "fix": None,
-                }
-            )
+        checks.append(_doctor_pricing_file_check(pricing_file, pricing_model))
 
     all_ok = all(check["status"] != "fail" for check in checks)
 
