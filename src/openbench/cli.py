@@ -2182,7 +2182,7 @@ def _estimate_run_cost_ceiling(
     prompt_tokens = (
         sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
     )
-    # A system prompt is sent with every request (openai_compatible / anthropic).
+    # A system prompt is sent with every request (openai_compatible / anthropic / gemini).
     system_text = (
         prov_cfg.get("system_prompt")
         if str(provider_name).strip().lower() in _SYSTEM_PROMPT_PROVIDERS
@@ -2465,11 +2465,10 @@ def _handle_run(args: argparse.Namespace) -> int:
                         if ceiling <= max_cost
                         else "exceeds limit (would fail)"
                     )
-                    judge_clause = " (judge calls not included)" if judged else ""
                     print(
                         f"Max cost check: {format_cost_amount(ceiling)} {cost['currency']} "
                         f"vs --max-cost {format_cost_amount(max_cost)} {cost['currency']}: "
-                        f"{verdict}{judge_clause}"
+                        f"{verdict}"
                     )
             print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
             return 0
@@ -2477,11 +2476,10 @@ def _handle_run(args: argparse.Namespace) -> int:
         if max_cost is not None and cost is not None:
             ceiling = float(cost["estimated_total_cost"])
             if ceiling > max_cost:
-                judge_clause = "" if judged else "; judge calls not included"
                 print(
                     f"Error: estimated cost ceiling {format_cost_amount(ceiling)} {cost['currency']} "
                     f"exceeds --max-cost {format_cost_amount(max_cost)} {cost['currency']} "
-                    f"({prompt_note}; completions counted at max_tokens{judge_clause}).",
+                    f"({prompt_note}; completions counted at max_tokens).",
                     file=sys.stderr,
                 )
                 return 2
