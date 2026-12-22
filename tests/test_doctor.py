@@ -333,6 +333,47 @@ def test_doctor_pricing_file_without_model_names_a_bad_entry(
     assert "docs/performance_monitoring.md#prices-for-several-models-in-one-file" in check["fix"]
 
 
+def test_doctor_pricing_file_without_model_counts_a_non_object_entry_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    pricing_file = tmp_path / "prices.json"
+    pricing_file.write_text(
+        '{"good-model": {"prompt_cost_per_1k_tokens": 0.1,'
+        ' "completion_cost_per_1k_tokens": 0.2}, "bad-model": 5}',
+        encoding="utf-8",
+    )
+
+    assert main(["doctor", "--pricing-file", str(pricing_file), "--format", "json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    check = next(item for item in payload["checks"] if item["name"] == "pricing_file")
+    assert check["status"] == "fail"
+    assert "1 of 2 entries valid" in check["detail"]
+    assert "'bad-model'" in check["detail"]
+    assert "'good-model'" not in check["detail"]
+
+
+def test_doctor_pricing_file_without_model_reports_a_repeated_key_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("openbench.cli.importlib.util.find_spec", _find_spec_fake())
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    pricing_file = tmp_path / "prices.json"
+    entry = '{"prompt_cost_per_1k_tokens": 0.1, "completion_cost_per_1k_tokens": 0.2}'
+    pricing_file.write_text(
+        f'{{"demo-model": {entry}, "demo-model": {entry}}}',
+        encoding="utf-8",
+    )
+
+    assert main(["doctor", "--pricing-file", str(pricing_file), "--format", "json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    check = next(item for item in payload["checks"] if item["name"] == "pricing_file")
+    assert check["status"] == "fail"
+    assert check["detail"].count("repeats the key") == 1
+    assert "entries valid" not in check["detail"]
+
+
 @pytest.mark.parametrize(
     ("contents", "message"),
     [

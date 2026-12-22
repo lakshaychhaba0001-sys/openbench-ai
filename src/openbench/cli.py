@@ -54,6 +54,7 @@ from openbench.judge import CRITERIA_PRESETS
 from openbench.metrics import create_metric
 from openbench.performance import (
     PricingConfig,
+    check_pricing_file_entries,
     estimate_local_tokens,
     format_cost_amount,
     load_pricing_file,
@@ -3360,27 +3361,19 @@ def _doctor_pricing_file_check(pricing_file: str, pricing_model: str | None) -> 
             "fix": None,
         }
 
-    # No --model: enumerate the entries, then validate each one through
-    # load_pricing_file so the rules (including repeated keys) stay in one place.
+    # No --model: check every entry through performance.py, so the rules stay
+    # in one place. A file-level problem (a repeated key, say) raises once and
+    # is reported as a single failing check, not once per entry.
     try:
-        data = json.loads(Path(pricing_file).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        data = None
-    if not isinstance(data, dict):
-        # Not readable as a JSON object: let load_pricing_file name the problem.
-        try:
-            load_pricing_file(pricing_file, "")
-        except ConfigurationError as exc:
-            detail = str(exc)
-        else:  # pragma: no cover - load_pricing_file always raises here
-            detail = f"Pricing file {pricing_file}: could not be checked."
+        results = check_pricing_file_entries(pricing_file)
+    except ConfigurationError as exc:
         return {
             "name": "pricing_file",
             "status": "fail",
-            "detail": detail,
+            "detail": str(exc),
             "fix": _DOCTOR_PRICING_FILE_FIX,
         }
-    if not data:
+    if not results:
         return {
             "name": "pricing_file",
             "status": "fail",
@@ -3389,13 +3382,8 @@ def _doctor_pricing_file_check(pricing_file: str, pricing_model: str | None) -> 
             "fix": _DOCTOR_PRICING_FILE_FIX,
         }
 
-    failures: list[str] = []
-    for name in data:
-        try:
-            load_pricing_file(pricing_file, name)
-        except ConfigurationError as exc:
-            failures.append(f"{name!r}: {exc}")
-    total = len(data)
+    failures = [f"{name!r}: {error}" for name, error in results if error is not None]
+    total = len(results)
     valid = total - len(failures)
     noun = "entry" if total == 1 else "entries"
     if failures:

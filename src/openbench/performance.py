@@ -76,13 +76,12 @@ PRICING_FILE_ENTRY_KEYS = frozenset(
 )
 
 
-def load_pricing_file(path: str | Path, model: str) -> PricingConfig:
-    """Read a JSON pricing file and return the `PricingConfig` of one model (v0.6.0).
+def _read_pricing_file(path: str | Path) -> tuple[Path, dict[str, Any]]:
+    """Read a pricing file as a JSON object, or raise for a file-level problem.
 
-    The file is a JSON object keyed by model name; each value is an object with
-    `prompt_cost_per_1k_tokens`, `completion_cost_per_1k_tokens` and an optional `currency`
-    (default `USD`). Every problem raises `ConfigurationError` with a message that names the
-    file, the model and the key, so the CLI can print it and exit 2.
+    Unreadable, not UTF-8, not JSON, a repeated key and a top level that is not
+    an object are problems with the file as a whole, so they raise here instead
+    of being reported once per entry.
     """
     pricing_path = Path(path)
     try:
@@ -117,6 +116,18 @@ def load_pricing_file(path: str | Path, model: str) -> PricingConfig:
         raise ConfigurationError(
             f"pricing file {pricing_path} must be a JSON object keyed by model name"
         )
+    return pricing_path, data
+
+
+def load_pricing_file(path: str | Path, model: str) -> PricingConfig:
+    """Read a JSON pricing file and return the `PricingConfig` of one model (v0.6.0).
+
+    The file is a JSON object keyed by model name; each value is an object with
+    `prompt_cost_per_1k_tokens`, `completion_cost_per_1k_tokens` and an optional `currency`
+    (default `USD`). Every problem raises `ConfigurationError` with a message that names the
+    file, the model and the key, so the CLI can print it and exit 2.
+    """
+    pricing_path, data = _read_pricing_file(path)
     for name, entry in data.items():
         if not isinstance(entry, dict):
             raise ConfigurationError(
@@ -130,7 +141,16 @@ def load_pricing_file(path: str | Path, model: str) -> PricingConfig:
             f"pricing file {pricing_path} has no entry for model {model!r} (the file has: {known})"
         )
 
-    entry = data[model]
+    return _pricing_entry_config(pricing_path, model, data[model])
+
+
+def _pricing_entry_config(pricing_path: Path, model: str, entry: Any) -> PricingConfig:
+    """Validate one pricing-file entry, or raise naming the file, model and key."""
+    if not isinstance(entry, dict):
+        raise ConfigurationError(
+            f"pricing file {pricing_path}: the entry for model {model!r} must be an object "
+            "with the rate fields"
+        )
     unknown = sorted(set(entry) - PRICING_FILE_ENTRY_KEYS)
     if unknown:
         raise ConfigurationError(
@@ -169,6 +189,26 @@ def load_pricing_file(path: str | Path, model: str) -> PricingConfig:
         completion_cost_per_1k_tokens=rates["completion_cost_per_1k_tokens"],
         currency=currency.strip(),
     )
+
+
+def check_pricing_file_entries(path: str | Path) -> list[tuple[str, str | None]]:
+    """Check every entry of a pricing file, for `doctor` without `--model` (#447).
+
+    Returns one ``(model, error)`` pair per entry, with ``error`` None for a
+    valid entry, so one bad entry never makes the good ones look invalid. A
+    problem with the file as a whole (unreadable, not JSON, a repeated key, a
+    top level that is not an object) raises `ConfigurationError` once instead.
+    """
+    pricing_path, data = _read_pricing_file(path)
+    results: list[tuple[str, str | None]] = []
+    for name, entry in data.items():
+        try:
+            _pricing_entry_config(pricing_path, name, entry)
+        except ConfigurationError as exc:
+            results.append((name, str(exc)))
+        else:
+            results.append((name, None))
+    return results
 
 
 @dataclass(frozen=True)
