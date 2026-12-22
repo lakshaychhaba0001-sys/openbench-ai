@@ -277,10 +277,10 @@ def test_accepted_answers_valid_and_omitted(tmp_path: Path) -> None:
     records = [
         {
             "id": "r_001",
-            "category": "geography",
-            "prompt": "Abbreviate New York City.",
-            "expected_answer": "NYC",
-            "metadata": {"accepted_answers": ["New York City", "N.Y.C."]},
+            "category": "science",
+            "prompt": "Which gas do plants take in for photosynthesis?",
+            "expected_answer": "carbon dioxide",
+            "metadata": {"accepted_answers": ["CO2"]},
         },
         {
             "id": "r_002",
@@ -292,7 +292,7 @@ def test_accepted_answers_valid_and_omitted(tmp_path: Path) -> None:
     _write_lines(ds_file, [json.dumps(r) for r in records])
 
     dataset = DatasetLoader.load_file(ds_file)
-    assert dataset.records[0].accepted_answers == ["New York City", "N.Y.C."]
+    assert dataset.records[0].accepted_answers == ["CO2"]
     assert dataset.records[1].accepted_answers == []
 
 
@@ -300,7 +300,7 @@ def test_accepted_answers_valid_and_omitted(tmp_path: Path) -> None:
     "bad_value",
     [
         [],
-        "New York City",
+        "CO2",
         [123],
         ["valid", ""],
         ["valid", "   "],
@@ -317,9 +317,9 @@ def test_accepted_answers_invalid_raises_validation_error(tmp_path: Path, bad_va
     }
     bad_row = {
         "id": "r_bad",
-        "category": "geography",
-        "prompt": "Abbreviate New York City.",
-        "expected_answer": "NYC",
+        "category": "science",
+        "prompt": "Which gas do plants take in for photosynthesis?",
+        "expected_answer": "carbon dioxide",
         "metadata": {"accepted_answers": bad_value},
     }
     _write_lines(ds_file, [json.dumps(valid_row), json.dumps(bad_row)])
