@@ -104,3 +104,19 @@ openbench providers check mock
 openbench providers check ollama --endpoint http://localhost:11434 --model llama3.2
 openbench providers check huggingface --model gpt2
 ```
+
+Example text output of `openbench providers list` (from a current install):
+
+```
+Registered Model Providers (8):
+  - anthropic: Native Anthropic Messages API (/v1/messages, standard library only).
+  - gemini: Native Google Gemini generateContent API (standard library only).
+  - huggingface_transformers (aliases: hf, huggingface) [experimental]: Local Hugging Face transformers text-generation pipeline adapter (Experimental).
+  - local_callable: Wraps a user-supplied Python callable `fn(prompt) -> str | dict`.
+  - local_lookup [mock]: Deterministic in-memory ID lookup adapter for testing.
+  - mock [mock]: Deterministic mock provider for offline tests, CLI examples, and retry/failure simulation. Never represents a real language model.
+  - ollama: Local Ollama HTTP API adapter (/api/generate and /api/tags).
+  - openai_compatible (aliases: openai, openai-compatible): OpenAI-compatible chat completions API (vLLM, LM Studio, llama.cpp server, hosted APIs).
+```
+
+Providers that have short names show them after the primary identifier (for example `openai_compatible (aliases: openai, openai-compatible)`). The `--format json` form includes an `aliases` list for every provider; the list is empty when a provider has no aliases.
