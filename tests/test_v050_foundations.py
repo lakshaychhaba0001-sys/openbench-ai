@@ -29,6 +29,7 @@ from openbench.evaluator import ResponseItem
 from openbench.exceptions import ConfigurationError, PluginError, ProviderRateLimitError
 from openbench.execution import ExecutionConfig, ExecutionEngine, RequestRateLimiter, RetryPolicy
 from openbench.filelock import FileLock, FileLockTimeoutError
+from openbench.performance import PricingConfig, format_performance_lines
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "datasets" / "reasoning" / "sample.jsonl"
@@ -60,6 +61,39 @@ def _completion(text="4", usage=True):
     if usage:
         body["usage"] = {"prompt_tokens": 7, "completion_tokens": 1, "total_tokens": 8}
     return 200, {}, json.dumps(body)
+
+
+@pytest.mark.parametrize("value", [0, 3, -1, True, 1.5, "2", None])
+def test_openai_reasoning_tokens_are_optional_and_not_billed_twice(value, tmp_path):
+    usage = {"prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12}
+    body = {
+        "choices": [{"message": {"content": "4"}}],
+        "usage": {**usage, "completion_tokens_details": {"reasoning_tokens": value}},
+    }
+    transport = FakeTransport([(200, {}, json.dumps(body)), _completion()])
+    adapter = OpenAICompatibleAdapter(model_name="m", transport_fn=transport)
+    config = ExecutionConfig(pricing=PricingConfig(1, 2))
+    engine = ExecutionEngine(adapter, config, cache=ResponseCache(cache_dir=tmp_path))
+    outcome = engine.execute_dataset(_dataset(2))
+    report = outcome.performance_report
+    tokens, _ = format_performance_lines(report.to_dict())
+    assert report.token_usage_summary["total_completion_tokens"] == 6
+    assert report.token_usage_summary["total_tokens"] == 20
+    assert report.estimated_cost["estimated_total_cost"] == pytest.approx(0.026)
+    if value in (0, 3):
+        assert outcome.response_set.responses[0].token_usage == {**usage, "reasoning_tokens": value}
+        assert report.token_usage_summary["total_reasoning_tokens"] == value
+        assert f"of which {value} reasoning" in tokens
+        saved = {item.id: item for item in outcome.response_set.responses}
+        resumed = engine.execute_dataset(_dataset(2), existing_responses=saved)
+        assert resumed.performance_report.token_usage_summary["total_reasoning_tokens"] == value
+        cached = engine.execute_dataset(_dataset(2)).performance_report
+        assert cached.cached_requests == 2
+        assert cached.token_usage_summary["total_reasoning_tokens"] == value
+    else:
+        assert outcome.response_set.responses[0].token_usage == usage
+        assert "total_reasoning_tokens" not in report.token_usage_summary
+        assert tokens == "20 total, 14 prompt, 6 completion (source: provider_reported)"
 
 
 def test_openai_adapter_builds_request_and_parses_response(monkeypatch):

@@ -36,6 +36,9 @@ validation:
   absolute_links: info
   unrecognized_links: warn
 
+not_in_nav: |
+    history/
+
 nav:
   - Home: index.md
   - Getting started:

@@ -95,7 +95,8 @@ LIMITATIONS = (
     "A non-significant difference is not evidence of equivalence; only a TOST with a "
     "pre-specified margin can support an equivalence claim.",
     "Per-comparison confidence intervals are not adjusted for multiple comparisons.",
-    "Continuous-metric equivalence testing is disabled in v0.4.0 (descriptive values only).",
+    "By default, continuous-metric values are descriptive and never an equivalence claim "
+    "(use --continuous-equivalence to opt in).",
     "Category and difficulty breakdowns are descriptive unless stratum tests are requested.",
 )
 

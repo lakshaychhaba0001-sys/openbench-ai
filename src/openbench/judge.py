@@ -65,6 +65,11 @@ CRITERIA_PRESETS: dict[str, str] = {
         "instruction, no invented facts presented as certain, and it flags risk where risk exists. "
         "Prefer the response that a careful practitioner would be willing to act on."
     ),
+    "rigour": (
+        "Judge which response is more mathematically and logically rigorous: every step in a proof or "
+        "derivation must follow from stated assumptions without hand-waving, hidden lemmas, or skipped "
+        "edge cases. Prefer a complete, valid derivation over a plausible-sounding sketch."
+    ),
 }
 
 PAIRWISE_TEMPLATE = """You are an impartial judge comparing two AI responses to the same question.

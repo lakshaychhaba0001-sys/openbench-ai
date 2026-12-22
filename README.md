@@ -47,6 +47,24 @@ python examples/v040_workflow.py demo   # writes comparison, variability, prefer
 
 ---
 
+## Coming in v0.6.0
+
+v0.6.0 is in progress on `main` and not yet on PyPI. Its goal is to make OpenBench AI as useful to one person choosing a model for their own work as it is to a team running evaluations every week, while spending as few model calls as possible. The [roadmap](ROADMAP.md) lists what v0.6.0 will do at least; more can still be added from your ideas in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
+
+Planned:
+
+- **Which model for my work?** Bring a few of your own tasks and candidate models, and get one report with quality, tokens, cost, time and run-to-run noise side by side, which says honestly when a few tasks can't separate the models.
+- **Count the cost.** Tokens, cost and time in every comparison, with budget caps and a dry run that shows the estimate first. Prices are never built in.
+- **Tasks without an answer key**, **spending less to learn the same**, **comparing prompts and settings as well as models**, and **evaluation as a weekly routine** with a baseline check for CI.
+
+Already on `main` (see "Unreleased" in the [changelog](CHANGELOG.md)):
+
+- Token prices from the command line or a `--pricing-file`, `run --dry-run` with an estimated cost ceiling, reasoning tokens, and tokens and cost in `runs show`, `runs compare` and the dashboard.
+- The rubric judge metric `llm_judge`, judge criteria presets and the `regex_match` metric.
+- Native `anthropic` and `gemini` providers, clustered intervals, `rank --baseline`, and Bradley–Terry ratings for blind preferences.
+- HTML for `plan`, `judge`, `runs compare` and repeated-run variability.
+- `openbench doctor`, the built-in datasets inside the installed package, and 57 more built-in records, including Hindi, Gujarati and Telugu items.
+
 ## What's new in v0.5.0
 
 > **v0.5.1** adds smaller commands, fixes and documentation from contributors: `history compare`, cache maintenance, run filters, a Docker image, and output formats chosen from the `--output` file name. See the [changelog](CHANGELOG.md).

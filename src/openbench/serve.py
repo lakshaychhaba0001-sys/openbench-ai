@@ -86,9 +86,15 @@ class Dashboard:
         rows = []
         for r in runs:
             scores = ", ".join(f"{k}={fmt(v)}" for k, v in sorted((r.aggregate_scores or {}).items()))
-            cost = self._estimated_cost(self.manager.load_performance(r.run_id))
-            rows.append([r.run_id, r.status, f"{r.model_provider}:{r.model_name}" + (" [mock]" if r.is_mock_provider else ""),
-                         f"{r.completed_items}/{r.total_items}", scores, cost, r.repeat_group_id or "-", r.created_at])
+            perf_data = self.manager.load_performance(r.run_id)
+            cost = self._estimated_cost(perf_data)
+            tokens = self._token_total(perf_data)
+            rows.append([
+                r.run_id, r.status,
+                f"{r.model_provider}:{r.model_name}" + (" [mock]" if r.is_mock_provider else ""),
+                f"{r.completed_items}/{r.total_items}", scores, cost, tokens,
+                r.repeat_group_id or "-", r.created_at,
+            ])
         body = ["<h1>OpenBench AI dashboard</h1>",
                 f"<p class=\"meta\">Read-only view of <code>{esc(self.experiments_dir)}</code>. Nothing here changes your files.</p>",
                 f"<h2>Runs ({len(runs)})</h2>"]
@@ -117,8 +123,12 @@ class Dashboard:
         if all_groups:
             body.append(link_line("Group", "group", all_groups))
         if rows:
-            body.append(self._linked_table(["Run", "Status", "Model", "Items", "Scores", "Est. cost", "Group", "Created"], rows,
-                                           link_cols={0: "/runs/", 6: "/groups/"}))
+            headers = [
+                "Run", "Status", "Model", "Items", "Scores",
+                "Est. cost", "Tokens", "Group", "Created",
+            ]
+            links = {headers.index("Run"): "/runs/", headers.index("Group"): "/groups/"}
+            body.append(self._linked_table(headers, rows, link_cols=links))
         else:
             body.append("<p>No runs found.</p>")
         body.append(f"<h2>Repeat groups ({len(groups)})</h2>")
@@ -243,6 +253,16 @@ class Dashboard:
                     cells.append(f"<td>{esc(c)}</td>")
             body.append("<tr>" + "".join(cells) + "</tr>")
         return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
+
+    @staticmethod
+    def _token_total(perf_data: dict[str, Any]) -> str:
+        usage = perf_data.get("token_usage_summary")
+        if not isinstance(usage, dict) or usage.get("total_tokens") is None:
+            return "-"
+        total = str(usage["total_tokens"])
+        if usage.get("source") in ("locally_estimated", "mixed_provider_and_estimated"):
+            return f"{total} (est.)"
+        return total
 
     @staticmethod
     def _estimated_cost(perf_data: dict[str, Any]) -> str:

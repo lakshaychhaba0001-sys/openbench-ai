@@ -197,5 +197,14 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
                     "completion_tokens": c,
                     "total_tokens": total if isinstance(total, int) and not isinstance(total, bool) else p + c,
                 }
+                details = usage.get("completion_tokens_details")
+                if isinstance(details, dict):
+                    reasoning = details.get("reasoning_tokens")
+                    if (
+                        isinstance(reasoning, int)
+                        and not isinstance(reasoning, bool)
+                        and reasoning >= 0
+                    ):
+                        token_usage["reasoning_tokens"] = reasoning
         return ResponseItem(id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage)
 

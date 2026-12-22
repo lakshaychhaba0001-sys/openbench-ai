@@ -344,3 +344,49 @@ def test_regex_match_cli_list_and_evaluate(tmp_path: Path, capsys: pytest.Captur
     report_files = list(out_dir.glob("*.json"))
     assert report_files
     assert any("regex_match" in p.read_text(encoding="utf-8") for p in report_files)
+
+
+def test_exact_match_accepted_answers() -> None:
+    """ExactMatchMetric accepts expected_answer or any normalized entry in accepted_answers."""
+    record = DatasetRecord(
+        id="sci_001",
+        category="science",
+        prompt="Which gas do plants take in for photosynthesis?",
+        expected_answer="carbon dioxide",
+        metadata={"accepted_answers": ["CO2"]},
+    )
+    metric = ExactMatchMetric()
+
+    res_expected = metric.compute_item(record, "  Carbon   dioxide ")
+    assert res_expected.passed is True
+    assert res_expected.score == 1.0
+    assert res_expected.details["matched_answer"] == "carbon dioxide"
+
+    res_alt = metric.compute_item(record, "co2")
+    assert res_alt.passed is True
+    assert res_alt.score == 1.0
+    assert res_alt.details["matched_answer"] == "CO2"
+
+    res_miss = metric.compute_item(record, "oxygen")
+    assert res_miss.passed is False
+    assert res_miss.score == 0.0
+    assert res_miss.details["matched_answer"] is None
+
+    plain_record = _make_record(expected="180")
+    res_plain = metric.compute_item(plain_record, "180")
+    assert res_plain.passed is True
+    assert set(res_plain.details.keys()) == {"normalized_expected", "normalized_response"}
+
+
+def test_exact_match_ignores_accepted_answers_that_are_not_a_list() -> None:
+    """A plain string set from Python is not read one character at a time."""
+    record = DatasetRecord(
+        id="sci_002",
+        category="science",
+        prompt="Which gas do plants take in for photosynthesis?",
+        expected_answer="carbon dioxide",
+        metadata={"accepted_answers": "CO2"},
+    )
+    result = ExactMatchMetric().compute_item(record, "c")
+    assert result.passed is False
+    assert set(result.details.keys()) == {"normalized_expected", "normalized_response"}

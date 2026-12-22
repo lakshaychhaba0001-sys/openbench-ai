@@ -322,7 +322,9 @@ class DatasetAuditor:
     # -- checks -------------------------------------------------------------
 
     def audit(self, path: str | Path) -> AuditReport:
-        target = Path(path)
+        from openbench.catalog import resolve_dataset_path
+
+        target = resolve_dataset_path(path)
         if not target.exists():
             raise FileNotFoundError(f"Dataset path does not exist: {target}")
         records, findings, info = self._parse(target)

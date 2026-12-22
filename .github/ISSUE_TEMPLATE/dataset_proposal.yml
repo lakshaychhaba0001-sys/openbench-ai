@@ -48,7 +48,7 @@ body:
       label: Example item (JSONL schema)
       description: Paste one example record matching the `datasets/*/sample.jsonl` schema.
       value: |
-        {"id": "category_001", "category": "category", "prompt": "Your original prompt?", "expected_answer": "Unambiguous answer", "metadata": {"difficulty": "medium", "tags": ["example"], "keywords": ["answer"], "version": "0.6.0"}}
+        {"id": "category_001", "category": "category", "prompt": "Your original prompt?", "expected_answer": "Unambiguous answer", "metadata": {"difficulty": "medium", "tags": ["example"], "keywords": ["answer"], "version": "0.2.0"}}
       render: json
     validations:
       required: true

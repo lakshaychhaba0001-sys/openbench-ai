@@ -260,6 +260,7 @@ class ExecutionEngine:
                     prompt_tokens=p_tok,
                     completion_tokens=c_tok,
                     total_tokens=t_tok,
+                    reasoning_tokens=(prev_item.token_usage or {}).get("reasoning_tokens"),
                 )
             else:
                 pending_records.append(rec)
@@ -308,6 +309,7 @@ class ExecutionEngine:
                         prompt_tokens=p_tok,
                         completion_tokens=c_tok,
                         total_tokens=t_tok,
+                        reasoning_tokens=(cached_rec.token_usage or {}).get("reasoning_tokens"),
                     )
                     log_entry = {
                         "timestamp": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
@@ -398,6 +400,7 @@ class ExecutionEngine:
                             prompt_tokens=p_tok,
                             completion_tokens=c_tok,
                             total_tokens=t_tok,
+                            reasoning_tokens=(tok_usage or {}).get("reasoning_tokens"),
                         )
                         log_entry = {
                             "timestamp": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),

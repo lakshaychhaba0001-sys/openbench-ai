@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openbench-example-plugin"
+version = "0.1.0"
+description = "An offline example of OpenBench metric, provider, and dataset plugins"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["openbench-ai>=0.5.1"]
+
+[project.entry-points."openbench.metrics"]
+example_answer_match = "openbench_example_plugin:ExampleAnswerMatch"
+
+[project.entry-points."openbench.providers"]
+example_addition = "openbench_example_plugin:ExampleAdditionProvider"
+
+[project.entry-points."openbench.datasets"]
+example_addition_tasks = "openbench_example_plugin:load_addition_tasks"
+
+[tool.setuptools.packages.find]
+where = ["src"]
