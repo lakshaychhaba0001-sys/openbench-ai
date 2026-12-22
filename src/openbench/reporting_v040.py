@@ -414,7 +414,62 @@ def _pref_rows(p: dict[str, Any]) -> list[list[Any]]:
 PREF_HEADERS = ["model_a", "model_b", "breakdown", "group", "tasks_in_win_rate", "annotations", "win_rate_a_task_weighted", "ci_lower", "ci_upper", "win_rate_a_annotation_weighted", "tie_rate", "neither_rate", "a_wins", "b_wins", "ties", "neither"]
 
 
+PREFERENCE_WARNING = (
+    "Unblinded analysis: it joins annotations with the identity key. "
+    "Do not share it with annotators who are still annotating."
+)
+
+
+def _preference_summary(p: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    """Display rows for Markdown and HTML. CSV keeps the raw values and counts."""
+    headers = [
+        "Model A", "Model B", "Breakdown", "Group", "Tasks", "Annotations",
+        "A win rate (task-weighted)", "CI (bootstrap over tasks)",
+        "A win rate (annotation-weighted)", "Tie rate", "Neither rate",
+    ]
+    rows = [
+        [*r[:6], fmt(r[6]), f"[{fmt(r[7])}, {fmt(r[8])}]", fmt(r[9]), fmt(r[10]), fmt(r[11])]
+        for r in _pref_rows(p)
+    ]
+    return headers, rows
+
+
+def _annotator_table(p: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    headers = ["Annotator", "Annotations", "Tasks", "A", "B", "Tie", "Neither", "A win rate"]
+    rows = []
+    for name, stats in p["per_annotator"].items():
+        counts = stats["outcome_counts"]
+        rows.append([
+            name, stats["annotations"], stats["tasks"], counts["A"], counts["B"],
+            counts["tie"], counts["neither"], fmt(stats["win_rate_a_annotation_weighted"]),
+        ])
+    return headers, rows
+
+
+def _bradley_terry_table(bt: dict[str, Any]) -> tuple[list[str], list[list[Any]]]:
+    headers = ["Rank", "Model", "Log strength", "Strength", "Comparisons"]
+    rows = [
+        [bt["ranks"][m], m, fmt(bt["ratings"][m], 4), fmt(bt["strengths"][m], 4),
+         bt["comparisons_per_model"][m]]
+        for m in bt["order"]
+    ]
+    return headers, rows
+
+
+def _bradley_terry_summary(bt: dict[str, Any]) -> str:
+    cv = bt["convergence"]
+    return (
+        f"Comparisons used: {bt['comparisons']}; ties (half a win each): {bt.get('ties', 0)}; "
+        f"'neither' excluded: {bt.get('excluded_neither', 0)}. MM converged in {cv['iterations']} "
+        f"iteration(s) (tolerance {cv['tolerance']}, limit {cv['max_iterations']})."
+    )
+
+
 def render_preferences(payload: dict[str, Any], fmt_name: str) -> str:
+    if fmt_name == "html":
+        from openbench.html_report import render_preferences_html
+
+        return render_preferences_html(payload)
     if fmt_name == "json":
         return to_json(payload)
     if fmt_name == "csv":
@@ -422,10 +477,9 @@ def render_preferences(payload: dict[str, Any], fmt_name: str) -> str:
     if fmt_name != "markdown":
         raise ConfigurationError(f"Unsupported preference report format '{fmt_name}'")
     p = payload
-    lines = ["# OpenBench AI human preference analysis", "", "> Unblinded analysis: it joins annotations with the identity key. Do not share it with annotators who are still annotating.", ""]
+    lines = ["# OpenBench AI human preference analysis", "", f"> {PREFERENCE_WARNING}", ""]
     lines += [f"- Annotations: {p['annotation_count']}; annotators: {p['annotator_count']}; tasks: {p['task_count']}; unannotated tasks: {p['unannotated_tasks']}", f"- Outcome distribution (display space): {p['outcome_distribution_display_space']}", ""]
-    rows = [[r[0], r[1], r[2], r[3], r[4], r[5], fmt(r[6]), f"[{fmt(r[7])}, {fmt(r[8])}]", fmt(r[9]), fmt(r[10]), fmt(r[11])] for r in _pref_rows(p)]
-    lines += _table(["Model A", "Model B", "Breakdown", "Group", "Tasks", "Annotations", "A win rate (task-weighted)", "CI (bootstrap over tasks)", "A win rate (annotation-weighted)", "Tie rate", "Neither rate"], rows)
+    lines += _table(*_preference_summary(p))
     pb = p["position_bias"]
     lines += ["", f"- Position bias: share of decisive choices for response_1 = {fmt(pb['share_choosing_response_1'])}, CI {fmt_ci(pb['confidence_interval'])}"]
     for w in pb.get("warnings", []) + p.get("warnings", []):
@@ -438,7 +492,7 @@ def render_preferences(payload: dict[str, Any], fmt_name: str) -> str:
             lines.append(f"  - Cohen's kappa {pair['annotators'][0]} vs {pair['annotators'][1]}: {fmt(pair['cohens_kappa'])} over {pair['shared_tasks']} shared task(s)")
     lines.append(f"- {p['agreement']['note']}")
     lines += ["", "## Annotators", ""]
-    lines += _table(["Annotator", "Annotations", "Tasks", "A", "B", "Tie", "Neither", "A win rate"], [[k, v["annotations"], v["tasks"], v["outcome_counts"]["A"], v["outcome_counts"]["B"], v["outcome_counts"]["tie"], v["outcome_counts"]["neither"], fmt(v["win_rate_a_annotation_weighted"])] for k, v in p["per_annotator"].items()])
+    lines += _table(*_annotator_table(p))
     if p.get("elo"):
         e = p["elo"]
         lines += ["", "## Elo (optional, relative)", ""]
@@ -448,14 +502,8 @@ def render_preferences(payload: dict[str, Any], fmt_name: str) -> str:
         bt = p["bradley_terry"]
         lines += ["", "## Bradley-Terry ratings (optional, relative)", ""]
         if bt.get("available"):
-            lines += _table(
-                ["Rank", "Model", "Log strength", "Strength", "Comparisons"],
-                [[bt["ranks"][m], m, fmt(bt["ratings"][m], 4), fmt(bt["strengths"][m], 4), bt["comparisons_per_model"][m]] for m in bt["order"]],
-            )
-            cv = bt["convergence"]
-            lines += ["", f"- Comparisons used: {bt['comparisons']}; ties (half a win each): {bt.get('ties', 0)}; "
-                      f"'neither' excluded: {bt.get('excluded_neither', 0)}. MM converged in {cv['iterations']} "
-                      f"iteration(s) (tolerance {cv['tolerance']}, limit {cv['max_iterations']})."]
+            lines += _table(*_bradley_terry_table(bt))
+            lines += ["", f"- {_bradley_terry_summary(bt)}"]
         else:
             lines += ["Bradley-Terry ratings are **unavailable** for this pool; no ratings or ranks are shown."]
             for problem in bt.get("problems", []):

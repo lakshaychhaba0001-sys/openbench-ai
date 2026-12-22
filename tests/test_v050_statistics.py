@@ -645,6 +645,13 @@ def test_cli_preferences_compare_metric(tmp_path, capsys):
     assert main(["preferences", "analyze", "--key", str(out / "tasks.key.json"), "--annotations", str(ann),
                  "--compare-metric", "exact_match", "--metric-results", str(a), str(b), "--resamples", "200", "--format", "markdown"]) == 0
     assert "Agreement of `metric:exact_match`" in capsys.readouterr().out
+    assert main([
+        "preferences", "analyze", "--key", str(out / "tasks.key.json"), "--annotations", str(ann),
+        "--compare-metric", "exact_match", "--metric-results", str(a), str(b),
+        "--resamples", "200", "--format", "html",
+    ]) == 0
+    page = capsys.readouterr().out
+    assert "metric:exact_match" in page and "Decisive-task agreement" in page
 
 
 @pytest.fixture
@@ -673,7 +680,9 @@ def preference_analysis_args(tmp_path, capsys):
         ("prefs.json", "json", "{"),
         ("prefs.txt", "json", "{"),
         ("report", "json", "{"),
-        ("prefs.html", "json", "{"),
+        ("prefs.html", "html", "<!doctype html>"),
+        ("prefs.htm", "html", "<!doctype html>"),
+        ("prefs.HTML", "html", "<!doctype html>"),
     ],
 )
 def test_preferences_output_infers_format(
@@ -701,6 +710,60 @@ def test_preferences_explicit_format_overrides_extension(
     assert main([*preference_analysis_args, "--format", "csv", "--output", str(output)]) == 0
     assert capsys.readouterr().out == f"Preference analysis (csv) written to: {output}\n"
     assert output.read_text(encoding="utf-8").startswith("model_a,model_b,breakdown,")
+
+    html = tmp_path / "prefs.html"
+    assert main([*preference_analysis_args, "--format", "json", "--output", str(html)]) == 0
+    assert json.loads(html.read_text(encoding="utf-8"))["analysis"] == "preference_analysis"
+
+    json_path = tmp_path / "prefs.json"
+    assert main([*preference_analysis_args, "--format", "html", "--output", str(json_path)]) == 0
+    assert json_path.read_text(encoding="utf-8").startswith("<!doctype html>")
+
+
+def test_preferences_html_matches_json(tmp_path, capsys):
+    _, _, out, key = _prefs_setup(tmp_path, capsys)
+    # A second rater only sees tasks where A is first, so the two win rates differ.
+    rows = [
+        {"annotation_id": f"{rater}-{i}", "task_id": task["task_id"],
+         "annotator_id": rater, "outcome": "response_1"}
+        for i, task in enumerate(key["tasks"])
+        for rater in ("r1", "r2")
+        if rater == "r1" or task["display_order"] == "AB"
+    ]
+    ann = tmp_path / "ann.jsonl"
+    ann.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    args = [
+        "preferences", "analyze", "--key", str(out / "tasks.key.json"),
+        "--annotations", str(ann), "--resamples", "200", "--elo",
+    ]
+    assert main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    pair = report["pairs"][0]
+    stats = pair["overall"]
+    assert stats["win_rate_a_task_weighted"] != stats["win_rate_a_annotation_weighted"]
+    output = tmp_path / "report.html"
+    assert main([*args, "--output", str(output)]) == 0
+    page = output.read_text(encoding="utf-8")
+    assert "<script" not in page.lower() and "Content-Security-Policy" in page
+    assert page.index("Unblinded analysis") < page.index("<table")
+    assert "Bradley-Terry" not in page and "Elo" in page
+    assert "position_bias" in page and "annotator_imbalance" in page
+    assert "display space" in page and "model space" in page
+    assert "Methodology" in page and report["provenance"]["parameters_sha256"] in page
+    cells = [re.findall(r"<td[^>]*>(.*?)</td>", row) for row in re.findall(r"<tr>(.*?)</tr>", page)]
+    assert [str(len(rows)), "2", "12", "0"] in cells
+    groups = [("overall", "all", stats)]
+    for dim in ("category", "difficulty"):
+        groups.extend((dim, k, v) for k, v in pair[f"by_{dim}"].items())
+    for dim, label, group in groups:
+        ci = group["win_rate_a_confidence_interval"]
+        assert [
+            pair["model_a"]["source_id"], pair["model_b"]["source_id"], dim, label,
+            str(group["tasks_in_win_rate"]), str(group["annotations"]),
+            f"{group['win_rate_a_task_weighted']:.4f}", f"[{ci['lower']:.4f}, {ci['upper']:.4f}]",
+            f"{group['win_rate_a_annotation_weighted']:.4f}",
+            f"{group['tie_rate']:.4f}", f"{group['neither_rate']:.4f}",
+        ] in cells
 
 
 def test_preferences_stdout_defaults_to_json(capsys, preference_analysis_args):

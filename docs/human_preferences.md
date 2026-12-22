@@ -73,7 +73,10 @@ Files over 50 MB are refused. Parsing uses only `json` and `csv`, and imported t
 openbench preferences analyze --key private/tasks.key.json --annotations annotations.jsonl --elo --format markdown --output prefs.md
 ```
 
-Without `--format`, `preferences analyze` uses the `--output` extension (`.md`, `.markdown`, `.csv`, or `.json`) and defaults to JSON for stdout or filenames without a recognized extension.
+Without `--format`, `preferences analyze` uses the `--output` extension (`.md`, `.markdown`, `.csv`,
+`.json`, `.html` or `.htm`) and defaults to JSON for stdout or filenames without a recognized
+extension. An explicit `--format` takes precedence. Use `--format html` for a self-contained
+page that opens offline.
 
 **Win rates**
 
@@ -113,7 +116,8 @@ Analyse several model pairs at once by passing several keys, for example `--key 
 - A Bradley-Terry model is fitted to all comparisons at once by maximum likelihood (the MM algorithm, no extra dependencies), so unlike Elo it does not depend on update order.
 - Ties count as half a win for each model. `neither` annotations are excluded from the fit but remain in the win-rate summary and counts above.
 - Each model gets a strength, a log strength centred on the pool mean, and a rank. Exponentiating the difference between two log strengths gives their fitted odds. Models within `1e-9` of the highest log strength in a rank share that rank (for example, 1, 1, 3).
-- Bradley-Terry ratings are included in JSON and Markdown reports. CSV output keeps its fixed preference table and does not include them.
+- Bradley-Terry ratings are included in JSON, Markdown and HTML reports. CSV output keeps its
+  fixed preference table and does not include them.
 - The report includes the convergence tolerance and iteration count. If the comparison graph is disconnected, no finite fit exists, or the algorithm reaches its limit without converging, the report explains why ratings and ranks are unavailable.
 - *Assumptions and limits.* Log strengths are relative to this pool of models, prompts and annotators. The fit treats comparisons as independent and omits task clustering and annotator effects. It provides point estimates only.
 

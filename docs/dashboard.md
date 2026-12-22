@@ -19,6 +19,9 @@ when available.
 - There are no scripts or external files. Every value, including model names, is HTML-escaped,
   and the page sets a Content-Security-Policy that blocks scripts.
 
+`openbench preferences analyze` with `--format html` or `--output prefs.html` creates an
+unblinded page, so wait until annotators finish rating before sharing it with them.
+
 ## `openbench serve`: a read-only local dashboard
 
 Run evaluations in the terminal and use the browser to inspect their results. From the

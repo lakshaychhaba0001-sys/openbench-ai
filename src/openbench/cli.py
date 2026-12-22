@@ -1443,7 +1443,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--ratings",
         choices=["bradley-terry"],
         default=None,
-        help="v0.6.0: include maximum-likelihood Bradley-Terry ratings in JSON and Markdown "
+        help="v0.6.0: include maximum-likelihood Bradley-Terry ratings in JSON, Markdown and HTML "
         "(not CSV). Ties count as half a win.",
     )
     pa.add_argument(
@@ -1465,9 +1465,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write the report to this file instead of stdout.",
     )
     pa.add_argument(
-        "--format", choices=["json", "markdown", "csv"], default=None,
-        help="Report format. If omitted, infer it from --output (.md, .markdown, .csv, or .json). "
-        "Stdout and filenames without a recognized extension default to JSON.",
+        "--format", choices=["json", "markdown", "csv", "html"], default=None,
+        help="Report format. If omitted, infer it from --output (.md, .markdown, .csv, .json, "
+        ".html or .htm). Stdout and filenames without a recognized extension default to JSON. "
+        "v0.6.0: HTML writes a self-contained, unblinded report.",
     )
 
     return parser
@@ -3264,7 +3265,7 @@ def _handle_preferences(args: argparse.Namespace) -> int:
         {"annotation_file": str(a), "sha256": compute_file_sha256(a)} for a in args.annotations
     ] + [{"key_file": str(k), "sha256": compute_file_sha256(k)} for k in args.key]
     output_format = args.format or _format_from_output_extension(
-        args.output, ("json", "markdown", "csv"), default="json",
+        args.output, ("json", "markdown", "csv", "html"), default="json",
     )
     text = render_preferences(analysis, output_format)
     if args.output:

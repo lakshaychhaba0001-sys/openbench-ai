@@ -10,6 +10,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 
 ### Added
 - **`doctor --pricing-file` without `--model`** checks every entry in the pricing file and reports how many are valid, naming each invalid entry and its error in text and `--format json` output. With `--model`, the check is unchanged (#447).
+- **Preference reports:** `openbench preferences analyze --format html` or `--output prefs.html` (also `.htm`) writes a self-contained, unblinded report with win rates, confidence intervals, agreement and optional Bradley-Terry ratings (#440, #448).
 - **`exact_match` accepted answers:** an optional `metadata.accepted_answers` list of non-empty strings lets `exact_match` also accept any listed answer, normalised the same way as `expected_answer`, and records the answer that matched as `matched_answer` in the item details (#360, #365).
 - **Run comparisons (latency and cost per item):** `openbench runs compare` now shows median and 95th-percentile latency (in ms) and estimated cost per scored item for each run across text, JSON, Markdown, CSV and HTML reports. Missing values show as `n/a`, or `null` in JSON; CSV puts the currency in its own `cost_per_item_currency` column (#428, #436).
 - **Judge reports:** `openbench judge --format html` or `--output judge.html` (also `.htm`) produces a self-contained page with the measures, warnings and per-pair verdicts (#398, #415).
