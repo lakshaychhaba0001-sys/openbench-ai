@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections import defaultdict
 from collections.abc import Iterable
@@ -9,6 +10,7 @@ from importlib.resources import files
 from typing import Any
 from urllib.parse import urlencode
 
+from openbench.dashboard_messages import MESSAGES
 from openbench.experiments import ExperimentRecord
 from openbench.html_report import CSP, esc
 from openbench.metrics import METRIC_REGISTRY
@@ -69,9 +71,9 @@ def select(name: str, label: str, options: Iterable[tuple[str, str]], value: str
     return f'<select aria-label="{esc(label)}" name="{name}">{choices}</select>'
 
 
-def status_badge(status: str, zh: bool) -> str:
-    labels = {"completed": "已完成", "failed": "失败", "running": "运行中", "partial": "部分完成"}
-    label = labels.get(status, status) if zh else status.capitalize()
+def status_badge(status: str, view: View) -> str:
+    key = f"status_{status}"
+    label = view.tr(key) if key in MESSAGES["en"] else status.capitalize()
     kind = {"completed": "success", "failed": "danger"}.get(status, "muted")
     return f'<span class="badge {kind}"><i></i>{esc(label)}</span>'
 
@@ -86,16 +88,24 @@ class View:
     """The language and current query live in links, never in cookies or global state."""
 
     def __init__(self, lang: str = "", **query: str):
-        self.zh = lang == "zh"
+        self.lang = lang if lang in MESSAGES else "en"
         self.query = query
 
-    def tr(self, english: str, chinese: str) -> str:
-        return chinese if self.zh else english
+    def tr(self, key: str, **values: Any) -> str:
+        template = MESSAGES[self.lang].get(key, MESSAGES["en"][key])
+        return template.format(**values)
+
+    def run_count(self, count: int) -> str:
+        return self.tr("one_run" if count == 1 else "run_count", count=count)
+
+    def _params(self, query: dict[str, str]) -> dict[str, str]:
+        params = {k: v for k, v in query.items() if v and k != "lang"}
+        if self.lang != "en":
+            params["lang"] = self.lang
+        return params
 
     def url(self, path: str = "/", **query: str) -> str:
-        params = {k: v for k, v in query.items() if v}
-        if self.zh:
-            params["lang"] = "zh"
+        params = self._params(query)
         return esc(path + ("?" + urlencode(params) if params else ""))
 
     def current(self, path: str = "/", **changes: str) -> str:
@@ -105,11 +115,10 @@ class View:
         return self.url("/groups/" + group_id, metric=self.query.get("metric", ""))
 
     def hidden(self, *exclude: str) -> str:
-        params = {**self.query, "lang": self.tr("", "zh")}
         return "".join(
             f'<input type="hidden" name="{k}" value="{esc(v)}">'
-            for k, v in params.items()
-            if v and k not in exclude
+            for k, v in self._params(self.query).items()
+            if k not in exclude
         )
 
     def search(self, path: str, label: str) -> str:
@@ -117,12 +126,12 @@ class View:
         clear = ""
         if value:
             clear = (
-                f'<a aria-label="{self.tr("Clear search", "清空搜索")}" '
+                f'<a aria-label="{esc(self.tr("clear_search"))}" '
                 f'href="{self.current(path, q="", page="")}">{icon("close")}</a>'
             )
         return (
             f'<form class="search" role="search" action="{esc(path)}" method="get">'
-            f'{self.hidden("q", "page")}<button aria-label="{self.tr("Search", "搜索")}">'
+            f'{self.hidden("q", "page")}<button aria-label="{esc(self.tr("search"))}">'
             f'{icon("search")}</button><input aria-label="{esc(label)}" type="text" name="q" '
             f'value="{esc(value)}" placeholder="{esc(label)}">{clear}</form>'
         )
@@ -146,29 +155,54 @@ class View:
             f'<span>{esc(label)}</span>{icon("down")}</summary><div class="popup">{links}</div></details>'
         )
 
+    def _language_switch(self, path: str) -> str:
+        links = []
+        for code, messages in MESSAGES.items():
+            if code == self.lang:
+                continue
+            url = View(code).url(path, **self.query)
+            tag = esc(messages.get("html_lang", code))
+            name = esc(messages.get("language_name", code))
+            if len(MESSAGES) == 2:
+                return f'<a class="lang" href="{url}" lang="{tag}">{icon("language")}{name}</a>'
+            links.append(f'<a href="{url}" lang="{tag}">{name}</a>')
+        if not links:
+            return ""
+        current = esc(MESSAGES[self.lang].get("language_name", self.lang))
+        return (
+            f'<details name="menus" class="picker"><summary class="lang" aria-label="{esc(self.tr("language"))}">'
+            f"{icon('language')}{current}{icon('down')}</summary>"
+            f'<div class="popup">{"".join(links)}</div></details>'
+        )
+
     def frame(self, title: str, body: str, *, active: str = "overview", path: str = "/") -> str:
         t = self.tr
         nav = []
         for key, route, text in [
-            ("overview", "/", t("Overview", "概览")),
-            ("compare", "/compare", t("Compare", "运行对比")),
-            ("groups", "/groups", t("Repeat groups", "重复评测")),
-            ("reports", "/reports", t("Reports", "报告")),
+            ("overview", "/", t("overview")),
+            ("compare", "/compare", t("nav_compare")),
+            ("groups", "/groups", t("nav_groups")),
+            ("reports", "/reports", t("reports")),
         ]:
             selected = ' aria-current="page"' if key == active else ""
             nav.append(f'<a href="{self.url(route)}"{selected}>{icon(key)}{text}</a>')
-        switch = View(t("zh", "")).url(path, **self.query)
+        html_lang = MESSAGES[self.lang].get("html_lang", self.lang)
+        # Narrow screens show these labels next to cells instead of a table header.
+        labels = ";".join(
+            f"--label-{key}:{json.dumps(t(key), ensure_ascii=False)}"
+            for key in ("cost", "tokens", "response", "reference")
+        )
         styles = files("openbench").joinpath("dashboard.css").read_text(encoding="utf-8")
         return (
-            f'<!doctype html><html lang="{t("en", "zh-CN")}"><head><meta charset="utf-8">'
+            f'<!doctype html><html lang="{esc(html_lang)}"><head><meta charset="utf-8">'
             f'<meta http-equiv="Content-Security-Policy" content="{CSP}">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f"<title>{esc(title)} · OpenBench</title><style>{styles}</style></head><body>"
-            f'<a href="#main" class="skip">{t("Skip to content", "跳到正文")}</a>'
+            f'<title>{esc(title)} · OpenBench</title><style>{styles}</style></head><body style="{esc(labels)}">'
+            f'<a href="#main" class="skip">{t("skip_to_content")}</a>'
             f'<header><div class="wrap bar"><a class="brand" href="{self.url()}">'
-            f'{_LOGO}OpenBench</a><nav aria-label="{t("Workspace", "工作区")}">{"".join(nav)}</nav>'
-            f'<div class="tools"><span class="local"><i></i>{t("Read only", "只读模式")}</span>'
-            f'<a class="lang" href="{switch}">{icon("language")}{t("中文", "EN")}</a></div>'
+            f'{_LOGO}OpenBench</a><nav aria-label="{esc(t("workspace"))}">{"".join(nav)}</nav>'
+            f'<div class="tools"><span class="local"><i></i>{t("read_only")}</span>'
+            f"{self._language_switch(path)}</div>"
             f'</div></header><main id="main" class="wrap">{body}</main></body></html>'
         )
 
@@ -191,14 +225,16 @@ class View:
         parts = []
         if number > 1:
             parts.append(
-                f'<a href="{self.current(path, page=str(number - 1))}">{self.tr("Previous", "上一页")}</a>'
+                f'<a href="{self.current(path, page=str(number - 1))}">{self.tr("previous")}</a>'
             )
-        parts.append(f"<span>{self.tr('Page', '页')} {number} / {count}</span>")
+        parts.append(f"<span>{self.tr('page_number', number=number, count=count)}</span>")
         if number < count:
             parts.append(
-                f'<a href="{self.current(path, page=str(number + 1))}">{self.tr("Next", "下一页")}</a>'
+                f'<a href="{self.current(path, page=str(number + 1))}">{self.tr("next")}</a>'
             )
-        return (number - 1) * size, f'<nav class="pager" aria-label="Pages">{" ".join(parts)}</nav>'
+        label = esc(self.tr("pages"))
+        pager = f'<nav class="pager" aria-label="{label}">{" ".join(parts)}</nav>'
+        return (number - 1) * size, pager
 
     def empty(self, message: str, note: str = "") -> str:
         return f'<div class="empty">{icon("data")}<strong>{esc(message)}</strong>{esc(note)}</div>'
@@ -213,14 +249,14 @@ def _stability(view: View, analysis: dict[str, Any], metric: str) -> str:
     change_rate = changes["items_with_any_change_rate"]
     rows = [
         (
-            t("Identical responses", "各轮回答一致"),
-            t("Response in every run", "各轮均有回答的题目"),
+            t("identical_responses"),
+            t("every_run"),
             identity["items_with_identical_responses"],
             identity["items_with_response_in_every_repetition"],
         ),
         (
-            t("Score changed", "得分有变化"),
-            t("At least two valid scores", "至少有两次有效得分的题目"),
+            t("score_changed"),
+            t("valid_scores"),
             round(eligible * change_rate) if change_rate is not None else 0,
             eligible,
         ),
@@ -267,7 +303,7 @@ def score_panel(
         for r in records
     }
     if len(datasets) > 1:
-        return f'<div class="notice">{t("Select one dataset to chart its scores.", "选择同一份数据集后查看得分趋势。")}</div>'
+        return f'<div class="notice">{t("select_dataset")}</div>'
     # Independent runs have no position on a repetition axis. Keep them in the table.
     grouped = [line for line in series.values() if line[0][2].repeat_group_id]
     repeats = any(len({i for i, _, _ in line}) > 1 for line in grouped)
@@ -313,7 +349,7 @@ def score_panel(
         )
     indices = sorted({i for line in selected for i, _, _ in line})
     for i in indices[:: max(1, math.ceil(len(indices) / 6))]:
-        caption = t("Rep", "轮次") if repeats else t("Run", "运行")
+        caption = t("rep") if repeats else t("run")
         parts.append(f'<span class="tick" style="left:{x(i):.3f}%">{caption} {i + 1}</span>')
     lines: list[str] = []
     points: list[str] = []
@@ -374,13 +410,13 @@ def score_panel(
         series_values = [v for _, v, _ in series_data]
         avg = sum(series_values) / len(series_values)
         count = len(series_values)
-        summary = t(f"{count} runs", f"{count} 次运行") if count != 1 else t("1 run", "1 次运行")
+        summary = view.run_count(count)
         spread = ""
         if count > 1 and min(series_values) == max(series_values):
-            spread = t("Same score each time", "各轮得分一致")
+            spread = t("same_score")
         elif count > 1:
             spread = (
-                t("Range", "范围")
+                t("range")
                 + f" {score_label(min(series_values))} – {score_label(max(series_values))}"
             )
         key = f'<span class="swatch s{j}"></span>'
@@ -393,22 +429,17 @@ def score_panel(
             f"<div><b>{name_html}</b><strong>{score_label(avg)}</strong></div>{bar}"
             f'<div class="muted"><span>{summary}</span><span>{spread}</span></div></a>'
         )
-    caption = t("Score by repetition", "各轮得分") if repeats else t("Run scores", "运行得分")
-    alt = name + (" by repetition" if repeats else " by run")
+    caption = t("score_by_repetition") if repeats else t("run_scores")
+    alt = t("metric_by_repetition" if repeats else "metric_by_run", metric=name)
     notes = []
     if multiple:
-        notes.append(
-            t(
-                "First 4 groups" if repeats else "First 4 runs",
-                "前 4 组" if repeats else "前 4 次运行",
-            )
-        )
+        notes.append(t("first_groups" if repeats else "first_runs"))
     if repeats and len(grouped) < len(series):
-        notes.append(t("Independent runs appear in the table", "单次运行见下表"))
+        notes.append(t("independent_runs"))
     hint = " · ".join(notes)
-    side_title = t("Group averages", "分组均分") if repeats else t("Run summary", "运行摘要")
+    side_title = t("group_averages") if repeats else t("run_summary")
     if repeats and analysis and metric in analysis["metrics"]:
-        side_title = t("Group stability", "评测稳定性")
+        side_title = t("group_stability")
         summaries.append(_stability(view, analysis, metric))
     return (
         '<div class="insights"><section class="panel trend">'
@@ -434,10 +465,10 @@ def report_scores(view: View, payload: dict[str, Any]) -> str:
     if identity:
         identical = identity["items_with_identical_responses"]
         complete = identity["items_with_response_in_every_repetition"]
-        label = t("Exact response identity", "各轮回答一致")
+        label = t("exact_response_identity")
         ratio = f"{esc(identical)} / {esc(complete)}" if complete else "—"
         note = f"<small>{label} · {ratio}</small>"
-    columns = "".join(f"<th>{t('Rep', '轮次')} {i + 1}</th>" for i in range(count))
+    columns = "".join(f"<th>{t('rep')} {i + 1}</th>" for i in range(count))
     rows: list[str] = []
     for name, values in scores.items():
         cells = []
@@ -456,7 +487,7 @@ def report_scores(view: View, payload: dict[str, Any]) -> str:
             f'<tr class="s{len(rows) % 4}"><td>{esc(metric_name(name))}</td>{"".join(cells)}</tr>'
         )
     return (
-        f'<section class="panel"><div class="table-top"><h2>{t("Scores by repetition", "得分明细")}</h2>{note}</div>'
-        f'<div class="scroll"><table class="score-matrix"><thead><tr><th>{t("Metric", "指标")}</th>{columns}</tr></thead>'
+        f'<section class="panel"><div class="table-top"><h2>{t("scores_by_repetition")}</h2>{note}</div>'
+        f'<div class="scroll"><table class="score-matrix"><thead><tr><th>{t("metric")}</th>{columns}</tr></thead>'
         f"<tbody>{''.join(rows)}</tbody></table></div></section>"
     )

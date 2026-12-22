@@ -81,7 +81,7 @@ small { display: block; }
 .skip:focus { top: 0; }
 .wrap { width: min(100% - clamp(40px, 8vw, 148px), 1380px); margin-inline: auto; }
 header { background: var(--surface); border-bottom: 1px solid var(--line); }
-.bar, .brand, .bar nav, .bar a, .tools, .local, .actions, .row,
+.bar, .brand, .bar nav, .bar a, .tools, .local, .lang, .actions, .row,
 .page-head, .btn, .facts, .facts span, .legend, .legend a, .badge, .search, .back,
 .entry, .entry > a, .tabs, .tabs a, .series > div, .pager, .metadata summary {
   display: flex; align-items: center;
@@ -317,7 +317,8 @@ td a:hover b, td a:hover small { color: var(--accent); }
   .brand { font-size: 19px; }
   .logo { width: 28px; height: 28px; }
   .tools { font-size: 12px; }
-  .bar nav { order: 3; flex: 1 0 100%; min-width: 0; height: 42px; gap: 8px; justify-content: space-between; font-size: 13px; }
+  .bar nav { order: 3; flex: 1 0 100%; min-width: 0; gap: 8px; justify-content: space-between; font-size: 13px; }
+  .bar nav a { height: auto; min-height: 42px; white-space: normal; text-align: center; line-height: 1.3; }
   main.wrap { padding-block: 20px 32px; }
   h1 { font-size: 25px; }
   .page-head { gap: 15px; margin-bottom: 16px; }
@@ -360,9 +361,8 @@ td a:hover b, td a:hover small { color: var(--accent); }
   .run-table tr td:nth-child(even), .run-table tr td:last-child { text-align: right; }
   .run-table tr td:nth-child(5) { grid-column: 1/-1; background: var(--quiet); padding: 6px 10px; border-radius: 7px; }
   .run-table tr td:nth-child(6) { text-align: left; }
-  .run-table tr td:nth-child(6)::before { content: "Cost · "; color: var(--subtle); }
-  .run-table tr td:nth-child(6):lang(zh)::before { content: "费用 · "; }
-  .run-table tr td:nth-child(7)::after { content: " Tokens"; color: var(--subtle); }
+  .run-table tr td:nth-child(6)::before { content: var(--label-cost) " · "; color: var(--subtle); }
+  .run-table tr td:nth-child(7)::after { content: " " var(--label-tokens); color: var(--subtle); }
   .run-table tr td:nth-child(7) { text-align: right; }
   .run-table tr td:nth-child(8) { text-align: left; }
   .run-table td:nth-child(8) a { max-width: none; }
@@ -396,6 +396,7 @@ td a:hover b, td a:hover small { color: var(--accent); }
 .paired-info { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 14px; font-size: 13px; padding: 15px 20px; background: var(--quiet); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 14px 14px; }
 .pair:has(+ .paired-info) { border-radius: 14px 14px 0 0; }
 .paired-info span:first-child { margin-right: auto; color: var(--subtle); }
+.paired-info small { flex-basis: 100%; }
 .paired-info b { font-size: 14px; }
 .paired-info .icon { color: var(--subtle); }
 .report-links { margin-bottom: 16px; }
@@ -427,10 +428,8 @@ td a:hover b, td a:hover small { color: var(--accent); }
   .items td:nth-child(2) { color: var(--subtle); font-size: 12px; }
   .items td:nth-child(3) { font-size: 14px; font-weight: 560; }
   .items td:nth-child(4)::before, .items td:nth-child(5)::before { font-size: 12px; font-weight: 550; display: block; color: var(--subtle); }
-  .items td:nth-child(4)::before { content: "Response"; }
-  .items td:nth-child(5)::before { content: "Reference"; }
-  .items td:nth-child(4):lang(zh)::before { content: "模型回答"; }
-  .items td:nth-child(5):lang(zh)::before { content: "参考答案"; }
+  .items td:nth-child(4)::before { content: var(--label-response); }
+  .items td:nth-child(5)::before { content: var(--label-reference); }
 }
 @media (max-width: 720px) {
   .run-table tr td:first-child:has(input) { padding-left: 23px; }

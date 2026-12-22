@@ -103,6 +103,67 @@ def test_overview_search_and_locale_keep_matching_run_links(workspace, http):
     assert "&lt;script&gt;" in http("/", q="<script>")
 
 
+def test_language_switch_uses_the_catalog_and_preserves_filters(workspace, http, monkeypatch):
+    from openbench.dashboard_messages import MESSAGES
+
+    _, a, b = workspace
+    monkeypatch.setitem(
+        MESSAGES,
+        "fr",
+        {
+            "language_name": "Français",
+            "overview": "Aperçu",
+            "status": "État",
+            "response": "Réponse",
+        },
+    )
+    page = http("/", lang="fr", q="test-model")
+    assert '<html lang="fr">' in page and "Aperçu" in page and "<th>État</th>" in page
+    assert "Evaluation overview" in page and "<th>Dataset</th>" in page  # English fallback
+    assert 'href="/?q=test-model&amp;lang=zh"' in page and 'href="/?q=test-model"' in page
+    assert f'href="/runs/{a.run_id}?lang=fr"' in page
+    assert 'name="lang" value="fr"' in page
+    run = http(f"/runs/{a.run_id}", lang="fr")
+    assert "<th>Réponse</th>" in run and "--label-response:&quot;Réponse&quot;" in run
+    params = dict(base=a.run_id, candidate=b.run_id, metric="exact_match", change="lower")
+    compare = http("/compare", **params, lang="zh")
+    target = urlencode({**params, "lang": "fr"}).replace("&", "&amp;")
+    assert "Français" in compare and f'href="/compare?{target}"' in compare
+    assert http("/", lang="unregistered") == http("/")
+
+
+@pytest.mark.parametrize(
+    ("components", "english", "chinese"),
+    [
+        (
+            {"share_repetition": 0.25},
+            "Re-running explains 25% of the variation in scores. The choice of questions explains 75%.",
+            "重复运行解释了 25% 的得分波动，题目差异解释了 75%。",
+        ),
+        ({"share_repetition": 0.0}, "Re-running explains 0%", "重复运行解释了 0%"),
+        ({"share_repetition": None}, "All scores are identical", "各次得分相同"),
+        ({"unavailable_reason": "too few items"}, "Not enough data", "有效数据不足"),
+    ],
+)
+def test_group_translates_variability_without_a_summary(
+    workspace, monkeypatch, components, english, chinese
+):
+    from openbench import stats
+
+    dashboard, run, _ = workspace
+    decompose = stats.decompose_variability
+
+    def without_summary(*args, **kwargs):
+        analysis = decompose(*args, **kwargs)
+        for metric in analysis["metrics"].values():
+            metric["variance_components"] = {"components": components}
+        return analysis
+
+    monkeypatch.setattr(stats, "decompose_variability", without_summary)
+    assert english in dashboard.group(run.repeat_group_id)
+    assert chinese in dashboard.group(run.repeat_group_id, lang="zh")
+
+
 def test_overview_metric_switch_uses_saved_scores_and_repetition_indices(workspace):
     dashboard, a, b = workspace
     html = dashboard.index(metric="keyword_coverage")
@@ -168,6 +229,7 @@ def test_duplicate_ids_on_both_sides_remain_searchable_as_unpaired(workspace):
 
     page = dashboard.compare(a.run_id, b.run_id, change="unpaired")
     assert page.count('class="panel match"') == 3 and "Paired mean" not in page
+    assert "openbench analyze" not in page
     found = dashboard.compare(a.run_id, b.run_id, change="unpaired", q="ID_0")
     assert "id_0" in found and "id_1" not in found and "Missing or duplicate ID" in found
 
@@ -274,6 +336,8 @@ def test_comparison_separates_invalid_items_and_reports_paired_means(workspace, 
     _, a, b = workspace
     page = http("/compare", base=a.run_id, candidate=b.run_id)
     assert "Paired mean" in page
+    assert "confidence intervals and tests" in page and "openbench analyze" in page
+    assert "置信区间和检验" in http("/compare", base=a.run_id, candidate=b.run_id, lang="zh")
     assert "0.6667" in page and "1.0000" in page
     assert "−0.3333" in page
     # Filtering the card list by direction must not change the displayed comparison baseline.

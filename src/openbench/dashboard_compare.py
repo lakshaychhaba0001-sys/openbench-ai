@@ -61,33 +61,29 @@ def _pair_selector(view: View, records: list[ExperimentRecord], a: str, b: str) 
     for r in records:
         rep = ""
         if r.repeat_group_id:
-            rep = f"{t('Repetition', '轮次')} {r.repetition_index + 1} · "
+            rep = f"{t('repetition')} {r.repetition_index + 1} · "
         choices.append((r.run_id, f"{rep}{r.model_name} · {r.run_id} · {r.dataset_identifier}"))
-    baseline, candidate = t("Baseline", "基准运行"), t("Candidate", "对比运行")
+    baseline, candidate = t("baseline"), t("candidate")
     return (
         '<form class="pair panel" action="/compare" method="get">'
         f"{view.hidden('base', 'candidate', 'page', 'q', 'change')}"
         f"<label><span>A · {baseline}</span>{select('base', baseline, choices, a)}</label>"
-        f'<a class="btn" aria-label="{t("Swap runs", "交换两次运行")}" '
+        f'<a class="btn" aria-label="{esc(t("swap_runs"))}" '
         f'href="{view.current("/compare", base=b, candidate=a, page="")}">{icon("compare")}</a>'
         f"<label><span>B · {candidate}</span>{select('candidate', candidate, choices, b)}</label>"
-        f'<button class="btn primary">{t("Compare", "对比")}{icon("arrow")}</button></form>'
+        f'<button class="btn primary">{t("compare")}{icon("arrow")}</button></form>'
     )
 
 
 def _response(item: ItemEvaluationResult | None, side: str, metric: str, view: View) -> str:
     if item is None:
-        return f'<div class="response">{side} · {view.tr("Missing or duplicate ID", "缺失或重复 ID")}</div>'
+        return f'<div class="response">{side} · {view.tr("missing_id")}</div>'
     score = item.metrics.get(metric)
     valid = (
         item.status == "evaluated" and item.is_valid_response and item.model_response is not None
     )
     value = fmt(score.score) if valid and score and score_number(score.score) is not None else "—"
-    text = (
-        item.model_response
-        if item.model_response is not None
-        else view.tr("No response", "未返回回答")
-    )
+    text = item.model_response if item.model_response is not None else view.tr("no_response")
     return (
         f'<div class="response"><div class="row"><b>{side}</b><code>{esc(value)}</code></div>'
         f'<div class="answer" dir="auto">{esc(text)}</div></div>'
@@ -111,24 +107,22 @@ def compare_runs(
         key=lambda r: (r.created_at, r.repetition_index, r.run_id),
         reverse=True,
     )
-    title = t("Compare runs", "运行对比")
+    title = t("comparison_title")
     body = view.title(
         title,
-        f"<p>{t('Compare saved answers and scores on the same dataset.', '在同一数据集上对照两次运行的回答与得分。')}</p>",
+        f"<p>{t('comparison_description')}</p>",
     )
 
     def render(contents: str) -> str:
         return view.frame(title, body + contents, active="compare", path="/compare")
 
     if len(records) < 2:
-        return render(
-            view.empty(t("Save at least two runs to compare.", "需要至少两次已保存的运行。"))
-        )
+        return render(view.empty(t("need_two_runs")))
     by_id = {r.run_id: r for r in records}
     if pick is not None:
         selected = [r.run_id for r in records if r.run_id in pick]
         if len(pick) != 2 or len(selected) != 2:
-            message = t("Select two distinct runs", "请选择两次不同的运行")
+            message = t("select_two_runs")
             first = selected[0] if selected else records[0].run_id
             return render(
                 f'<p class="notice">{message}</p>' + _pair_selector(view, records, first, first)
@@ -144,27 +138,20 @@ def compare_runs(
         others = [r for r in records if r != right]
         left = next((r for r in others if _same_dataset(r, right)), others[0])
     if not left or not right:
-        return render(view.empty(t("Run not found.", "找不到指定的运行。")))
+        return render(view.empty(t("run_not_found")))
     view.query.update(base=left.run_id, candidate=right.run_id)
     body += _pair_selector(view, records, left.run_id, right.run_id)
     if left.run_id == right.run_id:
-        return render(view.empty(t("Choose two different runs.", "请选择两次不同的运行。")))
+        return render(view.empty(t("different_runs")))
     if not _same_dataset(left, right):
-        return render(
-            view.empty(
-                t(
-                    "Choose runs from the same dataset. The dataset checksums must match.",
-                    "请选择数据校验值相同的两次运行。",
-                )
-            )
-        )
+        return render(view.empty(t("same_dataset")))
     try:
         saved_a = manager.load_evaluation(left.run_id)
         saved_b = manager.load_evaluation(right.run_id)
         a = _unique(saved_a.individual_results)
         b = _unique(saved_b.individual_results)
     except (OSError, ValueError, KeyError, TypeError, OpenBenchError):
-        return render(view.empty(t("A saved evaluation is unavailable.", "一份评测结果不可用。")))
+        return render(view.empty(t("unavailable_evaluation")))
     # Even if every ID is ambiguous, the runs can still share metrics.
     metrics = sorted(
         {k for row in saved_a.individual_results for k in row.metrics}
@@ -172,7 +159,7 @@ def compare_runs(
         key=lambda k: (k != "exact_match", k),
     )
     if not metrics:
-        return render(view.empty(t("No shared item metrics.", "没有可对比的共同指标。")))
+        return render(view.empty(t("no_shared_metrics")))
     if metric not in metrics:
         metric = metrics[0]
     view.query["metric"] = metric
@@ -181,10 +168,7 @@ def compare_runs(
     )
     compatible = _compatible(saved_a, saved_b, metric)
     if not compatible:
-        warning = t(
-            "Scoring settings differ. Compare the answers below or select another metric. Score changes are unavailable.",
-            "两次运行的评分设置或指标版本不同。可以对照原始回答，或切换指标查看差值。",
-        )
+        warning = t("incompatible_scoring")
         body += f'<p class="notice">{warning}</p>'
         change = ""
         view.query["change"] = ""
@@ -217,11 +201,11 @@ def compare_runs(
         counts[kind] += 1
         pairs.append((key, x, y, delta, kind))
     tabs = {
-        "": t("All", "全部"),
-        "lower": t("Lower", "下降"),
-        "higher": t("Higher", "上升"),
-        "same": t("Unchanged", "不变"),
-        "unpaired": t("Unpaired", "未配对"),
+        "": t("all"),
+        "lower": t("lower"),
+        "higher": t("higher"),
+        "same": t("unchanged"),
+        "unpaired": t("unpaired"),
     }
     if change not in tabs:
         change = ""
@@ -243,20 +227,21 @@ def compare_runs(
         direction = "higher" if shift > 0 else "lower" if shift < 0 else "same"
         delta_label = f"{shift:+.4f}".replace("-", "−") if shift else "0.0000"
         body += (
-            f'<div class="paired-info"><span>{t("Paired mean", "配对均分")} · {esc(metric_name(metric))} '
+            f'<div class="paired-info"><span>{t("paired_mean")} · {esc(metric_name(metric))} '
             f"({len(paired)})</span><b>A &nbsp;{fmt(mean_a)}</b>{icon('arrow')}<b>B &nbsp;{fmt(mean_b)}</b>"
-            f'<span class="change {direction}">{delta_label}</span></div>'
+            f'<span class="change {direction}">{delta_label}</span>'
+            f"<small>{t('paired_hint')}</small></div>"
         )
     if change:
         pairs = [p for p in pairs if p[-1] == change]
     pairs.sort(key=lambda p: (p[3] is None, p[3]))
     body += (
         f'<div class="row toolbar"><div class="tabs">{links}</div><div class="actions">'
-        f"{view.search('/compare', t('Find a sample', '查找样本'))}{picker}</div></div>"
-        f'<p class="aside">{t("Change = B − A. Only matching IDs, prompts and references with valid scores are paired.", "变化量 = B − A。仅对题号、题目、参考答案一致且有有效分数的回答计算差值。")}</p>'
+        f"{view.search('/compare', t('find_sample'))}{picker}</div></div>"
+        f'<p class="aside">{t("pairing_rule")}</p>'
     )
     if not pairs:
-        return render(view.empty(t("No matching samples", "没有符合条件的样本")))
+        return render(view.empty(t("no_matching_samples")))
     offset, pager = view.pagination("/compare", page, len(pairs), 50)
     cards = []
     for key, x, y, delta, kind in pairs[offset : offset + 50]:
@@ -273,7 +258,7 @@ def compare_runs(
             label = "" if same else side + " · "
             prompt += (
                 f'<div class="question">{label}{esc(item.prompt)}</div>'
-                f'<div class="reference">{t("Reference", "参考答案")} · {esc(item.expected_answer)}</div>'
+                f'<div class="reference">{t("reference")} · {esc(item.expected_answer)}</div>'
             )
         cards.append(
             f'<article class="panel match"><div class="row"><code>{esc(key)}</code>'

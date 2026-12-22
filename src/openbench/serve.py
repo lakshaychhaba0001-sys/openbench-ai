@@ -119,11 +119,11 @@ class Dashboard:
             reverse=sort != "oldest",
         )
         labels = {
-            "status": (t("Status", "状态"), "status"),
-            "provider": (t("Provider", "提供方"), "model_provider"),
-            "model": (t("Model", "模型"), "model_name"),
-            "dataset": (t("Dataset", "数据集"), "dataset_identifier"),
-            "group": (t("Group", "评测组"), "repeat_group_id"),
+            "status": (t("status"), "status"),
+            "provider": (t("provider"), "model_provider"),
+            "model": (t("model"), "model_name"),
+            "dataset": (t("dataset"), "dataset_identifier"),
+            "group": (t("group"), "repeat_group_id"),
         }
         options = {}
         quick = []
@@ -141,15 +141,15 @@ class Dashboard:
         active_line = ""
         if active:
             active_line = (
-                f'<p class="active-filters">{t("Active filters", "已筛选")}: {", ".join(active)}. '
-                f'<a href="{v.url()}">{t("Show all runs", "显示全部运行")}</a></p>'
+                f'<p class="active-filters">{t("active_filters")}: {", ".join(active)}. '
+                f'<a href="{v.url()}">{t("show_all_runs")}</a></p>'
             )
         filter_menu = (
-            f'<details name="menus" class="picker"><summary class="btn">{icon("filter")}{t("Filters", "筛选")}'
+            f'<details name="menus" class="picker"><summary class="btn">{icon("filter")}{t("filters")}'
             f"{' · ' + str(len(active)) if active else ''}</summary>"
-            f'<div class="popup filters">{"".join(quick) or t("No filters", "暂无选项")}</div></details>'
+            f'<div class="popup filters">{"".join(quick) or t("no_filters")}</div></details>'
         )
-        all_datasets = t("All datasets", "全部数据集")
+        all_datasets = t("all_datasets")
         datasets = v.picker(
             "/",
             "dataset",
@@ -169,46 +169,43 @@ class Dashboard:
             )
         compare = (
             f'<a class="btn primary" href="{v.url("/compare", base=base, candidate=candidate, metric=metric)}">'
-            f"{icon('compare')}{t('Compare runs', '对比运行')}</a>"
+            f"{icon('compare')}{t('compare_runs')}</a>"
         )
         models = len({(r.model_provider, r.model_name) for r in runs})
         items = sum(r.completed_items for r in runs)
         counts = [
-            ("runs", len(runs), t("run" if len(runs) == 1 else "runs", "次运行")),
-            ("groups", models, t("model" if models == 1 else "models", "个模型")),
-            ("data", items, t("item evaluated" if items == 1 else "items evaluated", "条评测记录")),
+            ("runs", v.run_count(len(runs))),
+            ("groups", t("one_model" if models == 1 else "model_count", count=models)),
+            ("data", t("one_item" if items == 1 else "item_count", count=items)),
         ]
         summary = (
             '<div class="facts">'
-            + "".join(f"<span>{icon(key)}{value:,} {label}</span>" for key, value, label in counts)
+            + "".join(f"<span>{icon(key)}{label}</span>" for key, label in counts)
             + "</div>"
         )
-        title = t("Evaluation overview", "评测概览")
+        title = t("evaluation_overview")
         body = [v.title(title, summary, datasets + compare), score_panel(v, runs)]
         sort_picker = v.picker(
             "/",
             "sort",
-            t("Oldest first", "最早优先") if sort == "oldest" else t("Newest first", "最新优先"),
+            t("oldest_first") if sort == "oldest" else t("newest_first"),
             [
-                ("", t("Newest first", "最新优先")),
-                ("oldest", t("Oldest first", "最早优先")),
+                ("", t("newest_first")),
+                ("oldest", t("oldest_first")),
             ],
             prefix="sort",
         )
         body.append(
             f'<section class="panel runs" id="runs"><div class="row table-top">'
-            f'<h2>{t("Runs", "运行记录")} ({len(runs)})</h2><div class="actions">'
-            f"{v.search('/', t('Search runs or models', '搜索运行或模型'))}{filter_menu}{sort_picker}</div>"
+            f'<h2>{t("runs")} ({len(runs)})</h2><div class="actions">'
+            f"{v.search('/', t('search_runs'))}{filter_menu}{sort_picker}</div>"
             f"</div>{active_line}"
         )
         if not runs:
             body.append(
                 v.empty(
-                    t("No runs found.", "没有找到运行记录。"),
-                    t(
-                        "Clear the filters or open a directory containing saved evaluations.",
-                        "清除筛选条件，或选择有评测记录的目录。",
-                    ),
+                    t("no_runs"),
+                    t("no_runs_hint"),
                 )
             )
         else:
@@ -222,31 +219,17 @@ class Dashboard:
 
     def _runs_table(self, v: View, runs: list[ExperimentRecord]) -> str:
         headers = (
-            [
-                "模型 / 运行",
-                "状态",
-                "数据集",
-                "题量",
-                "得分",
-                "预估费用",
-                "Tokens",
-                "评测组",
-                "创建时间",
-            ]
-            if v.zh
-            else [
-                "Model / Run",
-                "Status",
-                "Dataset",
-                "Items",
-                "Scores",
-                "Est. cost",
-                "Tokens",
-                "Group",
-                "Created",
-            ]
+            "model_run",
+            "status",
+            "dataset",
+            "items",
+            "scores",
+            "est_cost",
+            "tokens",
+            "group",
+            "created",
         )
-        head = "".join(f"<th>{h}</th>" for h in headers)
+        head = "".join(f"<th>{esc(v.tr(key))}</th>" for key in headers)
         rows = []
         allow_selection = len(runs) > 1
         for r in runs:
@@ -261,7 +244,7 @@ class Dashboard:
             if r.repeat_group_id:
                 gid = r.repeat_group_id
                 rep = r.repetition_index + 1
-                label = v.tr(f"Rep {rep}", f"第 {rep} 轮")
+                label = v.tr("rep_number", number=rep)
                 model += f'<span class="rep">{label}</span>'
                 group = f'<a href="{v.group_url(gid)}">{esc(gid)}</a>'
             run = (
@@ -270,19 +253,19 @@ class Dashboard:
             if allow_selection:
                 run += (
                     f'<input form="select-runs" type="checkbox" name="pick" value="{esc(r.run_id)}" '
-                    f'aria-label="{v.tr("Select", "选择")} {esc(r.run_id)}">'
+                    f'aria-label="{esc(v.tr("select"))} {esc(r.run_id)}">'
                 )
             when = esc(r.created_at)
             date = esc(r.created_at.split("T")[0])
             clock = esc(r.created_at[11:19]) if "T" in r.created_at else ""
             cells = [
                 run,
-                status_badge(r.status, v.zh),
+                status_badge(r.status, v),
                 f"{esc(getattr(r, 'dataset_identifier', '') or '—')}<small>{provider}</small>",
                 f"{esc(r.completed_items)}/{esc(r.total_items)}",
                 scores or "—",
                 esc(self._estimated_cost(perf)),
-                esc(self._token_total(perf)),
+                esc(self._token_total(perf, v)),
                 group,
                 f'<time datetime="{when}" title="{when}">{date}<small>{clock}</small></time>',
             ]
@@ -292,9 +275,9 @@ class Dashboard:
             control = (
                 '<form class="selection" action="/compare" method="get" id="select-runs">'
                 f"{v.hidden('status', 'provider', 'group', 'model', 'dataset', 'q', 'sort')}"
-                f"<span>{v.tr('Selected', '已选')}</span>"
-                f'<button type="reset" aria-label="{v.tr("Clear selection", "取消选择")}">{icon("close")}</button>'
-                f'<button type="submit" class="btn primary">{icon("compare")}{v.tr("Compare", "对比选中的运行")}</button></form>'
+                f"<span>{v.tr('selected')}</span>"
+                f'<button type="reset" aria-label="{esc(v.tr("clear_selection"))}">{icon("close")}</button>'
+                f'<button type="submit" class="btn primary">{icon("compare")}{v.tr("compare_selected")}</button></form>'
             )
         return (
             f'<div class="scroll"><table class="run-table"><thead><tr>{head}</tr></thead>'
@@ -310,19 +293,19 @@ class Dashboard:
                 if r.repeat_group_id:
                     groups.setdefault(r.repeat_group_id, []).append(r)
             entries = []
-            only_label = t("show only this group's runs", "只看该组")
+            only_label = t("only_group")
             for gid, members in groups.items():
                 link = v.group_url(gid)
                 only = v.current(group=gid) if not section else v.url(group=gid)
                 entries.append(
                     f'<div class="entry"><a href="{link}">{icon("groups")}<span>'
-                    f"<b>{esc(members[0].model_name)}</b><small>{esc(gid)} · {len(members)} "
-                    f"{t('runs', '次运行')}</small></span></a>"
+                    f"<b>{esc(members[0].model_name)}</b><small>{esc(gid)} · "
+                    f"{v.run_count(len(members))}</small></span></a>"
                     f'<small>(<a href="{only}">{only_label}</a>)</small></div>'
                 )
             panels.append(
-                f'<section class="panel collection"><h2>{t("Repeat groups", "重复评测组")} ({len(groups)})</h2>'
-                + ("".join(entries) or v.empty(t("No repeat groups.", "暂无重复评测组。")))
+                f'<section class="panel collection"><h2>{t("repeat_groups")} ({len(groups)})</h2>'
+                + ("".join(entries) or v.empty(t("no_groups")))
                 + "</section>"
             )
         if section == "reports" or (self.reports_dir and not section):
@@ -330,24 +313,21 @@ class Dashboard:
             entries = []
             for name in sorted(reports, key=lambda f: not f.endswith(".json")):
                 detail = (
-                    t("Dashboard view", "仪表盘视图") + " · JSON"
+                    t("dashboard_view") + " · JSON"
                     if name.endswith(".json")
-                    else t("Static snapshot", "静态快照") + " · HTML"
+                    else t("static_snapshot") + " · HTML"
                 )
                 entries.append(
                     f'<div class="entry"><a href="{v.url("/reports/" + name)}">{icon("reports")}'
                     f"<span><b>{esc(name)}</b><small>{detail}</small></span>{icon('arrow')}</a></div>"
                 )
             panels.append(
-                f'<section class="panel collection"><h2>{t("Reports", "报告")} ({len(reports)})</h2>'
+                f'<section class="panel collection"><h2>{t("reports")} ({len(reports)})</h2>'
                 + (
                     "".join(entries)
                     or v.empty(
-                        t("No saved reports", "暂无报告"),
-                        t(
-                            "Pass a folder of JSON or HTML files to --reports-dir.",
-                            "可通过 --reports-dir 指定保存 JSON 或 HTML 报告的目录。",
-                        ),
+                        t("no_reports"),
+                        t("no_reports_hint"),
                     )
                 )
                 + "</section>"
@@ -356,11 +336,7 @@ class Dashboard:
 
     def collection(self, section: str, lang: str = "") -> str:
         v = View(lang)
-        title = (
-            v.tr("Repeat groups", "重复评测")
-            if section == "groups"
-            else v.tr("Saved reports", "评测报告")
-        )
+        title = v.tr("nav_groups") if section == "groups" else v.tr("saved_reports")
         runs = self.manager.list_runs() if section == "groups" else []
         return v.frame(
             title,
@@ -409,31 +385,31 @@ class Dashboard:
         perf = self.manager.load_performance(run_id)
         tokens_text, cost_text = format_performance_lines(perf)
         meta = [
-            [t("Status", "状态"), rec.status],
-            [t("Model", "模型"), f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],
-            [t("Mock provider", "模拟模型"), fmt(rec.is_mock_provider)],
-            [t("Dataset", "数据集"), f"{rec.dataset_identifier} v{rec.dataset_version}"],
-            [t("Dataset checksum", "数据集校验值"), rec.dataset_checksum],
-            [t("Items", "题量"), f"{rec.completed_items}/{rec.total_items}"],
-            ["Tokens", tokens_text],
-            [t("Estimated cost", "预估费用"), cost_text],
-            [t("Repeat group", "评测组"), rec.repeat_group_id or "-"],
-            [t("Created", "创建时间"), rec.created_at],
-            [t("OpenBench version", "OpenBench 版本"), rec.openbench_version],
+            [t("status"), rec.status],
+            [t("model"), f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],
+            [t("mock_provider"), fmt(rec.is_mock_provider)],
+            [t("dataset"), f"{rec.dataset_identifier} v{rec.dataset_version}"],
+            [t("dataset_checksum"), rec.dataset_checksum],
+            [t("items"), f"{rec.completed_items}/{rec.total_items}"],
+            [t("tokens"), tokens_text],
+            [t("estimated_cost"), cost_text],
+            [t("repeat_group"), rec.repeat_group_id or "-"],
+            [t("created"), rec.created_at],
+            [t("openbench_version"), rec.openbench_version],
         ]
-        compare = f'<a class="btn primary" href="{v.url("/compare", candidate=run_id)}">{icon("compare")}{t("Compare", "对比运行")}</a>'
+        compare = f'<a class="btn primary" href="{v.url("/compare", candidate=run_id)}">{icon("compare")}{t("compare_run")}</a>'
         group_link = ""
         if rec.repeat_group_id:
             group_link = (
                 f'<a class="btn" href="{v.url("/groups/" + rec.repeat_group_id)}">'
-                f"{icon('groups')}{t('Repeat group', '所在评测组')}</a>"
+                f"{icon('groups')}{t('group_link')}</a>"
             )
         subtitle = (
-            f'<div class="facts">{status_badge(rec.status, v.zh)}<code>{esc(rec.run_id)}</code>'
+            f'<div class="facts">{status_badge(rec.status, v)}<code>{esc(rec.run_id)}</code>'
             f"<span>{esc(rec.dataset_identifier)}</span></div>"
         )
         body = [
-            f'<a class="back" href="{v.url()}">{icon("back")}{t("All runs", "所有运行")}</a>',
+            f'<a class="back" href="{v.url()}">{icon("back")}{t("all_runs")}</a>',
             v.title(rec.model_name, subtitle, group_link + compare),
         ]
         scores = "".join(
@@ -442,10 +418,10 @@ class Dashboard:
         )
         body.append(
             f'<section class="panel summary">{scores}'
-            f"<div><span>Tokens</span><b>{esc(self._token_total(perf))}</b></div>"
-            f"<div><span>{t('Estimated cost', '预估费用')}</span><b>{esc(self._estimated_cost(perf))}</b></div></section>"
-            f'<details class="panel metadata"><summary>{icon("data")}{t("Run details", "运行详情")}{icon("down")}</summary>'
-            + _table([t("Field", "字段"), t("Value", "值")], meta)
+            f"<div><span>{t('tokens')}</span><b>{esc(self._token_total(perf, v))}</b></div>"
+            f"<div><span>{t('estimated_cost')}</span><b>{esc(self._estimated_cost(perf))}</b></div></section>"
+            f'<details class="panel metadata"><summary>{icon("data")}{t("run_details")}{icon("down")}</summary>'
+            + _table([t("field"), t("value")], meta)
             + "</details>"
         )
         filtered = []
@@ -494,35 +470,24 @@ class Dashboard:
             cells.append(metrics or "—")
             rows.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
         modes = [
-            ("", t("All samples", "全部样本")),
-            ("miss", t("Failed a metric", "指标未通过")),
-            ("invalid", t("Missing or invalid", "缺失或无效")),
+            ("", t("all_samples")),
+            ("miss", t("failed_metric")),
+            ("invalid", t("invalid_answer")),
         ]
         pick = v.picker(
             path, "outcome", dict(modes).get(outcome, modes[0][1]), modes, prefix="filter"
         )
         body.append(
-            f'<section class="panel"><div class="row table-top"><h2>{t("Items", "样本")} ({len(filtered)})</h2>'
-            f'<div class="actions">{v.search(path, t("Search samples", "搜索问题或回答"))}{pick}</div></div>'
+            f'<section class="panel"><div class="row table-top"><h2>{t("samples")} ({len(filtered)})</h2>'
+            f'<div class="actions">{v.search(path, t("search_samples"))}{pick}</div></div>'
         )
-        headers = (
-            ["题号", "类别", "问题", "模型回答", "参考答案", "指标"]
-            if v.zh
-            else [
-                "ID",
-                "Category",
-                "Prompt",
-                "Response",
-                "Reference",
-                "Metrics",
-            ]
-        )
-        head = "".join(f"<th>{h}</th>" for h in headers)
+        headers = ("item_id", "category", "prompt", "response", "reference", "metrics")
+        head = "".join(f"<th>{esc(t(key))}</th>" for key in headers)
         body.append(
             f'<div class="scroll"><table class="items"><thead><tr>{head}</tr></thead>'
             f"<tbody>{''.join(rows)}</tbody></table></div>{pager}"
             if rows
-            else v.empty(t("No matching samples", "没有符合条件的样本"))
+            else v.empty(t("no_matching_samples"))
         )
         body.append("</section>")
         return v.frame(rec.model_name, "".join(body), path=path)
@@ -545,17 +510,15 @@ class Dashboard:
         for name, m in analysis["metrics"].items():
             vc = m.get("variance_components") or {}
             ci = m["item_variation"]["question_level_confidence_interval"]
-            share = (vc.get("components") or {}).get("share_repetition")
-            explanation = vc.get("summary", "n/a")
-            if v.zh:
-                if share is not None:
-                    explanation = (
-                        f"重复运行解释了 {share:.0%} 的得分波动，题目差异解释了 {1 - share:.0%}。"
-                    )
-                elif vc.get("summary"):
-                    explanation = "各次得分相同，没有可分解的波动。"
-                else:
-                    explanation = "有效数据不足。"
+            components = vc.get("components") or {}
+            share = components.get("share_repetition")
+            if share is not None:
+                explanation = t("variation_split", repeat=share, items=1 - share)
+            elif "share_repetition" in components and not components.get("unavailable_reason"):
+                # The estimator returns an explicit null share when total variance is zero.
+                explanation = t("no_variation")
+            else:
+                explanation = t("insufficient_data")
             rows.append(
                 [
                     metric_name(name),
@@ -566,36 +529,32 @@ class Dashboard:
                 ]
             )
         members.sort(key=lambda r: r.repetition_index)
-        headers = (
-            ["指标", "逐题均分的均值", "95% 置信区间", "重复运行贡献", "说明"]
-            if v.zh
-            else [
-                "Metric",
-                "Mean of item means",
-                "95% CI (questions)",
-                "Share from re-running",
-                "Summary",
-            ]
-        )
+        headers = [
+            t("metric"),
+            t("mean_of_item_means"),
+            t("question_ci"),
+            t("repetition_share"),
+            t("summary"),
+        ]
         info = (
-            f"<p>{esc(group_id)} · {len(evaluations)} {t('repetitions', '轮')} · "
-            f"{t('1,000 bootstrap resamples, seed 0', '自助抽样 1,000 次，种子 0')}</p>"
+            f"<p>{esc(group_id)} · {len(evaluations)} {t('repetitions')} · "
+            f"{t('bootstrap_settings')}</p>"
         )
         link = ""
         if len(members) > 1:
             url = v.url(
                 "/compare", base=members[0].run_id, candidate=members[-1].run_id, metric=metric
             )
-            link = f'<a class="btn primary" href="{url}">{icon("compare")}{t("Compare first & last", "对比首末轮")}</a>'
+            link = f'<a class="btn primary" href="{url}">{icon("compare")}{t("compare_first_last")}</a>'
         title = members[0].model_name if members else group_id
         body = (
-            f'<a class="back" href="{v.url("/groups")}">{icon("back")}{t("Repeat groups", "重复评测组")}</a>'
+            f'<a class="back" href="{v.url("/groups")}">{icon("back")}{t("repeat_groups")}</a>'
             + v.title(title, info, link)
             + score_panel(v, members, path, analysis=analysis)
-            + f'<section class="panel"><h2 class="table-top">{t("Variability", "波动分析")}</h2>'
+            + f'<section class="panel"><h2 class="table-top">{t("variability")}</h2>'
             + _table(headers, rows)
             + "</section>"
-            + f'<section class="panel"><h2 class="table-top">{t("Members", "各轮运行")}</h2>'
+            + f'<section class="panel"><h2 class="table-top">{t("members")}</h2>'
             + self._runs_table(v, members)
             + "</section>"
         )
@@ -613,7 +572,7 @@ class Dashboard:
         if name.endswith(".html"):
             return "text/html; charset=utf-8", text
         v = View(lang)
-        link = f'<a class="back" href="{v.url("/reports")}">{icon("back")}{v.tr("Reports", "报告")} / {esc(name)}</a>'
+        link = f'<a class="back" href="{v.url("/reports")}">{icon("back")}{v.tr("reports")} / {esc(name)}</a>'
         route = "/reports/" + name
 
         try:
@@ -625,13 +584,11 @@ class Dashboard:
 
             actions = (
                 f'<a class="btn" href="{v.url(route, view="standalone")}">'
-                f"{v.tr('Standalone report', '独立报告')}{icon('arrow')}</a>"
+                f"{v.tr('standalone_report')}{icon('arrow')}</a>"
             )
             kind = payload.get("analysis")
             if kind == "repeated_run_variability":
-                content = report_scores(v, payload) or v.empty(
-                    v.tr("No saved repetition scores.", "未保存各轮得分。")
-                )
+                content = report_scores(v, payload) or v.empty(v.tr("no_saved_scores"))
                 gid = (payload.get("arm") or {}).get("repeat_group_id")
                 if (
                     isinstance(gid, str)
@@ -640,7 +597,7 @@ class Dashboard:
                 ):
                     actions += (
                         f'<a class="btn" href="{v.url("/groups/" + gid)}">{icon("groups")}'
-                        f"{v.tr('View current group', '查看当前评测组')}{icon('arrow')}</a>"
+                        f"{v.tr('view_current_group')}{icon('arrow')}</a>"
                     )
             else:
                 if kind == "paired_comparison":
@@ -656,7 +613,7 @@ class Dashboard:
             )
             rendered = v.frame(name, body, active="reports", path=route)
         except (KeyError, ValueError, IndexError, TypeError, AttributeError, OverflowError):
-            warning = v.tr("Incomplete report", "报告数据不完整")
+            warning = v.tr("incomplete_report")
             rendered = v.frame(name, link + v.empty(warning), active="reports", path=route)
         return "text/html; charset=utf-8", rendered
 
@@ -669,13 +626,13 @@ class Dashboard:
         )
 
     @staticmethod
-    def _token_total(perf_data: dict[str, Any]) -> str:
+    def _token_total(perf_data: dict[str, Any], view: View) -> str:
         usage = perf_data.get("token_usage_summary")
         if not isinstance(usage, dict) or usage.get("total_tokens") is None:
             return "-"
         total = str(usage["total_tokens"])
         if usage.get("source") in ("locally_estimated", "mixed_provider_and_estimated"):
-            return f"{total} (est.)"
+            return view.tr("estimated_tokens", total=total)
         return total
 
     @staticmethod

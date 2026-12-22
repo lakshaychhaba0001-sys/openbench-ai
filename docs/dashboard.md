@@ -51,7 +51,10 @@ after a new run. The dashboard never starts a model or changes a saved run.
 The dashboard reads saved results on each request. It works offline without JavaScript,
 third-party fonts or a frontend build step. Select **中文** in the header (or open `/?lang=zh`)
 for Chinese navigation and controls. **EN** switches back while keeping the filters.
-Saved answers, references and report text keep their original language.
+Unknown language codes and missing translations fall back to English. Saved answers,
+references and report text keep their original language.
+
+![The offline example shows exact match rising from 70% to 75% to 80% across three runs.](assets/dashboard.jpg)
 
 | Page | Shows |
 | --- | --- |
@@ -92,7 +95,8 @@ prompts and references and valid scores on both sides contribute to the paired m
 Other items are marked **Unpaired**. If normalization, metric options or metric versions
 differ, the answers are displayed without score changes. Searching changes the set used
 for the means. Filtering by direction only changes the list below. The paired mean can
-differ from a headline score that counts missing responses as zero.
+differ from a headline score that counts missing responses as zero. For confidence
+intervals and statistical tests, run `openbench analyze --runs run_<a> run_<b>`.
 
 The **Tokens** column shows the run total, with `(est.)` for locally estimated or mixed
 counts. A dash means usage or cost data is unavailable, for example when pricing or
