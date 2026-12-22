@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import math
+import re
 
 import pytest
 
 from openbench import preferences as prefs
 from openbench.cli import build_parser, main
 from openbench.exceptions import ConfigurationError
+from openbench.html_report import render_html
 from openbench.reporting_v040 import render_preferences
 
 
@@ -320,12 +322,12 @@ def test_help_text_starts_with_v060():
     pref_sub = next(a for a in analyze if type(a).__name__ == "_SubParsersAction")
     ratings_action = next(a for a in pref_sub.choices["analyze"]._actions if "--ratings" in a.option_strings)  # noqa: SLF001
     assert ratings_action.help.startswith("v0.6.0:")
-    assert "JSON and Markdown" in ratings_action.help
+    assert "JSON, Markdown and HTML" in ratings_action.help
     assert "not CSV" in ratings_action.help
     assert ratings_action.choices == ["bradley-terry"]
 
 
-def test_markdown_renders_disconnected_components_on_their_own_lines():
+def test_reports_render_disconnected_components_without_ranks():
     a, b = _source("model-a", "alpha-model"), _source("model-b", "beta-model")
     c, d = _source("model-c", "gamma-model"), _source("model-d", "delta-model")
     key_ab = prefs.PreferenceTaskBuilder(0).build(a, b).key
@@ -351,6 +353,49 @@ def test_markdown_renders_disconnected_components_on_their_own_lines():
     # JSON structure is unchanged: components stays a list of model lists.
     json_report = json.loads(render_preferences(report, "json"))
     assert json_report["bradley_terry"]["components"] == bt["components"]
+    page = render_preferences(report, "html")
+    assert "unavailable" in page and "disconnected_graph" in page
+    assert "model-a, model-b" in page and "model-c, model-d" in page
+    assert "Log strength" not in page
+
+
+def test_preferences_html_escapes_model_and_annotator_identities():
+    a = _source("a<script>", 'Alpha<script>&"')
+    b = _source("b", "Beta")
+    key = prefs.PreferenceTaskBuilder(0).build(a, b).key
+    # File imports restrict IDs, but the Python API accepts arbitrary annotator names.
+    anns = _annotations(key, [
+        (task["task_id"], rater, outcome)
+        for task, outcome in zip(key["tasks"][:2], ("A", "B"), strict=True)
+        for rater in ("r<script>&", "r2")
+    ])
+    report = _analyzer(key).analyze(anns, ratings="bradley-terry")
+    page = render_preferences(report, "html")
+    assert "<script" not in page.lower()
+    assert "Alpha&lt;script&gt;&amp;&quot;" in page and "a&lt;script&gt;" in page
+    assert page.count("r&lt;script&gt;&amp;") >= 3  # both agreement spaces and annotators
+    assert render_html(json.loads(render_preferences(report, "json"))) == page
+
+
+def test_html_keeps_model_names_with_their_pairs():
+    # Separate keys can use the same source ID with different display names.
+    builder = prefs.PreferenceTaskBuilder(0)
+    ab = builder.build(_source("a", "First <A>"), _source("b", "Beta")).key
+    ca = builder.build(_source("c", "Gamma"), _source("a", "Second <A>")).key
+    report = prefs.PreferenceAnalyzer([ab, ca], resamples=200).analyze([])
+    page = render_preferences(report, "html")
+    rows = [re.findall(r"<td[^>]*>(.*?)</td>", r) for r in re.findall(r"<tr>(.*?)</tr>", page)]
+    assert ["a", "First &lt;A&gt;", "b", "Beta"] in rows
+    assert ["c", "Gamma", "a", "Second &lt;A&gt;"] in rows
+
+
+def test_html_without_usable_comparisons():
+    key = _two_model_key()
+    anns = _annotations(key, [(key["tasks"][0]["task_id"], "r", "neither")])
+    report = _analyzer(key).analyze(anns, ratings="bradley-terry")
+    page = render_preferences(report, "html")
+    assert "[n/a, n/a]" in page
+    assert "no_usable_comparisons" in page and "Log strength" not in page
 
 
 # -- CLI end to end -------------------------------------------------------------
@@ -410,3 +455,16 @@ def test_cli_with_and_without_ratings_flag(tmp_path, capsys):
     markdown = md_path.read_text()
     assert "## Bradley-Terry ratings" in markdown
     assert "model-a" in markdown and "model-b" in markdown
+
+    assert main([*base, "--ratings", "bradley-terry", "--format", "html"]) == 0
+    page = capsys.readouterr().out
+    table = page.split("Bradley-Terry ratings", 1)[1].split("</table>", 1)[0]
+    rows = [
+        re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", r) for r in re.findall(r"<tr>(.*?)</tr>", table)
+    ]
+    md_table = markdown.split("## Bradley-Terry ratings", 1)[1].split("\n\n")[1]
+    assert rows == [
+        line.strip("| ").split(" | ")
+        for line in md_table.splitlines() if not line.startswith("|---")
+    ]
+    assert "MM converged" in page

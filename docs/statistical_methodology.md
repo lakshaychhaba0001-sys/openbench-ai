@@ -450,7 +450,7 @@ alongside these (section 20); the question-level CI is unchanged.
   treated as independent, so task clustering and annotator effects are not modelled and
   the fit provides point estimates only. To allow for numerical error, models within
   `1e-9` of the highest log strength in a rank share that rank (e.g. 1, 1, 3).
-  Ratings appear in JSON and Markdown. CSV keeps its fixed preference table.
+  Ratings appear in JSON, Markdown and HTML. CSV keeps its fixed preference table.
   A disconnected comparison graph or a win digraph that is not strongly connected
   (e.g. a model that never wins or never loses) prevents a finite, identifiable fit.
   Even a finite fit can converge slowly when few comparisons connect two groups.

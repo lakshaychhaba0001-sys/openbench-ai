@@ -19,25 +19,96 @@ when available.
 - There are no scripts or external files. Every value, including model names, is HTML-escaped,
   and the page sets a Content-Security-Policy that blocks scripts.
 
+`openbench preferences analyze` with `--format html` or `--output prefs.html` creates an
+unblinded page, so wait until annotators finish rating before sharing it with them.
+
 ## `openbench serve`: a read-only local dashboard
 
+Run evaluations in the terminal and use the browser to inspect their results. From the
+repository root, install OpenBench in a Python 3.10+ environment with
+`python -m pip install -e .`. Skip the first command below if you already have saved runs.
+
 ```bash
-openbench serve --experiments-dir experiments --reports-dir reports --open
-# opens the dashboard in your default browser
+openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model demo --repetitions 3 --no-cache
+openbench serve --open
 ```
 
-With `--host 0.0.0.0 --allow-remote --open`, the browser opens `127.0.0.1` at the
-server's actual port. The terminal still prints the wildcard bind address and the local URL.
-Wildcard IPv6 bind addresses use `[::1]` for the browser; other hosts stay unchanged.
+The command above uses the default mock provider, which gives the same answers on
+all three runs. To see scores change, try the offline example below. It gives each
+answer from `example-model-a` a 25% chance of a simulated error. The seed is fixed,
+so rerunning the example reproduces the same pattern of errors. Both examples run offline.
+
+```bash
+python examples/v040_workflow.py results/demo
+openbench serve --experiments-dir results/demo/experiments --reports-dir results/demo --port 0 --open
+```
+
+The default address is `http://127.0.0.1:8765/`. Use `--port 0` to pick a free port.
+Keep the terminal open while browsing. Press Ctrl+C to stop the server.
+
+**Empty overview?** Check where you ran `openbench run`. By default the server looks for
+`experiments/` in its working directory. Pass `--experiments-dir` the directory containing
+the `run_*` folders. Use `--reports-dir` for saved analysis reports. Refresh the page
+after a new run. The dashboard never starts a model or changes a saved run.
+
+### Navigation
+
+The dashboard reads saved results on each request. It works offline without JavaScript,
+third-party fonts or a frontend build step. Select **中文** in the header (or open `/?lang=zh`)
+for Chinese navigation and controls. **EN** switches back while keeping the filters.
+Unknown language codes and missing translations fall back to English. Saved answers,
+references and report text keep their original language.
+
+![The offline example shows exact match rising from 70% to 75% to 80% across three runs.](assets/dashboard.jpg)
 
 | Page | Shows |
 | --- | --- |
-| `/` | All runs (status, model, items, scores, estimated cost, tokens, group), repeat groups and any saved reports in `--reports-dir`. Estimated cost is `-` when pricing or `performance.json` is unavailable. The Tokens column shows the total for each run, with `(est.)` if any counts are locally estimated and `-` if usage is unavailable. |
-| `/runs/<run_id>` | Run details (including token usage and estimated cost from `performance.json`), scores and every item: prompt, response, reference and metric scores. |
-| `/groups/<grp_id>` | Variability of a repeat group, including how much of the variation comes from re-running. |
-| `/reports/<file>` | A saved `.json` analysis rendered as HTML, or a saved `.html` report. |
+| `/` | Search runs by model, provider, run ID, group or dataset. Filter by status or dataset, sort by time and change the chart metric. Each row includes scores, tokens, cost and links to details. |
+| `/runs/<run_id>` | Inspect prompts, responses, references and scores. Search the entire run or filter to items that failed any metric or have missing or invalid answers. |
+| `/compare` | Select two runs, swap the baseline and inspect paired answers by score change. |
+| `/groups` and `/groups/<grp_id>` | Browse repeat groups, look up individual repetitions, compare the first and last, or check how much of the variation comes from re-running. |
+| `/reports` and `/reports/<file>` | View saved JSON analyses in the dashboard or open an unchanged HTML snapshot. A repeated-run JSON report shows the scores recorded in the file, even if the original runs are no longer available. |
 
-Safety:
+For a JSON analysis, select **Standalone report** to open the same layout as the CLI
+HTML export. **View current group** appears only when the group is still available.
+The dashboard keeps the scores saved in the report even if the live group has changed.
+
+### Follow a score change to the answers
+
+In the offline example, open **Repeat groups**, select **example-model-a** and choose
+**Compare first & last**. The first run answered 14 of 20 questions correctly. The last
+answered 16 correctly. Six answers improved, four got worse and ten kept the same score.
+
+Select **Lower** and find `reasoning_002`. The question asks how many cupcakes go into
+each box. Run A returned `12`, the reference answer. Run B returned a simulated error.
+
+![Four answers lost points despite the overall gain. The first pair shows the two cupcake answers.](assets/dashboard-compare.jpg)
+
+To compare a different pair of runs, start from **Overview**.
+
+1. Filter the overview to one dataset. The chart shows up to four groups or runs in the
+   current order. Only consecutive repetitions in one group are connected. Select a point
+   to inspect its run. The table also lists independent runs and runs without scores.
+2. Check two rows, then select **Compare**. The earlier run is the baseline A. You can
+   also open `/compare?base=run_<a>&candidate=run_<b>&metric=exact_match` directly.
+3. Select **Lower** to see where B scored less than A. **Higher** and **Lower** refer
+   to the sign of B minus A. Whether a higher score is better depends on the metric.
+   Search by ID, prompt, response or reference to narrow the sample set.
+
+The runs must have the same known dataset checksum. Only unique item IDs with matching
+prompts and references and valid scores on both sides contribute to the paired means.
+Other items are marked **Unpaired**. If normalization, metric options or metric versions
+differ, the answers are displayed without score changes. Searching changes the set used
+for the means. Filtering by direction only changes the list below. The paired mean can
+differ from a headline score that counts missing responses as zero. For confidence
+intervals and statistical tests, run `openbench analyze --runs run_<a> run_<b>`.
+
+The **Tokens** column shows the run total, with `(est.)` for locally estimated or mixed
+counts. A dash means usage or cost data is unavailable, for example when pricing or
+`performance.json` is missing.
+
+### Safety
+
 - **Read-only.** It only reads files; it answers `GET` and `HEAD` and refuses everything else.
   It never writes to the experiments or reports directory.
 - **Local by default.** It listens on `127.0.0.1`. Listening on another address needs
@@ -46,3 +117,7 @@ Safety:
 - **Escaped.** Prompts and model outputs are untrusted text and are always escaped. Pages carry a
   Content-Security-Policy that blocks scripts.
 - Only the standard library is used (`http.server`).
+
+With `--host 0.0.0.0 --allow-remote --open`, the browser opens `127.0.0.1` at the
+server's actual port. The terminal still prints the wildcard bind address and the local URL.
+Wildcard IPv6 bind addresses use `[::1]` for the browser. Other hosts stay unchanged.

@@ -221,6 +221,7 @@ jobs:
           wheel = glob.glob("dist/*.whl")[0]
           names = set(zipfile.ZipFile(wheel).namelist())
           for required in (
+              "openbench/dashboard.css",
               "openbench/quality_notes.json",
               "openbench/py.typed",
               "openbench/stats/variability.py",
@@ -254,3 +255,14 @@ jobs:
             /tmp/wheelenv/bin/openbench list-datasets --format json | /tmp/wheelenv/bin/python -c "import json, sys; entries = json.load(sys.stdin); assert len(entries) >= 13, entries; print('bundled wheel datasets:', len(entries))"
             /tmp/wheelenv/bin/openbench validate-dataset datasets/ --quality-checks
           )
+      - name: Render a dashboard page from the installed wheel
+        working-directory: /tmp/wheeltest
+        run: |
+          /tmp/wheelenv/bin/python - <<'PY'
+          from importlib.resources import files
+          from openbench.serve import Dashboard
+
+          page = Dashboard("experiments").index()
+          css = files("openbench").joinpath("dashboard.css").read_text(encoding="utf-8")
+          assert css.strip() and css in page, "Dashboard did not embed the packaged stylesheet"
+          PY

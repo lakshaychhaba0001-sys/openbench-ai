@@ -17,9 +17,15 @@ from typing import Any
 from openbench.comparison import ComparisonResult
 from openbench.reporting_v040 import (
     MD_DISPLAY_LIMIT,
+    PREFERENCE_WARNING,
     REPORT_DOC_LINKS,
+    REPORT_PAGE_DOC_LINKS,
+    _annotator_table,
     _arms_table,
+    _bradley_terry_summary,
+    _bradley_terry_table,
     _cluster_cells,
+    _preference_summary,
     _variability_summary,
     fmt,
     fmt_ci,
@@ -143,6 +149,11 @@ def _provenance(prov: dict[str, Any] | None) -> str:
 
 
 def render_paired_html(p: dict[str, Any]) -> str:
+    return _page("OpenBench paired comparison", paired_html_body(p))
+
+
+def paired_html_body(p: dict[str, Any]) -> str:
+    """Escaped report content shared by the standalone page and dashboard."""
     params = p["parameters"]
     level = f"{round(params['confidence_level'] * 100, 3):g}%"
     out = [
@@ -363,7 +374,7 @@ def render_paired_html(p: dict[str, Any]) -> str:
             + "</ul>"
         )
     out.append(_provenance(p.get("provenance")))
-    return _page("OpenBench paired comparison", "".join(out))
+    return "".join(out)
 
 
 def render_run_comparison_html(
@@ -439,6 +450,11 @@ def render_run_comparison_html(
 
 
 def render_ranking_html(p: dict[str, Any]) -> str:
+    return _page("OpenBench model ranking", ranking_html_body(p))
+
+
+def ranking_html_body(p: dict[str, Any]) -> str:
+    """Escaped report content shared by the standalone page and dashboard."""
     out = [
         "<h1>Model ranking</h1>",
         f'<p class="meta">Metric <code>{esc(p["metric"])}</code> ({esc(p["score_kind"])}) · {esc(p["items"])} items · '
@@ -539,7 +555,7 @@ def render_ranking_html(p: dict[str, Any]) -> str:
             + "</ul>"
         )
     out.append(_provenance(p.get("provenance")))
-    return _page("OpenBench model ranking", "".join(out))
+    return "".join(out)
 
 
 def render_variability_html(p: dict[str, Any]) -> str:
@@ -604,7 +620,129 @@ def render_html(payload: dict[str, Any]) -> str:
         return render_ranking_html(payload)
     if kind == "repeated_run_variability":
         return render_variability_html(payload)
+    if kind == "preference_analysis":
+        return render_preferences_html(payload)
     return render_generic_html(str(kind or "OpenBench report"), payload)
+
+
+def _preference_agreement(agreement: dict[str, Any]) -> str:
+    summary = []
+    pairs = []
+    for space in ("display_space", "model_space"):
+        label = space.replace("_", " ")
+        a = agreement[space]
+        summary.append([
+            label, fmt(a["percent_agreement"]), a["annotator_pairs_compared"],
+            fmt(a["fleiss_kappa"]), a["fleiss_tasks_used"], a["fleiss_ratings_per_task"],
+        ])
+        for pair in a["cohens_kappa_pairs"]:
+            pairs.append([
+                label, *pair["annotators"], fmt(pair["cohens_kappa"]), pair["shared_tasks"],
+            ])
+    out = _table([
+        "Space", "Percent agreement", "Pairs compared", "Fleiss' kappa",
+        "Tasks", "Ratings per task",
+    ], summary)
+    if pairs:
+        out += _table([
+            "Space", "Annotator 1", "Annotator 2", "Cohen's kappa", "Shared tasks",
+        ], pairs)
+    return out + f"<p>{esc(agreement['note'])}</p>"
+
+
+def _bradley_terry_html(bt: dict[str, Any]) -> str:
+    out = ["<h2>Bradley-Terry ratings (optional, relative)</h2>"]
+    if bt.get("available"):
+        out.append(_table(*_bradley_terry_table(bt)))
+        out.append(f"<p>{esc(_bradley_terry_summary(bt))}</p>")
+    else:
+        out.append(
+            "<p>Bradley-Terry ratings are <strong>unavailable</strong> for this pool. "
+            "No ratings or ranks are shown.</p>"
+        )
+        for problem in bt.get("problems", []):
+            out.append(f"<p><code>{esc(problem['code'])}</code> {esc(problem['message'])}</p>")
+        components = bt.get("components") or []
+        out.append("<h3>Comparison graph components</h3>")
+        if components:
+            out.append("<ul>")
+            out.extend(f"<li>{esc(', '.join(group))}</li>" for group in components)
+            out.append("</ul>")
+        else:
+            out.append("<p>None</p>")
+    out.append(f"<p><em>{esc(bt['limitations'])}</em></p>")
+    return "".join(out)
+
+
+def render_preferences_html(p: dict[str, Any]) -> str:
+    """Render the unblinded analysis, keeping the warning above all model identities."""
+    title = "OpenBench AI human preference analysis"
+    outcomes = p["outcome_distribution_display_space"]
+    models = []
+    for pair in p["pairs"]:
+        a, b = pair["model_a"], pair["model_b"]
+        models.append([a["source_id"], a.get("model_name"), b["source_id"], b.get("model_name")])
+    bias = p["position_bias"]
+    body = [
+        f"<h1>{title}</h1>",
+        f'<p class="banner">{esc(PREFERENCE_WARNING)}</p>',
+        _table(["Annotations", "Annotators", "Tasks", "Unannotated tasks"], [[
+            p["annotation_count"], p["annotator_count"], p["task_count"], p["unannotated_tasks"],
+        ]]),
+        "<h2>Outcome distribution (display space)</h2>",
+        _table(list(outcomes), [list(outcomes.values())]),
+        "<h2>Win rates</h2>",
+        _table(["Source ID (A)", "Model name (A)", "Source ID (B)", "Model name (B)"], models),
+        _table(*_preference_summary(p), numeric=set(range(4, 11))),
+        "<h2>Position bias</h2>",
+        _table(["Share of decisive choices for response_1", "CI"], [[
+            fmt(bias["share_choosing_response_1"]), fmt_ci(bias["confidence_interval"]),
+        ]]),
+    ]
+    warnings = bias.get("warnings", []) + p.get("warnings", [])
+    if warnings:
+        body.extend(["<h2>Warnings</h2>", _table(["Code", "Message"], [
+            [w["code"], w["message"]] for w in warnings
+        ])])
+    body.extend([
+        "<h2>Agreement</h2>", _preference_agreement(p["agreement"]),
+        "<h2>Annotators</h2>", _table(*_annotator_table(p)),
+    ])
+    if elo := p.get("elo"):
+        body.extend([
+            "<h2>Elo (optional, relative)</h2>",
+            _table(["Model", "Rating", "Comparisons"], [
+                [m, fmt(r, 1), elo["comparisons_per_model"][m]] for m, r in elo["ratings"].items()
+            ]),
+            f"<p><em>{esc(elo['limitations'])}</em></p>",
+        ])
+    if bt := p.get("bradley_terry"):
+        body.append(_bradley_terry_html(bt))
+    if metric := p.get("metric_agreement"):
+        body.extend([
+            f"<h2>Agreement of {esc(metric['automatic'])} with the human majority</h2>",
+            _table([
+                "Tasks compared", "Percent agreement", "95% CI", "Cohen's kappa",
+                "Decisive-task agreement",
+            ], [[
+                metric["tasks_compared"], fmt(metric["percent_agreement"]),
+                fmt_ci(metric["percent_agreement_confidence_interval"]),
+                fmt(metric["cohens_kappa_vs_human_majority"]), fmt(metric["decisive_agreement"]),
+            ]]),
+            f"<p>{esc(metric['note'])}</p>",
+        ])
+    body.extend([
+        "<h2>Methodology</h2>",
+        _table(["Topic", "Method"], [
+            [k.replace("_", " "), v] for k, v in p["methodology"].items()
+        ]),
+    ])
+    if provenance := p.get("provenance"):
+        body.append(_provenance(provenance))
+        body.append(f"<p><em>{esc(provenance.get('integrity_disclaimer', ''))}</em></p>")
+    label, url = REPORT_PAGE_DOC_LINKS["preferences"]
+    body.append(f'<p><a href="{esc(url)}">{esc(label)}</a></p>')
+    return _page(title, "".join(body))
 
 
 def render_judge_html(p: dict[str, Any]) -> str:
@@ -663,10 +801,14 @@ def render_judge_html(p: dict[str, Any]) -> str:
 
 def render_generic_html(title: str, payload: dict[str, Any]) -> str:
     """Escaped, readable dump of any payload (used for report types without a dedicated page)."""
+    return _page(title, generic_html_body(title, payload))
+
+
+def generic_html_body(title: str, payload: dict[str, Any]) -> str:
     import json
 
     text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False)
-    return _page(title, f'<h1>{esc(title)}</h1><div class="scroll"><pre>{esc(text)}</pre></div>')
+    return f'<h1>{esc(title)}</h1><div class="scroll"><pre>{esc(text)}</pre></div>'
 
 
 def finite(value: Any) -> bool:
