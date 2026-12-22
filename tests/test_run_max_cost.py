@@ -78,7 +78,7 @@ def test_max_cost_below_ceiling_exits_2_without_requests(
     err = capsys.readouterr().err
     assert "0.49" in err
     assert "0.25" in err
-    assert "judge calls not included" in err
+    assert "judge calls" not in err
 
 
 def test_max_cost_without_pricing_exits_2(tmp_path: Path, capsys, monkeypatch) -> None:
