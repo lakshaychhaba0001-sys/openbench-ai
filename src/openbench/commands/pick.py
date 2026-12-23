@@ -283,6 +283,7 @@ def _tell(message: str) -> None:
 
 def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
     """What is worth knowing beside the verdict itself."""
+    from openbench.cache import ResponseCache
     from openbench.shell import command_line
 
     lines = list(result.problems)
@@ -298,7 +299,15 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
             if plan.repetitions == 1 else "The same command asks only the models that aren't complete."
         )
         lines.append(again + (" Its limit then counts from 0 again." if cut else ""))
-    if cut is not None and (args.fresh or plan.repetitions > 1):
+    # A setting that may hold a secret isn't stored in full: no cache for that model, and no resume.
+    secret = {
+        m.model.label for m in plan.models if ResponseCache.uncacheable_settings(m.model.provider.inference_config)
+    }
+    from_scratch = [run.label for run in unfinished if run.label in secret]
+    if from_scratch and plan.repetitions == 1 and not args.fresh:
+        lines.append(f"That doesn't hold for {', '.join(from_scratch)}: a setting there looks like a password or key, "
+                     "so no answers are kept, and all are asked for again.")
+    if cut is not None and cut.label not in secret and (args.fresh or plan.repetitions > 1):
         folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
         lines.append(f"To finish {cut.label} without asking for its answers again, with a limit that includes what was used:")
         resume = ["openbench", "runs", "resume", str(cut.identifier), *folder, "--max-cost", "LIMIT"]
