@@ -104,6 +104,46 @@ Both replies earn 8 of 10 marks, which is above the pass mark. Model A promised 
 which the policy doesn't allow. For the shop that is worse than leaving a step out, so its reply
 isn't solved. Its 8 marks still show how close it came.
 
+## Let a model write the first draft
+
+A blank page is the hard part. Give OpenBench a task from a [task folder](task_folders.md), and a
+model proposes a checklist for you to change:
+
+```bash
+openbench checklist draft my_tasks/refund.md --provider openai_compatible --model MODEL \
+  --reference policy.md --pricing-file prices.json
+```
+
+1. The command says what it sends, to which model, and what that can cost at most. Add `--dry-run`
+   to stop there, or `--max-cost 0.05` to stop only when it could cost more. Without
+   `--pricing-file` it says that the cost is unknown.
+2. It writes the draft to `my_tasks/refund.checklist.draft.md`. No command reads that file.
+3. You change the points and the marks, delete what doesn't matter to you and add what is missing.
+4. You rename the file to `refund.checklist.md`. That is your approval, and only now does the task
+   have a checklist.
+
+`--reference` takes one text file that shows what a good answer needs: a policy, a sample answer, or
+a few notes of your own about what matters to you. The task and the reference are sent to the
+provider. A `refund.answer.md` in the folder isn't sent unless you name it here.
+
+**What to look for.** The draft is one model's idea of a good answer. The command points out some
+things that often go wrong, on the screen and as `# Check:` lines in the file: a "not" point that
+says "not" twice, a point that no words from an answer could prove, too many must points, a point
+without marks in brackets, or a reply that was cut off. It can't tell whether a point is true, or
+whether you care about it. A line that starts with `# Question:` asks for something that the model
+didn't find in the task.
+
+**Lines that can't be read** stay in the draft as they came, with the reason above them. OpenBench
+doesn't guess what they meant. If you rename the file before you correct them, it is refused with
+the number of the line.
+
+An existing draft is never replaced, because it may have your changes in it. Rename or delete it to
+get a new one.
+
+**Draft with a model that you won't compare.** A model's checklist can favour the way it answers
+itself. With `--compared-models MODEL-A MODEL-B`, the command warns when the drafting model is one of
+them.
+
 ## When a point can't be marked
 
 A judge can fail to answer, and a person can leave a point open. Such a point is **unscored**. It
