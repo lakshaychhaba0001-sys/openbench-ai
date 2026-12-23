@@ -168,6 +168,28 @@ def test_a_prompt_that_isnt_stored_in_full_is_never_taken_for_the_same(then, now
         assert file.is_dir() or "sunflower" not in file.read_text(encoding="utf-8")
 
 
+def test_nobody_is_told_that_answers_are_kept_when_they_arent(capsys):
+    from argparse import Namespace
+
+    from openbench.cache import ResponseCache
+    from openbench.commands.pick import _summary
+
+    def shaky(prompt: str) -> PickModel:
+        return PickModel(Fake(model_name="shaky", model_version="1", inference_config={"system_prompt": prompt}))
+
+    tasks = DatasetLoader.load(folder(4))
+    cache = ResponseCache()
+    for prompt, kept in (("Be brief.", True), ("The guest wifi password: sunflower", False)):
+        plan = plan_pick(tasks, [shaky(prompt)] + [PickModel(Fake(model_name="bad", model_version="1"))],
+                         EvaluationConfig(metric_names=["accuracy"]), metric="accuracy", gap=0.2, resamples=100, cache=cache)
+        result = run_pick(plan, ExperimentManager(), cache=cache)
+        args = Namespace(fresh=False, experiments_dir=None, gap=0.2, alpha=0.05, resamples=100, seed=0, pricing_file=None,
+                         output=None, format=None)
+        text = "\n".join(_summary(args, plan, result))
+        assert "Answers are kept in the cache" in text
+        assert ("That doesn't hold for fake/shaky:" in text) is not kept
+
+
 def test_a_judge_that_isnt_stored_in_full_is_never_taken_for_the_same(capsys):
     folder(2, checklists=2)
     assert pick(*FAST, "--repetitions", "2", "--judge-model", "fake=sk-aaaaaaaa-judge") == 0
@@ -435,3 +457,19 @@ def test_a_gap_is_still_needed_when_everything_is_stored():
     with pytest.raises(ConfigurationError):
         plan_pick(DatasetLoader.load("my_tasks"), [PickModel(Fake("good"))], EvaluationConfig(["accuracy"]),
                   metric="accuracy", reuse_from=ExperimentManager())
+
+
+def test_pasted_answers_have_no_day_and_no_price(capsys):
+    folder()
+    for name, answer in (("Model A", "Paris"), ("Model B", "Rome")):
+        rows = "\n".join(f"t{i},{answer}" for i in range(8))
+        Path("answers.csv").write_text(f"id,answer\n{rows}\n", encoding="utf-8")
+        assert main(["import-answers", "answers.csv", "--format", "csv", "--tasks", "my_tasks", "--model-name", name]) == 0
+    capsys.readouterr()
+    runs = [run.run_id for run in stored()]
+    words = ["verdict", "--runs", *runs, "--gap", "0.2", "--metric", "accuracy", "--resamples", "100", "--format", "json"]
+    for more in ([], ["--pricing-file", prices()]):
+        assert main([*words, *more]) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert "answered_on" not in report and "repriced" not in report
+        assert "answers_from_different_days" not in {warning["code"] for warning in report["warnings"]}

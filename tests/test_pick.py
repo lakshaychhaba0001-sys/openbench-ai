@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,7 @@ from openbench.exceptions import ConfigurationError
 from openbench.judging import with_judge
 from openbench.performance import ceiling_tokens
 from openbench.pick import PickModel, choose_metric, plan_pick, run_pick
+from openbench.shell import command_line
 
 TASKS = 8
 PRICES = {
@@ -280,6 +282,17 @@ def test_a_run_that_was_cut_short_can_be_finished(capsys):
     Fake.asked.clear()
     main(command[1:])  # still stops, because this model doesn't get any shorter
     assert models_asked() == ["long"] and "of 200.0 USD" in capsys.readouterr().err
+
+
+def test_the_printed_commands_work_in_the_windows_command_prompt(capsys, monkeypatch):
+    monkeypatch.setattr("openbench.shell.command_line", partial(command_line, windows=True))
+    folder()
+    words = ["--repetitions", "2", "--experiments-dir", "my runs"]
+    assert limited(*words, limit=60, models=["fake=good", "fake=bad", "fake=long"]) == 1
+    lines = capsys.readouterr().err.splitlines()
+    for command in ("runs resume", "verdict --runs"):
+        line = next(line for line in lines if line.startswith(f"  openbench {command}"))
+        assert '--experiments-dir "my runs"' in line and "'" not in line
 
 
 def test_a_comparison_within_its_limit_says_what_it_used(capsys):

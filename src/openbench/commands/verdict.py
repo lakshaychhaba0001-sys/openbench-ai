@@ -76,7 +76,12 @@ def handle(args: argparse.Namespace) -> int:
     from openbench.output_file import check_output, write_or_print
     from openbench.paired import ComparisonArm
     from openbench.performance import load_pricing_file
-    from openbench.report_verdict import FORMATS, render_verdict, verdict_report
+    from openbench.report_verdict import (
+        FORMATS,
+        render_verdict,
+        requested_by_openbench,
+        verdict_report,
+    )
 
     problem = None
     if args.gap is None:
@@ -93,9 +98,7 @@ def handle(args: argparse.Namespace) -> int:
         print(f"Error: {problem}", file=sys.stderr)
         return 2
 
-    saving: dict[str, Any] = {
-        "overwrite": args.overwrite, "protected": [args.review, args.people, args.pricing_file]
-    }
+    saving: dict[str, Any] = {"overwrite": args.overwrite, "protected": [args.review, args.people, args.pricing_file]}
     try:
         check_output(args.output, MADE_BY, **saving)
     except ConfigurationError as exc:
@@ -111,7 +114,10 @@ def handle(args: argparse.Namespace) -> int:
     prices = None
     if args.pricing_file is not None:
         try:
-            prices = {arm.arm_id: load_pricing_file(args.pricing_file, arm.label) for arm in arms}
+            prices = {
+                arm.arm_id: load_pricing_file(args.pricing_file, arm.label)
+                for arm in arms if requested_by_openbench(arm)
+            }
         except ConfigurationError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2

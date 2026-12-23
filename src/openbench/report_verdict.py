@@ -102,6 +102,7 @@ def verdict_report(
 
     ``people`` is the JSON report of people's marks too, but here their marks alone decide, and
     a judge's marks aren't used. It can't be combined with ``review``.
+
     ``prices``, by arm ID, take the place of the prices stored with the runs. They make runs from
     different days comparable, and they can be added when the runs had none.
     """
@@ -153,19 +154,21 @@ def verdict_report(
             by_hand, tied=payload["outcome"] == "tied"
         )
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
-    added: dict[str, Any] = {}
-    repriced = [a for a in order if a in prices and manager is not None and _is_new_price(by_id[a], manager, prices[a])]
-    if repriced:
-        parameters["prices"] = {a: prices[a].to_dict() for a in repriced}
-        added["repriced"] = repriced
-    days = {a: answer_days(by_id[a].run_records) for a in order} if manager is not None else {}
-    if any(d.undated for d in days.values()) or len({day for d in days.values() for day in d.days}) > 1:
-        added["answered_on"] = [{"arm_id": a, "days": list(d.days), "undated": d.undated} for a, d in days.items()]
-        payload["warnings"].append(_days_warning(days, _names(payload)))
     payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
     notes = _user_notes(arms)
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
+    added: dict[str, Any] = {}
+    # Answers that someone pasted in or imported have no price and no day.
+    asked = [a for a in order if manager is not None and requested_by_openbench(by_id[a])]
+    repriced = [a for a in asked if a in prices and _is_new_price(by_id[a], manager, prices[a])]
+    if repriced:
+        parameters["prices"] = {a: prices[a].to_dict() for a in repriced}
+        added["repriced"] = repriced
+    days = {a: answer_days(by_id[a].run_records) for a in asked}
+    if any(d.undated for d in days.values()) or len({day for d in days.values() for day in d.days}) > 1:
+        added["answered_on"] = [{"arm_id": a, "days": list(d.days), "undated": d.undated} for a, d in days.items()]
+        payload["warnings"].append(_days_warning(days, _names(payload)))
     return {
         **payload,
         **({"user_notes": notes} if notes else {}),
@@ -223,8 +226,15 @@ def _user_notes(arms: Sequence[ComparisonArm]) -> dict[str, str]:
     return found
 
 
-def _is_new_price(arm: ComparisonArm, manager: ExperimentManager, pricing: PricingConfig) -> bool:
+def requested_by_openbench(arm: ComparisonArm) -> bool:
+    """Whether OpenBench asked for some of these answers itself, instead of reading them from a file."""
+    return any(record.get("execution_origin") == "provider_executed" for record in arm.run_records)
+
+
+def _is_new_price(arm: ComparisonArm, manager: ExperimentManager | None, pricing: PricingConfig) -> bool:
     """Whether some run of this arm was stored with other prices, or with none."""
+    if manager is None:
+        return False
     now = stored_rates({"estimated_cost": pricing.to_dict()}, None)
     return any(
         stored_rates(manager.load_performance(str(r["run_id"])), r.get("execution_configuration")) != now

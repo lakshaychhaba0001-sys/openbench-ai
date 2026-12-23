@@ -6,7 +6,6 @@ import argparse
 import json
 import math
 import os
-import shlex
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -306,6 +305,8 @@ def _check_can_write(path: str | None, *, folder: bool, option: str) -> None:
 
 def _verdict_command(args: argparse.Namespace, plan: PickPlan, result: PickResult, runs: list[str]) -> str:
     """The command that makes the same verdict again from the stored runs."""
+    from openbench.shell import command_line
+
     repriced = result.report is not None and "repriced" in result.report
     words = ["openbench", "verdict", "--runs", *runs, "--gap", str(args.gap), "--metric", plan.metric]
     for option, value, default in (
@@ -315,7 +316,7 @@ def _verdict_command(args: argparse.Namespace, plan: PickPlan, result: PickResul
     ):
         if value != default:
             words += [option, str(value)]
-    return " ".join(shlex.quote(word) for word in words)
+    return command_line(words)
 
 
 def _tell(message: str) -> None:
@@ -324,6 +325,9 @@ def _tell(message: str) -> None:
 
 def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
     """What is worth knowing beside the verdict itself."""
+    from openbench.cache import ResponseCache
+    from openbench.shell import command_line
+
     lines = list(result.problems)
     unfinished = [run for run in result.runs if not run.is_complete and run.error != "not asked"]
     if unfinished:
@@ -337,11 +341,19 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
             if plan.repetitions == 1 else "The same command asks only the models that aren't complete."
         )
         lines.append(again + (" Its limit then counts from 0 again." if cut else ""))
-    if cut is not None and (args.fresh or plan.repetitions > 1):
+    # A setting that may hold a secret isn't stored in full: no cache for that model, and no resume.
+    secret = {
+        m.model.label for m in plan.models if ResponseCache.uncacheable_settings(m.model.provider.inference_config)
+    }
+    from_scratch = [run.label for run in unfinished if run.label in secret]
+    if from_scratch and plan.repetitions == 1 and not args.fresh:
+        lines.append(f"That doesn't hold for {', '.join(from_scratch)}: a setting there looks like a password or key, "
+                     "so no answers are kept, and all are asked for again.")
+    if cut is not None and cut.label not in secret and (args.fresh or plan.repetitions > 1):
         folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
         lines.append(f"To finish {cut.label} without asking for its answers again, with a limit that includes what was used:")
-        lines.append("  " + " ".join(map(shlex.quote, ["openbench", "runs", "resume", str(cut.identifier), *folder]))
-                     + " --max-cost LIMIT")
+        resume = ["openbench", "runs", "resume", str(cut.identifier), *folder, "--max-cost", "LIMIT"]
+        lines.append(f"  {command_line(resume)}")
     if len(result.compared) >= 2:
         lines.append("The whole report, without asking a model again:" if not args.output and not args.format else
                      "To make this verdict again without asking a model:")
