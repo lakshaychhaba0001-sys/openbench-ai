@@ -45,6 +45,7 @@ NEW_DATASET_SHA256 = {
     "mathematics/hard.jsonl": "7a826894abe629d6f7002ec9995d1e4f44f8dc2d56b8b8c634b78932f9aec003",
     "safety/refusal.jsonl": "ce1e2752b8050fb11f1747f300a6e62b519e8ffe96271f0690bccbd7d2c1301f",
     "multilingual/indian_languages.jsonl": "d75b710293388d8ea20f8f92148e020cbbaaef1017ab0d1c45da46e40264019d",
+    "customer_support/starter.jsonl": "b80c942584e8363f1d33d6164878b5c097bcaffea667a9378c4143357b48b31c",
 }
 
 
@@ -94,8 +95,8 @@ def test_dataset_files_match_v031_digests() -> None:
         path = ROOT / "datasets" / relative
         assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, relative
         added += sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
-    assert added == 57
-    assert records + added == 257
+    assert added == 77
+    assert records + added == 277
 
 
 def _snapshot(directory: Path) -> dict[str, tuple[str, int, int]]:

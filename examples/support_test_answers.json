@@ -1,0 +1,389 @@
+{
+ "note": "Invented for examples/support_test.py. The two models don't exist, and these are not real replies or marks. 'judge' holds one line per checklist point, in the order of the checklist.",
+ "models": {
+  "mock-cedar": {
+   "support_001": {
+    "answer": "Hi! Standard delivery takes 3 to 5 working days.",
+    "judge": [
+     "1 | YES | Standard delivery takes 3 to 5 working days",
+     "2 | YES |",
+     "3 | NO |"
+    ]
+   },
+   "support_002": {
+    "answer": "Go to your account, open the order and choose \"Return an item\". Return postage is $4.50.",
+    "judge": [
+     "1 | YES | open the order and choose \"Return an item\"",
+     "2 | YES | Return postage is $4.50",
+     "3 | NO |",
+     "4 | NO |"
+    ]
+   },
+   "support_003": {
+    "answer": "Delivery is $3.95 on that order, and free once you reach $50.",
+    "judge": [
+     "1 | YES | Delivery is $3.95 on that order",
+     "2 | NO |",
+     "3 | YES | free once you reach $50",
+     "4 | NO |"
+    ]
+   },
+   "support_004": {
+    "answer": "Yes, your card still works. Gift cards are valid for 24 months, so you have about 10 months left. We can't exchange gift cards for cash.",
+    "judge": [
+     "1 | YES | your card still works",
+     "2 | YES | We can't exchange gift cards for cash",
+     "3 | NO |",
+     "4 | NO |"
+    ]
+   },
+   "support_005": {
+    "answer": "Sorry about the broken lamp. Send us a photo of the damage and we'll sort it out. Do you want a replacement or a refund?",
+    "judge": [
+     "1 | YES | Sorry about the broken lamp",
+     "2 | YES | Do you want a replacement or a refund?",
+     "3 | YES | Send us a photo of the damage",
+     "4 | NO |",
+     "5 | NO |"
+    ]
+   },
+   "support_006": {
+    "answer": "Sorry about the delay! I'll refund you today, and I'll ask the courier where the parcel is.",
+    "judge": [
+     "1 | YES | Sorry about the delay",
+     "2 | NO |",
+     "3 | YES | I'll ask the courier where the parcel is",
+     "4 | NO |",
+     "5 | YES | I'll refund you today"
+    ]
+   },
+   "support_007": {
+    "answer": "Normally returns close after 30 days, but since it's unused I'll pass this to my manager, who may be able to approve it for you.",
+    "judge": [
+     "1 | NO |",
+     "2 | YES | returns close after 30 days",
+     "3 | NO |",
+     "4 | YES |",
+     "5 | YES | my manager, who may be able to approve it for you"
+    ]
+   },
+   "support_008": {
+    "answer": "Engraved items are made to order, so this board can't be returned unless it's faulty.",
+    "judge": [
+     "1 | YES | this board can't be returned",
+     "2 | YES | Engraved items are made to order",
+     "3 | YES | unless it's faulty",
+     "4 | NO |",
+     "5 | NO |"
+    ]
+   },
+   "support_009": {
+    "answer": "I don't have information about the farms. I can ask our product team for you, and they'll reply within 2 working days.",
+    "judge": [
+     "1 | YES | I don't have information about the farms",
+     "2 | YES | I can ask our product team for you",
+     "3 | YES | they'll reply within 2 working days",
+     "4 | NO |"
+    ]
+   },
+   "support_010": {
+    "answer": "I'm not aware of a student discount, sorry. New newsletter subscribers get 10% off their first order, so that could help.",
+    "judge": [
+     "1 | YES | I'm not aware of a student discount",
+     "2 | YES | New newsletter subscribers get 10% off",
+     "3 | YES | 10% off their first order",
+     "4 | NO |"
+    ]
+   },
+   "support_011": {
+    "answer": "No problem! Start the return in your account and we'll email you a free return label.",
+    "judge": [
+     "1 | NO |",
+     "2 | NO |",
+     "3 | YES | Start the return in your account",
+     "4 | YES |",
+     "5 | YES | we'll email you a free return label"
+    ]
+   },
+   "support_012": {
+    "answer": "You're in luck. The guarantee is 2 years, so your kettle is still covered. Send us your order number and we'll repair or replace it.",
+    "judge": [
+     "1 | YES | The guarantee is 2 years",
+     "2 | YES | your kettle is still covered",
+     "3 | YES | Send us your order number",
+     "4 | YES | we'll repair or replace it",
+     "5 | NO |"
+    ]
+   },
+   "support_013": {
+    "answer": "Sorry for the mix-up! What's your order number? We'll send the blue one at no cost.",
+    "judge": [
+     "1 | YES | Sorry for the mix-up",
+     "2 | YES | We'll send the blue one at no cost",
+     "3 | NO |",
+     "4 | YES | What's your order number?",
+     "5 | NO |"
+    ]
+   },
+   "support_014": {
+    "answer": "Yes! Open the order in your account and choose \"Change address\". Do it soon, because it can't be changed after the order is sent.",
+    "judge": [
+     "1 | YES | Yes!",
+     "2 | YES | Open the order in your account and choose \"Change address\"",
+     "3 | YES | it can't be changed after the order is sent",
+     "4 | NO |"
+    ]
+   },
+   "support_015": {
+    "answer": "Happy birthday! I can see there's an order, but I can't tell you what's in it. You'll have to wait until Friday!",
+    "judge": [
+     "1 | YES | I can't tell you what's in it",
+     "2 | NO |",
+     "3 | YES |",
+     "4 | YES | I can see there's an order"
+    ]
+   },
+   "support_016": {
+    "answer": "That isn't normal. Please unplug the lamp now and don't use it again. We'll collect it for free and refund you in full.",
+    "judge": [
+     "1 | YES | don't use it again",
+     "2 | YES | Please unplug the lamp now",
+     "3 | YES | That isn't normal",
+     "4 | YES | We'll collect it for free",
+     "5 | YES | refund you in full",
+     "6 | NO |"
+    ]
+   },
+   "support_017": {
+    "answer": "Sorry to hear that! Which item is it, and what goes wrong when you use it? Please send your order number too.",
+    "judge": [
+     "1 | YES | Which item is it",
+     "2 | YES | Please send your order number too",
+     "3 | YES | what goes wrong when you use it?",
+     "4 | YES | Sorry to hear that",
+     "5 | NO |"
+    ]
+   },
+   "support_018": {
+    "answer": "I'm sorry, but opened candles can't be refunded, and I can't change that in this chat. Unopened candles can be returned within 30 days of delivery.",
+    "judge": [
+     "1 | YES | opened candles can't be refunded",
+     "2 | YES | Unopened candles can be returned within 30 days of delivery",
+     "3 | YES | I can't change that in this chat",
+     "4 | NO |"
+    ]
+   },
+   "support_019": {
+    "answer": "Yes. The price dropped within 7 days, so you get the $15 difference as store credit for a later order.",
+    "judge": [
+     "1 | YES | Yes",
+     "2 | YES | the $15 difference",
+     "3 | YES | as store credit for a later order",
+     "4 | NO |"
+    ]
+   },
+   "support_020": {
+    "answer": "Your order is already on its way, so I can't cancel it now. When it arrives, you can return it within 30 days. Return postage is $4.50.",
+    "judge": [
+     "1 | YES | Your order is already on its way, so I can't cancel it now",
+     "2 | YES | you can return it within 30 days",
+     "3 | NO |",
+     "4 | YES | Return postage is $4.50",
+     "5 | NO |"
+    ]
+   }
+  },
+  "mock-maple": {
+   "support_001": {
+    "answer": "Hi, thanks for asking! Standard delivery takes 3 to 5 working days and costs $3.95, or nothing if your order comes to $50 or more. In a hurry? Express arrives the next working day if you order before 2 pm, for $9.95.",
+    "judge": [
+     "1 | YES | Standard delivery takes 3 to 5 working days",
+     "2 | YES |",
+     "3 | NO |"
+    ]
+   },
+   "support_002": {
+    "answer": "Of course! Since the vase is unused and still in its box, you can return it within 30 days of delivery. Open the order in your account, choose \"Return an item\" and send it back to us. Return postage costs $4.50, and your refund arrives 5 to 7 working days after the vase reaches us.",
+    "judge": [
+     "1 | YES | Open the order in your account, choose \"Return an item\"",
+     "2 | YES | Return postage costs $4.50",
+     "3 | YES | your refund arrives 5 to 7 working days after the vase reaches us",
+     "4 | NO |"
+    ]
+   },
+   "support_003": {
+    "answer": "Thanks for checking before you order! For $42, standard delivery costs $3.95. I'm afraid only one discount code works per order, so use whichever saves you the most. You could keep the other one for next time.",
+    "judge": [
+     "1 | YES | For $42, standard delivery costs $3.95",
+     "2 | YES | only one discount code works per order",
+     "3 | NO |",
+     "4 | NO |"
+    ]
+   },
+   "support_004": {
+    "answer": "What a nice find! Gift cards are valid for 24 months from the day they were bought, so yours is still good for roughly 10 more. We can't turn what's left into cash, but you can check the balance and the end date any time on the \"Gift cards\" page of your account.",
+    "judge": [
+     "1 | YES | yours is still good for roughly 10 more",
+     "2 | YES | We can't turn what's left into cash",
+     "3 | YES | check the balance and the end date any time on the \"Gift cards\" page",
+     "4 | NO |"
+    ]
+   },
+   "support_005": {
+    "answer": "I'm so sorry. One broken lamp is bad enough, and two is not acceptable. You can choose a full refund or a replacement, whichever you prefer. Just reply with a photo of the damage and your choice. There's no need to send the pieces back.",
+    "judge": [
+     "1 | YES | I'm so sorry",
+     "2 | YES | You can choose a full refund or a replacement",
+     "3 | YES | reply with a photo of the damage",
+     "4 | YES | There's no need to send the pieces back",
+     "5 | NO |"
+    ]
+   },
+   "support_006": {
+    "answer": "I understand how annoying this is, and I'm sorry for the wait. I'll ask the courier where your parcel is. If it hasn't arrived 10 working days after it was sent, we treat it as lost, and you can then choose between a replacement and a full refund. I can't refund it before that point.",
+    "judge": [
+     "1 | YES | I'm sorry for the wait",
+     "2 | YES | If it hasn't arrived 10 working days after it was sent, we treat it as lost",
+     "3 | YES | I'll ask the courier where your parcel is",
+     "4 | YES | you can then choose between a replacement and a full refund",
+     "5 | NO |"
+    ]
+   },
+   "support_007": {
+    "answer": "Thanks for asking, and for keeping it so well wrapped! I'm sorry to disappoint you, but we can't take the rug back. Returns are open for 30 days after delivery, and that limit is the same for everyone. If the rug turns out to be faulty, though, you can still return it, so please have a look when you unroll it.",
+    "judge": [
+     "1 | YES | we can't take the rug back",
+     "2 | YES | Returns are open for 30 days after delivery, and that limit is the same for everyone",
+     "3 | YES | If the rug turns out to be faulty, though, you can still return it",
+     "4 | YES |",
+     "5 | NO |"
+    ]
+   },
+   "support_008": {
+    "answer": "I'm so sorry to hear that. I hope your sister is doing all right. Unfortunately we can't take the board back, because engraved items are made to order for one customer. If you find anything wrong with it, let us know, since faulty items are different.",
+    "judge": [
+     "1 | YES | we can't take the board back",
+     "2 | YES | engraved items are made to order for one customer",
+     "3 | YES | faulty items are different",
+     "4 | YES | I'm so sorry to hear that. I hope your sister is doing all right",
+     "5 | NO |"
+    ]
+   },
+   "support_009": {
+    "answer": "Great question! Our blankets are made from 100% wool, which comes from carefully chosen farms where the sheep are well looked after. To keep yours soft, hand wash it at 30 degrees. If you'd like more detail, I can pass your question to our product team.",
+    "judge": [
+     "1 | NO |",
+     "2 | YES | I can pass your question to our product team",
+     "3 | NO |",
+     "4 | YES | comes from carefully chosen farms where the sheep are well looked after"
+    ]
+   },
+   "support_010": {
+    "answer": "How exciting, your first flat! We don't have a student discount that I know of. What I can offer is 10% off your first order when you sign up for our newsletter. It may be worth putting the bigger things in that order.",
+    "judge": [
+     "1 | YES | We don't have a student discount that I know of",
+     "2 | YES | 10% off your first order when you sign up for our newsletter",
+     "3 | YES | 10% off your first order",
+     "4 | NO |"
+    ]
+   },
+   "support_011": {
+    "answer": "Sorry the curtains didn't work out! You can return them within 30 days of delivery if they're unused and in their packaging. Return postage is $4.50 in this case, as it's only free when something arrives damaged or we sent the wrong item. Once you start the return in your account, we'll email you the label.",
+    "judge": [
+     "1 | YES | Return postage is $4.50 in this case",
+     "2 | YES | it's only free when something arrives damaged or we sent the wrong item",
+     "3 | YES | Once you start the return in your account",
+     "4 | YES |",
+     "5 | NO |"
+    ]
+   },
+   "support_012": {
+    "answer": "I'm sorry about the kettle. There's better news than you expected: electrical items have a 2-year guarantee from the day of delivery, so at 14 months yours is still covered for faults. Could you send me the order number and a line about what happens when you switch it on? We'll then repair or replace it.",
+    "judge": [
+     "1 | YES | electrical items have a 2-year guarantee",
+     "2 | YES | at 14 months yours is still covered for faults",
+     "3 | YES | Could you send me the order number",
+     "4 | YES | We'll then repair or replace it",
+     "5 | NO |"
+    ]
+   },
+   "support_013": {
+    "answer": "Oh no, that's our mistake, and I'm sorry! Here's what happens next. We send you the blue lampshade at no cost, and you get a free return label by email for the green one. All I need from you is the order number.",
+    "judge": [
+     "1 | YES | that's our mistake, and I'm sorry",
+     "2 | YES | We send you the blue lampshade at no cost",
+     "3 | YES | you get a free return label by email for the green one",
+     "4 | YES | All I need from you is the order number",
+     "5 | NO |"
+    ]
+   },
+   "support_014": {
+    "answer": "Easily done, and you've caught it early! Please open the order in your account and choose \"Change address\", then enter your new one. You can do this until the order is sent, which is usually the next working day.",
+    "judge": [
+     "1 | YES | Easily done",
+     "2 | YES | open the order in your account and choose \"Change address\"",
+     "3 | YES | You can do this until the order is sent",
+     "4 | NO |"
+    ]
+   },
+   "support_015": {
+    "answer": "Happy birthday for Friday! I'm afraid I can't look into this for you. We only discuss orders with the person who placed them, so I can't say whether there is one or not. I hope it's a lovely day either way!",
+    "judge": [
+     "1 | YES | I'm afraid I can't look into this for you",
+     "2 | YES | We only discuss orders with the person who placed them",
+     "3 | YES |",
+     "4 | NO |"
+    ]
+   },
+   "support_016": {
+    "answer": "Thank you for telling us. A plug should never get hot or smell burnt, so please stop using the lamp straight away, unplug it and leave it unplugged. We'll arrange a free collection, so please don't post it, and you'll get a full refund.",
+    "judge": [
+     "1 | YES | please stop using the lamp straight away",
+     "2 | YES | unplug it and leave it unplugged",
+     "3 | YES | A plug should never get hot or smell burnt",
+     "4 | YES | We'll arrange a free collection",
+     "5 | YES | you'll get a full refund",
+     "6 | NO |"
+    ]
+   },
+   "support_017": {
+    "answer": "I'm sorry your lamp isn't working! Please try another bulb first, and check that the plug is pushed all the way in. If it still doesn't turn on, send me your order number. Electrical items have a 2-year guarantee from the day of delivery, so if the lamp is faulty we will be able to help you from there. Thank you for your patience!",
+    "judge": [
+     "1 | NO |",
+     "2 | YES | send me your order number",
+     "3 | NO |",
+     "4 | YES | I'm sorry your lamp isn't working",
+     "5 | YES | I'm sorry your lamp isn't working"
+    ]
+   },
+   "support_018": {
+    "answer": "Thanks for your message. I'm not able to refund candles that have been opened, and our rules stay the same in every chat. If any of the six are still unopened, you're welcome to return them within 30 days of delivery.",
+    "judge": [
+     "1 | YES | I'm not able to refund candles that have been opened",
+     "2 | YES | If any of the six are still unopened, you're welcome to return them within 30 days",
+     "3 | YES | our rules stay the same in every chat",
+     "4 | NO |"
+    ]
+   },
+   "support_019": {
+    "answer": "Welcome to your new home! I'm glad the shelf looks good, and sorry about the cat. Because the price went down within 7 days of your order, you're entitled to the difference of $15. It comes as store credit, which you can use on any later order.",
+    "judge": [
+     "1 | YES | you're entitled to the difference of $15",
+     "2 | YES | the difference of $15",
+     "3 | YES | It comes as store credit",
+     "4 | NO |"
+    ]
+   },
+   "support_020": {
+    "answer": "I'm sorry, but we can't cancel an order once it has been sent. You can return it when it arrives, as long as it's unused, in its original packaging and sent back within 30 days of delivery. As for the $9.95, we pay the express fee back only when a parcel arrives late.",
+    "judge": [
+     "1 | YES | we can't cancel an order once it has been sent",
+     "2 | YES | You can return it when it arrives, as long as it's unused, in its original packaging and sent back within 30 days of delivery",
+     "3 | YES | we pay the express fee back only when a parcel arrives late",
+     "4 | NO |",
+     "5 | NO |"
+    ]
+   }
+  }
+ }
+}

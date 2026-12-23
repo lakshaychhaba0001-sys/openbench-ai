@@ -341,14 +341,14 @@ class ChecklistJudge:
 
     def plan(self, records: Sequence[DatasetRecord], *, max_response_tokens: int, repetitions: int) -> tuple[int, int, int]:
         """Return calls, prompt tokens and completion tokens, assuming that every answer is judged."""
-        from openbench.performance import estimate_local_tokens
+        from openbench.performance import ceiling_tokens
 
         calls = 0
         prompt_tokens = 0
         for record in records:
             for _, points in self._calls_for(record):
                 calls += 1
-                prompt_tokens += estimate_local_tokens(self.build_prompt(record, points, "")) + max_response_tokens
+                prompt_tokens += ceiling_tokens(self.build_prompt(record, points, "")) + max_response_tokens
         calls *= repetitions
         return calls, prompt_tokens * repetitions, calls * int(self.model.generation_config.max_tokens)
 
@@ -407,12 +407,12 @@ class ChecklistJudge:
         self._served = [reader]
 
     def _announce(self, requests: Sequence[DatasetRecord]) -> None:
-        from openbench.performance import estimate_local_tokens, format_cost_amount
+        from openbench.performance import ceiling_tokens, format_cost_amount
 
         message = f"checklist judge: {len(requests)} call(s) planned with {self.name}"
         if self.pricing is not None:
             estimate = self.pricing.estimate_cost(
-                sum(estimate_local_tokens(request.prompt) for request in requests),
+                sum(ceiling_tokens(request.prompt) for request in requests),
                 len(requests) * int(self.model.generation_config.max_tokens),
             )
             amount = format_cost_amount(estimate["estimated_total_cost"])
