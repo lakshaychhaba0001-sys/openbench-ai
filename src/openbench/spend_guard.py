@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 _TOLERANCE = 1e-6
 #: Some servers count an end mark or two on top of the answer. That isn't ignoring the limit.
 _EXTRA_OUTPUT_TOKENS = 8
+#: Part of the reason when a higher limit wouldn't help: every new request may be too long again.
+PAST_MAX_TOKENS = "This provider doesn't keep to max_tokens"
 
 
 class SpendLimitError(OpenBenchError):
@@ -45,7 +47,8 @@ class SpendLimitError(OpenBenchError):
 
 
 def _count(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+    """A reported token count, or ``None``. Some servers write 0 when they don't count."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 1:
         return None
     return int(value)
 
@@ -71,7 +74,7 @@ class Reservation:
         self.open = False
 
     def answered(self, token_usage: dict[str, Any] | None) -> None:
-        """Count what the answer cost. Without token counts it is the most it can have cost."""
+        """Count what the answer cost. Without token counts, or with 0, it is the most it can have cost."""
         self._guard._answered(self, token_usage or {})
 
     def failed(self, error: BaseException | None = None) -> None:
@@ -220,12 +223,10 @@ class SpendGuard:
 
     def _answered(self, ticket: Reservation, usage: dict[str, Any]) -> None:
         prompt, output, total = (_count(usage.get(key)) for key in ("prompt_tokens", "completion_tokens", "total_tokens"))
-        if prompt is None or output is None:
-            self._close(ticket, ticket.amount, assumed=True)
-            return
-        if total is not None:
-            # Some providers leave the thinking out of the answer's tokens, and only add it here.
-            output = max(output, total - prompt)
+        known = prompt is not None and output is not None
+        prompt = ticket.prompt_tokens if prompt is None else prompt
+        # Some providers leave the thinking out of the answer's tokens, and only name it elsewhere.
+        output = max(output or 0, _count(usage.get("reasoning_tokens")) or 0, (total or 0) - prompt)
         with self._changed:
             if not ticket.open:
                 return
@@ -236,10 +237,10 @@ class SpendGuard:
             if output > ticket.max_tokens + _EXTRA_OUTPUT_TOKENS:
                 self._stop(
                     f"{ticket.label} wrote {output} tokens for one answer, although max_tokens is "
-                    f"{ticket.max_tokens}. This provider doesn't keep to max_tokens, so the most that a request "
-                    "can cost isn't known"
+                    f"{ticket.max_tokens}. {PAST_MAX_TOKENS}, so the most that a request can cost isn't known"
                 )
-            self._close(ticket, _cost(ticket.pricing, prompt, output))
+            cost = _cost(ticket.pricing, prompt, output)
+            self._close(ticket, cost if known else max(cost, ticket.amount), assumed=not known)
 
     def _close(self, ticket: Reservation, cost: float, *, assumed: bool = False, failed: bool = False) -> None:
         with self._changed:

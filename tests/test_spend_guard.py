@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import random
+import shutil
 import socket
 import threading
 import time
@@ -84,10 +85,10 @@ def test_a_request_that_no_longer_fits_is_not_sent() -> None:
     first = guard.reserve(PRICE, prompt_tokens=100, max_tokens=500)
     first.answered({"prompt_tokens": 90, "completion_tokens": 310, "total_tokens": 400})
     assert guard.spent == pytest.approx(0.4) and not guard.stopped
-    guard.reserve(PRICE, prompt_tokens=100, max_tokens=500).answered({"prompt_tokens": 1, "completion_tokens": 0})
+    guard.reserve(PRICE, prompt_tokens=100, max_tokens=500).answered({"prompt_tokens": 1, "completion_tokens": 1})
     with pytest.raises(SpendLimitError, match="can cost up to 0.6 USD, which no longer fits"):
         guard.reserve(PRICE, prompt_tokens=100, max_tokens=500, label="p/m")
-    assert guard.stopped and "0.401 of 1.0 USD used" in guard.message()
+    assert guard.stopped and "0.402 of 1.0 USD used" in guard.message()
     with pytest.raises(SpendLimitError):  # stopped is stopped, also for a cheap request
         guard.reserve(PRICE, prompt_tokens=0, max_tokens=1)
 
@@ -111,6 +112,13 @@ def test_what_an_attempt_counts() -> None:
     assert spent(lambda t: t.answered(None)) == (1.0, 1.0, 0)
     assert spent(lambda t: t.answered({"prompt_tokens": 5})) == (1.0, 1.0, 0)
     assert spent(lambda t: t.answered({"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 500})) == (0.5, 0.0, 0)
+    assert spent(lambda t: t.answered({"prompt_tokens": 100, "completion_tokens": 5, "reasoning_tokens": 800})) == (0.9, 0.0, 0)
+    # A server that writes 0 didn't count. A prompt and an answer always have a token.
+    assert spent(lambda t: t.answered({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})) == (1.0, 1.0, 0)
+    assert spent(lambda t: t.answered({"prompt_tokens": 0, "completion_tokens": 50})) == (1.0, 1.0, 0)
+    assert spent(lambda t: t.answered({"prompt_tokens": 100, "completion_tokens": 0})) == (1.0, 1.0, 0)
+    # What is above the limit of one answer counts as well, even where the prompt wasn't counted.
+    assert spent(lambda t: t.answered({"prompt_tokens": 0, "completion_tokens": 2000})) == (2.1, 2.1, 0)
 
 
 def test_a_model_that_took_more_is_expected_to_do_so_again() -> None:
@@ -455,7 +463,48 @@ def test_a_run_that_ignores_max_tokens_is_stopped_and_exits_1(world, capsys) -> 
     err = capsys.readouterr().err
     assert "fake_model/m wrote 700 tokens for one answer, although max_tokens is 100" in err
     assert "Used: 0.701 of 5.0 USD." in err and "1 of 10 answers are kept" in err
+    assert "A higher limit won't help" in err and "runs resume" not in err
     assert world.model.sent == ["r0"]
+
+
+def test_a_stop_in_the_first_repetition_says_how_to_go_on(world, capsys) -> None:
+    _slow_then_fine(world, 100)
+    assert main([*RUN, "--repetitions", "2", "--max-cost", str(20 * ONE)]) == 1
+    captured = capsys.readouterr()
+    (group,) = ExperimentManager("experiments").list_groups()
+    assert "Error" not in captured.err and "variance analysis" not in captured.out
+    assert f"Used: {20 * ONE:.1f} of" in captured.err and f"runs resume {group['repeat_group_id']} --max-cost" in captured.err
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_group_that_began_without_a_limit_has_one_budget_from_then_on(world, missing) -> None:
+    """Its first repetition is finished, so it never stores the limit. The others do."""
+    def late(record, output):
+        world.model.charge(0, 50)
+        raise TimeoutError("timed out")
+
+    world.model.act = lambda record, output: Provider.reply(record, output) if len(world.model.sent) <= 12 else late(record, output)
+    assert main([*RUN, "--repetitions", "3", "--max-attempts", "1"]) == 1
+    manager = ExperimentManager("experiments")
+    group_id = manager.list_groups()[0]["repeat_group_id"]
+    if missing:
+        for record in manager.list_runs():
+            if record.repetition_index:
+                shutil.rmtree(manager._run_dir(record.run_id))
+    world.model.act = late
+    earlier = world.model.bill
+    limit = 12 * 0.051 + 5 * ONE  # the reported cost, and room for five tries
+    assert main(["runs", "resume", group_id, "--max-cost", str(limit)]) == 1
+    bill = world.model.bill
+    assert earlier < bill <= earlier + 5 * ONE
+    for again in ([], ["--max-cost", str(limit)], ["--max-cost", str(limit / 2)], []):
+        assert main(["runs", "resume", group_id, *again]) == 1
+    assert world.model.bill == bill
+    # The limit given last is the one that is kept, for a single repetition too.
+    guard = manager._limit_of_group(manager.list_runs(repeat_group_id=group_id)[0])
+    assert guard["limit"] == pytest.approx(limit / 2)
+    stopped = next(r.run_id for r in manager.list_runs() if r.status != "completed" and r.repetition_index == 2 - missing)
+    assert main(["runs", "resume", stopped]) == 1 and world.model.bill == bill
 
 
 def test_without_a_limit_nothing_is_guarded_or_stored(world, capsys) -> None:

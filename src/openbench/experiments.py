@@ -790,6 +790,8 @@ class ExperimentManager:
         eval_cfg = evaluation_config_from_record(rec, judge_api_key_env=judge_api_key_env)
         lineage = RunLineage.from_dict(rec.lineage) if is_v040 else None
         exec_cfg = execution_config_from_record(rec, provider) if is_v040 else None
+        if max_cost is None and spend_guard is None:
+            max_cost = (self._limit_of_group(rec) or {}).get("limit")
         if max_cost is not None:
             exec_cfg = replace(exec_cfg or ExecutionConfig(timeout_seconds=provider.timeout_seconds), max_cost=max_cost)
         if spend_guard is None and exec_cfg is not None:
@@ -818,6 +820,8 @@ class ExperimentManager:
             return None
         stored = self.load_performance(run_id).get("cost_limit")
         if not isinstance(stored, dict):
+            stored = self._limit_of_group(self.load_run_record(run_id))
+        if not isinstance(stored, dict):
             return _guard_from_config(config, already_spent=self._reported_cost(run_id))
         newest = stored
         for record in self.list_runs():
@@ -837,6 +841,19 @@ class ExperimentManager:
             already_assumed=float(newest.get("counted_at_most") or 0.0),
             budget_id=stored.get("budget_id"),
         )
+
+    def _limit_of_group(self, record: ExperimentRecord) -> dict[str, Any] | None:
+        """The newest limit stored in a run's repeat group. One first given on resume isn't in every run."""
+        group_id = record.lineage.get("repeat_group_id")
+        newest, found = (-1.0, ""), None
+        for member in self.list_runs(repeat_group_id=group_id) if group_id else []:
+            limit = self.load_performance(member.run_id).get("cost_limit")
+            if isinstance(limit, dict):
+                # A resume that sends nothing changes the limit, but not what was used.
+                age = (float(limit.get("used_in_all") or 0.0), member.completed_at or "")
+                if age >= newest:
+                    newest, found = age, limit
+        return found
 
     def _reported_cost(self, run_id: str) -> float:
         """What a run without a limit cost by its reported tokens, with the rest of its group."""
@@ -1206,6 +1223,8 @@ class ExperimentManager:
             )
         template = members[0]
         template_config = execution_config_from_record(template, provider)
+        if max_cost is None:
+            max_cost = (self._limit_of_group(template) or {}).get("limit")
         if max_cost is not None:
             template_config = replace(template_config, max_cost=max_cost)
         spend_guard = None
