@@ -70,7 +70,8 @@ the script marks.
 
 When you write your own checklists, let someone else mark a few answers with them, without
 seeing your marks. Where the two of you differ, the wording is usually the cause. These points
-were reworded after a second, blind marking of this set:
+were reworded after a second, blind marking of this set. Both markings were automated, and no
+person has marked these tasks yet.
 
 | Before | After | Why |
 | --- | --- | --- |
