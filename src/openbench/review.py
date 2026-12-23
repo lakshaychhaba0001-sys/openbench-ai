@@ -849,8 +849,8 @@ def load_marks(paths: Sequence[str | Path], expected: Mapping[str, Sequence[str]
             except json.JSONDecodeError as exc:
                 problem("invalid_json", _json_problem(line, exc))
                 continue
-            except RecursionError:
-                problem("invalid_json", "nested too deeply")
+            except (ValueError, RecursionError):  # a number with thousands of digits, or deep nesting
+                problem("invalid_json", "the line can't be read")
                 continue
             mark = _parse_mark(raw, expected, problem, path.name, number)
             if mark is None:

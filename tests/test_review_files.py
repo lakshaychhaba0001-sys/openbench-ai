@@ -479,6 +479,7 @@ def test_good_lines(tmp_path: Path) -> None:
         (line(timestamp="20261224"), "invalid_timestamp", "2026"),
         (line(timestamp=20261224), "invalid_timestamp", "2026"),
         ("[" * 100_000, "invalid_json", ""),
+        ('{"task_id": ' + "1" * 10_000 + "}", "invalid_json", "can't be read"),
     ],
 )
 def test_each_mistake_is_named_with_its_line(tmp_path: Path, text: str, code: str, part: str) -> None:
