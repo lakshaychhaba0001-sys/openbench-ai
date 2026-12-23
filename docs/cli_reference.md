@@ -226,9 +226,10 @@ v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and
 | `--format` | yes |  | `csv`, `jsonl`, `promptfoo` | v0.6.0: What the file is. promptfoo is Promptfoo's .json or .jsonl output. |
 | `--tasks` | yes |  |  | v0.6.0: Your tasks: a task folder or a JSONL dataset. |
 | `--id-field` |  |  |  | v0.6.0: The column with the task's ID (default: task_id or id). For Promptfoo, the variable or metadata field with it. |
+| `--question-field` |  |  |  | v0.6.0: The column with the task's text, for a file without IDs (default: question or prompt). It has to be the text word for word. |
 | `--model-field` |  |  |  | v0.6.0: The column with the model's name (default: model or model_name). |
-| `--answer-field` |  |  |  | v0.6.0: The column with the answer (default: answer, response or output). |
-| `--model-name` |  |  |  | v0.6.0: Name of the model, when all answers in the file come from one. |
+| `--answer-field` |  | `[]` |  | v0.6.0: The column with the answer (default: answer, response or output). For a table with one column for each model, name them all. |
+| `--model-name` |  | `[]` |  | v0.6.0: Name of the model, when all answers in the file come from one, or a name for each --answer-field, in the same order (default: the names of the columns). |
 | `--prompt` |  |  |  | v0.6.0: For Promptfoo: read only the results of the prompt with this label or ID. |
 | `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: checklist_solved checklist when every task has a checklist and a judge is named, exact_match accuracy keyword_coverage when every task has an answer and no checklist, otherwise none: the answers are stored for people to mark). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |

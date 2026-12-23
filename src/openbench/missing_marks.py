@@ -61,8 +61,8 @@ class JudgePlan:
 
     #: One for each set of calls: the judge, the most calls and tokens, and its prices if they are known.
     calls: list[JudgeCallPlan]
-    #: The judge's address, if its provider has one.
-    endpoint: str | None
+    #: Holds the judge that would be asked.
+    evaluator: Evaluator
     max_cost: float | None
     #: The cost limit of the first run, which doesn't count here.
     old_limit: str | None
@@ -236,11 +236,10 @@ def mark_with_another_judge(
         guard = SpendGuard(max_cost, first.currency)
     if on_plan is not None:
         evaluator = Evaluator(config=ready[0][3])
-        judges = [_judge_of(m) for m in evaluator.metrics if m.name in JUDGE_METRICS]
         old = manager.load_performance(records[0].run_id).get("cost_limit") or manager._limit_of_group(records[0]) or {}
         on_plan(JudgePlan(
             calls=judge_calls(evaluator, ready[0][1], [answers for _, _, answers, _ in ready]),
-            endpoint=getattr(getattr(judges[0], "model", None) or judges[0].judge, "endpoint", None) or judge_endpoint,
+            evaluator=evaluator,
             max_cost=max_cost,
             old_limit=f"{format_cost_amount(old['limit'])} {old['currency']}" if old.get("limit") is not None else None,
             key_notes=judge_key_notes(ready[0][3]),

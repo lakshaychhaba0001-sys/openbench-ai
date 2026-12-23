@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import shlex
 import sys
 from typing import Any
 
@@ -22,6 +21,7 @@ def register(subparsers: Any) -> None:
         epilog=(
             "examples:\n"
             "  openbench import-answers answers.csv --format csv --tasks my_tasks/ --judge-model ollama=<judge>\n"
+            "  openbench import-answers table.csv --format csv --tasks my_tasks/ --answer-field \"Answer A\" \"Answer B\"\n"
             "  openbench import-answers results.json --format promptfoo --tasks my_tasks/ --dry-run"
         ),
     )
@@ -33,12 +33,17 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--id-field", default=None, metavar="NAME",
                         help="v0.6.0: The column with the task's ID (default: task_id or id). For Promptfoo, the "
                              "variable or metadata field with it.")
+    parser.add_argument("--question-field", default=None, metavar="NAME",
+                        help="v0.6.0: The column with the task's text, for a file without IDs (default: question or "
+                             "prompt). It has to be the text word for word.")
     parser.add_argument("--model-field", default=None, metavar="NAME",
                         help="v0.6.0: The column with the model's name (default: model or model_name).")
-    parser.add_argument("--answer-field", default=None, metavar="NAME",
-                        help="v0.6.0: The column with the answer (default: answer, response or output).")
-    parser.add_argument("--model-name", default=None, metavar="NAME",
-                        help="v0.6.0: Name of the model, when all answers in the file come from one.")
+    parser.add_argument("--answer-field", nargs="+", default=[], metavar="NAME",
+                        help="v0.6.0: The column with the answer (default: answer, response or output). For a table "
+                             "with one column for each model, name them all.")
+    parser.add_argument("--model-name", nargs="+", default=[], metavar="NAME",
+                        help="v0.6.0: Name of the model, when all answers in the file come from one, or a name for each "
+                             "--answer-field, in the same order (default: the names of the columns).")
     parser.add_argument("--prompt", default=None, metavar="LABEL",
                         help="v0.6.0: For Promptfoo: read only the results of the prompt with this label or ID.")
     parser.add_argument("--metrics", nargs="+", default=None,
@@ -98,7 +103,81 @@ def _config(args: argparse.Namespace, dataset: Any) -> Any:
     return config if names else None
 
 
-def _show_judge_calls(plans: list[Any], max_cost: float | None) -> bool:
+def _show_what_was_read(imported: Any, file: str, dataset: Any) -> None:
+    """Say what was found in the file, so that a wrong column is seen before it is stored."""
+    from pathlib import Path
+
+    tasks = [record.id for record in dataset.records]
+    print(f"Read from {Path(file).name}. Rows were matched to your tasks by {imported.matched_by}.")
+    for answers in imported.response_sets:
+        found = answers.response_map
+        missing = [task for task in tasks if task not in found]
+        column = answers.inference_config["import"].get("column")
+        first = next(task for task in tasks if task in found)
+        print(f"  {answers.model_name}" + (f", from the column {column!r}" if column not in (None, answers.model_name) else ""))
+        print(f"    answers to {len(found)} of {len(tasks)} tasks"
+              + (f", none to {_some(missing)}" if missing else ""))
+        print(f"    the first, to {first}: {_start_of(found[first])}")
+
+
+def _some(names: list[str], limit: int = 5) -> str:
+    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def _start_of(text: str, limit: int = 70) -> str:
+    """The start of an answer on one line. ``repr`` keeps a terminal from acting on what is in it."""
+    line = " ".join(text.split())
+    return repr(line if len(line) <= limit else line[:limit].rstrip() + "...") if line else "(an empty reply)"
+
+
+def _judge_addresses(evaluator: Any) -> dict[str, str]:
+    """Where each metric's judge gets the tasks and the answers."""
+    from openbench.pick import _where
+    from openbench.security import sanitize_error_message
+
+    found = {}
+    for metric in evaluator.metrics:
+        judge = getattr(getattr(metric, "checklist_judge", None), "model", None) or getattr(metric, "judge", None)
+        if judge is not None:
+            found[metric.name] = sanitize_error_message(_where(judge))
+    return found
+
+
+def _next_steps(run_ids: list[str], config: Any, dataset: Any, experiments_dir: str | None) -> list[str]:
+    """The commands that go on from the stored runs."""
+    from openbench.itemscores import metric_score_kind
+    from openbench.shell import command_line
+
+    def command(*words: str) -> str:
+        folder = ["--experiments-dir", experiments_dir] if experiments_dir else []
+        return "  " + command_line(["openbench", *words, *folder])
+
+    review = command("review", "create", "--runs", *run_ids, "--output", "review/")
+    if config is None:
+        lines = []
+        if any(record.checklist for record in dataset.records):
+            lines += ["Next, let people mark the answers:", review]
+        return [*lines, "To score them instead, run this command again with --judge-model or --metrics."]
+
+    names = config.metric_names
+    solved = next((name for name in ("checklist_solved", "accuracy", *names)
+                   if name in names and metric_score_kind(name) == "binary"), None)
+    lines = []
+    if len(run_ids) < 2:
+        lines += ["Next, look at the answers one by one:", command("runs", "show", run_ids[0]),
+                  "Import another model's answers to the same tasks to compare the two."]
+    elif solved is not None:
+        metric = [] if solved == "checklist_solved" else ["--metric", solved]
+        lines += ["Next, compare the models (0.1 is a gap of 10 percentage points; choose the one that matters to you):",
+                  command("verdict", "--runs", *run_ids, "--gap", "0.1", *metric)]
+    else:
+        lines += ["Next, compare the models:", command("rank", "--runs", *run_ids, "--metric", names[0])]
+    if "checklist_solved" in names:
+        lines += ["To check the judge against people:", review]
+    return lines
+
+
+def _show_judge_calls(plans: list[Any], addresses: dict[str, str], max_cost: float | None) -> bool:
     """Print the judge calls to come. Return whether they stay within the limit."""
     from openbench.judging import JudgeOptionError, judge_cost
     from openbench.performance import format_cost_amount
@@ -106,10 +185,14 @@ def _show_judge_calls(plans: list[Any], max_cost: float | None) -> bool:
     spent: dict[str, float] = {}
     for plan in plans:
         line = f"Judge calls ({plan.metric}): {plan.calls} with {plan.judge}"
+        if plan.metric in addresses:
+            line += f", at {addresses[plan.metric]}"
         if plan.pricing is not None:
             cost = judge_cost(plan)
             spent[plan.pricing.currency] = spent.get(plan.pricing.currency, 0.0) + cost
             line += f", at most about {format_cost_amount(cost)} {plan.pricing.currency} at your prices"
+        elif plan.calls:
+            line += ". The cost isn't known, because no prices were given (--pricing-file)"
         print(line, file=sys.stderr, flush=True)
     if max_cost is None or not plans:
         return True
@@ -158,9 +241,11 @@ def handle(args: argparse.Namespace) -> int:
         return 2
     imported = read_answers(
         args.file, args.format, dataset,
-        id_field=args.id_field, model_field=args.model_field, answer_field=args.answer_field,
-        model_name=args.model_name, prompt_label=args.prompt,
+        id_field=args.id_field, question_field=args.question_field, model_field=args.model_field,
+        answer_fields=args.answer_field, model_names=args.model_name, prompt_label=args.prompt,
     )
+    _show_what_was_read(imported, args.file, dataset)
+    sys.stdout.flush()
     for note in imported.notes:
         print(f"Note: {note}", file=sys.stderr)
 
@@ -169,16 +254,13 @@ def handle(args: argparse.Namespace) -> int:
     for warning in _own_judge_warnings(imported.response_sets, plans):
         print(f"Warning: {warning}", file=sys.stderr)
     try:
-        within = _show_judge_calls(plans, args.max_cost)
+        within = _show_judge_calls(plans, _judge_addresses(evaluator), args.max_cost)
     except JudgeOptionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     if not within:
         return 2
-    total = len(dataset)
     if args.dry_run:
-        for answers in imported.response_sets:
-            print(f"{answers.model_name}: answers to {len(answers.responses)} of {total} tasks")
         print("Dry run: no judge was called and nothing was stored.")
         return 0
 
@@ -193,20 +275,6 @@ def handle(args: argparse.Namespace) -> int:
         record = store_answers(manager, dataset, answers, result)
         run_ids.append(record.run_id)
         scores = ", ".join(f"{name} {score:.3f}" for name, score in record.aggregate_scores.items())
-        print(f"{record.run_id}  {record.model_name}: answers to {record.completed_items} of {total} tasks"
-              + (f"; {scores}" if scores else ""))
-    runs = " ".join(run_ids)
-    folder = f" --experiments-dir {shlex.quote(args.experiments_dir)}" if args.experiments_dir else ""
-    review = f"openbench review create --runs {runs} --output review/{folder}"
-    if config is None:
-        print("Stored without marks. To score the answers, run this command again with --judge-model or --metrics.")
-        if any(record.checklist for record in dataset.records):
-            print("To let people mark them:")
-            print(f"  {review}")
-    elif "checklist_solved" in config.metric_names:
-        print("To check the judge against people:")
-        print(f"  {review}")
-        if len(run_ids) > 1:
-            print("To compare the models (choose your own gap):")
-            print(f"  openbench verdict --runs {runs} --gap 0.1{folder}")
+        print(f"Stored {record.model_name} as {record.run_id}" + (f": {scores}" if scores else ""))
+    print("\n".join(_next_steps(run_ids, config, dataset, args.experiments_dir)))
     return 0
