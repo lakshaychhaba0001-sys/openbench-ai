@@ -33,6 +33,17 @@ def estimate_local_tokens(text: str) -> int:
     return max(1, int(round(len(text.split()) * 1.3)))
 
 
+def token_source_of(token_usage: dict[str, Any] | None, token_source: str | None) -> str:
+    """Return the telemetry label for the token counts of a response (v0.6.0).
+
+    ``token_source`` is the label kept with the response. Only ``"locally_estimated"`` is ever
+    kept, so counts without it are the provider's own, or were stored before the label existed.
+    """
+    if not token_usage:
+        return "unavailable"
+    return "locally_estimated" if token_source == "locally_estimated" else "provider_reported"
+
+
 @dataclass(frozen=True)
 class PricingConfig:
     """Optional user-supplied pricing configuration for estimated token cost calculation.
