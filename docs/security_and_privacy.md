@@ -56,6 +56,6 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
 - **A run folder isn't made for sharing.** It holds your tasks, the sample answers and everything the
   models wrote. To show somebody a result, send a report (`openbench verdict`, `openbench suite
   report`, `openbench results-page`), and look through it first: a report can quote tasks too.
-- **Limits for files from somebody else.** A suite file, a file in a task folder and a file of
+- **Limits for files from somebody else.** A test file, a file in a task folder and a file of
   answers or marks can have 50 MB, and `openbench init --from` takes up to 10,000 questions. JSON
   nested thousands deep, or with a number of thousands of digits, is refused with the file's name.
