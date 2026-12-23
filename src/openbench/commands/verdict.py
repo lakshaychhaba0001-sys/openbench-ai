@@ -52,6 +52,9 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--people", default=None, metavar="FILE",
                         help="v0.6.0: The same report.json, to decide by people's marks alone, without a judge. A judge's "
                              "marks on these runs aren't used then.")
+    parser.add_argument("--pricing-file", default=None, metavar="FILE",
+                        help="v0.6.0: JSON file with token prices keyed by model name, to use in place of the prices "
+                             "stored with the runs. It needs an entry for every model.")
     parser.add_argument("--alpha", type=float, default=0.05,
                         help="v0.6.0: Error rate of the tests (default: 0.05).")
     parser.add_argument("--resamples", type=int, default=10_000,
@@ -72,6 +75,7 @@ def handle(args: argparse.Namespace) -> int:
     from openbench.experiments import ExperimentManager
     from openbench.output_file import check_output, write_or_print
     from openbench.paired import ComparisonArm
+    from openbench.performance import load_pricing_file
     from openbench.report_verdict import FORMATS, render_verdict, verdict_report
 
     problem = None
@@ -89,7 +93,7 @@ def handle(args: argparse.Namespace) -> int:
         print(f"Error: {problem}", file=sys.stderr)
         return 2
 
-    saving: dict[str, Any] = {"overwrite": args.overwrite, "protected": [args.review, args.people]}
+    saving: dict[str, Any] = {"overwrite": args.overwrite, "protected": [args.review, args.people, args.pricing_file]}
     try:
         check_output(args.output, MADE_BY, **saving)
     except ConfigurationError as exc:
@@ -102,9 +106,16 @@ def handle(args: argparse.Namespace) -> int:
     except KeyError as exc:
         print(f"Error: {exc.args[0]}", file=sys.stderr)
         return 1
+    prices = None
+    if args.pricing_file is not None:
+        try:
+            prices = {arm.arm_id: load_pricing_file(args.pricing_file, arm.label) for arm in arms}
+        except ConfigurationError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
     report = verdict_report(
         arms, manager, gap=args.gap, metric=args.metric, alpha=args.alpha, resamples=args.resamples,
-        analysis_seed=args.seed, review=args.review, people=args.people,
+        analysis_seed=args.seed, review=args.review, people=args.people, prices=prices,
     )
     report_format = args.format or _format_from_output_extension(args.output, FORMATS)
     write_or_print(render_verdict(report, report_format), args.output, MADE_BY, label=f"Verdict ({report_format})", **saving)
