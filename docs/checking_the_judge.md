@@ -63,7 +63,7 @@ openbench review create --runs run_<a> run_<b> --output review/ --reviewers ana 
 ```
 
 This draws tasks at random and takes every model's answer to each. How many follows the table above,
-and the output says why. `--tasks` changes the number. The folder then holds:
+and the output says why. `--sample` changes the number. The folder then holds:
 
 | File | What it is |
 | --- | --- |
@@ -82,22 +82,52 @@ help someone to work out the order.
 OpenBench never changes an answer. If one names a model, for example "As model X, I can't ...", you
 get a warning, because that answer isn't blind.
 
-**2. Mark.** Open `tasks.txt` beside your marks file, in a plain text editor. ANSWER 1 belongs to
-line 1 of the marks file, ANSWER 2 to line 2, and so on. Each line lists the points, with empty
-quotes to fill in:
+**2. Mark.** Each person runs this, with their own name:
+
+```bash
+openbench review mark review/ --reviewer ana
+```
+
+It shows one answer at a time, without the model's name, and asks one point after the other:
+
+```text
+========================================================================
+Answer 7 of 100
+========================================================================
+The task:
+  | Policy: duplicate payments are returned in 5 to 7 working days.
+  | Customer: I was charged twice for my order.
+
+The answer:
+  | We are sorry. The second payment will be back on your card within a week.
+------------------------------------------------------------------------
+1 of 3. Says the extra payment will be returned
+   y, n or u: y
+2 of 3. Gives the time as 5 to 7 working days
+   y, n or u:
+```
+
+- Type `y` if the answer does what the point says, `n` if it doesn't, and `u` if you can't decide.
+- Some points describe something a good answer would **not** do. Mark them the same way: `y` means
+  that the answer does it.
+- **Every mark is saved at once.** Type `s` or press Ctrl+C to stop. The same command goes on where
+  you stopped.
+- **To correct a mark,** type `b` to go back one point, or start the command with `--redo 7` to see
+  answer 7 again. Enter keeps a mark as it is.
+- `/note` and some text keeps a remark about the answer. `?` lists everything you can type.
+- **Someone can join later** with a new name. OpenBench asks before it starts a new file. `--only 7 12` asks
+  for these answers alone, for example those that two people disagreed about.
+
+You can also fill in the marks file by hand, in a plain text editor beside `tasks.txt`. ANSWER 1
+belongs to line 1, ANSWER 2 to line 2, and so on. `yes`, `no` and `unsure` can be written as `y`, `n`
+and `u`:
 
 ```json
 {"schema_version": "0.6.0", "task_id": "9f2c41aa03be77d1", "reviewer_id": "ana", "points": {"refund": "yes", "time": "no", "no_promise": "unsure"}, "note": ""}
 ```
 
-- Write `yes` if the reply does what the point says, `no` if it doesn't, and `unsure` if you can't
-  decide.
-- Some points describe something a good reply would **not** do. Mark them the same way: `yes` means
-  that the reply does it.
-- `note` is optional.
-
-**3. Check the files.** This finds typing mistakes and says how far each person got. It doesn't need
-the key, so everyone can check their own file.
+**3. Check the files.** This says how far each person got, and finds typing mistakes in files that were
+filled in by hand. It doesn't need the key, so everyone can check their own file.
 
 ```bash
 openbench review validate review/
@@ -118,7 +148,25 @@ openbench review report review/
 ```
 
 It writes `report.md` to read and `report.json` with all the details: the corrected rates, the
-agreement, and the points that were marked differently. Those points often need clearer wording.
+agreement, and the points that were marked differently. Those points often need clearer wording. Run it
+again when there are more marks: it replaces its own report, and no other file.
+
+### Next time: keep the marks that still fit
+
+When you add tasks or try the models again, most answers may be the same as before. Name the earlier
+review, and its marks are taken over:
+
+```bash
+openbench review create --runs run_<c> run_<d> --output review_2/ --marks-from review/
+```
+
+A mark is taken over only if the task, the points and the answer are **exactly** the same, word for word.
+OpenBench says how many were, and `review mark` asks only for the rest. If you changed the marks of a
+point or made it a must-pass point, its answers don't have to be marked again.
+
+If only one model's answers changed, the answers that are left all come from that model, and whoever
+marks them can guess it. OpenBench warns you, and the report says so. Leave out `--marks-from` to mark
+everything blind.
 
 Good to know:
 
@@ -134,8 +182,6 @@ Good to know:
 - **Repeated runs:** every repetition is shown. A task counts as solved when more than half of the
   repetitions with a result solved it.
 - **Your marks are safe.** `create --overwrite` replaces blank files, but never one with marks in it.
-  To add a person later, run `create` again with the same runs (and `--tasks`, if you used it), `--seed` with the
-  `seed` from the key, the new name only, and `--overwrite`.
 
 ## Reading the agreement
 

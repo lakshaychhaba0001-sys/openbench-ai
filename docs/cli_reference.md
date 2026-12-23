@@ -536,13 +536,25 @@ v0.6.0: draw tasks at random from stored runs and write blind marking files.
 | :--- | :---: | :--- | :--- | :--- |
 | `--runs` | yes |  |  | v0.6.0: stored runs or repeat groups, one per model. |
 | `--experiments-dir` |  |  |  | v0.6.0: directory holding the runs (default: experiments). |
-| `--tasks` |  |  |  | v0.6.0: how many tasks to draw; people mark every model's answer to each (default: the number advised for the size of the test, from 50 to 300, or all if there are fewer). |
+| `--sample` |  |  |  | v0.6.0: how many tasks to draw; people mark every model's answer to each (default: the number advised for the size of the test, from 50 to 300, or all if there are fewer). |
 | `--seed` |  |  |  | v0.6.0: seed for the draw and the order, to make the same files again (default: a secret random one, stored in the key). |
 | `--output` | yes |  |  | v0.6.0: folder for the files. |
-| `--reviewers` |  | `['reviewer_1', 'reviewer_2']` |  | v0.6.0: a short name for each person, not an email address. Each gets a marks-NAME.jsonl to fill in. |
+| `--reviewers` |  |  |  | v0.6.0: a short name for each person, not an email address (default: reviewer_1 reviewer_2, or the people of --marks-from). |
+| `--marks-from` |  |  |  | v0.6.0: an earlier review. Its marks are taken over where the task, the points and the answer are exactly the same. |
 | `--dataset` |  |  |  | v0.6.0: the dataset with the checklists, if it isn't where the run found it. |
 | `--key-output` |  |  |  | v0.6.0: where to write the key that names the models (default: OUTPUT/tasks.key.json). |
 | `--overwrite` |  |  |  | v0.6.0: replace existing files. Files with marks in them are never replaced. |
+
+## `openbench review mark`
+
+v0.6.0: mark the answers one at a time in the terminal. Every mark is saved at once.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `folder` | yes |  |  | v0.6.0: folder that 'review create' wrote. |
+| `--reviewer` |  |  |  | v0.6.0: whose marks these are. Not needed when the folder is for one person. |
+| `--redo` |  | `[]` |  | v0.6.0: ask for these answers again, by their number, to correct a mark. |
+| `--only` |  |  |  | v0.6.0: mark only these answers, by their number, for example those that two people disagreed about. |
 
 ## `openbench review validate`
 
@@ -567,7 +579,7 @@ v0.6.0: compare people with the judge and with each other, and correct the judge
 | `--seed` |  | `0` |  | v0.6.0: seed for the intervals (default: 0). |
 | `--confidence-level` |  | `0.95` |  | v0.6.0: confidence level between 0.5 and 0.999 (default: 0.95). |
 | `--resamples` |  | `10000` |  | v0.6.0: number of bootstrap resamples (default: 10000). |
-| `--overwrite` |  |  |  | v0.6.0: replace an existing report. |
+| `--overwrite` |  |  |  | v0.6.0: replace report.md and report.json even if this command didn't write them. |
 
 ## `openbench run`
 

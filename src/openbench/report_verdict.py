@@ -635,7 +635,10 @@ def _gap_blocks(p: Mapping[str, Any]) -> list[Block]:
     fill_in = what_to_fill_in([c["command"] for c in commands])
     after = ["Then make this report again."]
     if p.get("people"):
-        after = ["Then make a new review with 'openbench review create', because people haven't seen those answers."]
+        after = [
+            "Then make a new review with 'openbench review create', because people haven't seen those answers. Its "
+            "--marks-from keeps the marks you have."
+        ]
     if any(c["gets"] == "marks" for c in commands):
         after.append(
             "If marks are still missing then, another judge can mark all answers: use --judge-model PROVIDER=NAME in "
