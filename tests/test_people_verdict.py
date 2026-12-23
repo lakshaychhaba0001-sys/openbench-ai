@@ -173,7 +173,7 @@ def test_a_task_marked_for_one_model_only_does_not_count(tmp_path):
 
 def test_a_random_part_of_the_tasks(tmp_path):
     manager = two_runs(tmp_path, 60, set(), {1})
-    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, RUNS, "--tasks", "25"))
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, RUNS, "--sample", "25"))
     page = render_verdict(payload, "markdown")
     assert payload["tasks_compared"] == 25 and "The 25 tasks were drawn at random from 60. No task was marked" in page
     assert "If you chose those tasks" not in page and "could be compared" not in page
@@ -194,7 +194,7 @@ def test_a_drawn_part_that_was_only_partly_marked(tmp_path):
     prompts = {f"{1000 + i}" for i in range(0, 60, 2)}
     report = mark(manager, tmp_path, {
         "ana": lambda prompt, answer, point: "" if any(p in prompt for p in prompts) else honest(answer, point)
-    }, RUNS, "--tasks", "25")
+    }, RUNS, "--sample", "25")
     payload = by_people(manager, report)
     count = payload["tasks_compared"]
     assert 0 < count < 25
@@ -275,7 +275,7 @@ def test_a_split_on_one_model_leaves_the_task_out_for_all(tmp_path):
 
 def test_many_splits_are_named_and_even_ones_blame_no_model(tmp_path):
     manager = two_runs(tmp_path, 60, set(), set(range(50, 60)))
-    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--tasks", "60")
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--sample", "60")
     splits = {"run_a1": set(range(0, 12)), "run_b1": set(range(12, 24))}
     payload = by_people(manager, split_report(report, splits))
     message = warnings(payload)["people_split_evenly"]
@@ -296,8 +296,25 @@ def test_a_split_on_every_task_settles_nothing(tmp_path):
     assert "None of them could be compared." in page and "the result rests on" not in page
 
 
-def test_a_third_person_settles_just_the_split_tasks(tmp_path, capsys):
-    """The steps that the page names: add a person with ``create``, who marks only the named answers."""
+def test_marks_from_an_earlier_review_that_left_one_models_answer(tmp_path, capsys):
+    """Whoever marks the answer that is left can guess whose it is, so the verdict says so."""
+    manager = two_runs(tmp_path, 12, set(), {1})
+    first = mark(manager, tmp_path, {"ana": one_person}).parent
+    texts = [json.loads(line)["answer"] for line in (first / "tasks.jsonl").read_text(encoding="utf-8").splitlines()]
+    lines = (first / "marks-ana.jsonl").read_text(encoding="utf-8").splitlines()
+    left = next(i for i, text in enumerate(texts) if texts.count(text) == 1)
+    row = json.loads(lines[left])
+    lines[left] = json.dumps({**row, "points": dict.fromkeys(row["points"], "")})
+    (first / "marks-ana.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    report = mark(manager, tmp_path / "again", {"ana": one_person}, RUNS, "--marks-from", str(first))
+    assert "ana: 23 of 24 answers are the same" in capsys.readouterr().out
+    payload = by_people(manager, report)
+    assert "weren't fully blind" in warnings(payload)["uneven_marks_carried_over"]
+    assert "weren't fully blind" in render_verdict(payload, "markdown")
+
+
+def test_a_third_person_settles_just_the_split_tasks(tmp_path, capsys, monkeypatch):
+    """The command that ``review report`` prints, with a name filled in."""
     manager = two_runs(tmp_path, 30, set(), {1, 2})
 
     def strict(prompt, answer, point):
@@ -305,25 +322,19 @@ def test_a_third_person_settles_just_the_split_tasks(tmp_path, capsys):
 
     report = mark(manager, tmp_path, {"ana": one_person, "ben": strict})
     printed = capsys.readouterr().out
-    advice = next(line for line in printed.splitlines() if line.startswith("People were split evenly on 1 task"))
-    assert "let a third person mark just ANSWER" in advice and "model-" not in advice
     named = by_people(manager, report)["people"]["answers_to_settle"]
-    assert len(named) == 2 and f"ANSWER {named[0]} and {named[1]} of the review file" in advice
+    assert len(named) == 2 and "let a third person mark just the answers to them" in printed
+    command = next(line.split() for line in printed.splitlines() if "--only" in line)
+    assert command[-2:] == [str(number) for number in named] and "model-" not in " ".join(command)
 
     folder = report.parent
-    seed = json.loads((folder / "tasks.key.json").read_text(encoding="utf-8"))["seed"]
-    assert main(["review", "create", "--runs", *RUNS, "--experiments-dir", str(manager.root), "--output", str(folder),
-                 "--seed", str(seed), "--reviewers", "cem", "--overwrite"]) == 0
-    sheet = folder / "marks-cem.jsonl"
-    lines = sheet.read_text(encoding="utf-8").splitlines()
-    text = (folder / "tasks.txt").read_text(encoding="utf-8")
-    for number in named:
-        row = json.loads(lines[number - 1])
-        assert f"ANSWER {number} of 60    task_id {row['task_id']}" in text
-        row["points"] = {point: "no" if point == "no_promise" else "yes" for point in row["points"]}
-        lines[number - 1] = json.dumps(row)
-    sheet.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    assert main(["review", "report", str(folder), "--resamples", "200", "--overwrite"]) == 0
+    typed = iter(["y", *["y", "y", "y", "n"] * 2])  # yes, cem is new here
+    monkeypatch.setattr("builtins.input", lambda *_: next(typed))
+    assert main([*command[1:-4], "cem", *command[-3:]]) == 0
+    printed = capsys.readouterr().out
+    assert f"Answer {named[0]} of 60" in printed and printed.count(" of 60\n") == 2
+    assert "These answers are marked" in printed
+    assert main(["review", "report", str(folder), "--resamples", "200"]) == 0
     payload = by_people(manager, report)
     assert payload["tasks_compared"] == 30 and "people_split_evenly" not in warnings(payload)
     assert {m["label"]: m["solved"] for m in payload["models"]} == {"model-a": 30, "model-b": 28}

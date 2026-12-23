@@ -75,13 +75,14 @@ report with `--people`:
 
 ```bash
 openbench review create --runs run_a1 run_b1 --output review/ --reviewers ana
-openbench review report review/          # after the marks are filled in
+openbench review mark review/            # one answer at a time
+openbench review report review/
 openbench verdict --runs run_a1 run_b1 --gap 0.1 --people review/report.json
 ```
 
 The tests and the wording are the same as for any other verdict. What is different:
 
-- **Only marked tasks count.** `review create` draws a number of tasks at random, and `--tasks` changes
+- **Only marked tasks count.** `review create` draws a number of tasks at random, and `--sample` changes
   that number. A task counts if at least one person settled every model's answer to it. The report says how many
   tasks were left out and why: nobody finished them, a point that decides was marked "unsure", or people were
   split evenly.
@@ -89,8 +90,8 @@ The tests and the wording are the same as for any other verdict. What is differe
   evenly are left out and counted, because calling them not solved would count against a model whose answers are
   harder to mark. The review report shows the average over people instead, so its rates can differ a little.
 - **Let a third person settle the split tasks.** With two people, a quarter of the tasks or more can be split.
-  `review report` names the answers that one more person should mark, and nothing else. Do this before you look
-  at the report or the verdict. [Add the person](checking_the_judge.md#marking-step-by-step) with the same `--seed`.
+  `review report` prints the command for just those answers, `openbench review mark` with `--only`. Do this before
+  you look at the report or the verdict.
 - **Watch for splits on one model.** The report counts them for each model, and warns if people disagreed much more
   often about one of them. Leaving these tasks out doesn't remove the lean completely.
 - **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
