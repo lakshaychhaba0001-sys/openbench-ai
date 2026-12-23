@@ -160,7 +160,7 @@ A hosted model can change behind the same name. --fresh asks every model again.
 
 The estimate, and so `--max-cost`, counts only what is sent now, never what you paid earlier.
 
-Stored answers are used only if **everything** is the same: the model, its settings, every task with
+Stored answers are used only if **everything** is the same: the model, its settings and variant name, every task with
 its answer and checklist, the number of repetitions, the metric, the judge and the pass mark. No
 answer may be missing, and the files must be unchanged. Otherwise the plan says what differs and asks
 again. If several stored runs fit, the newest is used.
