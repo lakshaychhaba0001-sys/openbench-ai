@@ -36,6 +36,7 @@ from openbench.adapters.base import format_registered_providers
 from openbench.analytics import BenchmarkAnalytics
 from openbench.cache import ResponseCache
 from openbench.catalog import DatasetCatalog
+from openbench.commands._overview import OverviewFormatter, group_commands
 from openbench.comparison import ComparisonResult, ModelComparator
 from openbench.configuration import ProfileLoader
 from openbench.dataset import Dataset, DatasetLoader
@@ -172,7 +173,9 @@ def build_parser() -> argparse.ArgumentParser:
     """Construct the OpenBench AI CLI argument parser (preserving all v0.1.0 & v0.2.0 commands + v0.3.0 commands)."""
     parser = argparse.ArgumentParser(
         prog="openbench",
-        description="OpenBench AI — Modular, open-source LLM experiment execution and benchmarking platform.",
+        description="Ask AI models the same tasks and see which one does better, or whether it is only luck.",
+        epilog="'openbench COMMAND --help' explains one command. Docs: https://lakshaychhaba0001-sys.github.io/openbench-ai/",
+        formatter_class=OverviewFormatter,
     )
     parser.add_argument(
         "--version",
@@ -181,7 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show the OpenBench AI version and exit.",
     )
 
-    subparsers = parser.add_subparsers(dest="command", help="Available OpenBench commands")
+    subparsers = parser.add_subparsers(dest="command", metavar="command")
 
     # 1. validate-dataset (v0.1.0 preserved)
     val_parser = subparsers.add_parser(
@@ -1576,6 +1579,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # v0.6.0: commands with a file of their own in openbench/commands/
     commands.register_all(subparsers)
+    group_commands(parser, subparsers)
 
     return parser
 
