@@ -62,6 +62,7 @@ from openbench.judging import (
     require_judge_model,
     with_judge,
 )
+from openbench.lineage import validate_variant
 from openbench.metrics import create_metric
 from openbench.metrics.base import JudgeCallPlan
 from openbench.performance import (
@@ -702,6 +703,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="v0.4.0: generation base seed (repetition i uses seed + i); overrides generation.seed.",
+    )
+    run_parser.add_argument(
+        "--variant",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="v0.6.0: short name for this run's settings, for example terse-prompt or temp-0.7 (1 to 40 letters, "
+        "digits, '.', '_' or '-'); comparisons show the run as MODEL [NAME]. It changes no request.",
     )
     run_parser.add_argument(
         "--experiment-id",
@@ -2390,6 +2399,12 @@ def _handle_run(args: argparse.Namespace) -> int:
     temperature = getattr(args, "temperature", None)
     max_tokens = getattr(args, "max_tokens", None)
     max_cost = getattr(args, "max_cost", None)
+    variant = getattr(args, "variant", None)
+    try:
+        validate_variant(variant)
+    except ConfigurationError as exc:
+        print(f"Error: {exc}.", file=sys.stderr)
+        return 2
     if temperature is not None and (not math.isfinite(temperature) or temperature < 0):
         print("Error: --temperature must be a finite number >= 0.", file=sys.stderr)
         return 2
@@ -2659,6 +2674,8 @@ def _handle_run(args: argparse.Namespace) -> int:
         print("Dry run summary:")
         print(f"Provider: {provider_name}")
         print(f"Model: {model_name}")
+        if variant:
+            print(f"Variant: {variant}")
         print(f"Dataset: {dataset_path}")
         print(f"Items: {len(items)}")
         print(f"Repetitions: {repeat_count}")
@@ -2733,7 +2750,7 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
         print(
             f"Run '{rec.run_id}' [{rec.status}]{group_note}: {rec.completed_items}/{rec.total_items} completed "
-            f"(provider={rec.model_provider}, model={rec.model_name}, scores={rec.aggregate_scores}) -> {rec.run_dir}"
+            f"(provider={rec.model_provider}, model={rec.model_label}, scores={rec.aggregate_scores}) -> {rec.run_dir}"
         )
         if rec.failed_items:
             reason = _first_error(rec)
@@ -2751,6 +2768,7 @@ def _handle_run(args: argparse.Namespace) -> int:
         experiment_id=getattr(args, "experiment_id", None),
         parent_experiment_id=getattr(args, "parent_experiment_id", None),
         on_repetition=_report,
+        variant=variant,
     )
     run_records = group.records
     eval_results = group.evaluations
@@ -2836,6 +2854,9 @@ def _print_runs_export(runs: list[Any], *, output_format: str, wide: bool) -> No
         metrics = sorted({metric for run in runs for metric in (run.aggregate_scores or {})})
         header = (*_RUNS_WIDE_FIELDS, *metrics, "GROUP")
         rows = (_wide_run_export_row(run, metrics) for run in runs)
+        if any(run.variant for run in runs):
+            header = (*header, "VARIANT")
+            rows = ((*_wide_run_export_row(run, metrics), run.variant or "-") for run in runs)
     else:
         header = _RUNS_COMPACT_HEADER
         rows = (_run_list_row(run) for run in runs)
@@ -2954,6 +2975,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
             for r in runs:
                 run_id, status, origin, model, dataset, items, scores, group = _run_list_row(r, wide=True)
                 group_tag = f" | group={group}" if r.repeat_group_id else ""
+                if r.variant:
+                    group_tag += f" | variant={r.variant}"
                 print(
                     f"  - {run_id} | {status} | origin={origin} | "
                     f"{model} | dataset={dataset} ({items}) | scores={scores}{group_tag}"
@@ -2978,6 +3001,9 @@ def _handle_runs(args: argparse.Namespace) -> int:
         print(f"  Origin        : {exp['execution_origin']}")
         print(f"  Provider      : {exp['model_provider']} (is_mock={exp['is_mock_provider']})")
         print(f"  Model         : {exp['model_name']} (v{exp['model_version']})")
+        variant = manager.run_variant(args.run_id)
+        if variant:
+            print(f"  Variant       : {variant}")
         print(f"  Dataset       : {exp['dataset_identifier']} (checksum={exp['dataset_checksum']})")
         print(f"  Items         : {exp['completed_items']} / {exp['total_items']} completed ({exp['failed_items']} failed)")
         tokens_line, cost_line = _performance_lines(details.get("performance"))
@@ -3073,6 +3099,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             tokens_line, cost_line = _performance_lines(perf_data)
             stats = extract_run_latency_and_cost_per_item(perf_data, model.evaluated_items)
             stats.update(price_source_columns(perf_data))
+            stats["variant"] = manager.run_variant(rid)
             run_perf_rows.append((rid, tokens_line, cost_line, stats))
 
         if report_format == "html":
@@ -3097,6 +3124,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
             payload = json.loads(ReportGenerator.to_json(comparison))
             for (rid, _, _, stats), entry in zip(run_perf_rows, payload["models"], strict=True):
                 entry["run_id"] = rid
+                if stats["variant"]:
+                    entry["variant"] = stats["variant"]
                 entry["median_latency_ms"] = stats["median_latency_ms"]
                 entry["p95_latency_ms"] = stats["p95_latency_ms"]
                 entry["cost_per_item"] = stats["cost_per_item"]
@@ -3156,9 +3185,10 @@ def _handle_runs(args: argparse.Namespace) -> int:
             return 0
 
         perf_section_lines = ["## Tokens and estimated cost", ""]
-        for rid, tokens_line, cost_line, stats in run_perf_rows:
+        for (rid, tokens_line, cost_line, stats), entry in zip(run_perf_rows, comparison.models, strict=True):
+            named = f" ({escape_markdown_cell(entry.model_name)})" if stats["variant"] else ""
             perf_section_lines.append(
-                f"- `{rid}`: Tokens: {tokens_line} | Estimated cost: {cost_line}"
+                f"- `{rid}`{named}: Tokens: {tokens_line} | Estimated cost: {cost_line}"
                 f" | Cost/item: {stats['cost_per_item_text']}"
                 f" | Median latency: {stats['median_latency_text']}"
                 f" | p95 latency: {stats['p95_latency_text']}"
@@ -3279,6 +3309,8 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         print(f"Repeat Group: {group_id} ({idx['status']})")
         print(f"  Repetitions   : {idx['completed_repetitions']} completed / {idx['planned_repetitions']} planned")
         print(f"  Experiment ID : {idx.get('experiment_id')}")
+        if group["members"] and group["members"][0].variant:
+            print(f"  Variant       : {group['members'][0].variant}")
         print(f"  Base seed     : {idx.get('generation_base_seed')}")
         for m in group["members"]:
             print(

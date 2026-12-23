@@ -22,6 +22,27 @@ arms = [ComparisonArm.from_experiments(manager, "grp_..."), ComparisonArm.from_e
 result = PairedComparisonEngine().compare(arms, ["exact_match", "f1"], ComparisonPolicy(analysis_seed=0))
 ```
 
+## Comparing two prompts or settings of one model (v0.6.0)
+
+Give each run a short name for its settings with `--variant`, and compare the runs as usual:
+
+```bash
+openbench run --dataset questions.jsonl --provider ollama --model llama3.2 --variant temp-0
+openbench run --dataset questions.jsonl --provider ollama --model llama3.2 --temperature 0.7 --variant temp-0.7
+openbench analyze --runs run_<a> run_<b> --format markdown
+```
+
+`analyze` and `rank` then call the runs `llama3.2 [temp-0]` and `llama3.2 [temp-0.7]`. You can pass
+these names to `--baseline`, in quotes. `runs show`, `runs list --wide` and `runs compare` show the
+name too. In the JSON of `runs compare`, `model_name` holds the full label and `variant` only the name.
+
+A name has 1 to 40 letters, digits, `.`, `_` or `-`. It is only a label: it isn't sent to the model,
+and all repetitions of a run share it. Runs without a name are shown as before.
+
+When runs share a model, the report says at the top which of these stored settings differ: system
+prompt, temperature, max tokens and top-p. For a system prompt it only says that it differs and never
+prints the text. This list is `settings_differences` in the JSON output.
+
 ## Alignment and missing data
 
 - Items are aligned on **stable record IDs** after sorting. File order and response order never change a result. The same holds for arm order: without `--baseline`, pairs are formed in sorted arm-ID order.
