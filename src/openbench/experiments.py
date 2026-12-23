@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import stat
+import sys
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -36,7 +37,7 @@ from openbench.integrity import (
     compute_dict_sha256,
     compute_file_sha256,
 )
-from openbench.judging import judge_metrics, judge_options
+from openbench.judging import judge_metrics, judge_options, judge_plans, why_not_limited
 from openbench.lineage import (
     GROUP_INDEX_SCHEMA_VERSION,
     RUN_SCHEMA_VERSION,
@@ -44,22 +45,27 @@ from openbench.lineage import (
     RunLineage,
     generation_config_without_seed,
     ids_sha256,
+    is_variant_name,
     legacy_lineage,
     new_repeat_group_id,
     record_content_hashes,
     seed_status,
     validate_repeat_group_id,
     validate_run_id,
+    validate_variant,
+    variant_label,
 )
 from openbench.performance import (
     PerformanceMonitor,
     PerformanceReport,
     PricingConfig,
     RequestTelemetry,
+    stored_price_source,
     token_source_of,
 )
 from openbench.reporting import ReportGenerator
 from openbench.security import redact_sensitive_data
+from openbench.spend_guard import SpendGuard
 
 
 @dataclass
@@ -102,6 +108,17 @@ class ExperimentRecord:
     @property
     def repetition_index(self) -> int:
         return int(self.lineage.get("repetition_index", 0)) if self.lineage else 0
+
+    @property
+    def variant(self) -> str | None:
+        """The short name given to this run's settings, or ``None`` (v0.6.0)."""
+        name = self.lineage.get("variant") if self.lineage else None
+        return name if is_variant_name(name) else None
+
+    @property
+    def model_label(self) -> str:
+        """``MODEL [NAME]`` for a run with a variant name, otherwise the model name (v0.6.0)."""
+        return variant_label(self.model_name, self.variant)
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
@@ -247,12 +264,20 @@ class ExperimentManager:
         run_id: str | None = None,
         existing_responses: dict[str, ResponseItem] | None = None,
         lineage: RunLineage | None = None,
+        spend_guard: SpendGuard | None = None,
+        stored_metric_configuration: dict[str, Any] | None = None,
     ) -> tuple[ExperimentRecord, EvaluationResult, PerformanceReport]:
         """Run a dataset through `ExecutionEngine`, evaluate via `Evaluator`, and persist all 7 run artifacts.
 
         v0.4.0: ``lineage`` identifies the run's repeat group and repetition (``None`` means
         a single run). A repetition seed in the lineage is applied to the provider, and the
         repetition context isolates the run's cache entries.
+
+        v0.6.0: ``spend_guard`` holds a cost limit for the model and its judges, and can be shared
+        by several runs. Without one, ``execution_config.max_cost`` makes one for this run. A run
+        that the limit stops keeps its answers and is stored as ``partial``. A resumed run is
+        stored with ``stored_metric_configuration``, the one it began with, so that the members of
+        a repeat group still agree on it. The items that ran are in its lineage.
         """
         from openbench import __version__
 
@@ -266,7 +291,9 @@ class ExperimentManager:
         eval_cfg = evaluation_config or EvaluationConfig()
         exec_cfg = execution_config or ExecutionConfig(timeout_seconds=provider.timeout_seconds)
 
-        evaluator = Evaluator(config=eval_cfg)
+        spend_guard = spend_guard or _guard_from_config(exec_cfg)
+        spent_before = spend_guard.spent if spend_guard is not None else 0.0
+        evaluator = Evaluator(config=eval_cfg, spend_guard=spend_guard)
         active_dataset = evaluator._apply_configured_filters(dataset)
         # Before the run folder and the first request: nothing is stored or paid for if refused.
         evaluator.check_dataset(dataset)
@@ -284,6 +311,7 @@ class ExperimentManager:
             config=exec_cfg,
             cache=cache,
             repetition_context=run_lineage.repetition_context,
+            spend_guard=spend_guard,
         )
         outcome = engine.execute_dataset(
             active_dataset,
@@ -300,6 +328,22 @@ class ExperimentManager:
             status = "partial"
         else:
             status = "failed"
+        if spend_guard is not None:
+            if spend_guard.stopped and status == "completed":
+                status = "partial"  # every task has its answer, but the judging isn't finished
+            earlier = self.load_performance(resolved_run_id).get("cost_limit")  # when resumed
+            used_before = float(earlier.get("used_by_run") or 0.0) if isinstance(earlier, dict) else 0.0
+            perf_report.cost_limit = {
+                "budget_id": spend_guard.budget_id,
+                "limit": spend_guard.limit,
+                "currency": spend_guard.currency,
+                "used_by_run": round(used_before + spend_guard.spent - spent_before, 9),
+                "used_in_all": round(spend_guard.spent, 9),
+                "counted_at_most": round(spend_guard.assumed, 9),
+                "stopped": spend_guard.reason,
+                # Finer than completed_at, to tell which limit of a repeat group was given last.
+                "updated_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+            }
 
         failure_info = {
             "failed_record_ids": list(outcome.failed_record_ids),
@@ -316,7 +360,7 @@ class ExperimentManager:
 
         env_meta = self._environment_metadata()
         gen_cfg_dict = redact_sensitive_data(provider.reproducibility_metadata())
-        eval_cfg_dict = redact_sensitive_data(eval_cfg.to_dict())
+        eval_cfg_dict = stored_metric_configuration or redact_sensitive_data(eval_cfg.to_dict())
         exec_cfg_dict = redact_sensitive_data(exec_cfg.to_dict())
 
         record = ExperimentRecord(
@@ -713,11 +757,20 @@ class ExperimentManager:
         provider: BaseModelAdapter,
         cache: ResponseCache | None = None,
         judge_api_key_env: str | None = None,
+        max_cost: float | None = None,
+        spend_guard: SpendGuard | None = None,
     ) -> tuple[ExperimentRecord, EvaluationResult, PerformanceReport]:
         """Resume an interrupted or partial run, preserving already completed response items.
 
         ``judge_api_key_env`` (v0.6.0) names the variable with the key of the run's judge. A run
         doesn't store that name, so a run with a hosted judge can't be finished without it.
+
+        A run with a cost limit keeps it (v0.6.0), and what was used under it before still counts,
+        failed attempts included. ``max_cost`` sets another limit for the same total. A run that
+        had none is refused if its judge has no prices in the currency of the limit.
+
+        ``provider`` must have the run's own ``extra_options`` and reasoning effort (v0.6.0).
+        Otherwise :class:`ResumeSettingsError` is raised before any request.
         """
         run_dir = self._run_dir(run_id)
         if not run_dir.exists():
@@ -728,7 +781,7 @@ class ExperimentManager:
             raise ConfigurationError(
                 f"Run '{rec.run_id}' has origin '{rec.execution_origin}' and is not eligible for provider resumption"
             )
-        if rec.status == "completed" and rec.failed_items == 0:
+        if _is_finished(rec):
             eval_res = EvaluationResult.from_dict(
                 json.loads((run_dir / "evaluation.json").read_text(encoding="utf-8"))
             )
@@ -745,9 +798,11 @@ class ExperimentManager:
                 throughput_requests_per_sec=perf_data.get("throughput_requests_per_sec"),
                 token_usage_summary=perf_data.get("token_usage_summary", {}),
                 estimated_cost=perf_data.get("estimated_cost"),
+                cost_limit=perf_data.get("cost_limit"),
             )
             return rec, eval_res, perf_rep
 
+        _check_resume_settings([rec], provider)
         dataset = DatasetLoader.load(rec.dataset_path)
         existing_resp_set = ResponseLoader.load_file(run_dir / "responses.json")
         preserved_items = existing_resp_set.response_item_map
@@ -756,6 +811,13 @@ class ExperimentManager:
         eval_cfg = evaluation_config_from_record(rec, judge_api_key_env=judge_api_key_env)
         lineage = RunLineage.from_dict(rec.lineage) if is_v040 else None
         exec_cfg = execution_config_from_record(rec, provider) if is_v040 else None
+        if max_cost is None and spend_guard is None:
+            max_cost = (self._limit_of_group(rec) or {}).get("limit")
+        if max_cost is not None:
+            exec_cfg = replace(exec_cfg or ExecutionConfig(timeout_seconds=provider.timeout_seconds), max_cost=max_cost)
+        if spend_guard is None and exec_cfg is not None:
+            _check_judges_are_limited(rec, eval_cfg, exec_cfg, provider, dataset)
+            spend_guard = self._guard_for_resume(rec.run_id, exec_cfg)
 
         return self.execute_and_record(
             dataset=dataset,
@@ -766,7 +828,67 @@ class ExperimentManager:
             run_id=rec.run_id,
             existing_responses=preserved_items,
             lineage=lineage,
+            spend_guard=spend_guard,
+            stored_metric_configuration=dict(rec.metric_configuration) if is_v040 else None,
         )
+
+    def _guard_for_resume(self, run_id: str, config: ExecutionConfig) -> SpendGuard | None:
+        """A guard for a stored run's limit that knows what was used under it so far.
+
+        Runs that shared the limit, such as the repetitions of a group, carry the same budget ID.
+        """
+        if config.max_cost is None:
+            return None
+        stored = self.load_performance(run_id).get("cost_limit")
+        if not isinstance(stored, dict):
+            stored = self._limit_of_group(self.load_run_record(run_id))
+        if not isinstance(stored, dict):
+            return _guard_from_config(config, already_spent=self._reported_cost(run_id))
+        newest = stored
+        for record in self.list_runs():
+            if record.execution_configuration.get("max_cost") is None:
+                continue
+            other = self.load_performance(record.run_id).get("cost_limit")
+            if (
+                isinstance(other, dict)
+                and other.get("budget_id") == stored.get("budget_id")
+                # The total only grows, so the largest one is the newest.
+                and float(other.get("used_in_all") or 0.0) > float(newest.get("used_in_all") or 0.0)
+            ):
+                newest = other
+        return _guard_from_config(
+            config,
+            already_spent=float(newest.get("used_in_all") or 0.0),
+            already_assumed=float(newest.get("counted_at_most") or 0.0),
+            budget_id=stored.get("budget_id"),
+        )
+
+    def _limit_of_group(self, record: ExperimentRecord) -> dict[str, Any] | None:
+        """The newest limit stored in a run's repeat group. One first given on resume isn't in every run."""
+        group_id = record.lineage.get("repeat_group_id")
+        newest, found = (-1.0, ""), None
+        for member in self.list_runs(repeat_group_id=group_id) if group_id else []:
+            limit = self.load_performance(member.run_id).get("cost_limit")
+            if isinstance(limit, dict):
+                # A resume that sends nothing changes the limit, but not what was used.
+                age = (float(limit.get("used_in_all") or 0.0), str(limit.get("updated_at") or ""))
+                if age >= newest:
+                    newest, found = age, limit
+        return found
+
+    def _reported_cost(self, run_id: str) -> float:
+        """What a run without a limit cost by its reported tokens, with the rest of its group."""
+        record = self.load_run_record(run_id)
+        group_id = record.lineage.get("repeat_group_id")
+        total = 0.0
+        for member in self.list_runs(repeat_group_id=group_id) if group_id else [record]:
+            details = [self.load_performance(member.run_id).get("estimated_cost")]
+            details += [
+                result.details.get("judge_estimated_cost")
+                for result in self.load_evaluation(member.run_id).aggregate_results.values()
+            ]
+            total += sum(float(cost.get("estimated_total_cost") or 0.0) for cost in details if isinstance(cost, dict))
+        return total
 
     def compare_runs(self, run_ids: list[str]) -> ComparisonResult:
         """Compare two or more stored experiment runs using `ModelComparator`."""
@@ -779,8 +901,18 @@ class ExperimentManager:
             if not eval_file.exists():
                 raise KeyError(f"Evaluation artifact not found for run '{rid}' at {eval_file}")
             payload = json.loads(eval_file.read_text(encoding="utf-8"))
-            eval_results.append(EvaluationResult.from_dict(payload))
+            result = EvaluationResult.from_dict(payload)
+            # Two named runs of one model would otherwise share a name in every table.
+            result.model_name = variant_label(result.model_name, self.run_variant(rid))
+            eval_results.append(result)
         return ModelComparator.compare(eval_results)
+
+    def run_variant(self, run_id: str) -> str | None:
+        """A run's variant name, or ``None`` if it has none or its config.json can't be read (v0.6.0)."""
+        try:
+            return self.load_run_record(run_id).variant
+        except (KeyError, OpenBenchError, OSError, ValueError):
+            return None
 
     def load_run_record(self, run_id: str) -> ExperimentRecord:
         """Load a run's :class:`ExperimentRecord` (read-only; v0.4.0)."""
@@ -823,14 +955,21 @@ class ExperimentManager:
         experiment_id: str | None = None,
         parent_experiment_id: str | None = None,
         on_repetition: Callable[[ExperimentRecord], None] | None = None,
+        variant: str | None = None,
+        spend_guard: SpendGuard | None = None,
     ) -> RepeatGroupResult:
         """Execute ``repetitions`` independent repetitions of one configuration.
 
         ``repetitions == 1`` is a single run (no group). ``repetitions >= 2`` creates a repeat
         group ``grp_<12 hex>``: every repetition is its own run with lineage, its own cache
         context and, when ``generation_base_seed`` is given, the seed
-        ``generation_base_seed + repetition_index``.
+        ``generation_base_seed + repetition_index``. ``variant`` (v0.6.0) is a short name for
+        these settings, stored with every run and shown next to the model in comparisons.
+
+        v0.6.0: a cost limit (``spend_guard``, or ``execution_config.max_cost``) holds for all
+        repetitions together. Once it stops one, no further repetition is started.
         """
+        validate_variant(variant)
         if isinstance(repetitions, bool) or not isinstance(repetitions, int) or repetitions < 1:
             raise ConfigurationError("repetitions must be an integer >= 1")
         if generation_base_seed is not None and (
@@ -838,12 +977,15 @@ class ExperimentManager:
         ):
             raise ConfigurationError("generation_base_seed must be an integer or None")
 
+        if spend_guard is None and execution_config is not None:
+            spend_guard = _guard_from_config(execution_config)
         if repetitions == 1:
             lineage = RunLineage(
                 generation_base_seed=generation_base_seed,
                 repetition_seed=generation_base_seed,
                 experiment_id=experiment_id,
                 parent_experiment_id=parent_experiment_id,
+                variant=variant,
             )
             rec, ev, perf = self.execute_and_record(
                 dataset=dataset,
@@ -852,6 +994,7 @@ class ExperimentManager:
                 execution_config=execution_config,
                 cache=cache,
                 lineage=lineage,
+                spend_guard=spend_guard,
             )
             if on_repetition is not None:
                 on_repetition(rec)
@@ -882,6 +1025,7 @@ class ExperimentManager:
                 generation_base_seed=generation_base_seed,
                 experiment_id=experiment_id or group_id,
                 parent_experiment_id=parent_experiment_id,
+                variant=variant,
             )
             rec, ev, perf = self.execute_and_record(
                 dataset=dataset,
@@ -890,12 +1034,15 @@ class ExperimentManager:
                 execution_config=execution_config,
                 cache=cache,
                 lineage=lineage,
+                spend_guard=spend_guard,
             )
             records.append(rec)
             evaluations.append(ev)
             perfs.append(perf)
             if on_repetition is not None:
                 on_repetition(rec)
+            if spend_guard is not None and spend_guard.stopped:
+                break
         index_path = self._group_index_path(group_id)
         return RepeatGroupResult(group_id, repetitions, records, evaluations, perfs, str(index_path))
 
@@ -1083,13 +1230,15 @@ class ExperimentManager:
         provider: BaseModelAdapter,
         cache: ResponseCache | None = None,
         judge_api_key_env: str | None = None,
+        max_cost: float | None = None,
     ) -> RepeatGroupResult:
         """Resume a repeat group: finish partial members and create missing repetitions.
 
         Completed members are never re-requested. Partial members are resumed in place,
         keeping their completed items. Missing repetition indices are executed under the
-        same group ID with their own lineage, seed and cache context. ``judge_api_key_env`` is
-        as for :meth:`resume_run`.
+        same group ID with their own lineage, seed and cache context. ``judge_api_key_env`` and
+        ``max_cost`` are as for :meth:`resume_run`, with one limit for the whole group.
+        Every member must have the ``extra_options`` and reasoning effort of ``provider`` (v0.6.0).
         """
         group = self.load_group(repeat_group_id)
         index = group["index"]
@@ -1109,7 +1258,25 @@ class ExperimentManager:
                 f"Repeat group '{repeat_group_id}' has no member runs to take its configuration "
                 "from; it cannot be resumed."
             )
+        if len(members) < planned or not all(_is_finished(m) for m in members):
+            # Checked for all of them first, so a group is never continued halfway.
+            _check_resume_settings(members, provider)
         template = members[0]
+        template_config = execution_config_from_record(template, provider)
+        if max_cost is None:
+            max_cost = (self._limit_of_group(template) or {}).get("limit")
+        if max_cost is not None:
+            template_config = replace(template_config, max_cost=max_cost)
+        spend_guard = None
+        if any(not by_index.get(i) or not _is_finished(by_index[i][0]) for i in range(planned)):
+            _check_judges_are_limited(
+                template,
+                evaluation_config_from_record(template, judge_api_key_env=judge_api_key_env),
+                template_config,
+                provider,
+                DatasetLoader.load(template.dataset_path),
+            )
+            spend_guard = self._guard_for_resume(template.run_id, template_config)
         records: list[ExperimentRecord] = []
         evaluations: list[EvaluationResult] = []
         perfs: list[PerformanceReport] = []
@@ -1117,7 +1284,8 @@ class ExperimentManager:
             existing = by_index.get(rep_index)
             if existing:
                 rec, ev, perf = self.resume_run(
-                    existing[0].run_id, provider=provider, cache=cache, judge_api_key_env=judge_api_key_env
+                    existing[0].run_id, provider=provider, cache=cache, judge_api_key_env=judge_api_key_env,
+                    max_cost=max_cost, spend_guard=spend_guard,
                 )
             else:
                 lineage = RunLineage.for_repetition(
@@ -1127,18 +1295,23 @@ class ExperimentManager:
                     generation_base_seed=template.lineage.get("generation_base_seed"),
                     experiment_id=template.lineage.get("experiment_id"),
                     parent_experiment_id=template.lineage.get("parent_experiment_id"),
+                    variant=template.variant,
                 )
                 rec, ev, perf = self.execute_and_record(
                     dataset=DatasetLoader.load(template.dataset_path),
                     provider=provider,
                     evaluation_config=evaluation_config_from_record(template, judge_api_key_env=judge_api_key_env),
-                    execution_config=execution_config_from_record(template, provider),
+                    execution_config=template_config,
                     cache=cache,
                     lineage=lineage,
+                    spend_guard=spend_guard,
+                    stored_metric_configuration=dict(template.metric_configuration),
                 )
             records.append(rec)
             evaluations.append(ev)
             perfs.append(perf)
+            if spend_guard is not None and spend_guard.stopped:
+                break
         final_index = self.rebuild_group_index(repeat_group_id)
         return RepeatGroupResult(
             repeat_group_id,
@@ -1177,7 +1350,15 @@ class ExperimentManager:
                 problems.append(f"Members disagree on {field_name}: {sorted(map(str, values))}")
         eval_checksums = {compute_dict_sha256(m.metric_configuration) for m in members}
         if len(eval_checksums) > 1:
-            problems.append("Members disagree on the evaluation configuration.")
+            filled_in = [] if problems else _filled_in_by_older_resume(members)
+            if filled_in:
+                names = ", ".join(f"{m.run_id} (#{m.repetition_index})" for m in filled_in)
+                warnings.append(
+                    f"Filled in or finished later by an older `openbench runs resume`: {names}. It stored "
+                    "the list of items as a filter; the items and all other settings match the group."
+                )
+            else:
+                problems.append("Members disagree on the evaluation configuration.")
         planned = max(counts) if counts else (stored or {}).get("planned_repetitions", 0)
         missing = [i for i in range(int(planned or 0)) if i not in set(indices)]
         if missing:
@@ -1269,8 +1450,146 @@ class ExperimentManager:
         )
 
 
+def _filled_in_by_older_resume(members: list[ExperimentRecord]) -> list[ExperimentRecord]:
+    """Members that differ from their group only by the ID filter an older resume stored (v0.6.0).
+
+    ``runs resume`` holds a run to the items it began with. Before v0.6.0 it stored them as if the
+    user had set that ID filter. Such a filter is exactly the run's own list of items, which its
+    lineage holds too. Returns an empty list if any other setting differs. The caller has checked
+    that the members ran the same items: they agree on the dataset checksum.
+    """
+
+    def filters(rec: ExperimentRecord) -> dict[str, Any]:
+        return rec.metric_configuration.get("filters") or {}
+
+    def without_items(rec: ExperimentRecord) -> dict[str, Any]:
+        kept = {k: v for k, v in filters(rec).items() if k not in ("selected_ids", "ids_file") and v is not None}
+        return {**rec.metric_configuration, "filters": kept}
+
+    if len({compute_dict_sha256(without_items(rec)) for rec in members}) != 1:
+        return []
+    filled_in, others = [], []
+    for rec in members:
+        listed = filters(rec).get("selected_ids")
+        own_items = listed and not filters(rec).get("ids_file") and listed == rec.lineage.get("selected_record_ids")
+        (filled_in if own_items else others).append(rec)
+    if len({compute_dict_sha256(rec.metric_configuration) for rec in others}) > 1:
+        return []
+    return filled_in
+
+
+def _guard_from_config(
+    config: ExecutionConfig,
+    *,
+    already_spent: float = 0.0,
+    already_assumed: float = 0.0,
+    budget_id: str | None = None,
+) -> SpendGuard | None:
+    """The guard for ``config.max_cost``, or ``None`` without a limit."""
+    if config.max_cost is None:
+        return None
+    if config.pricing is None:
+        raise ConfigurationError("A cost limit (max_cost) needs token prices")
+    return SpendGuard(
+        config.max_cost,
+        config.pricing.currency,
+        already_spent=already_spent,
+        already_assumed=already_assumed,
+        budget_id=budget_id,
+    )
+
+
+class ResumeSettingsError(ConfigurationError):
+    """A stored run can't be continued with the model settings it was started with (v0.6.0)."""
+
+
+def _hidden_setting_names(value: Any, path: str = "") -> list[str]:
+    """Where a redacted value stands in stored settings, such as ``extra_options.user_token``."""
+    if isinstance(value, dict):
+        return [n for key, item in value.items() for n in _hidden_setting_names(item, f"{path}.{key}" if path else str(key))]
+    if isinstance(value, (list, tuple)):
+        return [n for i, item in enumerate(value) for n in _hidden_setting_names(item, f"{path}[{i}]")]
+    # Also the marker for a token inside a longer text, "[REDACTED_TOKEN]".
+    return [path] if isinstance(value, str) and "[REDACTED" in value else []
+
+
+def _check_resume_settings(records: list[ExperimentRecord], provider: BaseModelAdapter) -> None:
+    """Refuse to continue runs with other ``extra_options`` or another reasoning effort than theirs.
+
+    One run would otherwise hold answers from different settings, with nothing that shows it.
+    """
+    hidden = _hidden_setting_names(
+        {
+            "extra_options": provider.generation_config.extra_options,
+            "stop_sequences": provider.generation_config.stop_sequences,
+            "system_prompt": getattr(provider, "system_prompt", None),
+        }
+    )
+    if hidden:
+        raise ResumeSettingsError(
+            f"a run doesn't store settings that could hold a secret, and this one has some: {', '.join(hidden)}. "
+            "The rest would be answered with other settings, so nothing was sent. Start a new run instead."
+        )
+    current = redact_sensitive_data(provider.reproducibility_metadata())
+    for rec in records:
+        stored = rec.generation_configuration
+        for key, label in (("extra_options", "extra options"), ("reasoning_effort", "reasoning effort")):
+            # Compared as JSON, which is how a run stores them.
+            theirs, ours = (json.dumps(cfg.get(key) or None, sort_keys=True, default=str) for cfg in (stored, current))
+            if theirs != ours:
+                raise ResumeSettingsError(
+                    f"run '{rec.run_id}' was made with other {label} than it would be continued with. "
+                    "It would hold answers from both, so nothing was sent. Start a new run instead."
+                )
+
+
 class JudgeKeyVariableError(ConfigurationError):
     """A stored run can't say which environment variable holds its judge's API key (v0.6.0)."""
+
+
+class JudgeNotLimitedError(ConfigurationError):
+    """A run can't be resumed under a cost limit, because the limit can't count its judge (v0.6.0)."""
+
+
+def _is_finished(rec: ExperimentRecord) -> bool:
+    """Whether resuming the run has nothing left to ask, neither the model nor a judge."""
+    return rec.status == "completed" and rec.failed_items == 0
+
+
+def _check_judges_are_limited(
+    rec: ExperimentRecord,
+    evaluation_config: EvaluationConfig,
+    execution_config: ExecutionConfig,
+    provider: BaseModelAdapter,
+    dataset: Dataset,
+) -> None:
+    """Refuse a first cost limit on a run whose judge it can't count, before any request.
+
+    A run that was started under a limit was checked then, so it goes on with the same note.
+    """
+    pricing = execution_config.pricing
+    if execution_config.max_cost is None or pricing is None:
+        return
+    evaluator = Evaluator(config=evaluation_config)
+    records = evaluator._apply_configured_filters(dataset).records
+    guard = SpendGuard(execution_config.max_cost, pricing.currency)
+    for plan in judge_plans(
+        evaluator.metrics, records, max_response_tokens=int(provider.generation_config.max_tokens)
+    ):
+        if not plan.calls or guard.covers(plan.pricing):
+            continue
+        reason = why_not_limited(plan)
+        if (rec.execution_configuration or {}).get("max_cost") is None:
+            raise JudgeNotLimitedError(
+                f"--max-cost requires token prices for the judge too, in {pricing.currency}. It can't limit "
+                f"{plan.judge}, because {reason}. A stored run keeps the prices it was started with, so resume it "
+                "without --max-cost, or start a new run."
+            )
+        print(
+            f"Note: --max-cost does not limit the judge of {plan.metric} with {plan.judge}, because {reason}. "
+            "What it costs isn't in the amount used.",
+            file=sys.stderr,
+        )
 
 
 def _with_judge_key_variable(config: EvaluationConfig, api_key_env: str | None) -> EvaluationConfig:
@@ -1380,6 +1699,7 @@ def execution_config_from_record(
     raw = rec.execution_configuration or {}
     retry_raw = raw.get("retry_policy") or {}
     pricing_raw = raw.get("pricing")
+    price_source, price_source_file = stored_price_source(raw)
     rate_raw = raw.get("max_requests_per_minute")
     try:
         pricing = (
@@ -1387,6 +1707,8 @@ def execution_config_from_record(
                 prompt_cost_per_1k_tokens=float(pricing_raw["prompt_cost_per_1k_tokens"]),
                 completion_cost_per_1k_tokens=float(pricing_raw["completion_cost_per_1k_tokens"]),
                 currency=str(pricing_raw.get("currency") or "USD"),
+                source=price_source,
+                source_file=price_source_file,
             )
             if isinstance(pricing_raw, dict)
             else None
@@ -1408,6 +1730,20 @@ def execution_config_from_record(
             pricing=pricing,
             max_requests_per_minute=float(rate_raw) if rate_raw is not None else None,
             max_retry_after_seconds=float(raw.get("max_retry_after_seconds", 60.0)),
+            max_cost=float(raw["max_cost"]) if raw.get("max_cost") is not None else None,
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ConfigurationError(f"Stored execution configuration is invalid: {exc}") from exc
+
+
+def first_run_error(record: ExperimentRecord) -> str | None:
+    """Return the first failed request in a stored run's logs as ``[type] message``, or ``None``."""
+    logs = Path(record.run_dir) / "logs.jsonl"
+    try:
+        for line in logs.read_text(encoding="utf-8").split("\n"):
+            entry = json.loads(line) if line.strip() else {}
+            if entry.get("event") == "failed":
+                return f"[{entry.get('error_type')}] {entry.get('error_message')}"
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None

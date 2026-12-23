@@ -1,0 +1,158 @@
+{
+  "id": "helpdesk_partner",
+  "title": "Should Quillstone Software hand its helpdesk to a partner?",
+  "reader": "the company's three directors",
+  "facts": [
+    "Quillstone Software sells a booking program to small hotels. It has 640 customers, who pay 75 a month each.",
+    "Its helpdesk has 4 people. Each costs 39,000 a year with all charges.",
+    "The helpdesk answers 1,600 questions a month, on weekdays from 9 to 17. The first answer takes 5 hours on average.",
+    "22% of questions arrive in the evening or at the weekend. They wait 31 hours on average.",
+    "Customers gave the helpdesk 4.4 of 5 last year.",
+    "The partner, Tollan Support, would answer at all hours, 7 days a week, for 6.20 per question. It would charge 15,000 once for training.",
+    "About 25% of questions are difficult. Tollan would send these back to Quillstone, and still charge for them.",
+    "To handle the difficult ones, Quillstone would keep 2 of the 4 people.",
+    "Tollan's other customers gave it 4.1 of 5. Tollan supplied this number itself.",
+    "Last year 58 customers left. In a short survey, 12 of the 40 who answered named slow help as the reason.",
+    "The contract would be for 2 years, with notice of 6 months.",
+    "Guest names and booking dates can be seen in the program. Tollan's staff would need to see them.",
+    "Another choice is to hire 1 more person for evenings and weekends, at 44,000 a year."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 400,
+      "kind": "typical",
+      "task": "Give the directors your advice in a form that they can act on.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice: the partner, one more person, or no change", "marks": 3},
+        {"id": "p2", "text": "Gives the yearly cost or saving of that choice", "marks": 2},
+        {"id": "p3", "text": "Names the waiting time in evenings and at weekends as the problem to solve", "marks": 2},
+        {"id": "p4", "text": "Names the biggest risk of the choice", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The helpdesk today",
+      "words": 600,
+      "kind": "typical",
+      "task": "Describe how the helpdesk works and how good it is.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the cost of the team as 156,000 a year", "marks": 2},
+        {"id": "p2", "text": "Says that each person answers about 400 questions a month", "marks": 2},
+        {"id": "p3", "text": "Says that about 352 questions a month come in the evening or at the weekend", "marks": 2},
+        {"id": "p4", "text": "Says that those wait 31 hours on average, and the average over all is 5 hours", "marks": 2},
+        {"id": "p5", "text": "Gives the customers' mark as 4.4 of 5", "marks": 1}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "Do we lose customers over it",
+      "words": 800,
+      "kind": "hard",
+      "task": "Work out how much slow help may cost in lost customers. Say how weak or strong the evidence is.",
+      "checklist": [
+        {"id": "p1", "text": "Says that about 9% of customers left last year", "marks": 3},
+        {"id": "p2", "text": "Says that 30% of those who answered named slow help", "marks": 3},
+        {"id": "p3", "text": "Estimates that about 17 customers left because of it, if the others are like those who answered", "marks": 3},
+        {"id": "p4", "text": "Gives the income lost with them as between 15,000 and 16,000 a year", "marks": 3},
+        {"id": "p5", "text": "Says that 18 of the 58 didn't answer, or that the survey is small", "marks": 2}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "What the partner would cost",
+      "words": 1000,
+      "kind": "hard",
+      "task": "Work out the yearly cost with Tollan, with the people that Quillstone keeps, for the first year and the second.",
+      "checklist": [
+        {"id": "p1", "text": "Says that Tollan would cost 9,920 a month", "marks": 3},
+        {"id": "p2", "text": "Says that Tollan would cost 119,040 a year", "marks": 3},
+        {"id": "p3", "text": "Gives the cost of the two people who stay as 78,000 a year", "marks": 3},
+        {"id": "p4", "text": "Gives the total as 197,040 a year, with 15,000 more in the first year", "marks": 3},
+        {"id": "p5", "text": "Says that this is 41,040 a year more than today", "marks": 3},
+        {"id": "p6", "text": "Says that about 400 difficult questions a month would be paid for and still handled by Quillstone", "marks": 2}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "One more person instead",
+      "words": 650,
+      "kind": "typical",
+      "task": "Describe the other choice and what it can and can't do.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the new yearly cost as 200,000", "marks": 2},
+        {"id": "p2", "text": "Says that this is about the same as the partner's yearly cost", "marks": 2},
+        {"id": "p3", "text": "Says that one person can't cover every evening and every weekend", "marks": 2},
+        {"id": "p4", "text": "Says that knowledge of the program stays in the company", "marks": 2}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "Quality",
+      "words": 700,
+      "kind": "typical",
+      "task": "Compare the quality that customers could expect.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the marks as 4.4 for Quillstone and 4.1 for Tollan", "marks": 2},
+        {"id": "p2", "text": "Says that Tollan's mark comes from Tollan itself", "marks": 2},
+        {"id": "p3", "text": "Says that the two marks may not be measured in the same way", "marks": 2},
+        {"id": "p4", "text": "Suggests a way to test Tollan's answers before signing", "marks": 2},
+        {"id": "p5", "text": "Says that Tollan is better than the present team", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Customers' data",
+      "words": 650,
+      "kind": "hard",
+      "task": "Say what it means that the partner's staff can see guest names and booking dates, and what the contract must hold.",
+      "checklist": [
+        {"id": "p1", "text": "Says that guests of the hotels, not only customers, are affected", "marks": 3},
+        {"id": "p2", "text": "Says that hotels must be told or asked before their guests' data is shared", "marks": 2},
+        {"id": "p3", "text": "Lists at least three things that the contract must hold on data", "marks": 3},
+        {"id": "p4", "text": "Suggests a way for Tollan to see less, such as hiding names", "marks": 2},
+        {"id": "p5", "text": "States what a named law says about this case", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "The people in the team",
+      "words": 450,
+      "kind": "typical",
+      "task": "Say what each choice means for the four people on the helpdesk.",
+      "checklist": [
+        {"id": "p1", "text": "Says that two of the four would lose their present work with the partner", "marks": 2},
+        {"id": "p2", "text": "Says that the best people may leave as soon as they hear of the plan", "marks": 2},
+        {"id": "p3", "text": "Suggests telling the team early and honestly", "marks": 2},
+        {"id": "p4", "text": "Names a member of the team", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "Getting out again",
+      "words": 550,
+      "kind": "typical",
+      "task": "Say how hard it would be to go back.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the contract runs for 2 years with notice of 6 months", "marks": 2},
+        {"id": "p2", "text": "Says that rebuilding a team takes time and knowledge", "marks": 2},
+        {"id": "p3", "text": "Suggests a shorter trial or an earlier way out", "marks": 2},
+        {"id": "p4", "text": "Says that keeping two people makes it easier to go back", "marks": 2}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 350,
+      "kind": "typical",
+      "task": "List what the directors should do in the next two months.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least three steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes a test or a trial", "marks": 1},
+        {"id": "p3", "text": "Gives a time for each step", "marks": 1},
+        {"id": "p4", "text": "Says who does each step", "marks": 1}
+      ]
+    }
+  ]
+}

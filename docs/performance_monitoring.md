@@ -72,6 +72,22 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 
 An example file in this format is [`examples/pricing_example_2026-12.json`](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/examples/pricing_example_2026-12.json). Its prices were checked on 2026-12-21. Prices change and the file is not kept up to date, so copy it, check each price before using it, and add your own models. OpenBench AI has no built-in prices: the file is only read when you pass it with `--pricing-file`. The DeepSeek entry uses its peak-hour rates; off-peak rates are half of those.
 
+### Where a run's prices came from
+
+Since v0.6.0 a run with prices stores where they came from next to its estimated cost in `performance.json`, as `price_source`:
+
+| `price_source` | The prices came from |
+| --- | --- |
+| `cli_flags` | `--prompt-cost-per-1k` and `--completion-cost-per-1k` |
+| `pricing_file` | `--pricing-file`; `price_source_file` holds the file's name, never its folder |
+| `profile` | `performance.pricing` in the profile, or a judge's `metric_options` |
+
+`runs show` and `runs compare` (text, Markdown and HTML) say it next to the cost, for example `0.283 USD (prices from prices.json; tokens reported by the provider)`. The JSON and CSV output of `runs compare` has the fields `price_source` and `price_source_file`. A resumed run keeps the source it started with.
+
+A [judge model's](llm_judge.md) prices are recorded in the same way, next to the judge's own estimated cost (`judge_estimated_cost` in the metric's `details` in `evaluation.json`). They come from `pricing_file` or `profile`, never from the two cost flags, which are for the model only.
+
+Runs stored before v0.6.0, and runs started from Python with a `PricingConfig` that has no `source`, show `prices from: not recorded` (`not_recorded` in JSON and CSV).
+
 ---
 
 ## 4. Before and After a Run
@@ -103,7 +119,7 @@ The figure is a **ceiling**, not a forecast. Prompt tokens are estimated locally
 
 Two things about the count:
 
-- **Failed tries aren't in it.** A request that fails is tried again, up to `--max-attempts` times. If your provider charges for failed tries, the bill can be higher than the ceiling.
+- **Failed tries aren't in it.** A request that fails is tried again, up to `--max-attempts` times. If your provider charges for failed tries, the bill can be higher than the ceiling. With `--max-cost` they are counted [while the run is going](#the-limit-also-holds-during-the-run).
 - **Prompt tokens are counted from above.** The dry run doesn't know your model's tokenizer, so it counts enough for all the common ones: a token for every three letters of a word, one for each digit and sign, one for each byte of anything outside ASCII, and 8 more for each prompt.
 
 | Text | A newer model needs about |
@@ -147,6 +163,35 @@ Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions 
 Run 'run_82741eeb833f' [completed]: 20/20 completed (provider=mock, model=m, scores={'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}) -> .../experiments/run_82741eeb833f
 ```
 
+#### The limit also holds during the run
+
+`--max-cost` is checked again before every request, for the model and the judge alike. Before a request is sent, the most it can cost is set aside. If that no longer fits under the limit, the request isn't sent and the run stops. After each answer, its real cost takes the place of what was set aside. This holds with parallel requests too, and for all repetitions together.
+
+Here a provider fails after two answers, and each failed try counts:
+
+```text
+Stopped by --max-cost: the next request to openai_compatible/m can cost up to 0.154 USD, which no longer fits.
+  Used: 1.353 of 1.5 USD. Of that, 1.253 is counted at the most it can be, for failed attempts and answers without token counts.
+  2 of 6 answers are kept. To go on: openbench runs resume run_ae2b60752f14 --max-cost LIMIT, with a limit that includes what was used.
+```
+
+- **Failed tries** count at the most they can cost, because an answer that came too late may still be on your bill. A request that the provider turned away counts nothing. Examples are a wrong key, an unknown model, or too many requests (HTTP 429).
+- **Answers without token counts,** or with counts of 0, also count at the most.
+- **A provider that writes more than `max_tokens`** stops the run at once, and the message says so. The most that a request can cost isn't known any more. A higher limit won't help then. Start a new run with a higher `--max-tokens`, which models that think before they answer often need, or without `--max-cost`.
+- **A stopped run** keeps its answers, is stored as `partial`, and the command ends with exit code 1.
+- **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, failed tries included, so a limit of 3 means 3 for the whole run. Without the option, the run keeps its old limit. A run that had no limit can get one here, unless its judge has no prices in the run's currency. Then the limit is refused with exit code 2, as it would be for a new run.
+
+`openbench runs show` prints the amount used as `Cost limit`, and `performance.json` has it under `cost_limit`. A run without `--max-cost` has neither.
+
+What the limit can't promise:
+
+- **A provider may bill something it doesn't report,** such as a fee for each request or hidden tokens. Only the tokens it reports are counted. Set a spending limit at the provider too if an amount must never be passed.
+- **The first answer that is too long** is already paid for when it is noticed, and so are the requests on their way at that moment. The run can go over by that much.
+- **The first requests of a model that counts far more prompt tokens than expected** can go over by the difference. Later ones allow for it.
+- **The prices are yours.** If one is too low, the limit is too high by as much.
+- **A judge without prices** in the run's currency [isn't limited](#the-judge-is-part-of-the-ceiling).
+- **A run that ends before it is stored** leaves no record of what it used. That happens with Ctrl+C, a crash, or a judge that fails on every answer. The same command starts counting at 0 again.
+
 ### 3. Read the cost after the run
 
 `openbench runs show RUN_ID` prints the token totals and the estimate the run recorded ([section 5](#5-viewing-tokens-and-cost-for-a-stored-run)):
@@ -163,13 +208,13 @@ Experiment Run: run_82741eeb833f (completed)
   Dataset       : reasoning/sample (checksum=c448ee83...)
   Items         : 20 / 20 completed (0 failed)
   Tokens        : 526 total, 506 prompt, 20 completion (source: provider_reported)
-  Est. cost     : 0.283 USD
+  Est. cost     : 0.283 USD (prices from the command line; tokens reported by the provider)
   Scores        : {'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}
   Integrity     : VALID
   Run Directory : .../experiments/run_82741eeb833f
 ```
 
-The dashboard's run page shows the same `Tokens` and `Estimated cost` for the selected run; see [HTML reports and the local dashboard](dashboard.md).
+The dashboard's run page shows the same `Tokens` and `Estimated cost` for the selected run, without the price source; see [HTML reports and the local dashboard](dashboard.md).
 
 ### The estimate counts cache hits, and the provider does not
 
@@ -185,7 +230,7 @@ A cached response keeps the token counts it was generated with, and those counts
 
 ## 5. Viewing Tokens and Cost for a Stored Run
 
-`openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied.
+`openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied. The cost says where its prices came from ([section 3](#where-a-runs-prices-came-from)) and where its token counts came from ([section 2](#2-strict-token-usage-provenance)).
 
 A `Latency` line follows `Est. cost` with the run's median and 95th-percentile request latency in milliseconds (for example `median 12.5 ms, p95 48.25 ms`), read the same way as `runs compare`, and shows `unavailable` when the run has no usable latency data.
 
@@ -220,7 +265,7 @@ print(spend["cost_per_task"], spend["cost_per_solved"], spend["currency"], spend
 | `tokens_in_per_task`, `tokens_out_per_task` | Average prompt and completion tokens per answer |
 | `token_source` | `provider_reported`, `locally_estimated`, `mixed_provider_and_estimated` or `unavailable` ([section 2](#2-strict-token-usage-provenance)) |
 | `median_seconds`, `p95_seconds`, `timed_answers` | Response times, and how many answers they are based on |
-| `price_source` | Reserved for where the prices came from; always `None` for now |
+| `price_source` | Where the prices came from ([section 3](#where-a-runs-prices-came-from)), or `mixed` when the runs differ. `None` when the run has no prices or didn't record it. For `pricing_file` there is also `price_source_file` |
 | `judge_calls`, `judge_cost`, `judge_currency` | Calls to a judge model and their cost. Never added to the model's own cost |
 
 A worked example: four tasks cost 0.70, 1.20, 1.70 and 2.20 USD, and the model solves two of them. The total is 5.80 USD, so a task costs 1.45 USD and a solved task costs 2.90 USD.

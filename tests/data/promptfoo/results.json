@@ -1,0 +1,416 @@
+{
+  "evalId": "eval-abc-2026-12-23T00:00:00",
+  "results": {
+    "version": 3,
+    "timestamp": "2026-12-23T00:00:00.000Z",
+    "prompts": [
+      {
+        "id": "5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b",
+        "raw": "You work in a shop.\n{{question}}",
+        "label": "You work in a shop.\n{{question}}",
+        "provider": "example:shop-model",
+        "metrics": {
+          "testPassCount": 3,
+          "testFailCount": 0,
+          "testErrorCount": 0
+        }
+      },
+      {
+        "id": "5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b",
+        "raw": "You work in a shop.\n{{question}}",
+        "label": "You work in a shop.\n{{question}}",
+        "provider": "own tool",
+        "metrics": {
+          "testPassCount": 1,
+          "testFailCount": 1,
+          "testErrorCount": 1
+        }
+      }
+    ],
+    "results": [
+      {
+        "cost": 0,
+        "error": "Expected output to contain \"payment\"",
+        "gradingResult": {
+          "pass": false,
+          "score": 0,
+          "reason": "Expected output to contain \"payment\"",
+          "namedScores": {},
+          "componentResults": [
+            {
+              "pass": false,
+              "score": 0,
+              "reason": "Expected output to contain \"payment\"",
+              "assertion": {
+                "type": "contains",
+                "value": "payment"
+              }
+            }
+          ]
+        },
+        "id": "00000000-0000-4000-8000-000000000001",
+        "latencyMs": 641,
+        "namedScores": {},
+        "prompt": {
+          "raw": "You work in a shop.\nI was charged twice.\n\nWhat now?",
+          "label": "You work in a shop.\n{{question}}",
+          "config": {}
+        },
+        "promptId": "5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b",
+        "promptIdx": 1,
+        "provider": {
+          "id": "file://tool.js",
+          "label": "own tool"
+        },
+        "response": {
+          "output": "Please contact your bank.",
+          "cached": false,
+          "tokenUsage": {
+            "prompt": 24,
+            "completion": 10,
+            "cached": 0,
+            "total": 34,
+            "numRequests": 1
+          }
+        },
+        "score": 0,
+        "success": false,
+        "testCase": {
+          "vars": {
+            "question": "I was charged twice.\n\nWhat now?"
+          },
+          "options": {},
+          "metadata": {},
+          "assert": [
+            {
+              "type": "contains",
+              "value": "payment"
+            }
+          ]
+        },
+        "testIdx": 0,
+        "tokenUsage": {
+          "prompt": 24,
+          "completion": 10,
+          "cached": 0,
+          "total": 34,
+          "numRequests": 1
+        },
+        "vars": {
+          "question": "I was charged twice.\n\nWhat now?"
+        },
+        "metadata": {},
+        "failureReason": 1
+      },
+      {
+        "cost": 0,
+        "gradingResult": {
+          "pass": true,
+          "score": 1,
+          "reason": "All assertions passed",
+          "namedScores": {},
+          "componentResults": [
+            {
+              "pass": true,
+              "score": 1,
+              "reason": "Assertion passed",
+              "assertion": {
+                "type": "contains",
+                "value": "payment"
+              }
+            }
+          ]
+        },
+        "id": "00000000-0000-4000-8000-000000000000",
+        "latencyMs": 640,
+        "namedScores": {},
+        "prompt": {
+          "raw": "You work in a shop.\nI was charged twice.\n\nWhat now?",
+          "label": "You work in a shop.\n{{question}}",
+          "config": {}
+        },
+        "promptId": "5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b",
+        "promptIdx": 0,
+        "provider": {
+          "id": "example:shop-model",
+          "label": ""
+        },
+        "response": {
+          "output": "Sorry! We will return the second payment.",
+          "cached": false,
+          "tokenUsage": {
+            "prompt": 24,
+            "completion": 9,
+            "cached": 0,
+            "total": 33,
+            "numRequests": 1
+          }
+        },
+        "score": 1,
+        "success": true,
+        "testCase": {
+          "vars": {
+            "question": "I was charged twice.\n\nWhat now?"
+          },
+          "options": {},
+          "metadata": {},
+          "assert": [
+            {
+              "type": "contains",
+              "value": "payment"
+            }
+          ]
+        },
+        "testIdx": 0,
+        "tokenUsage": {
+          "prompt": 24,
+          "completion": 9,
+          "cached": 0,
+          "total": 33,
+          "numRequests": 1
+        },
+        "vars": {
+          "question": "I was charged twice.\n\nWhat now?"
+        },
+        "metadata": {},
+        "failureReason": 0
+      },
+      {
+        "cost": 0,
+        "gradingResult": {
+          "pass": true,
+          "score": 1,
+          "reason": "All assertions passed",
+          "namedScores": {},
+          "componentResults": []
+        },
+        "id": "00000000-0000-4000-8000-000000000010",
+        "latencyMs": 650,
+        "namedScores": {},
+        "prompt": {
+          "raw": "You work in a shop.\nWhere is my parcel?",
+          "label": "You work in a shop.\n{{question}}",
+          "config": {}
+        },
+        "promptId": "5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b",
+        "promptIdx": 0,
+        "provider": {
+          "id": "example:shop-model",
+          "label": ""
+        },
+        "response": {
+          "output": "It left our warehouse on Monday.",
+          "cached": false,
+          "tokenUsage": {
+            "prompt": 25,
+            "completion": 9,
+            "cached": 0,
+            "total": 34,
+            "numRequests": 1
+          }
+        },
+        "score": 1,
+        "success": true,
+        "testCase": {
+          "vars": {
+            "question": "Where is my parcel?"
+          },
+          "options": {},
+          "metadata": {}
+        },
+        "testIdx": 1,
+        "tokenUsage": {
+          "prompt": 25,
+          "completion": 9,
+          "cached": 0,
+          "total": 34,
+          "numRequests": 1
+        },
+        "vars": {
+          "question": "Where is my parcel?"
+        },
+        "metadata": {},
+        "failureReason": 0
+      },
+      {
+        "cost": 0,
+        "error": "Error: too many requests",
+        "gradingResult": null,
+        "id": "00000000-0000-4000-8000-000000000011",
+        "latencyMs": 651,
+        "namedScores": {},
+        "prompt": {
+          "raw": "You work in a shop.\nWhere is my parcel?",
+          "label": "You work in a shop.\n{{question}}",
+          "config": {}
+        },
+        "promptId": "5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b",
+        "promptIdx": 1,
+        "provider": {
+          "id": "file://tool.js",
+          "label": "own tool"
+        },
+        "score": 0,
+        "success": false,
+        "testCase": {
+          "vars": {
+            "question": "Where is my parcel?"
+          },
+          "options": {},
+          "metadata": {}
+        },
+        "testIdx": 1,
+        "tokenUsage": {
+          "prompt": 0,
+          "completion": 0,
+          "cached": 0,
+          "total": 0,
+          "numRequests": 1
+        },
+        "vars": {
+          "question": "Where is my parcel?"
+        },
+        "metadata": {},
+        "failureReason": 2
+      },
+      {
+        "cost": 0,
+        "gradingResult": {
+          "pass": true,
+          "score": 1,
+          "reason": "All assertions passed",
+          "namedScores": {},
+          "componentResults": []
+        },
+        "id": "00000000-0000-4000-8000-000000000020",
+        "latencyMs": 660,
+        "namedScores": {},
+        "prompt": {
+          "raw": "You work in a shop.\nCan I return shoes?",
+          "label": "You work in a shop.\n{{question}}",
+          "config": {}
+        },
+        "promptId": "5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b",
+        "promptIdx": 0,
+        "provider": {
+          "id": "example:shop-model",
+          "label": ""
+        },
+        "response": {
+          "output": "Yes, within 30 days.",
+          "cached": false,
+          "tokenUsage": {
+            "prompt": 26,
+            "completion": 9,
+            "cached": 0,
+            "total": 35,
+            "numRequests": 1
+          }
+        },
+        "score": 1,
+        "success": true,
+        "testCase": {
+          "vars": {
+            "question": "Can I return shoes?"
+          },
+          "options": {},
+          "metadata": {}
+        },
+        "testIdx": 2,
+        "tokenUsage": {
+          "prompt": 26,
+          "completion": 9,
+          "cached": 0,
+          "total": 35,
+          "numRequests": 1
+        },
+        "vars": {
+          "question": "Can I return shoes?"
+        },
+        "metadata": {},
+        "failureReason": 0
+      },
+      {
+        "cost": 0,
+        "gradingResult": {
+          "pass": true,
+          "score": 1,
+          "reason": "All assertions passed",
+          "namedScores": {},
+          "componentResults": []
+        },
+        "id": "00000000-0000-4000-8000-000000000021",
+        "latencyMs": 661,
+        "namedScores": {},
+        "prompt": {
+          "raw": "You work in a shop.\nCan I return shoes?",
+          "label": "You work in a shop.\n{{question}}",
+          "config": {}
+        },
+        "promptId": "5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b5e0b",
+        "promptIdx": 1,
+        "provider": {
+          "id": "file://tool.js",
+          "label": "own tool"
+        },
+        "response": {
+          "output": {
+            "returns": true,
+            "days": 30
+          },
+          "cached": false,
+          "tokenUsage": {
+            "prompt": 26,
+            "completion": 10,
+            "cached": 0,
+            "total": 36,
+            "numRequests": 1
+          }
+        },
+        "score": 1,
+        "success": true,
+        "testCase": {
+          "vars": {
+            "question": "Can I return shoes?"
+          },
+          "options": {},
+          "metadata": {}
+        },
+        "testIdx": 2,
+        "tokenUsage": {
+          "prompt": 26,
+          "completion": 10,
+          "cached": 0,
+          "total": 36,
+          "numRequests": 1
+        },
+        "vars": {
+          "question": "Can I return shoes?"
+        },
+        "metadata": {},
+        "failureReason": 0
+      }
+    ],
+    "stats": {
+      "successes": 4,
+      "failures": 1,
+      "errors": 1
+    }
+  },
+  "config": {
+    "description": "Invented example",
+    "prompts": [
+      "You work in a shop.\n{{question}}"
+    ]
+  },
+  "shareableUrl": null,
+  "metadata": {
+    "promptfooVersion": "0.128.0"
+  },
+  "vars": [
+    "question"
+  ],
+  "runtimeOptions": {
+    "repeat": 1
+  }
+}

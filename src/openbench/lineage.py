@@ -44,6 +44,7 @@ SEED_DISCLAIMER = (
 _GROUP_ID_RE = re.compile(r"^grp_[A-Za-z0-9_-]{1,64}$")
 _RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_.-]{1,128}$")
 _EXPERIMENT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_VARIANT_RE = re.compile(r"[A-Za-z0-9._-]{1,40}")
 
 
 def new_repeat_group_id() -> str:
@@ -86,13 +87,32 @@ def validate_experiment_id(value: str | None, field_name: str = "experiment_id")
     return value
 
 
+def is_variant_name(value: Any) -> bool:
+    return isinstance(value, str) and _VARIANT_RE.fullmatch(value) is not None
+
+
+def validate_variant(value: str | None) -> str | None:
+    """Validate the short name for a run's settings (v0.6.0)."""
+    if value is not None and not is_variant_name(value):
+        raise ConfigurationError(
+            f"Invalid variant name {value!r}: use 1 to 40 letters, digits, '.', '_' or '-'"
+        )
+    return value
+
+
+def variant_label(model_name: str, variant: str | None) -> str:
+    """``MODEL [NAME]`` for a run with a variant name, otherwise the model name."""
+    return f"{model_name} [{variant}]" if variant else model_name
+
+
 @dataclass(frozen=True)
 class RunLineage:
     """Identity of one run within an experiment (v0.4.0).
 
     ``repeat_group_id`` is ``None`` for a single run, which then has
     ``repetition_index = 0`` and ``repetition_count = 1``. ``repetition_seed`` is
-    ``generation_base_seed + repetition_index`` when a base seed was supplied.
+    ``generation_base_seed + repetition_index`` when a base seed was supplied. ``variant``
+    (v0.6.0) is an optional short name for the run's settings; it never changes a request.
     """
 
     repeat_group_id: str | None = None
@@ -102,6 +122,7 @@ class RunLineage:
     repetition_seed: int | None = None
     experiment_id: str | None = None
     parent_experiment_id: str | None = None
+    variant: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("repetition_index", "repetition_count"):
@@ -135,6 +156,7 @@ class RunLineage:
             )
         validate_experiment_id(self.experiment_id)
         validate_experiment_id(self.parent_experiment_id, "parent_experiment_id")
+        validate_variant(self.variant)
 
     @classmethod
     def for_repetition(
@@ -145,6 +167,7 @@ class RunLineage:
         generation_base_seed: int | None = None,
         experiment_id: str | None = None,
         parent_experiment_id: str | None = None,
+        variant: str | None = None,
     ) -> RunLineage:
         seed = None if generation_base_seed is None else generation_base_seed + repetition_index
         return cls(
@@ -155,6 +178,7 @@ class RunLineage:
             repetition_seed=seed,
             experiment_id=experiment_id,
             parent_experiment_id=parent_experiment_id,
+            variant=variant,
         )
 
     @classmethod
@@ -168,6 +192,7 @@ class RunLineage:
             repetition_seed=payload.get("repetition_seed"),
             experiment_id=payload.get("experiment_id"),
             parent_experiment_id=payload.get("parent_experiment_id"),
+            variant=payload.get("variant"),
         )
 
     @property
@@ -186,6 +211,8 @@ class RunLineage:
             "repetition_count": self.repetition_count,
             "generation_base_seed": self.generation_base_seed,
             "repetition_seed": self.repetition_seed,
+            # Written only when set, so runs without a name are stored as before.
+            **({"variant": self.variant} if self.variant is not None else {}),
         }
 
 
@@ -256,6 +283,7 @@ LINEAGE_CROSS_CHECK_FIELDS = (
     "seed_status",
     "selected_record_ids_sha256",
     "record_content_sha256",
+    "variant",
 )
 
 

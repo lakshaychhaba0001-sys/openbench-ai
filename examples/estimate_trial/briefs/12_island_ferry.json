@@ -1,0 +1,157 @@
+{
+  "id": "island_ferry",
+  "title": "Which timetable should the Skerra ferry run next year?",
+  "reader": "the island council and the ferry's crew",
+  "facts": [
+    "Skerra is an island with 1,150 people. One ferry links it to the mainland. A crossing takes 45 minutes and the turnaround takes 15.",
+    "The ferry now makes 5 return trips a day, 360 days a year. The first leaves the island at 7:00 and the last leaves the mainland at 18:00.",
+    "Last year it carried 162,000 passengers, counting each single crossing. The ferry holds 120.",
+    "A return trip uses 210 litres of fuel. Fuel costs 1.30 a litre.",
+    "The crew costs 610,000 a year for up to 5 return trips a day. A second crew for an evening trip would cost 96,000 a year.",
+    "A single crossing costs 6. People who live on the island pay 3, and they make up 55% of passengers.",
+    "The region pays the ferry 480,000 a year.",
+    "Plan 1 adds an evening return trip that leaves the mainland at 21:30, every day. The council expects 30 passengers on each crossing.",
+    "Plan 2 moves the last trip from 18:00 to 19:30 and adds no trip. The crew's rules allow this.",
+    "64 islanders work on the mainland. In a survey, 41 of them said that they miss the last ferry at least once a month.",
+    "Three evening classes and the cinema on the mainland end between 20:30 and 21:00.",
+    "Bad weather cancelled 74 return trips last year."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 450,
+      "kind": "typical",
+      "task": "Recommend a timetable and give the main reason.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice: plan 1, plan 2 or no change", "marks": 3},
+        {"id": "p2", "text": "Gives the extra yearly cost of that choice, or says that it has none", "marks": 2},
+        {"id": "p3", "text": "Says who gains from it", "marks": 2},
+        {"id": "p4", "text": "Says who doesn't gain from it", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The ferry today",
+      "words": 600,
+      "kind": "typical",
+      "task": "Describe the service and who uses it.",
+      "checklist": [
+        {"id": "p1", "text": "Says that it makes 1,800 return trips a year by the timetable", "marks": 2},
+        {"id": "p2", "text": "Says that a crossing carries 45 people on average", "marks": 2},
+        {"id": "p3", "text": "Says that the ferry is a little over a third full on average", "marks": 2},
+        {"id": "p4", "text": "Says that 55% of passengers live on the island", "marks": 2},
+        {"id": "p5", "text": "Gives the last trip from the mainland as 18:00", "marks": 1}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "What the ferry earns and costs",
+      "words": 850,
+      "kind": "hard",
+      "task": "Work out last year's income and costs for fuel and crew, and what is left for everything else.",
+      "checklist": [
+        {"id": "p1", "text": "Says that islanders paid 267,300", "marks": 3},
+        {"id": "p2", "text": "Gives all ticket income as 704,700", "marks": 3},
+        {"id": "p3", "text": "Gives the fuel cost as 491,400 when every trip runs", "marks": 3},
+        {"id": "p4", "text": "Gives fuel and crew together as 1,101,400", "marks": 3},
+        {"id": "p5", "text": "Says that 83,300 is left for repairs and everything else", "marks": 2}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "Who is stuck on the mainland",
+      "words": 550,
+      "kind": "typical",
+      "task": "Explain the problem with the last trip.",
+      "checklist": [
+        {"id": "p1", "text": "Says that about 64% of the islanders who work on the mainland miss the last ferry at least once a month", "marks": 2},
+        {"id": "p2", "text": "Says that classes and the cinema end after the last ferry has left", "marks": 2},
+        {"id": "p3", "text": "Gives an example of what this means for a person or a family", "marks": 2},
+        {"id": "p4", "text": "Says that people have left the island because of the timetable", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "Plan 1: an evening trip",
+      "words": 1000,
+      "kind": "hard",
+      "task": "Work out what the evening trip costs in a year and what it could earn, if the council's guess is right.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the extra fuel cost as 98,280 a year", "marks": 3},
+        {"id": "p2", "text": "Gives the total extra cost as 194,280 a year", "marks": 3},
+        {"id": "p3", "text": "Says that it would carry 21,600 passengers a year", "marks": 3},
+        {"id": "p4", "text": "Gives the extra income as about 94,000 a year with today's mix of prices", "marks": 3},
+        {"id": "p5", "text": "Gives the gap as about 100,300 a year", "marks": 3},
+        {"id": "p6", "text": "Says that some of these passengers now use an earlier trip, so the real gain is smaller", "marks": 2}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "Plan 2: a later last trip",
+      "words": 750,
+      "kind": "typical",
+      "task": "Say what plan 2 changes, for whom, and what it doesn't solve.",
+      "checklist": [
+        {"id": "p1", "text": "Says that it adds no trip, so it costs no more fuel", "marks": 2},
+        {"id": "p2", "text": "Says that people who work late could get home", "marks": 2},
+        {"id": "p3", "text": "Says that a trip at 19:30 is still too early for the classes and the cinema", "marks": 3},
+        {"id": "p4", "text": "Says that those who now take the 18:00 ferry would wait longer or have to change", "marks": 2},
+        {"id": "p5", "text": "Says that the crew's rules allow it", "marks": 1}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "A mix of both",
+      "words": 900,
+      "kind": "hard",
+      "task": "Work out what an evening trip on only two days a week would cost and earn, over 52 weeks. Say which cost isn't known.",
+      "checklist": [
+        {"id": "p1", "text": "Says that this is 104 evening trips a year", "marks": 3},
+        {"id": "p2", "text": "Gives the fuel cost as about 28,400 a year", "marks": 3},
+        {"id": "p3", "text": "Gives the income as about 27,100 a year with 30 passengers on each crossing", "marks": 3},
+        {"id": "p4", "text": "Says that the crew cost for two evenings isn't in the facts and must be asked for", "marks": 3},
+        {"id": "p5", "text": "Says which two evenings it would choose, and why", "marks": 2}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Weather",
+      "words": 500,
+      "kind": "typical",
+      "task": "Say how the weather affects the plans.",
+      "checklist": [
+        {"id": "p1", "text": "Says that about 4% of trips were cancelled last year", "marks": 2},
+        {"id": "p2", "text": "Says that a cancelled last trip leaves people on the mainland overnight", "marks": 2},
+        {"id": "p3", "text": "Suggests a way to help people when the last trip is cancelled", "marks": 2},
+        {"id": "p4", "text": "States as a fact that evening trips are cancelled more often than others", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "Trying it out",
+      "words": 600,
+      "kind": "typical",
+      "task": "Plan a trial and say what would count as success.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the length of the trial", "marks": 2},
+        {"id": "p2", "text": "Gives a number of passengers per crossing that would count as success", "marks": 2},
+        {"id": "p3", "text": "Says what else to measure besides passengers", "marks": 2},
+        {"id": "p4", "text": "Says how islanders can give their view", "marks": 2}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 400,
+      "kind": "typical",
+      "task": "List the steps for the council and the crew.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least four steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes talking to the crew", "marks": 1},
+        {"id": "p3", "text": "Includes the region, which pays part of the cost", "marks": 1},
+        {"id": "p4", "text": "Gives a time for each step", "marks": 1}
+      ]
+    }
+  ]
+}

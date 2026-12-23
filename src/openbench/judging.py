@@ -33,7 +33,13 @@ CHECKLIST_METRICS = ("checklist_solved", "checklist")
 JUDGE_METRICS = ("llm_judge", *CHECKLIST_METRICS)
 DEFAULT_JUDGE_PROVIDER = "openai_compatible"
 
-_PRICE_OPTIONS = ("prompt_cost_per_1k_tokens", "completion_cost_per_1k_tokens", "currency")
+_PRICE_OPTIONS = (
+    "prompt_cost_per_1k_tokens",
+    "completion_cost_per_1k_tokens",
+    "currency",
+    "price_source",
+    "price_source_file",
+)
 
 
 class JudgeOptionError(ConfigurationError):
@@ -52,15 +58,18 @@ def judge_metrics(names: Sequence[str]) -> list[str]:
     return [name for name in names if _key(name) in JUDGE_METRICS]
 
 
-def parse_judge_model(value: str) -> tuple[str | None, str]:
-    """Read ``NAME`` or ``PROVIDER=NAME``, split at the first ``=``, as ``(provider, model)``."""
+def parse_judge_model(value: str, *, option: str = "--judge-model") -> tuple[str | None, str]:
+    """Read ``NAME`` or ``PROVIDER=NAME``, split at the first ``=``, as ``(provider, model)``.
+
+    ``option`` is where the value came from, for the error.
+    """
     provider, separator, model = value.partition("=")
     if not separator:
         provider, model = "", value
     provider, model = provider.strip(), model.strip()
     if not model or (separator and not provider):
         raise JudgeOptionError(
-            f"--judge-model must be NAME or PROVIDER=NAME, got {value!r}. Write a model name that "
+            f"{option} must be NAME or PROVIDER=NAME, got {value!r}. Write a model name that "
             f"has '=' in it as PROVIDER=NAME, for example {DEFAULT_JUDGE_PROVIDER}=NAME."
         )
     return provider or None, model
@@ -71,6 +80,21 @@ def judge_options(config: EvaluationConfig, name: str) -> dict[str, Any]:
     source = METRIC_REGISTRY[_key(name)].options_from if _key(name) in METRIC_REGISTRY else None
     options = config.metric_options.get(name) or (config.metric_options.get(source) if source else None)
     return dict(options) if isinstance(options, dict) else {}
+
+
+def with_profile_price_source(metric_options: dict[str, Any]) -> dict[str, Any]:
+    """Return a profile's metric options, with the profile named as the source of judge prices.
+
+    Only OpenBench sets the source, so one written in the profile itself is left out.
+    """
+    marked = dict(metric_options)
+    for name, options in metric_options.items():
+        if _key(str(name)) in JUDGE_METRICS and isinstance(options, dict):
+            options = {k: v for k, v in options.items() if k not in ("price_source", "price_source_file")}
+            if options.get("prompt_cost_per_1k_tokens") is not None:
+                options["price_source"] = "profile"
+            marked[name] = options
+    return marked
 
 
 def has_judge_prices(config: EvaluationConfig) -> bool:
@@ -145,6 +169,7 @@ def with_judge(
             pricing = _price_of(pricing_file, str(options["model"]))
             if pricing is not None:
                 options.update(pricing.to_dict())
+                options.update(pricing.source_fields())
             elif judge_model is not None and options.get("prompt_cost_per_1k_tokens") is None:
                 raise JudgeOptionError(
                     f"pricing file {pricing_file} has no entry for the judge model {judge_model!r}. "
@@ -263,6 +288,11 @@ class CostCeiling:
         elif priced:
             lines.append("The model has no prices, so its own cost is not in this estimate.")
         return lines
+
+
+def why_not_limited(plan: JudgeCallPlan) -> str:
+    """Why a cost limit can't count these judge calls, as half a sentence."""
+    return "it has no prices" if plan.pricing is None else f"its prices are in {plan.pricing.currency}"
 
 
 def judge_cost(plan: JudgeCallPlan) -> float:

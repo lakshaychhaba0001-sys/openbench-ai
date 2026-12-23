@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from openbench.dataset import Dataset, DatasetLoader, load_ids_file
 from openbench.exceptions import ConfigurationError, ResponseValidationError
@@ -21,6 +21,9 @@ from openbench.metrics import (
     inherited_metric_options,
 )
 from openbench.security import redact_sensitive_data
+
+if TYPE_CHECKING:
+    from openbench.spend_guard import SpendGuard
 
 DEFAULT_METRIC_NAMES = ("exact_match", "accuracy", "keyword_coverage")
 
@@ -557,6 +560,7 @@ class Evaluator:
         self,
         metrics: list[BaseMetric] | None = None,
         config: EvaluationConfig | None = None,
+        spend_guard: SpendGuard | None = None,
     ) -> None:
         self.config = config or EvaluationConfig()
         if metrics is not None:
@@ -582,6 +586,8 @@ class Evaluator:
             ]
         for metric in self.metrics:
             metric.bind_peers(self.metrics)
+            if spend_guard is not None:
+                metric.spend_guard = spend_guard
 
     def _resolve_id_filter(
         self,

@@ -30,7 +30,8 @@ def _walk(parser: argparse.ArgumentParser, prefix: str = ""):
     for action in parser._actions:  # noqa: SLF001
         if isinstance(action, argparse._SubParsersAction):  # noqa: SLF001
             helps = {c.dest: c.help for c in action._choices_actions}  # noqa: SLF001
-            for name, sub in action.choices.items():
+            # Commands from A to Z: easy to find, and two new ones rarely land on the same line.
+            for name, sub in action.choices.items() if prefix else sorted(action.choices.items()):
                 sub._ob_help = helps.get(name)  # type: ignore[attr-defined]
                 yield from _walk(sub, f"{prefix} {name}".strip())
 

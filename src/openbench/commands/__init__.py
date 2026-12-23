@@ -17,6 +17,9 @@ Errors raised in ``handle`` are printed by ``openbench.cli.main``, as for every 
 Every module here is imported each time ``openbench`` starts, so import anything heavy inside
 ``handle``. Modules whose name starts with ``_`` are helpers, not commands. Only this package is
 searched: third-party code is found through ``openbench.plugins`` instead.
+
+``openbench --help`` lists the commands in groups. Give a new one its line in ``_overview.py``;
+without it, the command is listed under "other commands".
 """
 
 from __future__ import annotations
