@@ -38,7 +38,7 @@ from openbench.cache import ResponseCache
 from openbench.catalog import DatasetCatalog
 from openbench.comparison import ComparisonResult, ModelComparator
 from openbench.configuration import ProfileLoader
-from openbench.dataset import DatasetLoader
+from openbench.dataset import Dataset, DatasetLoader
 from openbench.evaluator import (
     DEFAULT_METRIC_NAMES,
     EvaluationConfig,
@@ -624,6 +624,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="v0.4.0: number of independent repetitions (>= 2 creates a repeat group; overrides "
         "options.repeat_count).",
+    )
+    run_parser.add_argument(
+        "--limit",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help="v0.6.0: run only the first N items (>= 1), in dataset order, after the profile's filters; "
+        "all of them if fewer than N are left.",
     )
     run_parser.add_argument(
         "--dry-run",
@@ -2186,6 +2194,31 @@ def _build_run_eval_config(
     return EvaluationConfig(metric_names=list(metrics) if metrics else list(DEFAULT_METRIC_NAMES))
 
 
+def _select_run_items(
+    dataset: Dataset, eval_cfg: EvaluationConfig, *, limit: int | None = None
+) -> tuple[Dataset, EvaluationConfig]:
+    """Return the items a run sends, and the evaluation config to run exactly those items with.
+
+    The configured filters come first, then the limit. The dry run, the cost ceiling and a
+    limited real run all select their items here.
+    """
+    # The stand-in metric keeps the selected metrics (and a judge provider) from being created here.
+    evaluator = Evaluator(config=eval_cfg, metrics=[create_metric("accuracy")])
+    selected = evaluator._apply_configured_filters(dataset)
+    if limit is None:
+        return selected, eval_cfg
+    selected = selected.head(limit)
+    _, id_filter, _ = evaluator._resolve_id_filter(dataset)
+    if id_filter is not None:
+        # The run checks its ID list against the items it is given, so a listed ID past the limit
+        # would look unknown. IDs that really are unknown stay, to be reported as usual.
+        kept_ids = [record.id for record in selected]
+        eval_cfg = replace(
+            eval_cfg, ids_file=None, selected_ids=kept_ids + id_filter["unknown_filter_ids"]
+        )
+    return selected, eval_cfg
+
+
 def _estimate_run_cost_ceiling(
     dataset: Any,
     *,
@@ -2426,16 +2459,13 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
         return 2
 
+    limit = getattr(args, "limit", None)
     dry_run = bool(getattr(args, "dry_run", False))
     if dry_run or max_cost is not None:
         eval_cfg = _build_run_eval_config(profile, args.metrics)
-        raw_dataset = DatasetLoader.load(dataset_path)
-        # A real run sends only the items the profile's filters keep. The stand-in metric keeps
-        # the selected metrics (and a judge provider) from being created here.
-        filtered_dataset = Evaluator(
-            config=eval_cfg,
-            metrics=[create_metric("accuracy")],
-        )._apply_configured_filters(raw_dataset)
+        filtered_dataset, _ = _select_run_items(
+            DatasetLoader.load(dataset_path), eval_cfg, limit=limit
+        )
         judged = any(name.strip().lower() == "llm_judge" for name in eval_cfg.metric_names)
 
         cost: dict[str, Any] | None = None
@@ -2523,6 +2553,8 @@ def _handle_run(args: argparse.Namespace) -> int:
     if getattr(args, "save_item_metadata", False):
         eval_cfg.save_item_metadata = True
     dataset = DatasetLoader.load(dataset_path)
+    if limit is not None:
+        dataset, eval_cfg = _select_run_items(dataset, eval_cfg, limit=limit)
     cache_dir = args.cache_dir or (profile.cache_dir if profile else None)
     cache = ResponseCache(cache_dir=cache_dir, enabled=use_cache)
 
