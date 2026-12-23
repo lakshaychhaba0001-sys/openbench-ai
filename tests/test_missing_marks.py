@@ -626,8 +626,7 @@ def test_it_says_where_the_answers_go_before_the_first_request(fakes, capsys, mo
     other = ["runs", "resume", run, "--judge-model", "fake_judge=judge-y"]
     assert main(other) == 0
     assert f"This sends all answers of {run}, with their tasks, to fake_judge/judge-y. The model isn't asked.\n" in seen[0]
-    assert "5 with fake_judge/judge-y\n" in seen[0]
-    assert "What this can cost isn't known, because there is no price for this judge. Give one with --pricing-file." in seen[0]
+    assert "5 with fake_judge/judge-y. The cost isn't known, because no prices were given (--pricing-file)\n" in seen[0]
     assert f"The cost limit of {run}, 9.0 USD, doesn't count for this judge. Set one with --max-cost." in seen[0]
     capsys.readouterr()
     assert main([*other, "--pricing-file", "prices.json", "--max-cost", "9"]) == 0
