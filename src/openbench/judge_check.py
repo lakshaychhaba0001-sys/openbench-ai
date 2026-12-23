@@ -1,6 +1,6 @@
 """Check an AI judge against people, point by point, and correct its solved rates (v0.6.0).
 
-Two pure functions. They take plain rows, read no files and call no model.
+Pure functions. They take plain rows, read no files and call no model.
 
 * :func:`judge_check` compares the judge with single people on the points of a checklist, and
   people with each other on the same points. Comparing with the majority of people would make the
@@ -13,6 +13,7 @@ Two pure functions. They take plain rows, read no files and call no model.
   This is the difference estimator behind prediction-powered inference (Angelopoulos, Bates,
   Fannjiang, Jordan and Zrnic 2023, Science 382:669-674). It is right on average however wrong
   the judge is, but only if the marked tasks were drawn at random.
+* :func:`recommended_marked_tasks` says how many tasks people should mark.
 
 Tasks are treated as a random sample of similar tasks. All intervals are **approximate**
 percentile bootstrap intervals that resample whole tasks. People's marks are the yardstick here,
@@ -37,10 +38,11 @@ from openbench.stats.rng import derive_stream
 SCHEMA_VERSION = "0.6.0"
 #: The only way of choosing the marked tasks for which the correction is valid.
 SIMPLE_RANDOM_TASKS = "simple_random_tasks"
-#: Below this many tasks, :func:`judge_check` warns.
+#: Below this many tasks, intervals are far too narrow, so no text says how sure a direction is.
 FEW_TASKS = 20
-#: Below this many marked tasks, :func:`corrected_rates` warns (see the calibration in the docs).
-RECOMMENDED_MARKED_TASKS = 50
+#: (tasks in all, tasks to mark), from the simulation in the docs. Larger tests use the last number.
+_MARKED_TASKS_BY_SIZE = ((200, 50), (500, 100), (1_000, 150))
+_MARKED_TASKS_LARGE = 300
 #: Below this many tasks where people and the judge differ, a model's interval may be too narrow.
 FEW_DISAGREEMENTS = 5
 #: Above this share of identical marks, agreement is high by chance alone.
@@ -48,6 +50,7 @@ ONE_SIDED_SHARE = 0.9
 #: Differences at or below this are rounding, not a lead.
 _TOLERANCE = 1e-9
 
+_TOO_FEW = "Too few marked tasks to say how sure that is."
 _CHECK_NOTE = (
     "The judge is compared with single people, never with their majority. 'Yes' means that the reply "
     "does what the point says. Agreement shows how closely the judge follows these people on these "
@@ -58,6 +61,20 @@ _CORRECTION_NOTE = (
     "marked tasks. Intervals are approximate, resample whole tasks and hold for one rate or one "
     "difference at a time (not adjusted for the number of pairs)."
 )
+
+
+def recommended_marked_tasks(total: int) -> int:
+    """How many of ``total`` tasks people should mark, so that the 95% intervals can be relied on.
+
+    50 for up to 200 tasks, 100 for up to 500, 150 for up to 1,000 and 300 above that, but never
+    more than there are. Each size gets the number that held up for the largest test of its group.
+    Above 5,000 tasks nothing was simulated, so 300 is a minimum there.
+    """
+    require_int("total", total, minimum=0)
+    for size, marked in _MARKED_TASKS_BY_SIZE:
+        if total <= size:
+            return min(total, marked)
+    return _MARKED_TASKS_LARGE
 
 
 @dataclass(frozen=True)
@@ -230,6 +247,9 @@ def _agreement_block(marks: Sequence[PointMark], label: str, settings: Mapping[s
     people_values = [_people_agreement(p) for p in with_two]
     gaps = [_judge_agreement(p) - _people_agreement(p) for p in shared]
 
+    def tasks(rows: Sequence[_Point]) -> int:
+        return len({p.record_id for p in rows})
+
     by_model: dict[str, Any] = {}
     for arm in sorted({p.arm_id for p in points}):
         rows = [p for p in with_judge if p.arm_id == arm]
@@ -238,6 +258,7 @@ def _agreement_block(marks: Sequence[PointMark], label: str, settings: Mapping[s
         extra = [j - h for j, h in zip(judge_yes, people_yes, strict=True)]
         by_model[arm] = {
             "points": len(rows),
+            "tasks": tasks(rows),
             "judge_yes_share": _mean(judge_yes),
             "people_yes_share": _mean(people_yes),
             "judge_minus_people": _mean(extra),
@@ -246,7 +267,7 @@ def _agreement_block(marks: Sequence[PointMark], label: str, settings: Mapping[s
 
     yes_share = _mean([sum(value for _, value in p.people) / len(p.people) for p in marked])
     return {
-        "tasks": len({p.record_id for p in marked}),
+        "tasks": tasks(marked),
         "points": len(points),
         "people_yes_share": yes_share,
         "judge_with_person": {
@@ -262,6 +283,7 @@ def _agreement_block(marks: Sequence[PointMark], label: str, settings: Mapping[s
             "judge_with_person": _mean([_judge_agreement(p) for p in shared]),
             "person_with_person": _mean([_people_agreement(p) for p in shared]),
             "estimate": _mean(gaps), "interval": interval(gaps, shared, "difference"), "points": len(shared),
+            "tasks": tasks(shared),
         },
         "by_model": by_model,
         "left_out": left_out,
@@ -273,7 +295,7 @@ def _block_warnings(block: Mapping[str, Any]) -> list[dict[str, str]]:
     if block["tasks"] < FEW_TASKS:
         warnings.append(_warning(
             "few_tasks", f"People marked only {block['tasks']} task(s). With fewer than {FEW_TASKS}, the "
-            "intervals are too narrow and the figures can move a lot."))
+            "intervals are far too narrow and can't show how sure a direction is."))
     if not block["person_with_person"]["points"]:
         warnings.append(_warning(
             "no_shared_points", "No point was marked by two people, so there is nothing to compare the judge's "
@@ -304,7 +326,7 @@ def _check_sentences(block: Mapping[str, Any], level: float) -> list[str]:
         else:
             text = (f"On the points that two or more people marked, the judge agreed with people {_points(estimate)} "
                     f"{'more' if estimate > 0 else 'less'} often than people agreed with each other")
-        out.append(text + _sureness(interval, level))
+        out.append(text + _sureness(interval, level, gap["tasks"]))
     for arm, row in block["by_model"].items():
         extra = row["judge_minus_people"]
         if extra is None:
@@ -313,13 +335,14 @@ def _check_sentences(block: Mapping[str, Any], level: float) -> list[str]:
             text = f"For {arm}, the judge said yes as often as people did"
         else:
             text = f"For {arm}, the judge said yes {_points(extra)} {'more' if extra > 0 else 'less'} often than people did"
-        out.append(text + _sureness(row["interval"], level))
+        out.append(text + _sureness(row["interval"], level, row["tasks"]))
     return out
 
 
-def _sureness(interval: Sequence[float] | None, level: float) -> str:
-    if interval is None:
-        return ". There are too few tasks to say how sure that is."
+def _sureness(interval: Sequence[float] | None, level: float, tasks: int) -> str:
+    """How sure a direction is. With few tasks the interval is far too narrow to say anything."""
+    if interval is None or tasks < FEW_TASKS:
+        return f". {_TOO_FEW}"
     if interval[0] == interval[1]:
         return ". Every task gave the same result, so there is no useful interval."
     text = f" ({_interval_text(interval, level)}). "
@@ -543,7 +566,7 @@ def corrected_rates(
         "drawn_tasks_not_used": len(drawn) - len(marked),
         "no_people_result": {arm: sum(people[arm][t] is None for t in drawn) for arm in arms},
     }
-    warnings = _correction_warnings(models, left_out, marked=len(marked), reason=reason)
+    warnings = _correction_warnings(models, left_out, total=len(judged), marked=len(marked), reason=reason)
     if resamples < MIN_RECOMMENDED_RESAMPLES:
         warnings.append(_few_resamples(resamples))
     return {
@@ -563,20 +586,27 @@ def corrected_rates(
         "interval_validity": "approximate",
         "resamples": resamples,
         "analysis_seed": analysis_seed,
-        "sentences": _correction_sentences(models, pairs, confidence_level, reason),
+        "sentences": _correction_sentences(models, pairs, confidence_level, reason, len(marked)),
         "warnings": warnings,
         "note": _CORRECTION_NOTE,
     }
 
 
 def _correction_warnings(
-    models: Sequence[Mapping[str, Any]], left_out: Mapping[str, Any], *, marked: int, reason: str | None,
+    models: Sequence[Mapping[str, Any]], left_out: Mapping[str, Any], *, total: int, marked: int, reason: str | None,
 ) -> list[dict[str, str]]:
     warnings = []
-    if marked < RECOMMENDED_MARKED_TASKS:
+    advised = recommended_marked_tasks(total)
+    if marked < FEW_TASKS:
         warnings.append(_warning(
-            "few_marked_tasks", f"Only {marked} task(s) with people's results. With fewer than "
-            f"{RECOMMENDED_MARKED_TASKS}, the intervals are wide and somewhat too narrow for the level they state."))
+            "few_marked_tasks", f"Only {marked} task(s) with people's results. With fewer than {FEW_TASKS}, the intervals are "
+            "far too narrow and can't show how sure a lead is."
+            + (f" For {total} tasks, mark {advised}." if advised > marked else "")))
+    elif marked < advised:
+        warnings.append(_warning(
+            "few_marked_tasks", f"{marked} tasks with people's results. For {total} tasks, {advised} are advised. With fewer, "
+            "the intervals can be too narrow. Trust the difference between models more than each model's own rate, and "
+            "read both as rough."))
     if left_out["tasks_without_a_judge_result"]:
         warnings.append(_warning(
             "tasks_without_a_judge_result", f"{left_out['tasks_without_a_judge_result']} task(s) have no judge result for "
@@ -607,15 +637,17 @@ def _correction_warnings(
 
 def _correction_sentences(
     models: Sequence[Mapping[str, Any]], pairs: Sequence[Mapping[str, Any]], level: float, reason: str | None,
+    marked: int,
 ) -> list[str]:
     if reason is not None:
         return ["The rates can't be corrected: fewer than two drawn tasks have results from both people and the judge."]
     out = []
+    few = marked < FEW_TASKS
     for model in models:
         low, high = model["interval"]
+        sure = f". {_TOO_FEW}" if few else f" ({100 * level:g}% interval {_percent(low)} to {_percent(high)})."
         out.append(f"{model['arm_id']}: {_percent(model['judge_rate'])} solved by the judge's marks, "
-                   f"{_percent(model['corrected_rate'])} after the correction "
-                   f"({100 * level:g}% interval {_percent(low)} to {_percent(high)}).")
+                   f"{_percent(model['corrected_rate'])} after the correction{sure}")
     for pair in pairs:
         ahead, was = pair["ahead_corrected"], pair["ahead_by_judge"]
         if ahead is None:
@@ -625,8 +657,11 @@ def _correction_sentences(
             text = f"After the correction, {ahead} is {_points(pair['corrected_difference'])} ahead of {other}"
         # The sentence speaks about the model that is ahead, so its interval does too.
         interval = pair["interval"] if ahead != pair["a"] else [-pair["interval"][1], -pair["interval"][0]]
-        out.append(text + _sureness(interval, level))
+        out.append(text + _sureness(interval, level, marked))
         if pair["order_changed"]:
             before = f"{was} was ahead" if was is not None else "neither was ahead"
-            out.append(f"The correction changes who is ahead: by the judge's marks alone, {before}.")
+            if few:
+                out.append(f"By the judge's marks alone, {before}. With so few marked tasks, that change could be chance.")
+            else:
+                out.append(f"The correction changes who is ahead: by the judge's marks alone, {before}.")
     return out
