@@ -346,7 +346,7 @@ v0.6.0: Paste a model's answers from a chat window and store them as a run. Need
 | `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL dataset. |
 | `--model-name` | yes |  |  | v0.6.0: The name of the model whose answers you paste, as you want to see it in reports. |
 | `--model-version` |  |  |  | v0.6.0: Its version, if the chat tells you (default: unspecified). |
-| `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json). |
+| `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json, with a number after TASKS if another test has a folder of that name). |
 | `--redo` |  | `[]` |  | v0.6.0: Ask for these tasks again, for example after a wrong paste. |
 | `--note` |  |  |  | v0.6.0: A remark about what this took, such as "a tenth of my weekly limit". Reports show it as your own words. Without it you are asked once at the end. |
 | `--end-line` |  |  |  | v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line. |

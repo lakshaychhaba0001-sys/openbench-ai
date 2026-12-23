@@ -56,6 +56,10 @@ run the same command later: it asks only for the tasks that are still open. An a
 the middle of isn't saved.
 
 The answers are in `pasted_answers/`, in one file per model. `--answers FILE` chooses another place.
+Each file knows which test it belongs to. If you have two tests in folders with the same name, such as
+`garden/my_tasks` and `work/my_tasks`, the second one gets `pasted_answers/my_tasks_2/`, and neither
+can replace the answers of the other. If both folders hold exactly the same tasks, the second starts
+with a copy of the answers you already have.
 `openbench evaluate --responses` reads these files too.
 
 ## If something went wrong

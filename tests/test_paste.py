@@ -330,7 +330,125 @@ def test_files_of_another_model_or_other_tasks_are_refused(tasks, paste) -> None
     assert "holds the answers of 'Model A'" in paste("", "--answers", str(FILE_A), model="Model B", code=2)
     assert "holds the answers of 'Model A'" in paste("", model="model a", code=2)  # the same file name
     write_tasks(Path("more"), {"one": "1"})
-    assert "holds answers to the tasks 'my_tasks'" in paste("", "--answers", str(FILE_A), folder="more", code=2)
+    assert "holds answers to other tasks, from the test 'my_tasks'" in paste("", "--answers", str(FILE_A), folder="more", code=2)
+
+
+# -- two tests in folders of the same name -------------------------------------------------------
+
+
+def two_tests(first: dict[str, str], second: dict[str, str]) -> None:
+    """``one/my_tasks`` and ``two/my_tasks``, with these prompts. ``init`` gives every folder this name."""
+    for place, prompts in (("one", first), ("two", second)):
+        write_tasks(Path(place, "my_tasks"), dict.fromkeys(prompts, "1"))
+        for name, prompt in prompts.items():
+            Path(place, "my_tasks", f"{name}.md").write_text(prompt, encoding="utf-8")
+
+
+def without_the_test(path: Path) -> None:
+    """Make the file look as it did before it knew its test."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["paste"]["test"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+GARDEN = {"q1": "When do I plant tulips?", "q2": "When do I cut roses?"}
+WORK = {"q1": "Write a mail to a late supplier.", "q2": "Sum up the meeting."}
+FILE_2 = Path("pasted_answers/my_tasks_2/model_a.json")
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    for place in ("one", "two"):
+        Path(place).mkdir()
+    return tmp_path
+
+
+@pytest.mark.parametrize("old_file", [False, True])
+def test_two_tests_with_the_same_folder_name_keep_their_answers(folder, paste, old_file) -> None:
+    two_tests(GARDEN, WORK)
+    paste("in autumn\n/end\n/stop\n", folder="one/my_tasks")
+    if old_file:
+        without_the_test(FILE_A)
+    before = FILE_A.read_bytes()
+    output = paste("Dear supplier\n/end\n/stop\n", folder="two/my_tasks")
+    assert "Another test has a folder with the name 'my_tasks'. Its answers stay as they are" in output
+    assert "asked again" not in output and FILE_A.read_bytes() == before
+    assert (saved(), saved(FILE_2)) == ({"q1": "in autumn"}, {"q1": "Dear supplier"})
+    # Both go on where they stopped, and another model lands beside the first one.
+    assert asked(paste("/stop\n", folder="one/my_tasks")) == ["q2"]
+    assert asked(paste("in spring\n/end\n\n", folder="one/my_tasks")) == ["q2"]
+    assert asked(paste("Summary\n/end\n\n", folder="two/my_tasks")) == ["q2"]
+    assert saved() == {"q1": "in autumn", "q2": "in spring"}
+    output = paste(answers("a", "b"), folder="two/my_tasks", model="Model B")
+    assert FILE_2.with_name("model_b.json").exists() and not FILE_A.with_name("model_b.json").exists()
+    command = next(line.split() for line in output.splitlines() if "openbench verdict" in line)
+    stored = {path: json.loads(path.read_text(encoding="utf-8"))["paste"]["stored"]["run_id"]
+              for path in (FILE_2, FILE_2.with_name("model_b.json"))}
+    assert command[command.index("--runs") + 1 : command.index("--metric")] == list(stored.values())
+
+
+def test_the_same_tasks_in_two_folders(folder, paste) -> None:
+    """A copied test starts with the answers there are. After that, each folder has its own."""
+    two_tests(GARDEN, GARDEN)
+    paste("in autumn\n/end\n/stop\n", folder="one/my_tasks")
+    output = paste("/stop\n", folder="two/my_tasks")
+    assert "These answers are copied to" in output and asked(output) == ["q2"]
+    assert saved(FILE_2) == saved() == {"q1": "in autumn"}
+    before = FILE_A.read_bytes()
+    Path("two/my_tasks/q1.md").write_text("When do I plant garlic?", encoding="utf-8")
+    assert "asked again: q1." in paste("in October\n/end\n/stop\n", folder="two/my_tasks")
+    assert FILE_A.read_bytes() == before and saved(FILE_2) == {"q1": "in October"}
+
+
+def test_a_finished_copy_is_written_at_once(folder, paste) -> None:
+    two_tests(GARDEN, GARDEN)
+    paste(answers("a", "b"), folder="one/my_tasks")
+    assert "already stored" in paste("", folder="two/my_tasks") and saved(FILE_2) == saved()
+
+
+def test_a_copied_and_changed_test_is_another_test(folder, paste) -> None:
+    two_tests(GARDEN, {**GARDEN, "q2": "When do I cut the hedge?"})
+    paste("in autumn\n/end\n/stop\n", folder="one/my_tasks")  # only a task that both have
+    before = FILE_A.read_bytes()
+    assert asked(paste("in May\n/end\nin June\n/end\n\n", folder="two/my_tasks")) == ["q1", "q2"]
+    assert FILE_A.read_bytes() == before
+
+
+def test_a_test_stays_the_same_when_everything_moves(folder, paste, monkeypatch) -> None:
+    two_tests(GARDEN, WORK)
+    monkeypatch.chdir(folder / "one")
+    paste("in autumn\n/end\n/stop\n")
+    monkeypatch.chdir(folder)
+    (folder / "one").rename(folder / "moved")
+    monkeypatch.chdir(folder / "moved")
+    Path("my_tasks/q2.md").write_text("When do I prune roses?", encoding="utf-8")
+    assert asked(paste("/stop\n", folder=str(folder / "moved" / "my_tasks"))) == ["q2"]
+    assert not FILE_2.parent.exists()
+
+
+def test_an_old_file_goes_on_after_a_change(tasks, paste) -> None:
+    paste("11\n/end\n33\n/end\n/stop\n")
+    without_the_test(FILE_A)
+    (tasks / "three.md").write_text("A new question.", encoding="utf-8")
+    assert asked(paste("new 33\n/end\n/stop\n")) == ["three", "two"]
+    assert saved() == {"one": "11", "three": "new 33"}
+
+
+def test_a_new_test_in_the_same_folder_gets_its_own_file(folder, paste) -> None:
+    two_tests(GARDEN, WORK)
+    paste("in autumn\n/end\n/stop\n", folder="one/my_tasks")
+    for name, prompt in WORK.items():
+        Path("one/my_tasks", f"{name}.md").write_text(prompt, encoding="utf-8")
+    paste("Dear supplier\n/end\n/stop\n", folder="one/my_tasks")
+    assert (saved(), saved(FILE_2)) == ({"q1": "in autumn"}, {"q1": "Dear supplier"})
+
+
+def test_a_named_file_of_another_test_is_refused(folder, paste) -> None:
+    two_tests(GARDEN, WORK)
+    paste("in autumn\n/end\n/stop\n", "--answers", "mine.json", folder="one/my_tasks")
+    assert "from the test 'my_tasks'. Name another" in paste("", "--answers", "mine.json", folder="two/my_tasks", code=2)
+    assert "one" not in Path("mine.json").read_text(encoding="utf-8")  # no path, which can hold a person's name
 
 
 # -- scoring ----------------------------------------------------------------------------------

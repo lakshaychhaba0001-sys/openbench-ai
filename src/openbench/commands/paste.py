@@ -49,7 +49,8 @@ def register(subparsers: Any) -> None:
                         help="v0.6.0: Its version, if the chat tells you (default: unspecified).")
     parser.add_argument("--answers", default=None, metavar="FILE",
                         help="v0.6.0: The file that keeps the answers while you work "
-                             "(default: pasted_answers/TASKS/MODEL.json).")
+                             "(default: pasted_answers/TASKS/MODEL.json, with a number after TASKS if another "
+                             "test has a folder of that name).")
     parser.add_argument("--redo", nargs="+", default=[], metavar="TASK",
                         help="v0.6.0: Ask for these tasks again, for example after a wrong paste.")
     parser.add_argument("--note", default=None, metavar="TEXT",
@@ -95,7 +96,7 @@ def handle(args: argparse.Namespace) -> int:
         unknown = [task for task in args.redo if task not in dataset.record_map]
         if unknown:
             raise _UsageError(f"--redo names a task that isn't in {args.tasks}: {', '.join(unknown)}.")
-        file = _answer_file(args, dataset)
+        file, place = _answer_file(args, dataset)
     except (JudgeOptionError, _UsageError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -109,7 +110,7 @@ def handle(args: argparse.Namespace) -> int:
         return 2
 
     records = in_reading_order(dataset.records) if os.path.isdir(args.tasks) else dataset.records
-    others, damaged = files_beside(file)
+    others, damaged = files_beside(file, records, place)
     for path in damaged:
         print(
             f"Note: {path} can't be read, so it is passed over. It belongs to another model, and the answers of "
@@ -281,33 +282,52 @@ def _reader() -> Callable[[], str]:
     return input
 
 
-def _answer_file(args: argparse.Namespace, dataset: Dataset) -> AnswerFile:
-    """Open the answer file of this model, or prepare a new one."""
+def _answer_file(args: argparse.Namespace, dataset: Dataset) -> tuple[AnswerFile, str]:
+    """Open the answer file of this model for this test, or prepare a new one. Also return its place."""
     from datetime import date
     from pathlib import Path
 
     from openbench.answer_import import UNSPECIFIED
     from openbench.cli import _slugify
-    from openbench.paste import AnswerFile
+    from openbench.paste import AnswerFile, choose_file, place_of
 
     name = " ".join(args.model_name.split())
     if not name:
         raise _UsageError("--model-name must not be empty.")
-    path = Path(args.answers) if args.answers else Path("pasted_answers", _slugify(dataset.name), f"{_slugify(name)}.json")
+    version = (args.model_version or "").strip()
+    copy, taken = None, False
+    if args.answers:
+        path = Path(args.answers)
+        place = place_of(args.tasks, path)
+    else:
+        folder, file_name = _slugify(dataset.name), f"{_slugify(name)}.json"
+        place = place_of(args.tasks, Path("pasted_answers", folder, file_name))
+        path, copy, taken = choose_file(Path("pasted_answers"), folder, file_name, dataset.records, place)
     if not path.exists():
-        version = (args.model_version or "").strip() or UNSPECIFIED
-        return AnswerFile(path, name, version, dataset.name, started=date.today().isoformat())
+        file = AnswerFile(path, name, version or UNSPECIFIED, dataset.name, started=date.today().isoformat())
+        file.belongs_to(dataset.records, place)
+        if copy is not None and copy.model_name == name:
+            file.take_over(copy)
+            file.model_version = version or file.model_version
+            file.save()
+            print(f"The same tasks were answered from another folder, in {copy.path}. These answers are copied to {path}.")
+        elif taken:
+            print(f"Another test has a folder with the name {dataset.name!r}. Its answers stay as they are, and the ones "
+                  f"for this test go to {path.parent}.")
+        return file, place
     file = AnswerFile.load(path)
     if file.model_name != name:
         raise _UsageError(
             f"{path} holds the answers of {file.model_name!r}, not {name!r}. Write the name as before, or "
             "name another file with --answers."
         )
-    if file.tasks_name != dataset.name:
-        raise _UsageError(f"{path} holds answers to the tasks {file.tasks_name!r}. Name another file with --answers.")
-    if args.model_version and args.model_version.strip():
-        file.model_version = args.model_version.strip()
-    return file
+    if file.fit(dataset.records, place) == "other":
+        raise _UsageError(
+            f"{path} holds answers to other tasks, from the test {file.tasks_name!r}. Name another file with --answers."
+        )
+    file.belongs_to(dataset.records, place)
+    file.model_version = version or file.model_version
+    return file, place
 
 
 def _scoring_key(config: EvaluationConfig) -> list[Any]:
