@@ -768,6 +768,9 @@ class ExperimentManager:
         A run with a cost limit keeps it (v0.6.0), and what was used under it before still counts,
         failed attempts included. ``max_cost`` sets another limit for the same total. A run that
         had none is refused if its judge has no prices in the currency of the limit.
+
+        ``provider`` must have the run's own ``extra_options`` and reasoning effort (v0.6.0).
+        Otherwise :class:`ResumeSettingsError` is raised before any request.
         """
         run_dir = self._run_dir(run_id)
         if not run_dir.exists():
@@ -799,6 +802,7 @@ class ExperimentManager:
             )
             return rec, eval_res, perf_rep
 
+        _check_resume_settings([rec], provider)
         dataset = DatasetLoader.load(rec.dataset_path)
         existing_resp_set = ResponseLoader.load_file(run_dir / "responses.json")
         preserved_items = existing_resp_set.response_item_map
@@ -1234,6 +1238,7 @@ class ExperimentManager:
         keeping their completed items. Missing repetition indices are executed under the
         same group ID with their own lineage, seed and cache context. ``judge_api_key_env`` and
         ``max_cost`` are as for :meth:`resume_run`, with one limit for the whole group.
+        Every member must have the ``extra_options`` and reasoning effort of ``provider`` (v0.6.0).
         """
         group = self.load_group(repeat_group_id)
         index = group["index"]
@@ -1253,6 +1258,9 @@ class ExperimentManager:
                 f"Repeat group '{repeat_group_id}' has no member runs to take its configuration "
                 "from; it cannot be resumed."
             )
+        if len(members) < planned or not all(_is_finished(m) for m in members):
+            # Checked for all of them first, so a group is never continued halfway.
+            _check_resume_settings(members, provider)
         template = members[0]
         template_config = execution_config_from_record(template, provider)
         if max_cost is None:
@@ -1455,6 +1463,50 @@ def _guard_from_config(
     )
 
 
+class ResumeSettingsError(ConfigurationError):
+    """A stored run can't be continued with the model settings it was started with (v0.6.0)."""
+
+
+def _hidden_setting_names(value: Any, path: str = "") -> list[str]:
+    """Where a redacted value stands in stored settings, such as ``extra_options.user_token``."""
+    if isinstance(value, dict):
+        return [n for key, item in value.items() for n in _hidden_setting_names(item, f"{path}.{key}" if path else str(key))]
+    if isinstance(value, (list, tuple)):
+        return [n for i, item in enumerate(value) for n in _hidden_setting_names(item, f"{path}[{i}]")]
+    # Also the marker for a token inside a longer text, "[REDACTED_TOKEN]".
+    return [path] if isinstance(value, str) and "[REDACTED" in value else []
+
+
+def _check_resume_settings(records: list[ExperimentRecord], provider: BaseModelAdapter) -> None:
+    """Refuse to continue runs with other ``extra_options`` or another reasoning effort than theirs.
+
+    One run would otherwise hold answers from different settings, with nothing that shows it.
+    """
+    hidden = _hidden_setting_names(
+        {
+            "extra_options": provider.generation_config.extra_options,
+            "stop_sequences": provider.generation_config.stop_sequences,
+            "system_prompt": getattr(provider, "system_prompt", None),
+        }
+    )
+    if hidden:
+        raise ResumeSettingsError(
+            f"a run doesn't store settings that could hold a secret, and this one has some: {', '.join(hidden)}. "
+            "The rest would be answered with other settings, so nothing was sent. Start a new run instead."
+        )
+    current = redact_sensitive_data(provider.reproducibility_metadata())
+    for rec in records:
+        stored = rec.generation_configuration
+        for key, label in (("extra_options", "extra options"), ("reasoning_effort", "reasoning effort")):
+            # Compared as JSON, which is how a run stores them.
+            theirs, ours = (json.dumps(cfg.get(key) or None, sort_keys=True, default=str) for cfg in (stored, current))
+            if theirs != ours:
+                raise ResumeSettingsError(
+                    f"run '{rec.run_id}' was made with other {label} than it would be continued with. "
+                    "It would hold answers from both, so nothing was sent. Start a new run instead."
+                )
+
+
 class JudgeKeyVariableError(ConfigurationError):
     """A stored run can't say which environment variable holds its judge's API key (v0.6.0)."""
 
@@ -1646,3 +1698,16 @@ def execution_config_from_record(
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ConfigurationError(f"Stored execution configuration is invalid: {exc}") from exc
+
+
+def first_run_error(record: ExperimentRecord) -> str | None:
+    """Return the first failed request in a stored run's logs as ``[type] message``, or ``None``."""
+    logs = Path(record.run_dir) / "logs.jsonl"
+    try:
+        for line in logs.read_text(encoding="utf-8").split("\n"):
+            entry = json.loads(line) if line.strip() else {}
+            if entry.get("event") == "failed":
+                return f"[{entry.get('error_type')}] {entry.get('error_message')}"
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None

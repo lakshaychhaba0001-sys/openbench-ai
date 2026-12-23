@@ -10,7 +10,7 @@ from typing import Any
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError
-from openbench.security import redact_sensitive_data
+from openbench.security import redact_request_options, redact_sensitive_data
 
 #: Levels that ``run --reasoning-effort`` accepts (v0.6.0). A server may take more of them.
 REASONING_EFFORTS = ("low", "medium", "high")
@@ -45,7 +45,7 @@ class GenerationConfig:
         if self.reasoning_effort is not None:
             payload["reasoning_effort"] = self.reasoning_effort
         if self.extra_options:
-            payload["extra_options"] = redact_sensitive_data(dict(self.extra_options))
+            payload["extra_options"] = redact_request_options(self.extra_options)
         return payload
 
 
