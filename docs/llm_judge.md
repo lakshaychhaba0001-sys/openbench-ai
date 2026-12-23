@@ -136,7 +136,8 @@ its key variable.
 - **Cache.** Judge calls are cached in their own directory (`cache_dir`, default
   `.openbench_judge_cache`), separate from the model cache. The key covers the judge provider,
   model, generation settings and the full prompt, so a different rubric, scale or `show_reference`
-  makes new calls.
+  makes new calls. A judge whose settings hold a possible secret isn't cached (v0.6.0, see
+  [reliability.md](reliability.md#4-configuration-aware-deterministic-response-cache-responsecache)).
 - **Provenance.** `config_summary()` records the judge provider, model, model version, generation
   settings, prompt version (`rubric-v1`) and a SHA-256 over the template, rubric, scale and
   `show_reference`. Runs with different hashes are not comparable. A new price for the same judge
