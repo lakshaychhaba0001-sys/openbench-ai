@@ -263,6 +263,19 @@ def test_a_judge_without_a_key_is_named(monkeypatch, capsys) -> None:
     assert "[note] the judge c at y.example.com gets no API key." in out and "--judge-api-key-env" in out
 
 
+@pytest.mark.parametrize(("extra", "shown"), [
+    ([], False), (["--endpoint", "http://127.0.0.1:1234/v1"], False), (["--api-key-env", "K"], True),
+    (["--endpoint", "https://api.openai.com/v1"], True),
+])
+def test_a_server_on_this_computer_is_not_asked_for_a_key(monkeypatch, capsys, extra, shown) -> None:
+    """Also when the usual variable would go along to it."""
+    monkeypatch.setattr("openbench.judging.key_variable_for", lambda p, e=None, given=None: given or "OPENAI_API_KEY")
+    for name in ("OPENAI_API_KEY", "K"):
+        monkeypatch.delenv(name, raising=False)
+    assert main(["init", "--provider", "openai_compatible", "--model", "a", "b", *extra]) == 0
+    assert ("API key variable" in capsys.readouterr().out) is shown
+
+
 def test_a_judge_works_for_the_examples_too(capsys) -> None:
     assert main(["init", "--provider", "ollama", "--model", "a", "b", "--judge-model", "c"]) == 0
     assert open_suite("my_test.json").metric == "checklist_solved"

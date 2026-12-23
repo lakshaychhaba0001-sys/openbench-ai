@@ -9,6 +9,7 @@ import json
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from openbench.questions import SPLITS
 
@@ -283,8 +284,11 @@ def _checks(who: str, provider: str, endpoint: str | None, given: str | None, *,
     from openbench.judging import key_variable_for, no_key_note
 
     variable = key_variable_for(provider, endpoint, given)
+    # A server on this computer usually takes requests without a key, so a missing one is no news there.
+    address = endpoint or ("http://localhost" if provider == "openai_compatible" else "")
+    here = urlsplit(address).hostname in ("localhost", "127.0.0.1", "::1")
     needed = {"python", "experiments_dir"}
-    if variable is not None:
+    if variable is not None and (given or not here):
         needed.add("api_key")
     if provider == "huggingface_transformers":
         needed.add("extra:huggingface")
