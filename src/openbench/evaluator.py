@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -18,6 +18,7 @@ from openbench.metrics import (
     MetricResult,
     NormalizationConfig,
     create_metric,
+    inherited_metric_options,
 )
 from openbench.security import redact_sensitive_data
 
@@ -556,6 +557,12 @@ class Evaluator:
         else:
             if not self.config.metric_names:
                 raise ConfigurationError("EvaluationConfig.metric_names cannot be empty")
+            inherited = inherited_metric_options(self.config.metric_names, self.config.metric_options)
+            if inherited:
+                # Stored with the result, so that comparisons see the options that were used.
+                self.config = replace(
+                    self.config, metric_options={**self.config.metric_options, **inherited}
+                )
             self.metrics = [
                 create_metric(
                     name,
@@ -564,6 +571,8 @@ class Evaluator:
                 )
                 for name in self.config.metric_names
             ]
+        for metric in self.metrics:
+            metric.bind_peers(self.metrics)
 
     def _resolve_id_filter(
         self,
@@ -1016,6 +1025,13 @@ class Evaluator:
                 )
 
         warnings.extend(group_na_warnings)
+        for metric in self.metrics:
+            if unscored_total[metric.name] and not per_metric_items[metric.name]:
+                warnings.append(
+                    f"Metric '{metric.name}' has no result for any response. Its overall score is "
+                    "shown as 0.0 and means n/a."
+                )
+            warnings.extend(w for w in metric.evaluation_warnings(response_set.model_name) if w not in warnings)
 
         if id_filter_summary is not None:
             evaluated_selected_ids = [
