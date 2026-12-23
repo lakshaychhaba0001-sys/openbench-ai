@@ -1,0 +1,155 @@
+{
+  "id": "river_festival",
+  "title": "Should the Marlow River Festival move to a new field?",
+  "reader": "the festival's volunteers and the landowner",
+  "facts": [
+    "The Marlow River Festival is a two-day music festival in July. It has run for 11 years on the Low Meadow, by the river.",
+    "Last year 4,600 tickets were sold at 32 each.",
+    "In the last 6 years, rain flooded part of the Low Meadow 3 times. Last year the second day was called off, and a refund of 12 was paid on every ticket.",
+    "The Low Meadow holds 5,000 people and costs 3,500 to rent.",
+    "The Hill Field is 6 kilometres away. It drains well, holds 7,000 people and costs 9,000 to rent.",
+    "The Hill Field has no power or water. Generators and water tanks would cost 11,500 each year.",
+    "The Low Meadow is a 10-minute walk from the train station. The Hill Field would need buses, which cost 6,200 for the two days.",
+    "Bands, stage, safety and all other costs were 98,000 last year.",
+    "Food stalls pay the festival 9% of what they sell. They sold 85,000 last year.",
+    "The nearest house is 900 metres from the Low Meadow and 350 metres from the Hill Field. The town lets music play until 23:00.",
+    "Of 510 visitors who answered a survey, 357 said that the river is a big part of why they come.",
+    "130 volunteers work at the festival."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 400,
+      "kind": "typical",
+      "task": "Give your recommendation for next year.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice for next year", "marks": 3},
+        {"id": "p2", "text": "Mentions the floods as a reason to act", "marks": 2},
+        {"id": "p3", "text": "Names what would be lost by leaving the river", "marks": 2},
+        {"id": "p4", "text": "Gives at least one cost figure", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The festival so far",
+      "words": 550,
+      "kind": "typical",
+      "task": "Describe the festival for a reader who hasn't been there.",
+      "checklist": [
+        {"id": "p1", "text": "Says that it has run for 11 years", "marks": 2},
+        {"id": "p2", "text": "Says that ticket sales brought in 147,200 before refunds", "marks": 2},
+        {"id": "p3", "text": "Says that 92% of the places on the Low Meadow were sold", "marks": 2},
+        {"id": "p4", "text": "Says that 130 volunteers work there", "marks": 1}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "The floods",
+      "words": 700,
+      "kind": "typical",
+      "task": "Say what the floods have cost and how often to expect them.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the meadow flooded in half of the last 6 years", "marks": 2},
+        {"id": "p2", "text": "Gives last year's refunds as 55,200", "marks": 2},
+        {"id": "p3", "text": "Says that 6 years are too few to be sure how often it will flood", "marks": 2},
+        {"id": "p4", "text": "Mentions a cost of floods that isn't money, such as trust or safety", "marks": 2},
+        {"id": "p5", "text": "Says that a flood is certain next year", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "Last year's result",
+      "words": 700,
+      "kind": "hard",
+      "task": "Work out what last year brought in and cost, and what the result would have been without the refunds.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the income from food stalls as 7,650", "marks": 3},
+        {"id": "p2", "text": "Gives the total costs, with rent and refunds, as 156,700", "marks": 3},
+        {"id": "p3", "text": "Says that last year ended with a loss of 1,850", "marks": 3},
+        {"id": "p4", "text": "Says that without the refunds there would have been 53,350 left", "marks": 3}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "What the Hill Field would cost",
+      "words": 850,
+      "kind": "hard",
+      "task": "Work out the extra yearly cost of the Hill Field and how many more tickets would pay for it.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the yearly cost of the Hill Field as 26,700 with power, water and buses", "marks": 3},
+        {"id": "p2", "text": "Says that this is 23,200 more than the Low Meadow", "marks": 3},
+        {"id": "p3", "text": "Says that 725 more tickets would pay for it", "marks": 3},
+        {"id": "p4", "text": "Says that the Hill Field has room for that many more", "marks": 2},
+        {"id": "p5", "text": "Says that more visitors also bring some more costs", "marks": 2}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "Weighing floods against cost",
+      "words": 1100,
+      "kind": "hard",
+      "task": "Compare the two fields over several years. Use the floods as they were, show the steps, and say how the answer changes if floods are rarer.",
+      "checklist": [
+        {"id": "p1", "text": "Uses a chance of a flood of about one in two for each year", "marks": 3},
+        {"id": "p2", "text": "Works out an average yearly flood cost of about 27,600 when each flood costs as much as last year's", "marks": 3},
+        {"id": "p3", "text": "Compares this with the 23,200 that the Hill Field costs more", "marks": 3},
+        {"id": "p4", "text": "Concludes that the two are close, so money alone doesn't settle it", "marks": 3},
+        {"id": "p5", "text": "Says that with fewer floods, such as one in four years, the Low Meadow is cheaper", "marks": 2},
+        {"id": "p6", "text": "Says that not every flood would cost as much as last year's", "marks": 2}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Why people come",
+      "words": 500,
+      "kind": "typical",
+      "task": "Report what visitors said about the river.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 70% of those who answered named the river as a big reason", "marks": 2},
+        {"id": "p2", "text": "Says that those who answered may not stand for all visitors", "marks": 2},
+        {"id": "p3", "text": "Suggests a way to keep something of the river at the new field, or to ask visitors before moving", "marks": 2},
+        {"id": "p4", "text": "Says that 70% of visitors will stay away", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Neighbours and noise",
+      "words": 600,
+      "kind": "typical",
+      "task": "Compare the fields for the people who live nearby.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the nearest house is 350 metres from the Hill Field and 900 metres from the Low Meadow", "marks": 2},
+        {"id": "p2", "text": "Says that music must stop at 23:00", "marks": 2},
+        {"id": "p3", "text": "Suggests at least two ways to limit noise", "marks": 2},
+        {"id": "p4", "text": "Suggests talking to the neighbours before deciding", "marks": 1}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "Getting there",
+      "words": 450,
+      "kind": "typical",
+      "task": "Say how visitors would reach each field.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the Low Meadow is a 10-minute walk from the station", "marks": 2},
+        {"id": "p2", "text": "Says that buses to the Hill Field cost 6,200", "marks": 2},
+        {"id": "p3", "text": "Mentions how people get back at night", "marks": 2},
+        {"id": "p4", "text": "Mentions cars, bicycles or parking", "marks": 1}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 400,
+      "kind": "typical",
+      "task": "List what must be decided and by when, for a festival in July.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least four steps in order", "marks": 2},
+        {"id": "p2", "text": "Gives a month or a date for each step", "marks": 2},
+        {"id": "p3", "text": "Includes a plan for rain, whichever field is chosen", "marks": 1},
+        {"id": "p4", "text": "Includes the landowner or the town", "marks": 1}
+      ]
+    }
+  ]
+}
