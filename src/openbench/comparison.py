@@ -8,6 +8,7 @@ from typing import Any
 
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import ConfigurationError
+from openbench.points import point_summary
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,8 @@ class ModelComparisonEntry:
     evaluation_id: str | None = None
     evaluation_timestamp: str | None = None
     weighted_score: float | None = None
+    #: How often each checklist point was missed (v0.6.0). ``None`` for a run without checklists.
+    checklist_points: dict[str, Any] | None = None
 
     @property
     def model_identifier(self) -> str:
@@ -70,6 +73,8 @@ class ModelComparisonEntry:
             payload["evaluation_timestamp"] = self.evaluation_timestamp
         if self.weighted_score is not None:
             payload["weighted_score"] = round(self.weighted_score, 6)
+        if self.checklist_points is not None:
+            payload["checklist_points"] = dict(self.checklist_points)
         return payload
 
 
@@ -260,6 +265,7 @@ class ModelComparator:
                 evaluation_id=res.evaluation_id,
                 evaluation_timestamp=res.evaluation_timestamp,
                 weighted_score=w_score,
+                checklist_points=point_summary(res),
             )
             seen_identifiers[entry.model_identifier] = (
                 seen_identifiers.get(entry.model_identifier, 0) + 1

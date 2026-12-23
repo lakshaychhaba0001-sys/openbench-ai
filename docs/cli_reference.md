@@ -202,6 +202,7 @@ Inspect a specific experiment run.
 | `run_id` | yes |  |  | Run ID to inspect (run_... or grp_...). |
 | `--experiments-dir` |  |  |  | Directory holding the experiment runs (default: experiments). |
 | `--format` |  | `text` | `text`, `json` | Output format (default: text). |
+| `--item` |  |  |  | v0.6.0: show one task of the run: its prompt, answer and scores, and why each checklist point was kept or missed. |
 
 ## `openbench runs verify`
 

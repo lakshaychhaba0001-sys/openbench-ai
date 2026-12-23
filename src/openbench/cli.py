@@ -698,6 +698,14 @@ def build_parser() -> argparse.ArgumentParser:
     runs_show_p.add_argument(
         "--format", choices=["text", "json"], default="text", help="Output format (default: text)."
     )
+    runs_show_p.add_argument(
+        "--item",
+        type=str,
+        default=None,
+        metavar="TASK_ID",
+        help="v0.6.0: show one task of the run: its prompt, answer and scores, and why each checklist "
+        "point was kept or missed.",
+    )
 
     runs_verify_p = runs_subparsers.add_parser(
         "verify",
@@ -2732,6 +2740,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
             return 1
         print(f"Deleted {len(records)} run(s).")
         return 0
+
+    if args.runs_action == "show" and args.item is not None:
+        from openbench.commands._run_item import show_item
+
+        return show_item(args, manager)
 
     from openbench.lineage import is_repeat_group_id
 
