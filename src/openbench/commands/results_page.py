@@ -1,4 +1,4 @@
-"""``openbench leaderboard``: a small website with what your stored runs showed (v0.6.0)."""
+"""``openbench results-page``: a small website with what your stored runs showed (v0.6.0)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import argparse
 import sys
 from typing import Any
 
-NAME = "leaderboard"
+NAME = "results-page"
 
 
 def register(subparsers: Any) -> None:
@@ -16,8 +16,8 @@ def register(subparsers: Any) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples:\n"
-            "  openbench leaderboard --runs run_<a> run_<b> grp_<c> --out site/\n"
-            "  openbench leaderboard --runs run_<a> run_<b> --metric exact_match --out site/"
+            "  openbench results-page --runs run_<a> run_<b> grp_<c> --out site/\n"
+            "  openbench results-page --runs run_<a> run_<b> --metric exact_match --out site/"
         ),
     )
     parser.add_argument("--runs", nargs="+", required=True, metavar="RUN",

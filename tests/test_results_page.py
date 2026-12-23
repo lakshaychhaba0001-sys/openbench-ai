@@ -1,4 +1,4 @@
-"""``openbench leaderboard``: web pages with what stored runs showed (v0.6.0, issue #93)."""
+"""``openbench results-page``: web pages with what stored runs showed (v0.6.0, issue #93)."""
 
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ def site(tmp_path_factory):
         new = [p for p in (root / "exp").glob("run_*") if p.name not in before]
         group = json.loads((new[0] / "config.json").read_text(encoding="utf-8"))["lineage"]["repeat_group_id"]
         runs.append(group or new[0].name)
-    assert main(["leaderboard", "--runs", *runs, "--experiments-dir", str(root / "exp"), "--out", str(root / "site"),
+    assert main(["results-page", "--runs", *runs, "--experiments-dir", str(root / "exp"), "--out", str(root / "site"),
                  "--resamples", "500"]) == 0
     return root / "site", runs
 
@@ -439,6 +439,6 @@ def test_a_page_that_is_not_ours_is_never_replaced(three, tmp_path):
 )
 def test_wrong_input_is_explained_and_writes_nothing(three, tmp_path, capsys, args, code, message):
     out = tmp_path / "site"
-    assert main(["leaderboard", *args, "--experiments-dir", str(three[0].root), "--out", str(out)]) == code
+    assert main(["results-page", *args, "--experiments-dir", str(three[0].root), "--out", str(out)]) == code
     assert message in capsys.readouterr().err
     assert not out.exists()

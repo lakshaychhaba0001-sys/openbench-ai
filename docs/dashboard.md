@@ -24,11 +24,11 @@ unblinded page, so wait until annotators finish rating before sharing it with th
 
 ## A results page to share
 
-`openbench leaderboard` turns your own stored runs into a small website: one table for each
+`openbench results-page` turns your own stored runs into a small website: one table for each
 dataset and metric, and a page for each model.
 
 ```bash
-openbench leaderboard --runs run_<a> run_<b> grp_<c> --out site/
+openbench results-page --runs run_<a> run_<b> grp_<c> --out site/
 ```
 
 Open `site/index.html` in a browser. The runs may come from several datasets. Runs share a table
@@ -60,7 +60,7 @@ host can serve them. Building them sends nothing: the page is public only once y
 For GitHub Pages, build into the folder that your repository publishes, for example `docs/`:
 
 ```bash
-openbench leaderboard --runs run_<a> run_<b> --out docs/
+openbench results-page --runs run_<a> run_<b> --out docs/
 git add docs && git commit -m "Update results" && git push
 ```
 
