@@ -28,7 +28,12 @@ from openbench.judging import (
     with_judge,
 )
 from openbench.metrics.base import JudgeCallPlan
-from openbench.performance import PricingConfig, ceiling_tokens, estimate_local_tokens
+from openbench.performance import (
+    PricingConfig,
+    ceiling_tokens,
+    estimate_local_tokens,
+    is_counted_high,
+)
 
 PLAIN = [
     {"id": "q1", "category": "math", "prompt": "one two three four five six seven eight nine ten", "expected_answer": "10"},
@@ -131,68 +136,70 @@ HAND = ("--repetitions", "2", "--max-tokens", "100", *MODEL_PRICES)
 
 # -- the hand-worked ceilings of #455 ---------------------------------------------------------
 #
-# Model, as in test_run_max_cost.py: 0.49 USD.
-# Judge, with the rubric "Score it.": the template has 12 + 1 + 1 + 14 = 28 words of its own, and
-# 2 of the rubric. With q1 that is 40 words -> 52 tokens, with q2 34 words -> 44 tokens. Each
-# answer counts as 100 tokens, the run's max_tokens. Two repetitions:
-#   prompt (52 + 100 + 44 + 100) * 2 = 592 tokens -> 0.592 USD at 1.0 per 1,000
+# Model, as in test_run_max_cost.py: 0.60 USD.
+# Judge, with the rubric "Score it.". Line by line, the template counts 22 for its first line, 4
+# for the rubric, 5 for "[Question]", 5 for "[Response]", 28 for its last line and 9 line breaks:
+# 73 tokens, and 8 for every prompt. With q1 (16) that is 97, with q2 (8) it is 89. Each answer
+# counts as 100 tokens, the run's max_tokens. Two repetitions:
+#   prompt (97 + 100 + 89 + 100) * 2 = 772 tokens -> 0.772 USD at 1.0 per 1,000
 #   replies 4 * 16 = 64 tokens                    -> 0.128 USD at 2.0 per 1,000
-# Judge 0.72 USD, together 1.21 USD.
+# Judge 0.90 USD, together 1.50 USD.
 
 
 def test_dry_run_shows_model_judge_and_total(tmp_path, capsys, calls) -> None:
     config = _profile(tmp_path, metrics=["llm_judge"], metric_options={"llm_judge": _priced({"rubric": "Score it."})})
-    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run", "--max-cost", "1.21")) == 0
+    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run", "--max-cost", "1.5")) == 0
     out = capsys.readouterr().out
     assert "Judge calls (llm_judge): up to 4 (fake_judge/judge-x)\n" in out
-    assert "Estimated model cost ceiling: 0.49 USD\n" in out
-    assert "Estimated judge cost ceiling: 0.72 USD (llm_judge: up to 4 call(s) with fake_judge/judge-x)\n" in out
-    assert ("Estimated cost ceiling: 1.21 USD (model and judge; prompt tokens estimated locally; "
+    assert "Estimated model cost ceiling: 0.6 USD\n" in out
+    assert "Estimated judge cost ceiling: 0.9 USD (llm_judge: up to 4 call(s) with fake_judge/judge-x)\n" in out
+    assert ("Estimated cost ceiling: 1.5 USD (model and judge; prompt tokens estimated locally; "
             "completions counted at max_tokens)\n") in out
-    assert "Max cost check: 1.21 USD vs --max-cost 1.21 USD: within limit (would pass)" in out
+    assert "Max cost check: 1.5 USD vs --max-cost 1.5 USD: within limit (would pass)" in out
     assert calls.log == [] and not (tmp_path / "runs").exists() and not (tmp_path / ".openbench_judge_cache").exists()
 
 
 def test_the_reference_answer_counts_when_the_judge_sees_it(tmp_path, capsys, calls) -> None:
-    # "[Reference answer]" and one word more for each item: 43 words -> 56 tokens, 37 -> 48.
-    # (56 + 100 + 48 + 100) * 2 = 608 tokens -> 0.608 + 0.128 = 0.736 USD.
+    # "[Reference answer]" is 7 tokens, with 3 line breaks more, and the answers are " 10" and "4".
+    # Those are 2 digits and 1: 109 and 100 tokens for the prompts.
+    # (109 + 100 + 100 + 100) * 2 = 818 tokens -> 0.818 + 0.128 = 0.946 USD.
     options = _priced({"rubric": "Score it.", "show_reference": True})
     config = _profile(tmp_path, metrics=["llm_judge"], metric_options={"llm_judge": options})
     assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run")) == 0
     out = capsys.readouterr().out
-    assert "Estimated judge cost ceiling: 0.736 USD" in out and "Estimated cost ceiling: 1.226 USD" in out
+    assert "Estimated judge cost ceiling: 0.946 USD" in out and "Estimated cost ceiling: 1.546 USD" in out
 
 
 def test_a_judge_that_breaks_the_limit_stops_the_run_before_any_request(tmp_path, capsys, calls) -> None:
     config = _profile(tmp_path, metrics=["llm_judge"], metric_options={"llm_judge": _priced({"rubric": "Score it."})})
-    # The model alone (0.49) is under this limit. With its judge (1.21) it isn't.
-    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--max-cost", "1.2")) == 2
+    # The model alone (0.6) is under this limit. With its judge (1.5) it isn't.
+    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--max-cost", "1.4")) == 2
     err = capsys.readouterr().err
-    assert "Error: estimated cost ceiling 1.21 USD exceeds --max-cost 1.2 USD (model and judge;" in err
+    assert "Error: estimated cost ceiling 1.5 USD exceeds --max-cost 1.4 USD (model and judge;" in err
     assert calls.log == [] and not (tmp_path / "runs").exists()
 
-    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--max-cost", "1.21")) == 0
+    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--max-cost", "1.5")) == 0
     assert len(calls.of("model")) == 4
 
 
 def test_a_judge_without_prices_leaves_the_dry_run_as_it_was(tmp_path, capsys, calls) -> None:
     config = _profile(tmp_path, metrics=["llm_judge"],
                       metric_options={"llm_judge": {"provider": "fake_judge", "model": "judge-x"}})
-    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run", "--max-cost", "0.5")) == 0
+    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run", "--max-cost", "0.7")) == 0
     captured = capsys.readouterr()
     assert captured.out.splitlines()[6:] == [
         "Total requests: 4",
         "Judge calls (llm_judge): up to 4 (fake_judge/judge-x)",
-        "Estimated cost ceiling: 0.49 USD (prompt tokens estimated locally, judge calls not included; "
+        "Estimated cost ceiling: 0.6 USD (prompt tokens estimated locally, judge calls not included; "
         "completions counted at max_tokens)",
-        "Max cost check: 0.49 USD vs --max-cost 0.5 USD: within limit (would pass)",
+        "Max cost check: 0.6 USD vs --max-cost 0.7 USD: within limit (would pass)",
         "No model requests were made. Cached answers are not looked up, so the real number can be lower.",
     ]
     assert "Note: --max-cost does not limit the judge of llm_judge (up to 4 call(s)" in captured.err
     assert calls.judges == []
 
     # It could always run under a limit, so it still can, and now it says what the limit leaves out.
-    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--max-cost", "0.5")) == 0
+    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--max-cost", "0.7")) == 0
     assert "because it has no prices" in capsys.readouterr().err
 
 
@@ -223,10 +230,10 @@ def test_a_limit_refuses_a_named_judge_with_prices_in_another_currency(tmp_path,
 def test_other_currencies_are_shown_and_never_added(tmp_path, capsys, calls) -> None:
     config = _profile(tmp_path, metrics=["llm_judge"],
                       metric_options={"llm_judge": _priced({"rubric": "Score it.", "currency": "EUR"})})
-    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run", "--max-cost", "0.5")) == 0
+    assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run", "--max-cost", "0.7")) == 0
     captured = capsys.readouterr()
-    assert "Estimated judge cost ceiling: 0.72 EUR (" in captured.out and "not added to the USD total" in captured.out
-    assert "Estimated cost ceiling: 0.49 USD (prompt tokens estimated locally, judge calls not included;" in captured.out
+    assert "Estimated judge cost ceiling: 0.9 EUR (" in captured.out and "not added to the USD total" in captured.out
+    assert "Estimated cost ceiling: 0.6 USD (prompt tokens estimated locally, judge calls not included;" in captured.out
     assert "because its prices are in EUR" in captured.err
 
 
@@ -255,35 +262,60 @@ MEASURED = [
 ]
 
 
-@pytest.mark.parametrize(("text", "most"), MEASURED)
+ENGLISH = [
+    ("All human beings are born free and equal in dignity and rights. They are endowed with reason and conscience "
+     "and should act towards one another in a spirit of brotherhood.", 34),
+    ("Hi, I was charged twice for order #48213 on 12/03/2026 (USD 1,249.50). Can you refund it? I've tried 3 times, "
+     "and it's still \"pending\"...", 61),
+    ("3.14159 2.71828 1.41421 1234567 89 0.001 48213 7777 1,249.50 2026-12-23", 72),
+    ('{"id":"q1","items":[{"sku":"A-19","qty":3,"price":12.50},{"sku":"B-7","qty":1,"price":8.75}],"total":46.25}', 60),
+    ("def add(a, b):\n    if a is None or b is None:\n        raise ValueError('missing')\n    return a + b\n\n"
+     "print(add(2, 3) == 5)", 46),
+]
+
+
+@pytest.mark.parametrize(("text", "most"), MEASURED + ENGLISH)
 def test_the_ceiling_is_never_below_real_tokenizers(text, most) -> None:
     assert ceiling_tokens(text) >= most
-    # One token for each byte is the most a byte-level tokenizer can need.
-    assert ceiling_tokens(text) >= len(text.encode("utf-8"))
 
 
-@pytest.mark.parametrize("text", [
-    "", "one two three four five six seven eight nine ten", "I was charged twice. Where's my refund?",
-    "\u201cIt\u2019s late\u201d \u2013 she said \u2014 and\u2026 left. \u2022 Item", "counterrevolutionaries"[:20],
-])
-def test_plain_english_counts_as_before(text) -> None:
-    assert ceiling_tokens(text) == estimate_local_tokens(text)
+def test_how_a_ceiling_counts() -> None:
+    counts = {
+        "": 0, "a": 1, "cat": 1, "cats": 2, "two words": 1 + 2, "parseReply": 2 + 2, "2026": 4, "at 5": 1 + 1 + 1,
+        "a, b": 3, "a\n    b": 1 + 1 + 1 + 1, "q17b": 4, "नमस्ते": 6 * 3, "please नमस्ते": 2 + 1 + 6 * 3, "été": 2 + 1 + 2,
+        "\ud800": 3,  # half a character, which JSON lets through, is no error
+    }
+    assert {text: ceiling_tokens(text) - 8 for text in counts} == counts
 
 
-def test_words_and_other_pieces_are_added() -> None:
-    # Two words are 3 tokens. "नमस्ते" is 6 characters of 3 bytes, and 1 for its space.
-    assert ceiling_tokens("please say नमस्ते") == 3 + 6 * 3 + 1
-    assert ceiling_tokens("a" * 20) == 1 and ceiling_tokens("a" * 21) == 22
-    assert ceiling_tokens("\ud800") == 4  # half a character, which JSON lets through, is no error
+def test_the_usual_estimate_has_not_changed() -> None:
+    assert [estimate_local_tokens(text) for text in ("", "one two three", "人人生而自由，在尊严", "a, b = 1")] == [1, 4, 1, 5]
 
 
-def test_a_hindi_run_is_stopped_by_a_limit_that_counting_words_would_pass(tmp_path, capsys, calls) -> None:
-    rows = [{"id": "h", "category": "qa", "prompt": "सभी मनुष्यों को गौरव और अधिकारों के मामले में जन्मजात स्वतन्त्रता प्राप्त है।",
-             "expected_answer": "1"}]
-    words = estimate_local_tokens(rows[0]["prompt"])
+HINDI = "सभी मनुष्यों को गौरव और अधिकारों के मामले में जन्मजात स्वतन्त्रता प्राप्त है।"
+
+
+def test_a_stopped_hindi_run_says_that_its_language_is_counted_high(tmp_path, capsys, calls) -> None:
     flags = ("--metrics", "accuracy", "--max-tokens", "1", "--prompt-cost-per-1k", "1000", "--completion-cost-per-1k", "0")
-    assert main(_run(tmp_path, rows, *flags, "--max-cost", str(words))) == 2
-    assert calls.log == []
+    note = "counted on the high side for this language"
+    rows = [{"id": "h", "category": "qa", "prompt": HINDI, "expected_answer": "1"}]
+    assert main(_run(tmp_path, rows, *flags, "--max-cost", str(estimate_local_tokens(HINDI)))) == 2
+    captured = capsys.readouterr()
+    assert note in captured.err and "you can raise the limit" in captured.err and calls.log == []
+    assert main(_run(tmp_path, rows, *flags, "--max-cost", "1", "--dry-run")) == 0
+    assert note in capsys.readouterr().out
+
+    # Not when the run fits, and not for English.
+    assert main(_run(tmp_path, rows, *flags, "--max-cost", "1000")) == 0
+    assert main(_run(tmp_path, PLAIN, *flags, "--max-cost", "1")) == 2
+    captured = capsys.readouterr()
+    assert note not in captured.err + captured.out
+
+
+def test_which_text_is_counted_high() -> None:
+    assert is_counted_high([HINDI, "Answer in one word."]) and is_counted_high(["一年有几个月份？"])
+    for text in ("Tous les êtres humains naissent libres", "\u201cYes\u201d \u2013 \u2026", "", f"{'word ' * 40}{HINDI}"):
+        assert not is_counted_high([text])
 
 
 # -- the line before a real run (#423) --------------------------------------------------------
@@ -533,7 +565,7 @@ def test_plan_of_llm_judge_is_never_below_what_the_run_does(tmp_path, capsys, ca
     assert (plan.metric, plan.judge, plan.calls, plan.completion_tokens) == ("llm_judge", "fake_judge/judge-x", 6, 54)
     metric = evaluator.metrics[1]
     answer = " ".join(["word"] * 15)  # 15 words are 20 tokens
-    real = 3 * sum(ceiling_tokens(metric.build_prompt(record, answer)) for record in records)
+    real = 3 * sum(estimate_local_tokens(metric.build_prompt(record, answer)) for record in records)
     assert real <= plan.prompt_tokens
 
 

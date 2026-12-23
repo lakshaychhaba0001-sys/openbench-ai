@@ -69,6 +69,7 @@ from openbench.performance import (
     ceiling_tokens,
     check_pricing_file_entries,
     format_cost_amount,
+    is_counted_high,
     load_pricing_file,
     summarize_arm_performance,
 )
@@ -2639,6 +2640,12 @@ def _handle_run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
 
+    high_side_note = (
+        "The prompts are counted on the high side for this language, and newer models often need far "
+        "fewer tokens. If you know that yours does, you can raise the limit."
+        if max_cost is not None and not ceiling.within(max_cost) and is_counted_high(record.prompt for record in items)
+        else ""
+    )
     if dry_run:
         print("Dry run summary:")
         print(f"Provider: {provider_name}")
@@ -2660,6 +2667,8 @@ def _handle_run(args: argparse.Namespace) -> int:
                 f"vs --max-cost {format_cost_amount(max_cost)} {ceiling.currency}: "
                 f"{verdict}"
             )
+            if high_side_note:
+                print(high_side_note)
         print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
         return 0
 
@@ -2670,6 +2679,8 @@ def _handle_run(args: argparse.Namespace) -> int:
             f"({ceiling.basis()}).",
             file=sys.stderr,
         )
+        if high_side_note:
+            print(high_side_note, file=sys.stderr)
         return 2
     # On standard error and before the first request, so nothing is spent before it was shown.
     for line in ceiling.lines():
