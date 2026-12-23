@@ -325,10 +325,11 @@ def test_a_second_ctrl_c_doesnt_wait_for_the_answer(shop, capsys):
     assert "is counted at the most it can be" in err
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill ends a program there instead of pressing Ctrl+C")
 def test_the_program_ends_after_a_second_ctrl_c_although_requests_are_open(shop, tmp_path):
     """Two requests at once hang for a minute. The first answers are stored, and nobody waits."""
     program = '''
-import signal, sys, threading, time
+import os, signal, sys, threading, time
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.cli import main
 from openbench.evaluator import ResponseItem
@@ -346,7 +347,7 @@ class Slow(BaseModelAdapter):
         if number == 5:
             for _ in range(2):
                 time.sleep(0.5)
-                signal.raise_signal(signal.SIGINT)
+                os.kill(os.getpid(), signal.SIGINT)  # to the program, as a terminal does
         time.sleep(60)
 
 PROVIDER_REGISTRY["slow"] = Slow
