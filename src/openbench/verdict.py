@@ -400,11 +400,7 @@ def decide(
     n = len(tasks)
     solved = {a: {t for t in tasks if outcomes[a][t]} for a in arm_ids}
 
-    # Every model was asked these, with or without a result.
-    asked = sorted(
-        t for t in every_task
-        if all(t in outcomes[a] and details.reasons.get(a, {}).get(t) != NOT_ASKED for a in arm_ids)
-    )
+    asked = _asked(outcomes, details)
     pairs: list[dict[str, Any]] = []
     if n >= 2:
         pairs = _compare_pairs(
@@ -475,6 +471,27 @@ def decide(
     payload["headline"] = _headline(payload)
     payload["sentences"] = describe(payload)
     return payload
+
+
+def _asked(outcomes: Mapping[str, Mapping[str, float | None]], details: OutcomeDetails) -> list[str]:
+    """The tasks that every model was asked, with or without a result."""
+    return sorted(
+        t for t in set().union(*outcomes.values())
+        if all(t in row and details.reasons.get(a, {}).get(t) != NOT_ASKED for a, row in outcomes.items())
+    )
+
+
+def winner_holds(
+    payload: Mapping[str, Any], outcomes: Mapping[str, Mapping[str, float | None]], details: OutcomeDetails
+) -> bool:
+    """Whether the winner of a verdict stays the winner with these outcomes, however their gaps are filled.
+
+    For outcomes that have more gaps than those of the verdict, and are the same otherwise.
+    """
+    pairs = [dict(p) for p in payload["pairs"]]
+    _hold_against_gaps(pairs, outcomes, _asked(outcomes, details), payload["gap"], payload["alpha"])
+    outcome, candidates, _ = _conclude(sorted(outcomes), pairs)
+    return outcome == BETTER and candidates == [payload["recommended"]]
 
 
 def _conclude(

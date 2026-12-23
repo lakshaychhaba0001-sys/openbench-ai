@@ -44,6 +44,8 @@ _WARNINGS = ("tasks_changed", "possible_identity_leak", "uneven_marks_carried_ov
 #: split answers and at least twice as many as another model.
 MANY_SPLIT = 0.2
 UNEVEN_SPLITS = 5
+#: Below that limit, the winner's split answers are named under the verdict from this many times as many on.
+MORE_SPLITS = 1.5
 #: How many answers for one more person are named one by one.
 _NAMED_ANSWERS = 40
 
@@ -315,6 +317,22 @@ def open_sentence(people: Mapping[str, Any]) -> str | None:
     """Which answers another person should look at, or ``None`` if none counts as open."""
     answers = people["open_answers_to_settle"]
     return settle_sentence(answers, people["people"], listed_in="open_answers_to_settle") if answers else None
+
+
+def leans_to(people: Mapping[str, Any], winner: str) -> bool:
+    """Whether split tasks were left out, and clearly more of the splits are about the winner than about another model."""
+    splits = people["split_answers"]
+    fewest = min(count for arm, count in splits.items() if arm != winner)
+    return not people["split_counts_as_open"] and splits[winner] >= max(UNEVEN_SPLITS, MORE_SPLITS * fewest)
+
+
+def lean_sentence(people: Mapping[str, Any], name: str) -> str:
+    """What to say right under a verdict that rests on leaving out the split tasks."""
+    return (
+        f"This rests on leaving out {people['tasks_split_evenly']:,} tasks on which people were split, and more of those "
+        f"splits are about {name}, the model that is ahead. If they were settled against it, this result wouldn't hold. "
+        f"Let {'a third' if people['people'] == 2 else 'one more'} person settle them before you rely on it."
+    )
 
 
 def settle_sentence(

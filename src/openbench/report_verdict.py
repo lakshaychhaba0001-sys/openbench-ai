@@ -28,7 +28,10 @@ from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.judge_check import FEW_TASKS
 from openbench.missing_marks import what_to_fill_in
+from openbench.people_verdict import METRIC as PEOPLE
 from openbench.people_verdict import (
+    lean_sentence,
+    leans_to,
     load_people,
     marked_by_people,
     not_asked,
@@ -53,6 +56,7 @@ from openbench.verdict import (
     fewest_tasks,
     missing_results_help,
     outcomes_from_arms,
+    winner_holds,
 )
 
 if TYPE_CHECKING:
@@ -121,7 +125,8 @@ def verdict_report(
             raise ConfigurationError(f"--people takes the place of a metric, so it can't be combined with '{metric}'.")
         by_hand = load_people(people, [a.arm_id for a in arms])
         by_hand["judges_not_used"] = _judges(arms, metric)
-        arms = marked_by_people(arms, by_hand)
+        runs = arms
+        arms = marked_by_people(runs, by_hand)
     # What people are split on, or didn't get to, says nothing about a model. It is told in their own words.
     left_out = not_asked(by_hand) if by_hand else ()
     outcomes, details = outcomes_from_arms(
@@ -156,6 +161,7 @@ def verdict_report(
         **({"people_sha256": by_hand["sha256"]} if by_hand else {}),
     }
     if by_hand:
+        by_hand["rests_on_splits"] = _rests_on_splits(payload, by_hand, runs)
         by_hand["tasks_counted"] = len(tasks)  # fewer than people settled if some repetitions have no answer
         # Said below in the words that fit people's marks.
         payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(
@@ -201,6 +207,17 @@ def verdict_report(
         "review": checked,
         "provenance": provenance_block(parameters=parameters, inputs=_inputs(arms), analysis_seed=analysis_seed),
     }
+
+
+def _rests_on_splits(payload: Mapping[str, Any], people: Mapping[str, Any], arms: Sequence[ComparisonArm]) -> bool:
+    """Whether the winner wins only because split tasks are left out, and most of the splits are about it."""
+    if payload["outcome"] != BETTER or not leans_to(people, payload["recommended"]):
+        return False
+    people = {**people, "split_counts_as_open": True}
+    outcomes, details = outcomes_from_arms(
+        marked_by_people(arms, people), PEOPLE, not_asked=not_asked(people), by_people=why_missing(people)
+    )
+    return not winner_holds(payload, outcomes, details)
 
 
 def _without_folders(arm: ComparisonArm) -> list[str]:
@@ -640,6 +657,8 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if p.get("people") and (unfinished := unfinished_sentence(p["people"])):
         out.append(("banner", unfinished))
     out.append(("verdict", *describe(p)))
+    if p.get("people") and p["people"]["rests_on_splits"]:
+        out.append(("banner", lean_sentence(p["people"], names[p["recommended"]])))
     scored = "marked by people with the checklist" if p.get("people") else f"scored by {p['metric']}"
     out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, {scored}."
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))

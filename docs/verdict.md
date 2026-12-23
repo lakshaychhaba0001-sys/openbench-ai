@@ -128,6 +128,10 @@ The tests and the wording are the same as for any other verdict. What is differe
   answers, and at least twice as many as for another model), one of the people may take its wrong answers for right.
   Then every split answer is treated like one that was left open: "better" and "tied" are only said if they hold
   whichever way it is settled. The page names the model and the answers for one more person.
+- **Below that limit, the splits can still have picked the winner.** Then the page says right under the verdict: "This
+  rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, the model that
+  is ahead." Let a third person settle them before you rely on the result. No rule can see it when two people are
+  fooled by the same answers.
 - **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
   `--review` is the other way round: the judge decides, and people check it.
 - **Choose the gap before you open the review report**, because that report shows the solved rates.
@@ -138,7 +142,9 @@ The tests and the wording are the same as for any other verdict. What is differe
 
 In the JSON, `people` holds the number of people, the tasks that were left out, and what they found for each
 task. In `results`, `left_open` says for a task without a result whether each model's answer was `solved`,
-`not_solved` or `open`. It is `null` if the task isn't open in this sense. A result from one person rests on that person's reading of the checklist, and the report says so.
+`not_solved` or `open`. It is `null` if the task isn't open in this sense. `rests_on_splits` is `true` if the
+winner wouldn't win with the split answers settled against it, and more of the splits are about it. A result from one
+person rests on that person's reading of the checklist, and the report says so.
 
 ## Use it from Python
 

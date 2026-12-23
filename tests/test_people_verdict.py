@@ -763,6 +763,41 @@ def test_a_person_who_takes_wrong_answers_for_right_cant_crown_the_weaker_model(
     assert payload["missing"]["result_without_them"] == "better"
 
 
+LEAN = (
+    "This rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, the model "
+    "that is ahead. If they were settled against it, this result wouldn't hold. Let a third person settle them before you "
+    "rely on it."
+)
+
+
+def test_a_winner_that_rests_on_the_splits_is_said_right_under_the_verdict(tmp_path):
+    """13 splits on the winner and 7 on the other model are below the limit from which splits count as open."""
+    manager = two_runs(tmp_path, 100, set(range(58, 80)), set(range(74, 80)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--sample", "100")
+    payload = by_people(manager, split_report(report, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_b1"
+    assert payload["people"]["rests_on_splits"] is True and payload["people"]["split_counts_as_open"] is False
+    assert payload["sentences"][0] == "model-b solved more of these tasks: 74 of 80, against 58 for model-a."
+    for style in ("markdown", "html"):
+        page = render_verdict(payload, style).replace("&#x27;", "'")
+        assert page.index("That is more than luck would explain") < page.index(LEAN) < page.index("80 tasks compared")
+
+
+@pytest.mark.parametrize(("fails_a", "splits"), [
+    pytest.param(22, {"run_b1": set(range(80, 84)), "run_a1": {93}}, id="fewer-than-five"),
+    pytest.param(22, {"run_b1": set(range(80, 90)), "run_a1": set(range(90, 97))}, id="nearly-even"),
+    pytest.param(22, {"run_b1": set(range(80, 87)), "run_a1": set(range(87, 100))}, id="mostly-the-other-model"),
+    pytest.param(50, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}, id="holds-anyway"),
+])
+def test_a_winner_that_does_not_rest_on_its_splits_gets_no_such_sentence(tmp_path, fails_a, splits):
+    manager = two_runs(tmp_path, 100, set(range(80 - fails_a, 80)), set(range(74, 80)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--sample", "100")
+    payload = by_people(manager, split_report(report, splits))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_b1"
+    assert payload["people"]["rests_on_splits"] is False
+    assert "This rests on leaving out" not in render_verdict(payload, "markdown")
+
+
 def test_a_split_beside_a_known_answer_uses_the_known_one(tmp_path):
     """model-b failed 20 tasks. People are split on model-a's answers to five of them, which can only help model-a."""
     manager = two_runs(tmp_path, 40, set(), set(range(20)))
