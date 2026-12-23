@@ -107,6 +107,25 @@ metric_options:
 ### When to Use
 - Tasks with structured or semi-structured outputs (e.g., extracted numbers, dates, IDs, or formatted answers) where multiple valid surface forms match a pattern.
 
+## `checklist_solved` and `checklist`
+
+A judge model marks each point of a task's checklist and quotes the words that prove it. `checklist_solved` is 1 when every must-pass point is kept and the answer earned enough marks, else 0. `checklist` is the share of the marks earned, from 0 to 1. A point that couldn't be marked is unscored, never 0. Format, options and limits: [checklists.md](checklists.md#let-a-judge-model-mark-the-points).
+
 ## `llm_judge`
 
 A judge model scores each response against a rubric; the score is normalised to [0, 1]. Judge failures are left out of the means, not scored 0. Options, cache and limits: [llm_judge.md](llm_judge.md#the-llm_judge-metric-score-every-response-against-a-rubric).
+
+## `number_match`
+
+*v0.6.0.* Scores `1.0` when the final number in the response has the same **value** as `expected_answer`, and `0.0` otherwise. For `8.75`, the replies `8.750` and `35/4` pass, and "It is not 8.75, it is 9." fails. The final number is the first of these that applies, and `details["rule"]` says which one did:
+
+| `rule` | The number that counts |
+| --- | --- |
+| `boxed` | The one in the last `\boxed{...}`: the first number after its last `=`, else the first in the box. A box with no number is a wrong answer. |
+| `answer_marker` | The number that the last "answer is" or "answer:" gives directly, as in "The answer is 19" or "Answer: x = 19". If a calculation or an explanation follows the phrase instead: the first number after the last "answer is", "answer:" or `=`, whichever comes last in the reply. |
+| `last_number` | The last number in the reply. |
+
+- **Read as numbers:** `8.75`, `.5`, `-4` (also with a typographic minus), `1,250`, `35/4`, `\frac{35}{4}` and `1.5e3`. They are compared as exact fractions. `metric_options: {number_match: {tolerance: 0.01}}` allows a difference of up to 0.01; the default is 0.
+- **Left out, not scored 0:** an item whose `expected_answer` is not one number, such as `6x+4` or `50%`. Entries of `metadata.accepted_answers` that are numbers also pass.
+- **Not understood:** algebra (`2^10` is not worked out), numbers in words, powers written as `1.5 × 10^3`, decimal commas (`8,75`), and thousands split by spaces or in groups other than three (`1,00,000`). Units and percent signs are ignored, so `50%` counts as 50. A mixed number (`3 1/2`), a division by zero, or a number of more than 1,000 characters is always wrong.
+- A check after a plain answer doesn't replace it: "The answer is 19. Check: 6 × 19 - 12 = 102." reads 19. Without such a phrase the last `=` decides, so "x = 19. Check: 6 × 19 - 12 = 102." reads 102. **Known loss:** a correction that doesn't say "the answer is" again is missed, so "The answer is 12. Wait, that is wrong: 3 × 5 = 15." reads 12. Ask for the answer at the end or in `\boxed{}`.
