@@ -59,12 +59,12 @@ Planned:
 
 Already on `main` (see "Unreleased" in the [changelog](CHANGELOG.md)):
 
-- Token prices from the command line or a `--pricing-file`, a dated example pricing file, `run --dry-run` with an estimated cost ceiling, `run --max-cost` to stop a run whose ceiling is above a limit, reasoning tokens, tokens and cost in `runs show`, `runs compare` and the dashboard, and latency and cost in `runs compare` and `analyze`.
+- Token prices from the command line or a `--pricing-file`, a dated example pricing file, `run --dry-run` with an estimated cost ceiling, `run --max-cost` to stop a run whose ceiling is above a limit, `judge --dry-run` and `--limit`, estimated cost in `plan --pilot-runs`, reasoning tokens, tokens and cost in `runs show`, `runs compare` and the dashboard, and latency and cost in `runs compare` and `analyze`.
 - The rubric judge metric `llm_judge`, judge criteria presets, the `regex_match` metric, and accepted answers for `exact_match`.
 - Native `anthropic` and `gemini` providers, clustered intervals, `rank --baseline`, and Bradley–Terry ratings for blind preferences.
-- HTML for `plan`, `judge`, `runs compare`, repeated-run variability and preference reports.
+- HTML for `plan`, `judge`, `runs compare`, repeated-run variability, preference reports and quality audits.
 - A dashboard that compares two runs, filters answers by score change and switches between English and Chinese.
-- `openbench doctor`, the built-in datasets inside the installed package, and 57 more built-in records, including Hindi, Gujarati and Telugu items.
+- `openbench runs delete`, `openbench doctor` (which can check every entry of a pricing file), the built-in datasets inside the installed package, and 57 more built-in records, including Hindi, Gujarati and Telugu items.
 
 ## What's new in v0.5.0
 
