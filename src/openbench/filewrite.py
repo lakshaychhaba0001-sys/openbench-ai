@@ -12,8 +12,10 @@ import errno
 import os
 import secrets
 import stat
+import sys
 import time
 from pathlib import Path
+from typing import IO
 
 #: Another program, such as a virus scanner, can hold a file for a moment on Windows.
 _TRIES = 5
@@ -40,7 +42,7 @@ def write_bytes(path: str | Path, data: bytes) -> None:
     if target.is_dir():
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(target))
     if _is_stream(target):
-        with target.open("wb") as handle:
+        with _open_stream(target) as handle:
             handle.write(data)
         return
     linked = is_link(target)
@@ -67,16 +69,46 @@ def write_bytes(path: str | Path, data: bytes) -> None:
 
 
 def _is_stream(target: Path) -> bool:
-    """Such as ``/dev/stdout``, which is a link, or a named pipe that the user made."""
+    """Such as ``/dev/stdout`` or a named pipe that the user made: written to, and never replaced.
+
+    ``/dev/stdout`` is a link of the system, also when the output goes to a file. With a normal file
+    in its place, no other program on the computer could print anything.
+    """
     if _WINDOWS and target.stem.upper() in ("CON", "NUL"):
         return True
+    place = _place(target)
     try:
-        if str(target.absolute()).startswith(("/dev/", "/proc/")):
-            return target.exists() and not target.is_file()
         mode = target.lstat().st_mode
     except OSError:
-        return False
+        return place.startswith(("/dev/fd/", "/proc/"))
+    if place.startswith(("/dev/fd/", "/proc/")):
+        return True
+    if place.startswith("/dev/") and not place.startswith("/dev/shm/"):
+        return not stat.S_ISREG(mode)
     return not (stat.S_ISREG(mode) or stat.S_ISLNK(mode))
+
+
+def _place(target: Path) -> str:
+    """Where the target itself is, with the links in the folders above it followed."""
+    return f"{os.path.realpath(target.parent).rstrip('/')}/{target.name}"
+
+
+def _open_stream(target: Path) -> IO[bytes]:
+    """Open a stream. One that this program has open already goes on where the program is in it.
+
+    Opened anew, the file behind ``> report.md`` would be written from its start, by the report and
+    by the messages of the program, one over the other.
+    """
+    place = _place(target)
+    folder, _, number = place.rpartition("/")
+    if place in ("/dev/stdout", "/dev/stderr"):
+        number = "1" if place == "/dev/stdout" else "2"
+    elif folder not in ("/dev/fd", "/proc/self/fd", f"/proc/{os.getpid()}/fd") or not number.isdigit():
+        return target.open("wb")
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            stream.flush()
+    return os.fdopen(os.dup(int(number)), "wb")
 
 
 def _take_over(temporary: Path, before: os.stat_result) -> None:

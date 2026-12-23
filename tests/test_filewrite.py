@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -118,13 +120,55 @@ def test_a_write_protected_file_stays_and_a_closed_folder_still_works(tmp_path: 
 
 
 @posix
-def test_devices_and_pipes_are_written_to(capfd: pytest.CaptureFixture[str]) -> None:
+def test_devices_are_written_to_and_never_replaced(tmp_path: Path) -> None:
     write_text("/dev/null", "x")
     assert not Path("/dev/null").is_file()
-    if Path("/dev/stdout").exists() and not Path("/dev/stdout").is_file():
-        write_text("/dev/stdout", "to the terminal")
-        assert "to the terminal" in capfd.readouterr().out
-    assert Path("/dev/null").exists()
+    folder = tmp_path / "devices"
+    folder.symlink_to("/dev")
+    for name in ("/dev/stdout", "/dev/stderr", "/dev/fd/1", "/dev/null", folder / "stdout", "/dev/shm/../stdout"):
+        if os.path.lexists(name):
+            assert filewrite._is_stream(Path(name)), name
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    assert filewrite._is_stream(pipe)
+    mine = tmp_path / "out"
+    mine.symlink_to("/dev/stdout")
+    assert not filewrite._is_stream(mine), "a link that the user made is replaced as every other link"
+
+
+@pytest.mark.skipif(not os.path.isdir("/dev/shm"), reason="Linux only")
+def test_a_normal_file_in_the_memory_folder_is_a_normal_file() -> None:
+    path = Path("/dev/shm") / f"openbench-test-{os.getpid()}"
+    try:
+        write_text(path, "x")
+        write_text(path, "y")
+        assert path.read_text(encoding="utf-8") == "y"
+        assert not filewrite._is_stream(path)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+@posix
+@pytest.mark.parametrize("name", ["/dev/stdout", "/dev/fd/1", "/dev/stderr"])
+def test_a_program_whose_output_goes_to_a_file(tmp_path: Path, name: str) -> None:
+    if not os.path.lexists(name):
+        pytest.skip(f"no {name} here")
+    before = os.lstat(name) if name != "/dev/fd/1" else None
+    # Checked first, so that a mistake can't put a file in the place of the computer's own link.
+    assert filewrite._is_stream(Path(name))
+    code = (
+        "import sys; from openbench.filewrite import write_text\n"
+        "out = sys.stderr if sys.argv[1].endswith('err') else sys.stdout\n"
+        "print('before', file=out); write_text(sys.argv[1], 'the report\\n'); print('after', file=out)"
+    )
+    env = {**os.environ, "PYTHONPATH": str(Path(filewrite.__file__).parents[1])}
+    log = tmp_path / "report.md"
+    log.write_text("from an earlier program\n", encoding="utf-8")
+    with log.open("ab") as handle:
+        subprocess.run([sys.executable, "-c", code, name], stdout=handle, stderr=handle, check=True, env=env)
+    assert log.read_text(encoding="utf-8") == "from an earlier program\nbefore\nthe report\nafter\n"
+    if before is not None:
+        assert os.lstat(name).st_ino == before.st_ino
 
 
 def test_a_file_in_use_is_tried_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
