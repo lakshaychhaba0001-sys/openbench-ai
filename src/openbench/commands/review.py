@@ -270,6 +270,18 @@ def _report(args: argparse.Namespace) -> int:
         print(f"Warning: {warning['message']}", file=sys.stderr)
     print(f"Report: {markdown} and {data}")
     print("It names the models. Don't show it to anyone who is still marking.")
+    left_open = [row for row in report["people_results"] if row["left_open"]]
+    if key["judge"] is None and len(report["models"]) > 1 and left_open:
+        print(
+            f"People left an answer open or unsure on {len(left_open)} task(s), and that can keep a verdict from being "
+            "settled. "
+            + settle_sentence(
+                sorted(number for row in left_open for number in row["answers"]),
+                sum(1 for row in report["reviewers"].values() if row["answers_marked"]),
+                listed_in="open_answers_to_settle",
+            )
+            + " Do that before you look at the report or the verdict."
+        )
     if key["judge"] is None and len(report["models"]) > 1 and any(row["people"] for row in report["people_results"]):
         runs = [model["arm_id"] for model in report["models"]]
         split = [row for row in report["people_results"] if row["reason"] == "split"]

@@ -30,6 +30,8 @@ from openbench.judge_check import FEW_TASKS
 from openbench.people_verdict import (
     load_people,
     marked_by_people,
+    not_asked,
+    open_sentence,
     people_sentences,
     people_warnings,
     unfinished_sentence,
@@ -112,9 +114,9 @@ def verdict_report(
         by_hand = load_people(people, [a.arm_id for a in arms])
         by_hand["judges_not_used"] = _judges(arms, metric)
         arms = marked_by_people(arms, by_hand)
-    # What people didn't mark, or are split on, says nothing about a model. It is told in their own words.
-    left_out = {row["record_id"] for row in by_hand["results"] if row["reason"]} if by_hand else ()
-    outcomes, details = outcomes_from_arms(arms, metric, not_asked=left_out)
+    # What people are split on, or didn't get to, says nothing about a model. It is told in their own words.
+    left_out = not_asked(by_hand) if by_hand else ()
+    outcomes, details = outcomes_from_arms(arms, metric, not_asked=left_out, by_people=by_hand is not None)
     arms = sorted(arms, key=lambda a: a.arm_id)
     judges = _judges(arms, metric)
     # Read first: a wrong file is told before the tests, which can take a while.
@@ -612,7 +614,10 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
 
 
 def _gap_blocks(p: Mapping[str, Any]) -> list[Block]:
-    """The commands that get the missing results, ready to copy."""
+    """What gets the missing results: commands ready to copy, or the answers that a person should mark."""
+    if p.get("people"):
+        settle = open_sentence(p["people"]) if missing_results_help(p) else None
+        return [("text", settle)] if settle else []
     commands = p.get("commands_for_gaps", [])
     if not commands:
         return []

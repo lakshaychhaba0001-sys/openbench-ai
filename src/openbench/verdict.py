@@ -15,10 +15,10 @@ A pair is ``tied`` when the tie test passes, even if a real but smaller differen
 otherwise ``better`` when the difference test passes; otherwise ``not_settled``. "No difference
 found" is never called a tie.
 
-A mark can be missing because a request failed or because a judge gave no clear answer. Such gaps
-aren't random: they can be the very answers that a model got wrong. So every result is worked out
-again for the worst case, with each gap filled in the way that speaks most against it. A result
-that doesn't survive this is ``not_settled``. The number of extra tasks is an approximation and is always
+A mark can be missing because a request failed, because a judge gave no clear answer, or because people
+left the answer open. Such gaps aren't random: they can be the very answers that a model got wrong. So
+every result is worked out again for the worst case, with each gap filled in the way that speaks most
+against it. A result that doesn't survive this is ``not_settled``. The number of extra tasks is an approximation and is always
 worded as "roughly". It is a plan for one fresh look: adding tasks and testing again and
 again finds a "better" model by luck more often than ``alpha``. Nothing here calls a model provider.
 """
@@ -71,6 +71,8 @@ NO_COMPARISON = "no_comparison"
 #: ``no_result`` and is also named in the ``tasks_not_in_every_run`` warning.
 NO_RESULT = "no_result"
 REQUEST_FAILED = "request_failed"
+#: People left the answer open or were unsure about it. Like the other two, this is a gap.
+LEFT_OPEN = "left_open"
 #: Nobody was asked for a result, for example because people marked a random part of the tasks. Such
 #: a task is left out and says nothing about any model, so it isn't a gap.
 NOT_ASKED = "not_asked"
@@ -101,11 +103,12 @@ class OutcomeDetails:
     labels: Mapping[str, str] = field(default_factory=dict)
     #: ``{arm_id: {task_id: share of the marks earned, 0 to 1}}``.
     marks_share: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
-    #: ``{arm_id: {task_id: "no_result" | "request_failed" | "not_asked"}}`` for tasks without an
-    #: outcome.
+    #: ``{arm_id: {task_id: "no_result" | "request_failed" | "left_open" | "not_asked"}}`` for tasks
+    #: without an outcome.
     reasons: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     #: ``{arm_id: {"answers": ..., "no_mark": ..., "request_failed": ...}}``, where every repetition is
-    #: an answer. Without it, :func:`decide` counts each task as one answer.
+    #: an answer. With people's marks, ``left_open`` stands beside them, and each task is one answer.
+    #: Without all this, :func:`decide` counts each task as one answer.
     answers: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     warnings: tuple[Mapping[str, str], ...] = ()
 
@@ -116,7 +119,7 @@ class OutcomeDetails:
 
 
 def outcomes_from_arms(
-    arms: Sequence[ComparisonArm], metric: str, *, not_asked: Collection[str] = ()
+    arms: Sequence[ComparisonArm], metric: str, *, not_asked: Collection[str] = (), by_people: bool = False
 ) -> tuple[dict[str, dict[str, float | None]], OutcomeDetails]:
     """Turn stored runs into the input of :func:`decide`.
 
@@ -127,6 +130,8 @@ def outcomes_from_arms(
       the task has none either.
     * ``not_asked`` names tasks that are left out on purpose, such as tasks that weren't given to
       people. They have no result, and that says nothing about a model.
+    * ``by_people`` says that the results are people's. They are for a task as a whole, not for each
+      repetition, and one that is missing was left open by people.
 
     Raises :class:`ConfigurationError` for a metric that isn't solved-or-not, and
     :class:`IncompatibleComparisonError` when the runs can't be compared fairly.
@@ -172,18 +177,22 @@ def outcomes_from_arms(
     for arm in arms:
         outcomes[arm.arm_id], reasons[arm.arm_id] = {}, {}
         counts = answers[arm.arm_id] = {"answers": 0, "no_mark": 0, REQUEST_FAILED: 0}
+        if by_people:
+            counts[LEFT_OPEN] = 0
         for task_id, seen in collect_item_scores(arm.evaluations, metric).items():
-            asked = [s for s in seen.statuses if s != ABSENT]
+            asked = [s for s in seen.statuses[: 1 if by_people else None] if s != ABSENT]
             failed, unmarked = asked.count(MISSING), asked.count(METRIC_UNAVAILABLE)
             if task_id in shared:
                 counts["answers"] += len(asked)
-                counts["no_mark"] += unmarked
+                counts[LEFT_OPEN if by_people else "no_mark"] += unmarked
                 counts[REQUEST_FAILED] += failed
             solved = None if task_id in left_alone else _solved(seen, metric)
             outcomes[arm.arm_id][task_id] = solved
             if solved is None:
                 reasons[arm.arm_id][task_id] = (
-                    NOT_ASKED if task_id in left_alone else NO_RESULT if unmarked else REQUEST_FAILED
+                    NOT_ASKED if task_id in left_alone
+                    else REQUEST_FAILED if not unmarked
+                    else LEFT_OPEN if by_people else NO_RESULT
                 )
         if show_marks:
             marks[arm.arm_id] = {}
@@ -777,7 +786,7 @@ def _missing(
         count = details.answers.get(
             a, {"answers": len(asked), "no_mark": len(gaps) - failed, REQUEST_FAILED: failed}
         )
-        if count["no_mark"] or count[REQUEST_FAILED]:
+        if count["no_mark"] or count[REQUEST_FAILED] or count.get(LEFT_OPEN):
             by_model[a] = {**count, "tasks_open": len(gaps)}
     if not by_model:
         return None
@@ -892,8 +901,16 @@ def describe(payload: Mapping[str, Any]) -> list[str]:
 def _describe_missing(payload: Mapping[str, Any]) -> str:
     """Which answers have no result, without the full stop."""
     names = _names(payload)
-    parts = []
-    for a, count in payload["missing"]["by_model"].items():
+    by_model = payload["missing"]["by_model"]
+    left_open = [(names[a], count) for a, count in by_model.items() if count.get(LEFT_OPEN)]
+    # "model-a's answer open or unsure on 2 of 60 tasks and model-b's on 20"
+    listed = [
+        f"{name}'s on {count[LEFT_OPEN]:,}" if position
+        else f"{name}'s answer open or unsure on {count[LEFT_OPEN]:,} of {count['answers']:,} tasks"
+        for position, (name, count) in enumerate(left_open)
+    ]
+    parts = [f"People left {_join(listed)}"] if listed else []
+    for a, count in by_model.items():
         if count["no_mark"]:
             verb = "has" if count["no_mark"] == 1 else "have"
             parts.append(f"{count['no_mark']:,} of {names[a]}'s {count['answers']:,} answers {verb} no mark")
@@ -906,6 +923,8 @@ def _describe_missing(payload: Mapping[str, Any]) -> str:
 def _describe_help(payload: Mapping[str, Any]) -> str:
     """How to get the missing results."""
     counts = payload["missing"]["by_model"].values()
+    if any(c.get(LEFT_OPEN) for c in counts):
+        return "What helps: have another person look at those answers."
     marks, answers = any(c["no_mark"] for c in counts), any(c[REQUEST_FAILED] for c in counts)
     send_again = "for example by sending failed requests again"
     if marks and answers:

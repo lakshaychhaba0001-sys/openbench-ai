@@ -43,7 +43,9 @@ Four rules matter more than the number:
 - **Mark every model's answer to a drawn task.** Otherwise the models are corrected on different
   tasks.
 - **Mark blind.** Don't look at the model's name or the judge's marks first.
-- **Finish the set.** If a point can't be decided, say "unsure". Don't skip the hard tasks.
+- **Finish the set.** If a point can't be decided, say "unsure". Don't skip the hard tasks. If people's
+  marks decide the verdict, open and unsure answers can keep it from being settled, and
+  `openbench review report` names the answers that another person should look at.
 
 **Ask a second person to mark the same answers**, or at least part of them. If the judge agrees with
 you 85% of the time, that means one thing when two people agree 98% of the time and another when

@@ -10,6 +10,11 @@ found it solved. A task on which they are split evenly for any model is left out
 Calling it not solved would be unfair to a model whose right answers are harder to recognize: one
 slip by either of two people would be enough. For repetitions, exactly half does count as not
 solved, because there it says something about the model and here it says something about the people.
+
+A task that people left open or were unsure about is different again. They may leave open the very
+answers that one model got wrong. So the verdict treats such an answer as a missing mark: a result is
+only said if it holds however the open answers would have come out. Tasks that nobody has got to yet
+are left out, because the review file is in random order.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from openbench.exceptions import ConfigurationError
 from openbench.judge_check import SIMPLE_RANDOM_TASKS
 from openbench.metrics.base import AggregateMetricResult, MetricResult
+from openbench.review import NOT_SOLVED, OPEN, SOLVED
 
 if TYPE_CHECKING:
     from openbench.paired import ComparisonArm
@@ -61,6 +67,10 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
                 f"{target} is about other runs ({', '.join(sorted(there))}). "
                 f"Let people mark {', '.join(arm_ids)} together."
             )
+        if any("left_open" not in row for row in data["people_results"]):
+            raise ConfigurationError(
+                f"{target} doesn't say whose answers people left open. Make it again with 'openbench review report'."
+            )
         tasks = {}
         for row in data["people_results"]:
             people, solved = row["people"], row["solved"]
@@ -70,6 +80,8 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
                 raise ValueError(f"task {row['record_id']!r}")
             split = bool(people) and any(2 * solved[arm] == people for arm in there)
             if row["reason"] not in (("split",) if split else (None,) if people else ("not_marked", "undecided")):
+                raise ValueError(f"task {row['record_id']!r}")
+            if not _is_left_open(row, there):
                 raise ValueError(f"task {row['record_id']!r}")
             if not all(_is_count(number) for number in row["answers"]):
                 raise ValueError(f"task {row['record_id']!r}")
@@ -81,6 +93,7 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
             tasks[row["record_id"]] = row
         marked = [row for row in tasks.values() if row["people"]]
         split_tasks = [row for row in marked if row["reason"] == "split"]
+        open_tasks = [row for row in tasks.values() if row["left_open"]]
         sampling = data["sampling"]
         if sampling["method"] != SIMPLE_RANDOM_TASKS:
             raise ValueError(f"tasks drawn in an unknown way, {sampling['method']!r}")
@@ -104,6 +117,9 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
                 arm: sum(2 * row["solved"][arm] == row["people"] for row in split_tasks) for arm in arm_ids
             },
             "answers_to_settle": sorted(number for row in split_tasks for number in row["answers"]),
+            "tasks_left_open": len(open_tasks),
+            "open_answers": {arm: sum(row["left_open"][arm] == OPEN for row in open_tasks) for arm in arm_ids},
+            "open_answers_to_settle": sorted(number for row in open_tasks for number in row["answers"]),
             "pass_mark": float(data["pass_mark"]),
             "warnings": [
                 {"code": str(w["code"]), "message": str(w["message"])} for w in data["warnings"] if w["code"] in _WARNINGS
@@ -118,6 +134,21 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
 
 def _is_count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_left_open(row: Mapping[str, Any], arm_ids: set[str]) -> bool:
+    """Whether a row says in the known form whose answer was left open, or that nobody's was."""
+    found = row["left_open"]
+    if found is None:
+        return bool(row["reason"] != "undecided")
+    return not row["people"] and set(found) == arm_ids and OPEN in found.values() and set(found.values()) <= {
+        SOLVED, NOT_SOLVED, OPEN
+    }
+
+
+def not_asked(people: Mapping[str, Any]) -> set[str]:
+    """Tasks without a result that say nothing about a model: people split, or didn't get to them."""
+    return {row["record_id"] for row in people["results"] if row["reason"] and not row["left_open"]}
 
 
 def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -> list[ComparisonArm]:
@@ -157,6 +188,10 @@ def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -
 
 
 def _result(row: Mapping[str, Any], arm_id: str) -> dict[str, MetricResult]:
+    if row["left_open"] and row["left_open"][arm_id] != OPEN:
+        # Another model's answer was left open. The task isn't compared, but this result is known.
+        solved = row["left_open"][arm_id] == SOLVED
+        return {METRIC: MetricResult(METRIC, float(solved), solved, {})}
     if row["reason"]:  # nobody settled it, or people are split evenly on some model's answer
         return {}
     solved = 2 * row["solved"][arm_id] > row["people"]
@@ -208,11 +243,17 @@ def unfinished_sentence(people: Mapping[str, Any]) -> str | None:
             f"marked. This result is about {people['tasks_counted']:,} of the {people['tasks_picked']:,} tasks.")
 
 
-def settle_sentence(answers: Sequence[int], people: int) -> str:
+def open_sentence(people: Mapping[str, Any]) -> str | None:
+    """Which answers another person should look at, or ``None`` if none was left open."""
+    answers = people["open_answers_to_settle"]
+    return settle_sentence(answers, people["people"], listed_in="open_answers_to_settle") if answers else None
+
+
+def settle_sentence(answers: Sequence[int], people: int, *, listed_in: str = "answers_to_settle") -> str:
     """Which answers one more person should mark. It names no model, so that person may read it."""
     which = (
         f"just ANSWER {_listed([str(number) for number in answers])} of the review file" if len(answers) <= _NAMED_ANSWERS
-        else f"just the {len(answers):,} answers under 'answers_to_settle' in the JSON of the verdict"
+        else f"just the {len(answers):,} answers under '{listed_in}' in the JSON of the verdict"
     )
     return f"To settle these tasks, let {'a third' if people == 2 else 'one more'} person mark {which}."
 

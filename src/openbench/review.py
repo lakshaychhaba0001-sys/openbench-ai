@@ -111,6 +111,10 @@ def _read(path: Path) -> str:
         raise ConfigurationError(f"{path} is not UTF-8 text. Save it again as UTF-8.") from exc
 
 
+#: What people found of a model's answer to a task that they left open for at least one model.
+SOLVED, NOT_SOLVED, OPEN = "solved", "not_solved", "open"
+
+
 def solved_in_most(results: Iterable[bool | None]) -> bool | None:
     """Combine repetitions: solved in more than half of those that have a result.
 
@@ -1049,6 +1053,12 @@ def _people_results(
     * ``undecided``: somebody did, but left a point that matters open or marked it "unsure";
     * ``split``: exactly half of its people found a model's answer solved.
 
+    ``left_open`` says whose answer kept a task without a result, as ``{arm_id: "solved" | "not_solved"
+    | "open"}``. An answer is open if somebody left a point that matters open or "unsure", or if
+    nobody marked it although later answers in the file have marks. It is ``None`` for every other
+    task. That includes the end of the file that nobody has got to yet: the file is in random order, so
+    which tasks are there says nothing about a model.
+
     ``answers`` are the numbers of the task's answers in the review file. ``failed_points`` are the
     points that made a model fail in the eyes of at least half of these people. ``points`` are all
     points of the first answer, each kept if more than half of the people who marked it say so.
@@ -1104,6 +1114,27 @@ def _people_results(
             for position, point in enumerate(by_person[0]["points"] if by_person else [])
         ]
 
+    position = {entry["task_id"]: number for number, entry in enumerate(key["tasks"])}
+    last_marked = max((position[task_id] for task_id, _ in scored), default=-1)
+
+    def left_open(record_id: str, rows: Mapping[str, Mapping[str, bool | None]]) -> dict[str, str] | None:
+        found = {}
+        for arm in arms:
+            answers = [entry["task_id"] for entry in shown.get((record_id, arm), [])]
+            if any(position[answer] > last_marked for answer in answers):
+                return None
+            marked = [[scored[answer, r] for r in reviewers if (answer, r) in scored] for answer in answers]
+            results = [row[arm] for row in rows.values() if row[arm] is not None]
+            if any(not by_person or any(one["solved"] is None for one in by_person) for by_person in marked):
+                found[arm] = OPEN
+            elif 2 * sum(map(bool, results)) == len(results):  # nobody or as many for as against
+                found[arm] = ""
+            else:
+                found[arm] = SOLVED if 2 * sum(map(bool, results)) > len(results) else NOT_SOLVED
+        if OPEN not in found.values():
+            return None  # for example when two people shared the answers between them
+        return {arm: state or OPEN for arm, state in found.items()}
+
     out = []
     for record_id in key["sampling"]["record_ids"]:
         rows = {reviewer: {arm: result(reviewer, record_id, arm) for arm in arms} for reviewer in reviewers}
@@ -1121,6 +1152,7 @@ def _people_results(
             "people": len(people),
             "reason": reason,
             "solved": solved if people else None,
+            "left_open": None if people else left_open(record_id, rows),
             "failed_points": {
                 arm: failed_points(people, record_id, arm) for arm in arms if 2 * solved[arm] <= len(people)
             } if people else {},
