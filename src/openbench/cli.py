@@ -66,9 +66,10 @@ from openbench.metrics import create_metric
 from openbench.metrics.base import JudgeCallPlan
 from openbench.performance import (
     PricingConfig,
+    ceiling_tokens,
     check_pricing_file_entries,
-    estimate_local_tokens,
     format_cost_amount,
+    is_counted_high,
     load_pricing_file,
     summarize_arm_performance,
 )
@@ -2327,7 +2328,7 @@ def _estimate_model_cost(
     """The most the model's own requests can cost, and how its prompt tokens were counted."""
     total_requests = len(dataset) * repeat_count
     prompt_tokens = (
-        sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
+        sum(ceiling_tokens(record.prompt) for record in dataset) * repeat_count
     )
     # A system prompt is sent with every request (openai_compatible / anthropic / gemini).
     system_text = (
@@ -2337,7 +2338,7 @@ def _estimate_model_cost(
     )
     prompt_note = "prompt tokens estimated locally"
     if system_text:
-        prompt_tokens += estimate_local_tokens(str(system_text)) * total_requests
+        prompt_tokens += ceiling_tokens(str(system_text)) * total_requests
         prompt_note += ", system prompt included"
     return pricing.estimate_cost(prompt_tokens, total_requests * max_tokens), prompt_note
 
@@ -2623,23 +2624,28 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
 
     if max_cost is not None:
-        unpriced = [plan for plan in ceiling.not_counted if plan.pricing is None]
-        # A profile's llm_judge without prices could always run under a limit, so it still can.
-        if any(plan.metric != "llm_judge" or args.judge_model is not None for plan in unpriced):
-            print(
-                f"Error: --max-cost requires token prices for the judge too ({unpriced[0].judge}): an entry "
-                "in --pricing-file, or both prices in its metric_options.",
-                file=sys.stderr,
-            )
-            return 2
         for plan in ceiling.not_counted:
             reason = "it has no prices" if plan.pricing is None else f"its prices are in {plan.pricing.currency}"
+            # A profile's llm_judge could always run like this under a limit, so it still can.
+            if plan.metric != "llm_judge" or args.judge_model is not None:
+                print(
+                    f"Error: --max-cost requires token prices for the judge too, in {ceiling.currency}. It can't "
+                    f"limit {plan.judge}, because {reason}. Give them in --pricing-file or in its metric_options.",
+                    file=sys.stderr,
+                )
+                return 2
             print(
                 f"Note: --max-cost does not limit the judge of {plan.metric} (up to {plan.calls} call(s) "
                 f"with {plan.judge}), because {reason}.",
                 file=sys.stderr,
             )
 
+    high_side_note = (
+        "The prompts are counted on the high side for this language, and newer models often need far "
+        "fewer tokens. If you know that yours does, you can raise the limit."
+        if max_cost is not None and not ceiling.within(max_cost) and is_counted_high(record.prompt for record in items)
+        else ""
+    )
     if dry_run:
         print("Dry run summary:")
         print(f"Provider: {provider_name}")
@@ -2661,6 +2667,8 @@ def _handle_run(args: argparse.Namespace) -> int:
                 f"vs --max-cost {format_cost_amount(max_cost)} {ceiling.currency}: "
                 f"{verdict}"
             )
+            if high_side_note:
+                print(high_side_note)
         print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
         return 0
 
@@ -2671,6 +2679,8 @@ def _handle_run(args: argparse.Namespace) -> int:
             f"({ceiling.basis()}).",
             file=sys.stderr,
         )
+        if high_side_note:
+            print(high_side_note, file=sys.stderr)
         return 2
     # On standard error and before the first request, so nothing is spent before it was shown.
     for line in ceiling.lines():
