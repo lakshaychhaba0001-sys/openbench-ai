@@ -145,6 +145,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--model-version` |  |  |  | Model version or revision (default: latest or profile setting). |
 | `--temperature` |  |  |  | v0.6.0: generation temperature (>= 0); overrides generation.temperature. |
 | `--max-tokens` |  |  |  | v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens. |
+| `--reasoning-effort` |  |  | `low`, `medium`, `high` | v0.6.0: how much a reasoning model should think, sent as reasoning_effort; openai_compatible only. Overrides reasoning_effort in generation.extra_options. |
 | `--endpoint` |  |  |  | Optional provider HTTP endpoint (e.g. http://localhost:11434 for Ollama). |
 | `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or checklist_solved checklist when every task has a checklist, or profile setting). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
@@ -171,6 +172,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--limit` |  |  |  | v0.6.0: run only the first N items (>= 1), in dataset order, after the profile's filters; all of them if fewer than N are left. |
 | `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned requests, judge calls and cost ceiling without calling a model or writing files. |
 | `--seed` |  |  |  | *(v0.4.0)* generation base seed (repetition i uses seed + i); overrides generation.seed. |
+| `--variant` |  |  |  | v0.6.0: short name for this run's settings, for example terse-prompt or temp-0.7 (1 to 40 letters, digits, '.', '_' or '-'); comparisons show the run as MODEL [NAME]. It changes no request. |
 | `--experiment-id` |  |  |  | *(v0.4.0)* optional experiment ID recorded in run lineage. |
 | `--parent-experiment-id` |  |  |  | *(v0.4.0)* optional parent experiment ID recorded in run lineage. |
 
@@ -575,3 +577,48 @@ v0.6.0: let a model propose a checklist. Nothing uses it until you rename the fi
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices by model name, to show the highest cost before the request. |
 | `--max-cost` |  |  |  | v0.6.0: don't send the request if it could cost more than this; needs --pricing-file. |
 | `--dry-run` |  |  |  | v0.6.0: show what would be sent and what it could cost, without a request or a file. |
+
+## `openbench review`
+
+v0.6.0: let people mark checklist answers without knowing which model wrote them, and check the judge against them.
+
+## `openbench review create`
+
+v0.6.0: draw tasks at random from stored runs and write blind marking files.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--runs` | yes |  |  | v0.6.0: stored runs or repeat groups, one per model. |
+| `--experiments-dir` |  |  |  | v0.6.0: directory holding the runs (default: experiments). |
+| `--tasks` |  |  |  | v0.6.0: how many tasks to draw; people mark every model's answer to each (default: the number advised for the size of the test, from 50 to 300, or all if there are fewer). |
+| `--seed` |  |  |  | v0.6.0: seed for the draw and the order, to make the same files again (default: a secret random one, stored in the key). |
+| `--output` | yes |  |  | v0.6.0: folder for the files. |
+| `--reviewers` |  | `['reviewer_1', 'reviewer_2']` |  | v0.6.0: a short name for each person, not an email address. Each gets a marks-NAME.jsonl to fill in. |
+| `--dataset` |  |  |  | v0.6.0: the dataset with the checklists, if it isn't where the run found it. |
+| `--key-output` |  |  |  | v0.6.0: where to write the key that names the models (default: OUTPUT/tasks.key.json). |
+| `--overwrite` |  |  |  | v0.6.0: replace existing files. Files with marks in them are never replaced. |
+
+## `openbench review validate`
+
+v0.6.0: check filled-in marks files. Needs no key, so people can check their own.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `folder` | yes |  |  | v0.6.0: folder with tasks.jsonl and the marks files. |
+| `--marks` |  |  |  | v0.6.0: marks files to check (default: every marks-*.jsonl in the folder). |
+| `--format` |  | `text` | `text`, `json` | v0.6.0: output format (default: text). |
+
+## `openbench review report`
+
+v0.6.0: compare people with the judge and with each other, and correct the judge's solved rates.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `folder` | yes |  |  | v0.6.0: folder with the marks files and the key. |
+| `--marks` |  |  |  | v0.6.0: marks files to use (default: every marks-*.jsonl in the folder). |
+| `--key` |  |  |  | v0.6.0: the key file (default: FOLDER/tasks.key.json). |
+| `--output` |  |  |  | v0.6.0: folder for report.md and report.json (default: FOLDER). |
+| `--seed` |  | `0` |  | v0.6.0: seed for the intervals (default: 0). |
+| `--confidence-level` |  | `0.95` |  | v0.6.0: confidence level between 0.5 and 0.999 (default: 0.95). |
+| `--resamples` |  | `10000` |  | v0.6.0: number of bootstrap resamples (default: 10000). |
+| `--overwrite` |  |  |  | v0.6.0: replace an existing report. |
