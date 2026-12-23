@@ -227,6 +227,7 @@ def _validate(args: argparse.Namespace) -> int:
 
 def _report(args: argparse.Namespace) -> int:
     from openbench.integrity import compute_file_sha256
+    from openbench.people_verdict import settle_sentence
     from openbench.review import (
         KEY_FILE,
         TASKS_FILE,
@@ -271,6 +272,16 @@ def _report(args: argparse.Namespace) -> int:
     print("It names the models. Don't show it to anyone who is still marking.")
     if key["judge"] is None and len(report["models"]) > 1 and any(row["people"] for row in report["people_results"]):
         runs = " ".join(model["arm_id"] for model in report["models"])
+        split = [row for row in report["people_results"] if row["reason"] == "split"]
+        if split:
+            print(
+                f"People were split evenly on {len(split)} task(s), and a verdict leaves them out. "
+                + settle_sentence(
+                    sorted(number for row in split for number in row["answers"]),
+                    sum(1 for row in report["reviewers"].values() if row["answers_marked"]),
+                )
+                + " Do that before you look at the report or the verdict."
+            )
         print(
             "For a verdict by these marks alone, choose the gap before you open the report. 0.1 is 10 points:\n"
             f"  openbench verdict --runs {runs} --gap 0.1 --people {shlex.quote(str(data))}"

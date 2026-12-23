@@ -1043,16 +1043,23 @@ def _people_results(
     """What people found for each drawn task: how many count for it, and how many found it solved.
 
     A person counts for a task only with a result for every model's answer to it, so that all
-    models are marked by the same people. A task without such a person has ``people`` 0 and a
-    ``reason``: ``not_marked`` when nobody marked all of its answers, else ``undecided``, because a
-    point that matters was left open or marked "unsure". ``failed_points`` are the points that made
-    a model fail in the eyes of at least half of these people.
+    models are marked by the same people. A task that people didn't settle has a ``reason``:
+
+    * ``not_marked``: nobody marked all of its answers, so ``people`` is 0;
+    * ``undecided``: somebody did, but left a point that matters open or marked it "unsure";
+    * ``split``: exactly half of its people found a model's answer solved.
+
+    ``answers`` are the numbers of the task's answers in the review file. ``failed_points`` are the
+    points that made a model fail in the eyes of at least half of these people.
     """
     arms = [model["arm_id"] for model in key["models"]]
     shown: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for entry in sorted(key["tasks"], key=lambda entry: entry["repetition_index"]):
         shown.setdefault((entry["record_id"], entry["arm_id"]), []).append(entry)
     empty = Counter((entry["record_id"], entry["arm_id"]) for entry in key["not_shown"])
+    numbers: dict[str, list[int]] = {}
+    for number, entry in enumerate(key["tasks"], start=1):
+        numbers.setdefault(entry["record_id"], []).append(number)
     scored = {
         (entry["task_id"], reviewer): score_checklist(
             parse_checklist(entry["checklist"]), marks[entry["task_id"], reviewer].points, pass_mark=pass_mark
@@ -1092,10 +1099,15 @@ def _people_results(
         solved = {arm: sum(bool(rows[person][arm]) for person in people) for arm in arms}
         answers = [entry["task_id"] for arm in arms for entry in shown.get((record_id, arm), [])]
         all_marked = any(all((answer, reviewer) in scored for answer in answers) for reviewer in reviewers)
+        if people:
+            reason = "split" if any(2 * count == len(people) for count in solved.values()) else None
+        else:
+            reason = "undecided" if all_marked else "not_marked"
         out.append({
             "record_id": record_id,
+            "answers": numbers.get(record_id, []),
             "people": len(people),
-            "reason": None if people else "undecided" if all_marked else "not_marked",
+            "reason": reason,
             "solved": solved if people else None,
             "failed_points": {
                 arm: failed_points(people, record_id, arm) for arm in arms if 2 * solved[arm] <= len(people)

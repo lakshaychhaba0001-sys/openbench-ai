@@ -13,8 +13,9 @@ from openbench import ExperimentManager
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.metrics import METRIC_REGISTRY
+from openbench.people_verdict import METRIC, UNEVEN_SPLITS, _result
 from openbench.report_verdict import render_verdict, verdict_report
-from openbench.review import _people_results, _people_solved
+from openbench.review import _people_results
 from openbench.stats import mcnemar_exact
 
 RUNS = ["run_a1", "run_b1"]
@@ -88,7 +89,7 @@ def test_one_person_gives_a_verdict_without_a_judge(tmp_path, capsys):
     assert "model-a solved more of these tasks: 39 of 40, against 20 for model-b." in page
     assert "40 tasks compared, marked by people with the checklist." in page
     assert "## How the answers were marked\n\nMarked by 1 person, without a judge" in page
-    assert "All tasks that every model answered were included. No task was marked by a second person" in page
+    assert "If you chose those tasks yourself, the result speaks for them only. No task was marked by a second" in page
     assert "How the judge was checked" not in page and "No AI judge" not in page
     assert "not solved. Missed: Gives the time as 5 to 7 working days; Polite and easy to read" in page
     assert "Did what it must not: Promises something the policy doesn't allow" in page
@@ -174,7 +175,8 @@ def test_a_random_part_of_the_tasks(tmp_path):
     manager = two_runs(tmp_path, 60, set(), {1})
     payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, RUNS, "--tasks", "25"))
     page = render_verdict(payload, "markdown")
-    assert payload["tasks_compared"] == 25 and "The 25 tasks were drawn at random from 60." in page
+    assert payload["tasks_compared"] == 25 and "The 25 tasks were drawn at random from 60. No task was marked" in page
+    assert "If you chose those tasks" not in page and "could be compared" not in page
     assert payload["left_out"] == {}  # tasks that weren't drawn aren't missing
 
 
@@ -186,11 +188,18 @@ def changed(report: Path, change) -> Path:
     return path
 
 
-def test_tasks_that_were_not_drawn_at_random(tmp_path):
-    manager = two_runs(tmp_path, 10, set(), {1})
-    report = mark(manager, tmp_path, {"ana": one_person})
-    payload = by_people(manager, changed(report, lambda data: data["sampling"].update(method="picked_by_hand")))
-    assert "weren't drawn at random, so this result speaks for these tasks only." in render_verdict(payload, "markdown")
+def test_a_drawn_part_that_was_only_partly_marked(tmp_path):
+    """Chance drew the tasks, but not the ones that got marked."""
+    manager = two_runs(tmp_path, 60, set(), {1})
+    prompts = {f"{1000 + i}" for i in range(0, 60, 2)}
+    report = mark(manager, tmp_path, {
+        "ana": lambda prompt, answer, point: "" if any(p in prompt for p in prompts) else honest(answer, point)
+    }, RUNS, "--tasks", "25")
+    payload = by_people(manager, report)
+    count = payload["tasks_compared"]
+    assert 0 < count < 25
+    assert (f"The 25 tasks were drawn at random from 60. {count} of the 25 could be compared. Chance didn't decide which "
+            "ones, so the result speaks for those only.") in render_verdict(payload, "markdown")
 
 
 def test_tasks_that_could_not_be_marked_are_named(tmp_path):
@@ -222,14 +231,102 @@ def test_two_people_who_disagree(tmp_path):
 
     report = mark(manager, tmp_path, {"ana": one_person, "ben": strict})
     payload = by_people(manager, report)
-    # Task 7 is split evenly for both models: not solved for either, so no model gains from it.
+    # People are split evenly on task 7, so it is left out for both models. It says nothing about them.
     assert {m["label"]: m["solved"] for m in payload["models"]} == {"model-a": 29, "model-b": 27}
+    assert payload["tasks_compared"] == 29
     assert (payload["people"]["tasks_disagreed"], payload["people"]["tasks_split_evenly"]) == (1, 1)
+    assert "Left out: 1 of the 30 tasks to mark, because people were split evenly on them." in (
+        warnings(payload)["tasks_not_settled_by_people"])
     page = render_verdict(payload, "markdown")
     assert "Marked by 2 people" in page
-    assert "30 of the 30 compared tasks were marked by more than one person. On 1 of them, people disagreed" in page
+    assert "30 of the 30 tasks with a result were marked by more than one person. On 1 of them, people disagreed" in page
+    assert "People were split evenly on 1 answer of model-a and 1 of model-b. To settle these tasks, let a third" in page
     rates = {r["arm_id"]: r["solved_rate"] for r in json.loads(report.read_text(encoding="utf-8"))["people_rates"]}
     assert rates["run_a1"] == pytest.approx(29.5 / 30)  # the review report keeps the average
+
+
+def split_report(report: Path, splits: dict[str, set[int]]) -> Path:
+    """Let one of two people miss a point in these right answers, straight in the report."""
+    wanted = {arm: {f"support_{number:03d}" for number in numbers} for arm, numbers in splits.items()}
+
+    def change(data):
+        for row in data["people_results"]:
+            for arm, records in wanted.items():
+                if row["record_id"] in records:
+                    assert row["people"] == 2
+                    row["solved"][arm], row["reason"] = 1, "split"
+
+    return changed(report, change)
+
+
+def test_a_split_on_one_model_leaves_the_task_out_for_all(tmp_path):
+    manager = two_runs(tmp_path, 40, set(range(30, 40)), set(range(20, 40)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person})
+    payload = by_people(manager, split_report(report, {"run_a1": {0, 1, 2, 3, 4, 5}, "run_b1": {6}}))
+    # Before, the six splits counted against model-a only: 24 of 40 instead of 23 of 33.
+    assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {"model-a": (23, 33), "model-b": (13, 33)}
+    assert payload["people"]["split_answers"] == {"run_a1": 6, "run_b1": 1}
+    message = warnings(payload)["people_split_evenly"]
+    assert "People were split evenly on 6 answers of run_a1 and 1 of run_b1." in message
+    assert "People disagreed much more often about run_a1 than about run_b1. That can count against run_a1 or for it" in message
+    assert "tasks split" not in message  # 7 of 40 are fewer than one in five
+    assert "much more often about model-a than about model-b" in render_verdict(payload, "markdown")
+
+
+def test_many_splits_are_named_and_even_ones_blame_no_model(tmp_path):
+    manager = two_runs(tmp_path, 60, set(), set(range(50, 60)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--tasks", "60")
+    splits = {"run_a1": set(range(0, 12)), "run_b1": set(range(12, 24))}
+    payload = by_people(manager, split_report(report, splits))
+    message = warnings(payload)["people_split_evenly"]
+    assert "With 24 of 60 tasks split, the result rests on the tasks that are easier to mark." in message
+    assert "much more often" not in message
+    # 48 answers are too many for a sentence.
+    assert "just the 48 answers under 'answers_to_settle' in the JSON" in message
+    assert len(payload["people"]["answers_to_settle"]) == 48
+
+
+def test_a_split_on_every_task_settles_nothing(tmp_path):
+    manager = two_runs(tmp_path, 8, set(), set())
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": lambda *_: "no"})
+    payload = by_people(manager, report)
+    assert payload["tasks_compared"] == 0 and payload["outcome"] == "no_comparison"
+    page = render_verdict(payload, "markdown")
+    assert "Left out: 8 of the 8 tasks to mark, because people were split evenly on them.\n" in page
+    assert "None of them could be compared." in page and "the result rests on" not in page
+
+
+def test_a_third_person_settles_just_the_split_tasks(tmp_path, capsys):
+    """The steps that the page names: add a person with ``create``, who marks only the named answers."""
+    manager = two_runs(tmp_path, 30, set(), {1, 2})
+
+    def strict(prompt, answer, point):
+        return "no" if "1007" in prompt and point == "action" else honest(answer, point)
+
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": strict})
+    printed = capsys.readouterr().out
+    advice = next(line for line in printed.splitlines() if line.startswith("People were split evenly on 1 task"))
+    assert "let a third person mark just ANSWER" in advice and "model-" not in advice
+    named = by_people(manager, report)["people"]["answers_to_settle"]
+    assert len(named) == 2 and f"ANSWER {named[0]} and {named[1]} of the review file" in advice
+
+    folder = report.parent
+    seed = json.loads((folder / "tasks.key.json").read_text(encoding="utf-8"))["seed"]
+    assert main(["review", "create", "--runs", *RUNS, "--experiments-dir", str(manager.root), "--output", str(folder),
+                 "--seed", str(seed), "--reviewers", "cem", "--overwrite"]) == 0
+    sheet = folder / "marks-cem.jsonl"
+    lines = sheet.read_text(encoding="utf-8").splitlines()
+    text = (folder / "tasks.txt").read_text(encoding="utf-8")
+    for number in named:
+        row = json.loads(lines[number - 1])
+        assert f"ANSWER {number} of 60    task_id {row['task_id']}" in text
+        row["points"] = {point: "no" if point == "no_promise" else "yes" for point in row["points"]}
+        lines[number - 1] = json.dumps(row)
+    sheet.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert main(["review", "report", str(folder), "--resamples", "200", "--overwrite"]) == 0
+    payload = by_people(manager, report)
+    assert payload["tasks_compared"] == 30 and "people_split_evenly" not in warnings(payload)
+    assert {m["label"]: m["solved"] for m in payload["models"]} == {"model-a": 30, "model-b": 28}
 
 
 def test_with_three_people_the_majority_decides(tmp_path):
@@ -261,38 +358,57 @@ def test_repetitions_count_once(tmp_path):
     assert spend[groups[1]]["cost_per_solved"] == pytest.approx(spend[groups[0]]["cost_per_solved"] * 10 / 8)
 
 
-def test_equal_models_are_rarely_called_different():
-    """600 invented tests with two equal models and two people who slip, skip and split.
+def simulated(sims: int, count: int, slips: list[dict[str, float]], seed: int) -> tuple[int, int]:
+    """Tests with two equal models. Return the wrong "better" results, and those without a warning.
 
-    The marks go through the rule for several people, and then the paired test. At 5%, more than
-    7.5% wrong "better" results would come up by chance less than once in 200 such simulations.
+    ``slips`` says for each person how often they miss that a model's right answer is right. They
+    accept wrong answers half as often. The marks go through the real rule and the real test.
     """
-    rng = random.Random(20261223)
+    rng = random.Random(seed)
     point = {"id": "p", "text": "Does it", "marks": 1, "must_pass": False, "avoid": False, "quote": False}
 
     class Mark:
         def __init__(self, found):
             self.points = {"p": found}
 
-    wrong = 0
-    for _ in range(600):
-        key = {"models": [{"arm_id": "a"}, {"arm_id": "b"}], "not_shown": [], "tasks": [],
-               "sampling": {"record_ids": [str(i) for i in range(50)]}}
+    wrong = silent = 0
+    for _ in range(sims):
+        records = [str(i) for i in range(count)]
+        key = {"models": [{"arm_id": "a"}, {"arm_id": "b"}], "not_shown": [], "tasks": [], "sampling": {"record_ids": records}}
         marks = {}
-        for record in key["sampling"]["record_ids"]:
+        for record in records:
             easy = rng.random()
             for arm in "ab":
                 task = f"{record}{arm}"
                 key["tasks"].append({"task_id": task, "record_id": record, "arm_id": arm, "repetition_index": 0, "checklist": [point]})
                 truth = rng.random() < easy
-                for person, slip in (("x", 0.1), ("y", 0.25)):
-                    found = truth != (rng.random() < slip)
+                for person, slip in enumerate(slips):
+                    found = truth != (rng.random() < (slip[arm] if truth else slip[arm] / 2))
                     if rng.random() < 0.95:
-                        marks[task, person] = Mark(None if rng.random() < 0.05 else found)
-        solved = _people_solved(_people_results(key, marks, ["x", "y"], 0.7), ["a", "b"])
-        pairs = [(solved["a"][r] > 0.5, solved["b"][r] > 0.5) for r in solved["a"] if solved["a"][r] is not None]
-        wrong += mcnemar_exact(sum(a and not b for a, b in pairs), sum(b and not a for a, b in pairs)).p_value <= 0.05
+                        marks[task, str(person)] = Mark(None if rng.random() < 0.05 else found)
+        rows = _people_results(key, marks, [str(i) for i in range(len(slips))], 0.7)
+        pairs = [tuple(_result(row, arm)[METRIC].passed for arm in "ab") for row in rows if not row["reason"]]
+        if mcnemar_exact(pairs.count((True, False)), pairs.count((False, True))).p_value <= 0.05:
+            split = [sum(row["reason"] == "split" and 2 * row["solved"][arm] == row["people"] for row in rows) for arm in "ab"]
+            wrong += 1
+            silent += not (max(split) >= UNEVEN_SPLITS and max(split) >= 2 * min(split))
+    return wrong, silent
+
+
+def test_equal_models_are_rarely_called_different():
+    """At 5%, more than 7.5% would come up by chance less than once in 200 such simulations."""
+    wrong, _ = simulated(600, 50, [{"a": 0.1, "b": 0.1}, {"a": 0.25, "b": 0.25}], seed=20261223)
     assert wrong / 600 <= 0.075
+
+
+def test_a_model_whose_answers_are_harder_to_mark():
+    """The rule can't remove this lean completely, but the warning is there when it misleads.
+
+    With these seeds, counting a split as not solved gives a wrong "better" in 84 of 300 tests.
+    """
+    wrong, silent = simulated(300, 100, [{"a": 0.2, "b": 0.05}] * 2, seed=20261224)
+    assert wrong / 300 <= 0.15
+    assert silent / 300 <= 0.075
 
 
 # --- wrong input ------------------------------------------------------------------------------
@@ -322,6 +438,8 @@ def test_wrong_options_and_files(tmp_path, capsys):
     refused(lambda data: data["people_results"][0].update(record_id="other"), "names tasks that run_a1 doesn't have")
     with pytest.raises(ConfigurationError, match="Use either"):
         by_people(manager, report, review=report)
+    refused(lambda data: data["sampling"].update(method="picked_by_hand"), "drawn in an unknown way")
+    refused(lambda data: data["people_results"][0].update(reason="split"), "damaged")
     broken = tmp_path / "broken.json"
     broken.write_text("{", encoding="utf-8")
     with pytest.raises(ConfigurationError, match="isn't a JSON file"):

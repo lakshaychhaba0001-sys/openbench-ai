@@ -83,15 +83,22 @@ The tests and the wording are the same as for any other verdict. What is differe
 
 - **Only marked tasks count.** `review create` draws a number of tasks at random, and `--tasks` changes
   that number. A task counts if at least one person settled every model's answer to it. The report says how many
-  tasks were left out and why: nobody finished them, or a point that decides was marked "unsure".
-- **Several people:** a task counts as solved when more than half of the people who count for it found it
-  solved. Exactly half counts as not solved, for every model alike. The report says how often people disagreed.
-  The review report shows the average over people instead, so its rates can differ a little.
+  tasks were left out and why: nobody finished them, a point that decides was marked "unsure", or people were
+  split evenly.
+- **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
+  evenly are left out and counted, because calling them not solved would count against a model whose answers are
+  harder to mark. The review report shows the average over people instead, so its rates can differ a little.
+- **Let a third person settle the split tasks.** With two people, a quarter to a half of the tasks can be split.
+  `review report` names the answers that one more person should mark, and nothing else. Do this before you look
+  at the report or the verdict. [Add the person](checking_the_judge.md#good-to-know) with the same `--seed`.
+- **Watch for splits on one model.** The report counts them for each model, and warns if people disagreed much more
+  often about one of them. Leaving these tasks out doesn't remove the lean completely.
 - **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
   `--review` is the other way round: the judge decides, and people check it.
 - **Choose the gap before you open the review report**, because that report shows the solved rates.
-- **Mark with care.** Random slips make two models look more alike than they are. They rarely make a wrong
-  "better", but they can hide a difference, so a tie is only as good as the marking.
+- **Mark with care.** Random slips make two models look more alike than they are, so a tie is only as good as the
+  marking. They rarely make a wrong "better" if people slip equally often for every model. If one model's
+  answers are harder to mark, they can.
 - **Mark once.** Decide how many tasks to mark before you start, as with any other test.
 
 In the JSON, `people` holds the number of people, the tasks that were left out, and what they found for each
