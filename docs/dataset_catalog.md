@@ -59,7 +59,7 @@ about these tasks, because a good reply can be worded in many ways.
 
 When you write your own checklists, let someone else mark a few answers with them, without
 seeing your marks. Where the two of you differ, the wording is usually the cause. These points
-were reworded after such a check:
+were reworded after a second, blind marking of this set:
 
 | Before | After | Why |
 | --- | --- | --- |
