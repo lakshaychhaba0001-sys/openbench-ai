@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import count
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -33,7 +34,7 @@ from openbench.reuse import AnswerDays, StoredAnswers, StoredRuns, days_of
 from openbench.security import sanitize_error_message
 from openbench.spend_guard import SpendGuard
 from openbench.stats import BINARY_EXACT_MAX_N, mcnemar_exact
-from openbench.verdict import _is_solved_or_not, _points, decide
+from openbench.verdict import _is_solved_or_not, decide
 
 if TYPE_CHECKING:
     from openbench.adapters.base import BaseModelAdapter
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
 
 #: Providers that refuse to send a request without an API key.
 _KEY_NEEDED = ("anthropic", "gemini")
+_KEY_NEEDED_HOSTS = ("api.openai.com",)
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
@@ -161,6 +163,12 @@ class PickPlan:
             return None
         return round(math.fsum(amount for _, amount in self._amounts()), 6)
 
+    @property
+    def unknown_costs(self) -> list[str]:
+        """The part of :attr:`unpriced` that isn't on this computer, so it may cost something."""
+        here = {who for who, where, _ in self.destinations if "this computer" in where}
+        return [name for name in self.unpriced if name not in here]
+
     def blockers(self) -> list[str]:
         """Why a real run would be refused before its first request. Empty when it can start."""
         found = list(self.missing)
@@ -252,7 +260,7 @@ class PickPlan:
         else:
             lines.append(f"Solved means: whatever the metric {self.metric} counts as solved")
         if self.gap is not None:
-            lines.append(f"Smallest difference that matters to you: {_points(self.gap)}")
+            lines.append(f"Smallest difference that matters to you: {_percentage_points(self.gap)}")
         rows = [
             (m.model.label, "nothing to ask" if m.requests == 0 else f"{m.requests} requests",
              _stored_in_words(m.stored) if m.stored else
@@ -316,6 +324,11 @@ def _stored_in_words(stored: StoredAnswers) -> str:
     return f"{text}, paid then: {' and '.join(then)}" if then else text
 
 
+def _percentage_points(gap: float) -> str:
+    text = f"{100 * gap:.6g}"
+    return f"{text} percentage point{'' if text == '1' else 's'}"
+
+
 def _up_to(amount: Any, currency: str | None) -> str:
     return f"up to {format_cost_amount(amount)} {currency}"
 
@@ -373,7 +386,8 @@ def plan_pick(
     from openbench.cli import _estimate_model_cost
 
     if len(models) < 2:
-        raise ConfigurationError("a comparison needs at least two models")
+        hint = ". Separate the names with a space" if any("," in m.provider.model_name for m in models) else ""
+        raise ConfigurationError(f"a comparison needs at least two models{hint}")
     seen: set[tuple[Any, ...]] = set()
     settings: dict[tuple[Any, ...], str] = {}
     for model in models:
@@ -406,11 +420,20 @@ def plan_pick(
             f"the metric '{metric}' doesn't say solved or not solved, and the verdict needs that. Use "
             "checklist_solved for tasks with a checklist, or accuracy or exact_match for tasks with an answer."
         )
+    scorer = next(m for m, name in zip(evaluator.metrics, evaluation.metric_names, strict=True) if name == metric)
+    without = [
+        record.id for record in evaluator._apply_configured_filters(dataset)
+        if record.checklist and not record.has_reference and not scorer.has_own_reference(record)
+    ]
+    if without and scorer.needs_reference:
+        raise ConfigurationError(
+            f"the metric '{metric}' compares with a sample answer, and {len(without)} of {len(dataset)} tasks have only "
+            f"a checklist (for example '{without[0]}'). Leave the metric out, so that a judge marks the checklists."
+        )
     evaluator.check_dataset(dataset)
     records = evaluator._apply_configured_filters(dataset)
     if len(records) < 2:
         raise ConfigurationError(f"a comparison needs at least two tasks, and there is {len(records)}")
-    scorer = next(m for m, name in zip(evaluator.metrics, evaluation.metric_names, strict=True) if name == metric)
     unscorable = _try_metric(scorer, records)
     # A trial verdict on two invented tasks: a wrong gap, alpha or resamples is told now.
     decide(
@@ -544,9 +567,10 @@ def _key_notes(services: Sequence[tuple[str, BaseModelAdapter, str]]) -> tuple[l
         endpoint = getattr(provider, "endpoint", None)
         if not variable or os.environ.get(variable, "").strip():
             continue
-        if provider.provider_name in _KEY_NEEDED:
+        host = urlparse(str(endpoint)).hostname if endpoint else None
+        if provider.provider_name in _KEY_NEEDED or host in _KEY_NEEDED_HOSTS:
             missing.append(f"{who} needs an API key, and the environment variable {variable} isn't set.")
-        elif endpoint and urlparse(str(endpoint)).hostname not in _LOCAL_HOSTS:
+        elif host and host not in _LOCAL_HOSTS:
             warnings.append(f"{who} gets no API key, because the environment variable {variable} isn't set.")
     return missing, warnings
 
@@ -582,6 +606,16 @@ class ModelRun:
     error: str | None = None
     #: The cost limit was reached during this model, so some answers or their marks are missing.
     cut_short: bool = False
+    #: Answers that the judge couldn't mark.
+    unmarked: int = 0
+    #: The provider didn't accept the API key.
+    key_refused: bool = False
+
+    @property
+    def how_far(self) -> str:
+        """``"3 of 8 answered"``, and how many were marked if the judge is what failed."""
+        text = f"{self.answered} of {self.expected} answered"
+        return f"{text}, {self.answered - self.unmarked} marked" if self.unmarked else text
 
     @property
     def is_complete(self) -> bool:
@@ -666,6 +700,8 @@ def run_pick(
         runs.append(run)
         if guard is not None and guard.stopped:
             problems.append(guard.message())
+        elif run.key_refused:
+            problems.append(f"Stopped, because the API key for {run.label} wasn't accepted.")
         elif failure is not None:
             problems.append(f"Stopped at {run.label}: {failure}")
     if not_asked:
@@ -696,6 +732,42 @@ def _arms(manager: ExperimentManager, identifiers: Sequence[str]) -> list[Any]:
     from openbench.paired import ComparisonArm
 
     return [ComparisonArm.from_experiments(manager, identifier) for identifier in identifiers]
+
+
+def _key_was_refused(record: ExperimentRecord) -> bool:
+    try:
+        logs = (Path(record.run_dir) / "logs.jsonl").read_text(encoding="utf-8")
+        return any(json.loads(line).get("key_refused") is True for line in logs.split("\n") if line.strip())
+    except (OSError, ValueError):
+        return False
+
+
+def refused_keys(plan: PickPlan) -> list[str]:
+    """Models and judges whose provider doesn't accept the API key, in sentences.
+
+    Asks each provider for its list of models, once for each address and key. That costs nothing
+    and sends no task, so a wrong key is known before the first model is paid for. A provider that
+    gives its list to anyone, or has none, isn't noticed here: then the run stops at its first
+    refusal.
+    """
+    asked = {judge.judge for m in plan.models for judge in m.ceiling.judges if judge.calls}
+    services = [(m.model.label, m.model.provider) for m in plan.models if m.requests]
+    services += [
+        (f"{name} (judge)", judge)
+        for name, judge in _judge_adapters(Evaluator(config=plan.evaluation)).items() if name in asked
+    ]
+    found = []
+    seen = set()
+    for who, provider in services:
+        variable = getattr(provider, "_api_key_env", None)
+        account = (provider.provider_name, getattr(provider, "endpoint", None), variable)
+        if not variable or account in seen:
+            continue
+        seen.add(account)
+        health = provider.check_connection()
+        if not health.available and "was rejected (HTTP 401)" in health.message:
+            found.append(f"{who}: {health.message}")
+    return found
 
 
 def _ask(
@@ -737,7 +809,14 @@ def _ask(
     error = failure or next((e for e in map(first_run_error, stored) if e), None)
     identifier = (stored[0].repeat_group_id or stored[0].run_id) if stored else None
     cut_short = guard is not None and guard.stopped and (answered < step.answers or unmarked > 0)
-    run = ModelRun(step.model.label, identifier, answered, step.answers, error, cut_short)
+    if failure is not None and not stored and cache is not None and plan.repetitions == 1:
+        # A judge that fails on every call leaves no stored run. The answers are in the cache.
+        records = Evaluator(config=plan.evaluation)._apply_configured_filters(plan.dataset)
+        answered = unmarked = len(_in_cache(records, step.model.provider, cache, plan.generation_base_seed))
+    run = ModelRun(
+        step.model.label, identifier, answered, step.answers, error, cut_short, unmarked,
+        key_refused=any(map(_key_was_refused, stored)),
+    )
     if failure is None:
         tell(f"  {answered} of {step.answers} answered -> {identifier}")
         if error and not run.is_complete:
