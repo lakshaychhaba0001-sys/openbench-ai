@@ -107,10 +107,10 @@ metric_options:
 ### When to Use
 - Tasks with structured or semi-structured outputs (e.g., extracted numbers, dates, IDs, or formatted answers) where multiple valid surface forms match a pattern.
 
-## `llm_judge`
-
-A judge model scores each response against a rubric; the score is normalised to [0, 1]. Judge failures are left out of the means, not scored 0. Options, cache and limits: [llm_judge.md](llm_judge.md#the-llm_judge-metric-score-every-response-against-a-rubric).
-
 ## `checklist_solved` and `checklist`
 
 A judge model marks each point of a task's checklist and quotes the words that prove it. `checklist_solved` is 1 when every must-pass point is kept and the answer earned enough marks, else 0. `checklist` is the share of the marks earned, from 0 to 1. A point that couldn't be marked is unscored, never 0. Format, options and limits: [checklists.md](checklists.md#let-a-judge-model-mark-the-points).
+
+## `llm_judge`
+
+A judge model scores each response against a rubric; the score is normalised to [0, 1]. Judge failures are left out of the means, not scored 0. Options, cache and limits: [llm_judge.md](llm_judge.md#the-llm_judge-metric-score-every-response-against-a-rubric).
