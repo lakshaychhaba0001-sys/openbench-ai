@@ -96,6 +96,28 @@ metric_options:
     # completion_cost_per_1k_tokens: 1.5
 ```
 
+### Name the judge on the command line
+
+`openbench run` and `openbench evaluate` can use a judge without a profile (new in v0.6.0):
+
+```bash
+openbench run --dataset datasets/reasoning/sample.jsonl --provider ollama --model llama3.2 \
+  --metrics llm_judge --judge-model ollama=qwen2.5:7b
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--judge-model NAME` or `PROVIDER=NAME` | The judge. Without a provider it is `openai_compatible`, or the profile's. The text is split at the first `=`, so a name that has one needs its provider in front. |
+| `--judge-endpoint URL` | Where the judge is, if not at its provider's usual address. |
+| `--judge-api-key-env NAME` | The name of the variable that holds the judge's key, never the key itself. |
+| `--pass-mark SHARE` | Only for the [checklist metrics](checklists.md). |
+| `--pricing-file FILE` | The same [file of prices](performance_monitoring.md#prices-for-several-models-in-one-file) as for the models. The judge needs an entry in it. |
+
+The options apply to `llm_judge`, `checklist_solved` and `checklist`, and they win over
+`metric_options` in a profile. When you name another judge than the profile's, the profile's
+prices and `model_version` are left out, because they belong to its own judge. When you name
+another provider, so are its endpoint and its key variable.
+
 - **Parsing is `strict`** (the only mode for now): the first non-empty line must contain exactly
   one number, an integer within the scale. `4/5`, `3 or 4` and `4.5` are unparsed.
 - **Judge failures are not zeros.** A failed or unparsed judge call says nothing about the answer.
@@ -107,14 +129,20 @@ metric_options:
   responses are penalised as for every metric).
 - **Cost.** The number of planned judge calls is printed to stderr before any call, with an
   estimate (marked as one) only when you supply prices. `openbench run --dry-run` prints the most
-  judge calls a run can make. Token counts from the provider are in `details`.
+  judge calls a run can make. With prices for the judge, its ceiling is part of the run's
+  [cost ceiling](performance_monitoring.md#the-judge-is-part-of-the-ceiling) and of `--max-cost`.
+  Token counts from the provider are in `details`.
 - **Cache.** Judge calls are cached in their own directory (`cache_dir`, default
   `.openbench_judge_cache`), separate from the model cache. The key covers the judge provider,
   model, generation settings and the full prompt, so a different rubric, scale or `show_reference`
   makes new calls.
 - **Provenance.** `config_summary()` records the judge provider, model, model version, generation
   settings, prompt version (`rubric-v1`) and a SHA-256 over the template, rubric, scale and
-  `show_reference`. Runs with different hashes are not comparable.
+  `show_reference`. Runs with different hashes are not comparable. A new price for the same judge
+  changes no score, so it doesn't stand in the way of a comparison.
+- **Resuming.** A run doesn't store the name of the judge's key variable. If you gave one and the
+  judge isn't on this machine, `openbench runs resume` asks for it before any request:
+  `openbench runs resume run_<id> --judge-api-key-env JUDGE_API_KEY`.
 
 ## Limits
 
