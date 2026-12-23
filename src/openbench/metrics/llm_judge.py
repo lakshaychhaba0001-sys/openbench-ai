@@ -231,11 +231,11 @@ class LLMJudgeMetric(BaseMetric):
         repetitions: int = 1,
     ) -> JudgeCallPlan:
         """One call per response, as if every response is judged and is as long as allowed (v0.6.0)."""
-        from openbench.performance import estimate_local_tokens
+        from openbench.performance import ceiling_tokens
 
         calls = len(records) * repetitions
         prompt_tokens = sum(
-            estimate_local_tokens(self.build_prompt(record, "")) + max_response_tokens for record in records
+            ceiling_tokens(self.build_prompt(record, "")) + max_response_tokens for record in records
         )
         return JudgeCallPlan(
             metric=self.name,
@@ -250,7 +250,7 @@ class LLMJudgeMetric(BaseMetric):
         from openbench.cache import ResponseCache
         from openbench.dataset import Dataset
         from openbench.execution import ExecutionConfig, ExecutionEngine
-        from openbench.performance import estimate_local_tokens, format_cost_amount
+        from openbench.performance import ceiling_tokens, format_cost_amount
 
         self._scores = {}
         self._judge_stats = {}
@@ -271,7 +271,7 @@ class LLMJudgeMetric(BaseMetric):
         planned = len(records)
         message = f"llm_judge: {planned} judge call(s) planned with {self.judge.provider_name}/{self.judge.model_name}"
         if self.pricing is not None:
-            prompt_tokens = sum(estimate_local_tokens(r.prompt) for r in records)
+            prompt_tokens = sum(ceiling_tokens(r.prompt) for r in records)
             completion_tokens = planned * int(self.judge.generation_config.max_tokens)
             est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
             amount = format_cost_amount(est["estimated_total_cost"])
