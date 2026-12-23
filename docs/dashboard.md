@@ -163,6 +163,16 @@ The **Tokens** column shows the run total, with `(est.)` for locally estimated o
 counts. A dash means usage or cost data is unavailable, for example when pricing or
 `performance.json` is missing.
 
+### See how a score moved
+
+Open **Filters** and choose one model and one dataset. When at least two completed runs match, a
+**Trend** table appears above the runs, with the oldest run first. It shows each score, the change
+from the run before, and the estimated cost.
+
+A dash in place of a change means that the two runs can't be compared: they answered other tasks,
+or the metric's version, its options or the text normalization changed. A new price for a judge
+model doesn't matter. A change can also be luck: `openbench analyze` tells you how sure it is.
+
 ### Safety
 
 - **Read-only.** It only reads files; it answers `GET` and `HEAD` and refuses everything else.

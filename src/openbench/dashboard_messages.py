@@ -69,6 +69,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "every_run": "Response in every run",
         "score_changed": "Score changed",
         "valid_scores": "At least two valid scores",
+        "trend": "Trend",
+        "trend_hint": "Oldest first. Beside each score is the change from the run before, or a dash if the two can't be compared because the tasks or the scoring changed.",
         # Run list and details
         "model_run": "Model / Run",
         "items": "Items",
@@ -230,6 +232,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "every_run": "各轮均有回答的题目",
         "score_changed": "得分有变化",
         "valid_scores": "至少有两次有效得分的题目",
+        "trend": "趋势",
+        "trend_hint": "从最早的运行开始。得分旁是与上一次运行相比的变化；如果题目或评分方式不同，无法比较，则显示“—”。",
         # Run list and details
         "model_run": "模型 / 运行",
         "items": "题量",

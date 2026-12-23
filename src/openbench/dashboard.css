@@ -206,6 +206,8 @@ td a:hover { text-decoration: none; }
 td a:hover b, td a:hover small { color: var(--accent); }
 .run-table td:nth-child(1) { min-width: 164px; max-width: 284px; }
 .run-table td:first-child a { display: block; }
+.trend-table td { white-space: nowrap; }
+.trend-table .change { margin-left: 6px; padding: 1px 7px; }
 .rep { display: inline-block; padding: 1px 5px; margin-left: 7px; font: 540 11px/1.45 system-ui, sans-serif; border-radius: 4px; background: var(--quiet); color: var(--subtle); white-space: nowrap; }
 .run-table td:nth-child(1) small, .run-table td:nth-child(8), .entry a + small,
 .run-table td:nth-child(9) { font-size: 12px; }

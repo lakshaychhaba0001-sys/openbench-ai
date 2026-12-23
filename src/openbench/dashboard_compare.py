@@ -12,6 +12,7 @@ from openbench.experiments import ExperimentManager, ExperimentRecord
 from openbench.html_report import esc
 from openbench.itemscores import metric_version_of
 from openbench.judging import comparable_options
+from openbench.metrics import METRIC_REGISTRY
 from openbench.reporting_v040 import fmt
 
 
@@ -44,6 +45,39 @@ def _same_dataset(a: ExperimentRecord, b: ExperimentRecord) -> bool:
     return (
         a.dataset_checksum not in ("", "unknown", None) and a.dataset_checksum == b.dataset_checksum
     )
+
+
+def same_tasks(a: ExperimentRecord, b: ExperimentRecord) -> bool:
+    """Whether two runs took the same tasks from the same dataset, so that a change means something."""
+    chosen_a = (a.lineage or {}).get("selected_record_ids_sha256")
+    chosen_b = (b.lineage or {}).get("selected_record_ids_sha256")
+    if chosen_a and chosen_b and chosen_a != chosen_b:
+        return False
+    return _same_dataset(a, b) and a.total_items == b.total_items
+
+
+def same_scoring(
+    manager: ExperimentManager, a: ExperimentRecord, b: ExperimentRecord, metric: str
+) -> bool:
+    """Whether two runs scored ``metric`` alike, read from the run records where they can tell."""
+    source = getattr(METRIC_REGISTRY.get(metric), "options_from", None)
+    for name in filter(None, (metric, source)):
+        options_a, options_b = (
+            comparable_options((r.metric_configuration.get("metric_options") or {}).get(name) or {})
+            for r in (a, b)
+        )
+        if options_a != options_b:
+            return False
+    if a.metric_configuration.get("normalization") != b.metric_configuration.get("normalization"):
+        return False
+    if a.openbench_version == b.openbench_version:
+        return True
+    # Another version of OpenBench can score in another way. Only the evaluations say so.
+    try:
+        versions = [metric_version_of(manager.load_evaluation(r.run_id), metric) for r in (a, b)]
+    except (OSError, ValueError, KeyError, TypeError, OpenBenchError):
+        return False
+    return versions[0] == versions[1]
 
 
 def _compatible(a: EvaluationResult, b: EvaluationResult, metric: str) -> bool:

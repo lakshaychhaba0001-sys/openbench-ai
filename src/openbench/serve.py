@@ -25,8 +25,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from openbench.dashboard_compare import compare_runs
-from openbench.dashboard_ui import View, icon, metric_name, report_scores, score_panel, status_badge
+from openbench.dashboard_compare import compare_runs, same_scoring, same_tasks
+from openbench.dashboard_ui import (
+    View,
+    icon,
+    metric_name,
+    metric_names,
+    report_scores,
+    score_number,
+    score_panel,
+    status_badge,
+)
 from openbench.exceptions import OpenBenchError
 from openbench.experiments import ExperimentManager, ExperimentRecord
 from openbench.html_report import (
@@ -48,6 +57,13 @@ REPORT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,160}\.(json|html)$")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 MAX_ITEMS_SHOWN = 500
 MAX_TEXT = 600
+
+
+def _created(record: ExperimentRecord) -> str:
+    when = esc(record.created_at)
+    date = esc(record.created_at.split("T")[0])
+    clock = esc(record.created_at[11:19]) if "T" in record.created_at else ""
+    return f'<time datetime="{when}" title="{when}">{date}<small>{clock}</small></time>'
 
 
 def _short(text: Any) -> str:
@@ -185,6 +201,8 @@ class Dashboard:
         )
         title = t("evaluation_overview")
         body = [v.title(title, summary, datasets + compare), score_panel(v, runs)]
+        if filters["model"] and filters["dataset"]:
+            body.append(self._trend(v, runs))
         sort_picker = v.picker(
             "/",
             "sort",
@@ -216,6 +234,59 @@ class Dashboard:
         elif self.reports_dir:
             body.append(self._collections(v, [], "reports"))
         return v.frame(title, "".join(body))
+
+    def _trend(self, v: View, runs: list[ExperimentRecord]) -> str:
+        """Completed runs of one model on one dataset, oldest first, with each score's change."""
+        runs = sorted(
+            (r for r in runs if r.status == "completed"),
+            key=lambda r: (r.created_at, r.repetition_index, r.run_id),
+        )
+        if len(runs) < 2:
+            return ""
+        t = v.tr
+        metrics = metric_names(runs)
+        heads = [t("created"), t("run"), *map(metric_name, metrics), t("est_cost")]
+        rows = []
+        before: ExperimentRecord | None = None
+        for r in runs:
+            name = f'<a href="{v.url("/runs/" + r.run_id)}"><code>{esc(r.run_id)}</code></a>'
+            if r.repeat_group_id:
+                name += f'<span class="rep">{t("rep_number", number=r.repetition_index + 1)}</span>'
+            if r.variant:
+                name += f'<span class="rep">{esc(r.variant)}</span>'
+            cells = [_created(r), name]
+            for metric in metrics:
+                score = score_number((r.aggregate_scores or {}).get(metric))
+                cell = "—" if score is None else f"<b>{esc(fmt(score))}</b>"
+                if score is not None and before is not None:
+                    cell += self._score_change(before, r, metric)
+                cells.append(cell)
+            cells.append(esc(self._estimated_cost(self.manager.load_performance(r.run_id))))
+            rows.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
+            before = r
+        return (
+            f'<section class="panel" id="trend"><div class="table-top"><h2>{t("trend")}</h2>'
+            f"<small>{t('trend_hint')} {t('paired_hint')}</small></div>"
+            '<div class="scroll"><table class="trend-table"><thead><tr>'
+            f"{''.join(f'<th>{esc(head)}</th>' for head in heads)}</tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody></table></div></section>"
+        )
+
+    def _score_change(self, before: ExperimentRecord, after: ExperimentRecord, metric: str) -> str:
+        """The change in one score since the run before, or a dash if the two can't be compared."""
+        old = score_number((before.aggregate_scores or {}).get(metric))
+        new = score_number((after.aggregate_scores or {}).get(metric))
+        if (
+            old is None
+            or new is None
+            or not same_tasks(before, after)
+            or not same_scoring(self.manager, before, after, metric)
+        ):
+            return ' <span class="change">—</span>'
+        shift = round(new - old, 6)
+        kind = "higher" if shift > 0 else "lower" if shift < 0 else "same"
+        text = f"{shift:+.4f}".replace("-", "−") if shift else "0.0000"
+        return f' <span class="change {kind}">{text}</span>'
 
     def _runs_table(self, v: View, runs: list[ExperimentRecord]) -> str:
         headers = (
@@ -255,9 +326,6 @@ class Dashboard:
                     f'<input form="select-runs" type="checkbox" name="pick" value="{esc(r.run_id)}" '
                     f'aria-label="{esc(v.tr("select"))} {esc(r.run_id)}">'
                 )
-            when = esc(r.created_at)
-            date = esc(r.created_at.split("T")[0])
-            clock = esc(r.created_at[11:19]) if "T" in r.created_at else ""
             cells = [
                 run,
                 status_badge(r.status, v),
@@ -267,7 +335,7 @@ class Dashboard:
                 esc(self._estimated_cost(perf)),
                 esc(self._token_total(perf, v)),
                 group,
-                f'<time datetime="{when}" title="{when}">{date}<small>{clock}</small></time>',
+                _created(r),
             ]
             rows.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
         control = ""
