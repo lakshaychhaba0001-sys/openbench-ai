@@ -42,7 +42,8 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import median
@@ -71,6 +72,7 @@ from openbench.estimate import (  # noqa: E402
 from openbench.evaluator import Evaluator, ModelResponseSet, ResponseItem  # noqa: E402
 from openbench.exceptions import OpenBenchError  # noqa: E402
 from openbench.execution import ExecutionConfig, ExecutionEngine, RetryPolicy  # noqa: E402
+from openbench.filelock import FileLock, FileLockTimeoutError  # noqa: E402
 from openbench.metrics.checklist_judge import ChecklistMetric  # noqa: E402
 from openbench.performance import (  # noqa: E402
     PricingConfig,
@@ -85,7 +87,7 @@ from openbench.security import (  # noqa: E402
     sanitize_error_message,
     validate_safe_output_path,
 )
-from openbench.spend_guard import SpendGuard  # noqa: E402
+from openbench.spend_guard import PAST_MAX_TOKENS, SpendGuard  # noqa: E402
 
 BRIEFS = ROOT / "examples" / "estimate_trial" / "briefs"
 SECTIONS = 10
@@ -98,6 +100,7 @@ FREE_PROVIDERS = {"mock", "ollama", "huggingface_transformers"}
 STOP_AFTER_FAILURES = 5
 #: Some servers count an end mark on top of the answer. The guard allows the same.
 EXTRA_OUTPUT_TOKENS = 8
+LOCK = "trial.lock"
 #: Only for the expected size of a judge's reply in ``--dry-run``: a number, YES, a short quote.
 JUDGE_TOKENS_PER_POINT = 30
 
@@ -462,15 +465,16 @@ def read_answers(path: Path) -> dict[str, dict[str, ResponseItem]]:
 
 def usable_tokens(item: ResponseItem) -> bool:
     usage = item.token_usage or {}
-    return all(isinstance(usage.get(name), int) for name in ("prompt_tokens", "completion_tokens"))
+    # Some servers write 0 when they don't count. The guard reads that in the same way.
+    return all(isinstance(usage.get(name), int) and usage[name] > 0 for name in ("prompt_tokens", "completion_tokens"))
 
 
 def output_tokens(item: ResponseItem) -> int:
-    """The output tokens, with the thinking that some providers only put in the total."""
+    """The output tokens, with the thinking that some providers only name elsewhere."""
     usage = item.token_usage or {}
     total = usage.get("total_tokens")
     thinking_too = total - usage["prompt_tokens"] if isinstance(total, int) else 0
-    return max(usage["completion_tokens"], thinking_too)
+    return max(usage["completion_tokens"], usage.get("reasoning_tokens") or 0, thinking_too)
 
 
 class Wallet:
@@ -557,10 +561,11 @@ class Wallet:
         """Stop the trial if the guard sends no more requests."""
         if self.guard.stopped:
             used = f" {self.guard.used()}." if self.limited else ""
-            raise TrialStoppedError(
-                f"Stopped: {self.guard.reason}.{used} The answers so far are saved, and the same command "
-                "carries on. If the limit was reached, give it a higher --max-cost: it includes what was used."
+            how = (
+                "Choose another model or provider." if PAST_MAX_TOKENS in (self.guard.reason or "")
+                else "The same command carries on, with a higher --max-cost: it includes what was used."
             )
+            raise TrialStoppedError(f"Stopped: {self.guard.reason}.{used} The answers so far are saved. {how}")
 
 
 def check_length(model: Model, answers: Mapping[str, ResponseItem]) -> None:
@@ -1063,8 +1068,31 @@ def check_folder(folder: Path, settings: Mapping[str, Any]) -> None:
                              "--output, so that the two aren't mixed.")
         if (folder / "answers.jsonl").exists() and not (folder / "spent.json").exists():
             raise TrialError(f"{folder} has answers but no spent.json, so it isn't known what they cost")
-    elif folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+    elif folder.exists() and (not folder.is_dir() or any(file.name != LOCK for file in folder.iterdir())):
         raise TrialError(f"{folder} isn't empty and holds no trial. Choose another --output.")
+
+
+@contextmanager
+def only_run(folder: Path) -> Iterator[None]:
+    """Keep a second run out of the folder: each would count alone against the limit.
+
+    The computer itself holds the lock, not the file, so it is free again as soon as the program
+    ends, also when it was killed. The file stays and means nothing on its own.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(folder / LOCK, timeout_seconds=0)
+    try:
+        lock.acquire()
+    except FileLockTimeoutError:
+        raise TrialStoppedError(
+            f"Another run is working in {folder} at this moment. No request was made now. Wait until it has "
+            "finished, or stop it, and then run the same command again: it carries on from there. There is no "
+            "need to delete anything."
+        ) from None
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def write_text(path: Path, text: str) -> None:
@@ -1095,28 +1123,36 @@ def run(args: argparse.Namespace) -> int:
         raise TrialError(f"--max-cost is needed, because {paid[0]} can cost money. Look at --dry-run first.")
     settings = settings_of(args, jobs, models)
 
-    check_folder(args.output, settings)
-    currency = models[0].pricing.currency
-    wallet = Wallet(args.output / "spent.json", args.max_cost, currency)
-    if args.max_cost is not None:
-        left = most_left(jobs, models, judge_need, read_answers(args.output / "answers.jsonl"))
-        if left and wallet.guard.spent + left > args.max_cost:
-            used = f" and {wallet.guard.spent:.2f} was already used" if wallet.guard.spent else ""
-            raise TrialError(
-                f"What is left can cost up to {left:.2f} {currency}{used}, which is more than --max-cost "
-                f"{args.max_cost:g}. No request was made now. This counts every missing answer at --max-tokens; "
-                "--dry-run shows what to expect."
-            )
-    args.output.mkdir(parents=True, exist_ok=True)
-    write_text(args.output / "settings.json", json.dumps(settings, indent=2, sort_keys=True) + "\n")
+
+    def ready() -> Wallet:
+        """Check the folder and the limit, and count what was used so far."""
+        check_folder(args.output, settings)
+        currency = models[0].pricing.currency
+        wallet = Wallet(args.output / "spent.json", args.max_cost, currency)
+        if args.max_cost is not None:
+            left = most_left(jobs, models, judge_need, read_answers(args.output / "answers.jsonl"))
+            if left and wallet.guard.spent + left > args.max_cost:
+                used = f" and {wallet.guard.spent:.2f} was already used" if wallet.guard.spent else ""
+                raise TrialError(
+                    f"What is left can cost up to {left:.2f} {currency}{used}, which is more than --max-cost "
+                    f"{args.max_cost:g}. No request was made now. This counts every missing answer at --max-tokens; "
+                    "--dry-run shows what to expect."
+                )
+        return wallet
+
     config = ExecutionConfig(timeout_seconds=args.timeout, concurrency=args.concurrency,
                              max_requests_per_minute=args.max_requests_per_minute,
                              # An answer that came too late may be billed, and would be late again.
                              retry_policy=RetryPolicy(retry_on_timeouts=False))
-    results = run_trial(jobs, models[:2], models[2], args.output, config, wallet)
-    report = render(results)
-    write_text(args.output / "results.json", json.dumps(results, indent=2, ensure_ascii=False) + "\n")
-    write_text(args.output / "report.md", report)
+    if not (args.output / LOCK).exists():
+        ready()  # a trial that is refused leaves no folder behind
+    with only_run(args.output):
+        wallet = ready()
+        write_text(args.output / "settings.json", json.dumps(settings, indent=2, sort_keys=True) + "\n")
+        results = run_trial(jobs, models[:2], models[2], args.output, config, wallet)
+        report = render(results)
+        write_text(args.output / "results.json", json.dumps(results, indent=2, ensure_ascii=False) + "\n")
+        write_text(args.output / "report.md", report)
     print(report)
     print(f"Saved in {args.output}: report.md, results.json and answers.jsonl", file=sys.stderr)
     if wallet.limited:

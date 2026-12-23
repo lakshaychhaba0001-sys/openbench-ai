@@ -284,6 +284,8 @@ class Fake(BaseModelAdapter):
     hidden = 0
     #: How many times each section, or each call of the judge, comes after the timeout.
     late = judge_late = 0
+    #: Output tokens of the judge, if not the most allowed.
+    judge_writes: int | None = None
     #: The section at which someone presses Ctrl+C.
     interrupt: str | None = None
     #: What was billed, in thousandths, in all and for the two models.
@@ -304,7 +306,7 @@ class Fake(BaseModelAdapter):
         limit = self.generation_config.max_tokens
         usage = dict(answer.token_usage)
         if judge:
-            usage = {"prompt_tokens": trial.estimate_local_tokens(record.prompt), "completion_tokens": limit}
+            usage = {"prompt_tokens": trial.estimate_local_tokens(record.prompt), "completion_tokens": Fake.judge_writes or limit}
         else:
             usage["completion_tokens"] = Fake.tokens_out or min(limit, usage["completion_tokens"])
         thinking = 0 if judge else Fake.hidden
@@ -326,7 +328,7 @@ def paid(tmp_path, monkeypatch):
     monkeypatch.setattr("openbench.execution.time.sleep", lambda seconds: None)  # no waiting between attempts
     monkeypatch.setattr(trial, "create_provider", lambda provider, **options: Fake(**options))
     for name, value in (("asked", []), ("broken", set()), ("no_tokens", False), ("judge_skips", set()),
-                        ("tokens_out", None), ("hidden", 0), ("late", 0), ("judge_late", 0), ("interrupt", None),
+                        ("tokens_out", None), ("hidden", 0), ("late", 0), ("judge_late", 0), ("judge_writes", None), ("interrupt", None),
                         ("bill", []), ("bill_of_models", []), ("tries", {})):
         monkeypatch.setattr(Fake, name, value)
     prices = tmp_path / "prices.json"
@@ -498,6 +500,48 @@ def test_a_run_that_is_killed_doesnt_forget_its_last_request(paid, tmp_path):
     watched.generate_one(JOBS[0].records[0])
     assert seen[0]["on_the_way"] == pytest.approx(
         (trial.ceiling_tokens(JOBS[0].records[0].prompt) * 0.002 + 4096 * 0.01) / 1000)
+
+
+def test_two_runs_never_work_in_one_folder_and_a_killed_run_leaves_it_free(paid, tmp_path, capsys):
+    out = tmp_path / "out"
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import sys; sys.path[:0] = sys.argv[1:3]\n"
+         "from pathlib import Path\nimport estimate_trial\n"
+         "with estimate_trial.only_run(Path(sys.argv[3])):\n"
+         "    print('held', flush=True); sys.stdin.read()",
+         str(ROOT / "scripts"), str(ROOT / "src"), str(out)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        assert trial.main([*paid, "--max-cost", "50"]) == 1
+        error = capsys.readouterr().err
+        assert "Another run is working in" in error and "No request was made now" in error
+        assert Fake.asked == [] and [path.name for path in out.iterdir()] == ["trial.lock"]
+    finally:
+        holder.kill()
+        holder.communicate()
+    assert (out / "trial.lock").exists()  # the file is still there, but nobody holds it
+    assert trial.main([*paid, "--max-cost", "50"]) == 0
+
+
+def test_a_judge_that_ignores_max_tokens_isnt_helped_by_more_money(paid, capsys):
+    Fake.judge_writes = 5000
+    assert trial.main([*paid, "--max-cost", "50"]) == 1
+    error = capsys.readouterr().err
+    assert "Choose another model or provider" in error and "higher --max-cost" not in error
+    assert [name for name, _ in Fake.asked].count("judge") == 1
+
+
+def test_a_count_of_zero_is_no_count():
+    def item(**usage):
+        return ResponseItem("a", "text", 1.0, usage)
+
+    assert trial.usable_tokens(item(prompt_tokens=5, completion_tokens=5))
+    assert not trial.usable_tokens(item(prompt_tokens=0, completion_tokens=5))
+    assert not trial.usable_tokens(item(prompt_tokens=5, completion_tokens=0))
+    assert trial.output_tokens(item(prompt_tokens=5, completion_tokens=5, reasoning_tokens=70)) == 70
 
 
 def test_money_that_cant_be_counted_on_is_refused(paid, tmp_path, capsys):

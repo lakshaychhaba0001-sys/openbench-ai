@@ -30,12 +30,14 @@ This shows the requests and tokens. With both models, the judge and a price file
 
 ### What `--max-cost` does, and what it can't promise
 
-It covers the whole trial: both models, the judge, and every earlier run in the same `--output` folder. Before each request, the most it can cost is set aside, and a request that no longer fits isn't sent. A failed request counts at the most it can cost, because the provider may bill it. `spent.json` remembers what was used, so keep it with the answers.
+It covers the whole trial: both models, the judge, and every earlier run in the same `--output` folder. Before each request, the most it can cost is set aside, and a request that no longer fits isn't sent. A failed request counts at the most it can cost, because the provider may bill it. `spent.json` remembers what was used, so keep it with the answers. Only one run can work in a folder at a time. If a run was killed, the same command simply carries on.
 
 Your bill can still be higher:
 
 - The cost comes from the prices you give and the tokens that the provider reports. A provider may bill something that it doesn't report.
 - A provider that writes more than `--max-tokens` is noticed only after its first long answer, and that answer is paid for.
+
+- Two runs with different `--output` folders each have their own limit. On a folder that several computers share, start the trial on one of them only.
 
 If the money matters, set a spending limit at the provider too.
 
