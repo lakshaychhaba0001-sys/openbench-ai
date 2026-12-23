@@ -97,14 +97,18 @@ that. It needs a [pricing file](performance_monitoring.md#prices-for-several-mod
 an entry for every model and for the judge, all in one currency. Give a model that costs you nothing
 prices of 0. OpenBench has no prices built in.
 
-The limit is checked once, against the estimate, before the first request. It is not a guarantee:
+The limit is then checked again before every request, for all models and the judge together. Requests
+that had to be repeated count. If the next request may no longer fit, nothing more is sent:
 
-- Prompts are counted from above and every reply at its longest, so the real cost is usually much lower
-  ([how it is counted](performance_monitoring.md#1-give-the-prices-and-ask-for-the-ceiling)).
-- A request that fails is tried up to three times, and the estimate counts one. Some providers charge
-  for failed requests.
+- The answers so far are kept and stored, and the exit code is 1.
+- The verdict is made from the models that were finished. If there are fewer than two, the model that was
+  cut short is in it too, with the tasks it answered.
+- The command names the models that weren't asked, and says how to go on. A new limit counts from 0 when you
+  run the command again, and includes what every model used when you finish a stored run with `runs resume`.
 
-For a hard limit, set one in your account at the provider.
+The limit goes by your prices and by the tokens that a provider reports, so it can't cover
+[what a provider bills without saying so](performance_monitoring.md#the-limit-also-holds-during-the-run). For that,
+set a limit in your account at the provider too.
 
 ## When something fails
 

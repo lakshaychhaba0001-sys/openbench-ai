@@ -52,7 +52,8 @@ def register(subparsers: Any) -> None:
     add("--pricing-file", default=None, metavar="FILE",
         help="v0.6.0: JSON file with the token prices of every model, and of the judge, keyed by model name.")
     add("--max-cost", type=float, default=None, metavar="AMOUNT",
-        help="v0.6.0: Start nothing if all models and the judge together could cost more than this. Needs prices.")
+        help="v0.6.0: Start nothing if all models and the judge together could cost more than this, and stop "
+             "before they would spend more. Needs prices.")
     add("--dry-run", action="store_true",
         help="v0.6.0: Show the plan and stop. Nothing is sent and no file is written.")
     add("--repetitions", type=_positive_int, default=1,
@@ -232,7 +233,16 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
             f"{run.label} ({run.answered} of {run.expected} answered)" for run in unfinished
         ))
     if not result.is_complete and plan.repetitions == 1 and not args.no_cache:
-        lines.append("Answers are kept in the cache, so the same command asks only for those that are missing.")
+        again = "Answers are kept in the cache, so the same command asks only for those that are missing."
+        if any(run.cut_short for run in result.runs):
+            again += " Its limit then counts from 0 again."
+        lines.append(again)
+    elif any(run.cut_short for run in result.runs):
+        cut = next(run for run in result.runs if run.cut_short)
+        folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
+        lines.append(f"To go on with {cut.label}, with a limit that includes what was used:")
+        lines.append("  " + " ".join(map(shlex.quote, ["openbench", "runs", "resume", str(cut.identifier), *folder]))
+                     + " --max-cost LIMIT")
     if len(result.compared) >= 2:
         lines.append("To make this verdict again without asking a model:")
         lines.append(f"  {_verdict_command(args, plan, result.compared)}")

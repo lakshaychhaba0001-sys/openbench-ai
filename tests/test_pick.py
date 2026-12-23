@@ -40,6 +40,8 @@ class Fake(BaseModelAdapter):
 
     ``good`` solves every task, ``bad`` none, ``down`` fails on every request and ``shaky`` on
     the first two tasks. ``judge`` reads the answer, and ``broken-judge`` never answers in form.
+    ``slow`` and ``slow-judge`` time out twice before each answer, and ``long`` doesn't keep to
+    the most tokens it may write.
     """
 
     provider_name = "fake"
@@ -50,14 +52,17 @@ class Fake(BaseModelAdapter):
         type(self).asked.append((name, record.id))
         if name == "down" or (name == "shaky" and record.id in {"t0", "t1"}):
             raise RuntimeError(f"{name} is not reachable")
-        if name == "judge":
+        if name.startswith("slow") and type(self).asked.count((name, record.id)) % 3:
+            raise TimeoutError(f"{name} timed out")
+        if name.endswith("judge") and name != "broken-judge":
             answer = record.prompt.partition("=== ANSWER")[2].partition("=== END OF ANSWER")[0]
             reply = "1 | YES | Paris" if "Paris" in answer else "1 | NO |"
         elif name == "broken-judge":
             reply = "I would rather not say."
         else:
             reply = "I don't know." if name == "bad" else "It is Paris."
-        usage = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}
+        written = 5000 if name == "long" else 10
+        usage = {"prompt_tokens": 100, "completion_tokens": written, "total_tokens": 100 + written}
         return ResponseItem(record.id, reply, 5.0, usage)
 
 
@@ -201,6 +206,95 @@ def test_the_limit_covers_all_models_and_the_judge(judge, capsys):
     assert "which is more than the limit" in err and "Nothing was sent." in err
     assert nothing_happened()
     assert pick(*options, "--max-cost", f"{total + 0.001:.6f}") == 0
+
+
+# --- the limit while it runs -------------------------------------------------------------------
+
+
+def limited(*words: str, limit: float, models, **more_prices) -> int:
+    """`pick` with a price for each model named, 1 for every 1,000 tokens unless told otherwise."""
+    each = {name.removeprefix("fake="): {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}
+            for name in models}
+    Path("prices.json").write_text(json.dumps({**each, **more_prices}), encoding="utf-8")
+    return pick("--pricing-file", "prices.json", "--max-cost", str(limit), "--resamples", "200", *words, models=models)
+
+
+def used() -> list[dict]:
+    manager = ExperimentManager()
+    return [manager.load_performance(run.run_id)["cost_limit"] for run in stored()]
+
+
+def test_a_stop_keeps_the_verdict_on_the_finished_models(capsys):
+    folder()
+    assert limited(limit=100, models=["fake=good", "fake=bad", "fake=long", "fake=other"]) == 1
+    out, err = capsys.readouterr()
+    assert "good solved more of these tasks: 8 of 8, against 0 for bad." in out and "long" not in out
+    assert Fake.asked[-1] == ("long", "t0") and len(Fake.asked) == 17  # one answer was enough to notice
+    assert "The limit of 100.0 USD holds for everything together." in err
+    assert "Stopped by the cost limit: fake/long wrote 5000 tokens for one answer" in err
+    assert "Not asked: fake/other." in err and "Not complete: fake/long (1 of 8 answered)" in err
+    assert "the same command asks only for those that are missing. Its limit then counts from 0 again." in err
+    assert len({spend["budget_id"] for spend in used()}) == 1  # one limit, not one for each model
+    assert {run.status for run in stored()} == {"completed", "partial"}
+
+
+def test_failed_tries_of_one_model_leave_less_for_the_next(capsys):
+    folder()
+    assert limited("--dry-run", "--format", "json", limit=100, models=["fake=slow", "fake=good"]) == 0
+    limit = json.loads(capsys.readouterr().out)["cost_ceiling"]
+    assert limited(limit=limit, models=["fake=slow", "fake=good"]) == 1
+    out, err = capsys.readouterr()
+    assert "Stopped by the cost limit: the next request to fake/slow can cost up to" in err
+    assert models_asked() == ["slow"] and "Not asked: fake/good." in err and "No verdict" in err and not out
+    assert max(spend["used_in_all"] for spend in used()) <= limit
+
+
+def test_the_judge_uses_the_same_limit(capsys):
+    folder(checklists=TASKS)
+    models = ["fake=good", "fake=bad", "fake=other"]
+    judge = {"slow-judge": {"prompt_cost_per_1k_tokens": 5.0, "completion_cost_per_1k_tokens": 5.0}}
+    options = ["--judge-model", "fake=slow-judge"]
+    assert limited("--dry-run", "--format", "json", *options, limit=9999, models=models, **judge) == 0
+    limit = json.loads(capsys.readouterr().out)["cost_ceiling"]
+    # Every mark takes three tries, so the money for three models is gone during the second.
+    assert limited(*options, limit=limit, models=models, **judge) == 1
+    out, err = capsys.readouterr()
+    assert "Stopped by the cost limit: the next request to fake/slow-judge" in err
+    assert "answered but not scored: the cost limit stopped the judge." in err
+    assert "Not complete: fake/bad (8 of 8 answered)" in err and "Not asked: fake/other." in err
+    assert "good" in out  # only good and bad have marks: what they share is compared
+    assert max(spend["used_in_all"] for spend in used()) <= limit
+
+
+def test_a_run_that_was_cut_short_can_be_finished(capsys):
+    folder()
+    words = ["--repetitions", "2", "--experiments-dir", "my runs"]
+    assert limited(*words, limit=60, models=["fake=good", "fake=long"]) == 1
+    err = capsys.readouterr().err
+    assert "To go on with fake/long, with a limit that includes what was used:" in err
+    line = next(line for line in err.splitlines() if "runs resume" in line)
+    command = shlex.split(line.replace("LIMIT", "200"))
+    Fake.asked.clear()
+    main(command[1:])  # still stops, because this model doesn't get any shorter
+    assert models_asked() == ["long"] and "of 200.0 USD" in capsys.readouterr().err
+
+
+def test_a_comparison_within_its_limit_says_what_it_used(capsys):
+    folder(3)
+    assert limited(limit=100, models=["fake=good", "fake=bad"]) == 0
+    assert "\n0.66 of 100.0 USD used.\n" in capsys.readouterr().err  # 6 answers of 110 tokens
+
+
+def test_a_limit_in_the_execution_settings_counts_too():
+    models = [PickModel(Fake(model_name=name, model_version="1"), PricingConfig(1.0, 1.0)) for name in ("good", "bad")]
+    plan = plan_pick(
+        DatasetLoader.load(folder()), models, EvaluationConfig(metric_names=["accuracy"]), metric="accuracy", gap=0.2,
+        execution=ExecutionConfig(max_cost=0.5),
+    )
+    assert plan.max_cost == 0.5 and "more than the limit of 0.5 USD" in plan.blockers()[0]
+
+
+# --- the plan ----------------------------------------------------------------------------------
 
 
 def test_the_ceiling_is_the_sum_of_two_dry_runs(capsys):
