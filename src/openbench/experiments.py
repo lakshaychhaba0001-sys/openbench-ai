@@ -327,6 +327,8 @@ class ExperimentManager:
                 "used_in_all": round(spend_guard.spent, 9),
                 "counted_at_most": round(spend_guard.assumed, 9),
                 "stopped": spend_guard.reason,
+                # Finer than completed_at, to tell which limit of a repeat group was given last.
+                "updated_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
             }
 
         failure_info = {
@@ -851,7 +853,7 @@ class ExperimentManager:
             limit = self.load_performance(member.run_id).get("cost_limit")
             if isinstance(limit, dict):
                 # A resume that sends nothing changes the limit, but not what was used.
-                age = (float(limit.get("used_in_all") or 0.0), member.completed_at or "")
+                age = (float(limit.get("used_in_all") or 0.0), str(limit.get("updated_at") or ""))
                 if age >= newest:
                     newest, found = age, limit
         return found
