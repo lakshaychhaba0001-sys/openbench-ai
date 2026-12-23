@@ -41,6 +41,7 @@
   "recommended": null,
   "recommended_because": null,
   "more_tasks": null,
+  "missing": null,
   "warnings": [],
   "runs": [
     {
@@ -169,6 +170,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -177,6 +179,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days",
@@ -197,6 +200,7 @@
           "solved": true,
           "solved_repetitions": 1,
           "repetitions": 1,
+          "repetitions_without_result": 0,
           "unusable_reply": false,
           "marks_earned": 6,
           "marks_available": 6
@@ -205,6 +209,7 @@
           "solved": false,
           "solved_repetitions": 0,
           "repetitions": 1,
+          "repetitions_without_result": 0,
           "unusable_reply": false,
           "marks_earned": 3,
           "marks_available": 6

@@ -262,15 +262,21 @@ v0.5.0: convert a local benchmark file (QA or multiple choice) into an OpenBench
 
 ## `openbench init`
 
-v0.6.0: Write a small test that runs right away: three example tasks and a file that compares two models.
+v0.6.0: Write a small test that runs right away: three example tasks, or a task for each of your questions.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--dir` |  | `.` |  | v0.6.0: Folder to write into (default: the current folder). |
+| `--from` |  |  |  | v0.6.0: Make the tasks from this file of questions: a text file, or a CSV file with a column 'question'. Shows what was read before it writes. |
+| `--split` |  |  | `line`, `empty-line` | v0.6.0: How the questions in a text file are told apart, if the guess is wrong: every line is one, or there is an empty line between them. |
+| `--yes` |  |  |  | v0.6.0: Write the tasks from --from without asking first. |
 | `--provider` |  |  |  | v0.6.0: Provider of the models that name none (default: mock, which stands in for a real model). |
 | `--model, --models` |  |  |  | v0.6.0: The two or more models to compare. A NAME alone uses --provider. |
-| `--endpoint` |  |  |  | v0.6.0: Address of the models, if they all use one provider. |
+| `--endpoint` |  |  |  | v0.6.0: Address of the models, if they all use one provider. openai=NAME goes to OpenAI itself without it, and openai_compatible=NAME to a server on this computer. |
 | `--api-key-env` |  |  |  | v0.6.0: Name of the environment variable with the models' API key, if they all use one provider. Never the key itself. |
+| `--judge-model` |  |  |  | v0.6.0: A model that marks the answers by checklist. Needed with --from and --model. A NAME alone uses --provider. |
+| `--judge-endpoint` |  |  |  | v0.6.0: Address of the judge (default: that of the models, if it has the same provider. openai=NAME goes to OpenAI itself). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: Name of the environment variable with the judge's API key. |
 
 ## `openbench inspect-dataset`
 
@@ -366,7 +372,8 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or anything that `openbench run --dataset` takes. |
-| `--models` | yes |  |  | v0.6.0: Two or more models. A NAME alone uses --provider. Split at the first '='. |
+| `--models` | yes |  |  | v0.6.0: Two or more models, or one with two --variant. A NAME alone uses --provider. Split at the first '='. |
+| `--variant` |  |  |  | v0.6.0: Ask every model with these settings, under a short name, for example --variant brief system-prompt-file=brief.txt. Repeat it for each variant. Settings: system-prompt-file, temperature, max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model. |
 | `--provider` |  |  |  | v0.6.0: Provider of the models that name none. |
 | `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. Needed, except with --dry-run; there is no default. |
 | `--metric` |  |  |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved when every task has a checklist, accuracy when none has). |
@@ -375,7 +382,7 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with the token prices of every model, and of the judge, keyed by model name. |
-| `--max-cost` |  |  |  | v0.6.0: Start nothing if all models and the judge together could cost more than this. Needs prices. |
+| `--max-cost` |  |  |  | v0.6.0: Start nothing if all models and the judge together could cost more than this, and stop before they would spend more. Needs prices. |
 | `--dry-run` |  |  |  | v0.6.0: Show the plan and stop. Nothing is sent and no file is written. |
 | `--repetitions` |  | `1` |  | v0.6.0: How often each model gets each task (default: 1). More tasks teach more than more repetitions. |
 | `--temperature` |  |  |  | v0.6.0: Generation temperature for every model (default: 0). |
@@ -387,7 +394,7 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--max-requests-per-minute` |  |  |  | v0.6.0: Limit on the requests to each model. |
 | `--timeout` |  |  |  | v0.6.0: Seconds to wait for a reply (default: 30). |
 | `--generation-seed` |  |  |  | v0.6.0: Seed sent to models that accept one (repetition i uses seed + i). |
-| `--no-cache` |  |  |  | v0.6.0: Ask again, even for answers that are in the cache. |
+| `--fresh, --no-cache` |  |  |  | v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, and answers in the cache aren't asked for again. |
 | `--cache-dir` |  |  |  | v0.6.0: Directory of the answer cache (default: .openbench_cache). |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory for the stored runs (default: experiments). |
 | `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the verdict's tests (default: 0.05). |
@@ -786,6 +793,7 @@ v0.6.0: Say which model did better on your tasks, which are tied, or that it isn
 | `--metric` |  | `checklist_solved` |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved). |
 | `--review` |  |  |  | v0.6.0: The report.json that `openbench review report` wrote for these runs, to show how people checked the judge and the corrected rates. |
 | `--people` |  |  |  | v0.6.0: The same report.json, to decide by people's marks alone, without a judge. A judge's marks on these runs aren't used then. |
+| `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices keyed by model name, to use in place of the prices stored with the runs. It needs an entry for every model. |
 | `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the tests (default: 0.05). |
 | `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the intervals (default: 10000). |
 | `--seed` |  | `0` |  | v0.6.0: Seed for the resampling (default: 0). |

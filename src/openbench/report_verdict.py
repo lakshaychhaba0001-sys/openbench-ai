@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError
-from openbench.itemscores import INVALID, collect_item_scores
+from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.judge_check import FEW_TASKS
 from openbench.people_verdict import (
     load_people,
@@ -36,7 +36,8 @@ from openbench.people_verdict import (
 )
 from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
-from openbench.spend import NOT_MEASURED, arm_spend
+from openbench.reuse import AnswerDays, answer_days
+from openbench.spend import NOT_MEASURED, arm_spend, stored_rates
 from openbench.stats import BINARY_EXACT_MAX_N
 from openbench.verdict import (
     BETTER,
@@ -52,6 +53,7 @@ from openbench.verdict import (
 if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager
     from openbench.paired import ComparisonArm
+    from openbench.performance import PricingConfig
 
 FORMATS = ("markdown", "json", "html")
 #: How many tasks "Where the models differed" shows.
@@ -89,6 +91,7 @@ def verdict_report(
     analysis_seed: int = 0,
     review: str | Path | None = None,
     people: str | Path | None = None,
+    prices: Mapping[str, PricingConfig] | None = None,
 ) -> dict[str, Any]:
     """Return the verdict on stored runs with everything the report shows.
 
@@ -99,6 +102,9 @@ def verdict_report(
 
     ``people`` is the JSON report of people's marks too, but here their marks alone decide, and
     a judge's marks aren't used. It can't be combined with ``review``.
+
+    ``prices``, by arm ID, take the place of the prices stored with the runs. They make runs from
+    different days comparable, and they can be added when the runs had none.
     """
     by_hand: dict[str, Any] | None = None
     if people is not None:
@@ -111,13 +117,19 @@ def verdict_report(
         by_hand = load_people(people, [a.arm_id for a in arms])
         by_hand["judges_not_used"] = _judges(arms, metric)
         arms = marked_by_people(arms, by_hand)
-    outcomes, details = outcomes_from_arms(arms, metric)
+    # What people didn't mark, or are split on, says nothing about a model. It is told in their own words.
+    left_out = {row["record_id"] for row in by_hand["results"] if row["reason"]} if by_hand else ()
+    outcomes, details = outcomes_from_arms(arms, metric, not_asked=left_out)
     arms = sorted(arms, key=lambda a: a.arm_id)
     judges = _judges(arms, metric)
     # Read first: a wrong file is told before the tests, which can take a while.
     checked = _load_review(review, metric, [a.arm_id for a in arms], judges) if review is not None else None
     tasks = sorted(set.intersection(*({t for t, v in o.items() if v is not None} for o in outcomes.values())))
-    spend = {a.arm_id: arm_spend(a, manager, metric=metric, task_ids=set(tasks) or None) for a in arms}
+    prices = prices or {}
+    spend = {
+        a.arm_id: arm_spend(a, manager, metric=metric, task_ids=set(tasks) or None, pricing=prices.get(a.arm_id))
+        for a in arms
+    }
     costs: dict[str, CostView] = {
         arm_id: (row["cost_per_task"], row["currency"])
         for arm_id, row in spend.items()
@@ -146,10 +158,22 @@ def verdict_report(
     notes = _user_notes(arms)
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
+    added: dict[str, Any] = {}
+    # Answers that someone pasted in or imported have no price and no day.
+    asked = [a for a in order if manager is not None and requested_by_openbench(by_id[a])]
+    repriced = [a for a in asked if a in prices and _is_new_price(by_id[a], manager, prices[a])]
+    if repriced:
+        parameters["prices"] = {a: prices[a].to_dict() for a in repriced}
+        added["repriced"] = repriced
+    days = {a: answer_days(by_id[a].run_records) for a in asked}
+    if any(d.undated for d in days.values()) or len({day for d in days.values() for day in d.days}) > 1:
+        added["answered_on"] = [{"arm_id": a, "days": list(d.days), "undated": d.undated} for a, d in days.items()]
+        payload["warnings"].append(_days_warning(days, _names(payload)))
     return {
         **payload,
         **({"user_notes": notes} if notes else {}),
         **({"people": by_hand} if by_hand else {}),
+        **added,
         "runs": [
             {
                 **by_id[a].summary(), "source_paths": _without_folders(by_id[a]),
@@ -200,6 +224,30 @@ def _user_notes(arms: Sequence[ComparisonArm]) -> dict[str, str]:
         if texts:
             found[arm.arm_id] = "; ".join(texts)
     return found
+
+
+def requested_by_openbench(arm: ComparisonArm) -> bool:
+    """Whether OpenBench asked for some of these answers itself, instead of reading them from a file."""
+    return any(record.get("execution_origin") == "provider_executed" for record in arm.run_records)
+
+
+def _is_new_price(arm: ComparisonArm, manager: ExperimentManager | None, pricing: PricingConfig) -> bool:
+    """Whether some run of this arm was stored with other prices, or with none."""
+    if manager is None:
+        return False
+    now = stored_rates({"estimated_cost": pricing.to_dict()}, None)
+    return any(
+        stored_rates(manager.load_performance(str(r["run_id"])), r.get("execution_configuration")) != now
+        for r in arm.run_records
+    )
+
+
+def _days_warning(days: Mapping[str, AnswerDays], names: Mapping[str, str]) -> dict[str, str]:
+    given = ", ".join(f"{names[a]} on {d}" for a, d in days.items())
+    return _warning(
+        "answers_from_different_days",
+        f"Not all answers are from the same day: {given}. A hosted model can change behind the same name.",
+    )
 
 
 def _spend_warnings(
@@ -345,6 +393,7 @@ def _results(
                 "solved": bool(outcomes[arm.arm_id][task]),
                 "solved_repetitions": sum(v == 1.0 for v in values),
                 "repetitions": sum(v is not None or s == INVALID for v, s in zip(values, statuses, strict=True)),
+                "repetitions_without_result": sum(s in (MISSING, METRIC_UNAVAILABLE) for s in statuses),
                 "unusable_reply": INVALID in statuses,
             }
     return out
@@ -462,6 +511,8 @@ def _in_doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -
         return False
     after = {(q["a"], q["b"]): q for q in corrected["pairs"]}
     for pair in payload["pairs"]:
+        if pair.get("gaps_decide"):
+            continue  # held back for missing marks, which the correction doesn't have either
         row = after[pair["a"], pair["b"]]
         if row["order_changed"]:
             return True
@@ -593,16 +644,18 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
     marks = any(m["marks_share"] is not None for m in p["models"])
     one_task = p["tasks_compared"] == 1  # no rates then: "100%" would say too much
     spend = {s["arm_id"]: s for s in p["spend"]}
+    gaps = {a: count["tasks_open"] for a, count in (p.get("missing") or {"by_model": {}})["by_model"].items()}
     rows = []
     for m in p["models"]:
         s = spend[m["arm_id"]]
         per_solved = _money(s["cost_per_solved"], s["currency"], s["cost_note"])
+        without = f", {gaps[m['arm_id']]} more without a result" if gaps.get(m["arm_id"]) else ""
         if s["cost_per_solved_note"] == "none solved" and s["cost_per_task"] is not None:
             per_solved = "none solved"
         solved = f"{m['solved']} of {m['tasks']} ({_percent(m['solved_rate'])})"
         rows.append([
             names[m["arm_id"]],
-            solved if not one_task else "yes" if m["solved"] else "no",
+            solved + without if not one_task else "yes" if m["solved"] else "no",
             *([_percent(m["marks_share"])] if marks else []),
             _money(s["cost_per_task"], s["currency"], s["cost_note"]),
             *([] if one_task else [per_solved]),
@@ -649,6 +702,11 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
              for s in p["spend"] if s["judge_cost"] is not None]
     if judge:
         notes.append(f"The judge cost {', '.join(judge)}. That comes on top of the costs above.")
+    if p.get("repriced"):
+        notes.append(
+            f"The cost of {', '.join(names[a] for a in p['repriced'])} uses the prices given for this report, not "
+            "those stored with the run."
+        )
     notes.append("Costs come from the prices you gave, not from an invoice. Typical time is the median per answer.")
     return [("list", notes)]
 
@@ -736,8 +794,10 @@ def _point_result(point: Mapping[str, Any], arm_id: str, result: Mapping[str, An
 def _task_result(task: Mapping[str, Any], arm_id: str) -> str:
     result = task["results"][arm_id]
     text = "yes" if result["solved"] else "no"
-    if result["repetitions"] > 1:
-        text += f", {result['solved_repetitions']} of {result['repetitions']} times"
+    gaps = result["repetitions_without_result"]
+    if result["repetitions"] + gaps > 1:
+        text += f", {result['solved_repetitions']} of {result['repetitions'] + gaps} times"
+        text += f", {gaps} without a result" if gaps else ""
     elif result["marks_available"]:
         text += f", {result['marks_earned']} of {_count(result['marks_available'], 'mark')}"
         mine = [(point["must_pass"], point["models"][arm_id]) for point in task["points"]]
@@ -748,8 +808,10 @@ def _task_result(task: Mapping[str, Any], arm_id: str) -> str:
 
 def _answer(result: Mapping[str, Any]) -> str:
     text = "solved" if result["solved"] else "not solved"
-    if result["repetitions"] > 1:
-        text += f" ({result['solved_repetitions']} of {result['repetitions']} times)"
+    gaps = result["repetitions_without_result"]
+    if result["repetitions"] + gaps > 1:
+        without = f", {gaps} without a result" if gaps else ""
+        text += f" ({result['solved_repetitions']} of {result['repetitions'] + gaps} times{without})"
     if result["solved"]:
         return text
     if result["missed"]:
@@ -850,6 +912,9 @@ def _test_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
         ("text", f"Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of "
                  f"{_points(p['gap'])}. Both are Holm-adjusted for the number of pairs and count at or below "
                  f"{p['alpha']:g}. The interval is for one pair alone, so it can point another way than the result."),
+        *([("text", "Some answers have no result. A pair that they could change reads \"not settled\", "
+                    "whatever its p-values, which cover the compared tasks only.")]
+          if any(q.get("gaps_decide") for q in p["pairs"]) else []),
     ]
 
 

@@ -51,7 +51,10 @@
       ],
       "p_difference": 0.375,
       "p_tie": 0.7486689923566865,
-      "result": "not_settled"
+      "result": "not_settled",
+      "open_tasks": 0,
+      "p_difference_worst": 0.375,
+      "gaps_decide": false
     }
   ],
   "recommended": null,
@@ -61,6 +64,7 @@
     "for": "tie",
     "assumes_disagreement": 0.2727272727272727
   },
+  "missing": null,
   "warnings": [
     {
       "code": "few_tasks",
@@ -210,6 +214,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -218,6 +223,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days",
@@ -236,6 +242,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -244,6 +251,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Says what the shop will do next"
@@ -261,6 +269,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -269,6 +278,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days"
@@ -286,6 +296,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -294,6 +305,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days"
@@ -311,6 +323,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days",
@@ -322,6 +335,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []

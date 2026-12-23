@@ -433,9 +433,12 @@ class DatasetLoader:
                 file_path=target,
             )
 
+        from openbench.questions import explain_text_file
+
         records: list[DatasetRecord] = []
         seen_ids: dict[str, int] = {}
 
+        explain_text_file(target)
         raw_text = target.read_text(encoding="utf-8-sig")
         # splitlines() also splits on valid JSON string content such as U+2028.
         # read_text normalizes CRLF. Keep interior blank records for validation.

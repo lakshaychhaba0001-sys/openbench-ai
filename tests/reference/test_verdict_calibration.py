@@ -15,6 +15,7 @@ The slow part runs with OPENBENCH_RUN_SLOW=1. It needs no extra library.
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 import os
 import random
@@ -172,3 +173,44 @@ def test_error_rates_of_two_models(quick, n, gap):
 def test_error_rates_in_simulation(quick, n, gap, behind, seed):
     rates = simulate(n, gap, behind, 1_500, seed)
     assert rates["better"] <= ALPHA and rates["tied"] <= ALPHA
+
+
+def conclusion(payload: dict) -> tuple:
+    running = tuple(sorted(m["arm_id"] for m in payload["models"] if m["candidate"]))
+    return payload["outcome"], payload["recommended"], running
+
+
+@slow
+@pytest.mark.parametrize(("arms", "tests", "seed"), [("ab", 1_500, 31), ("abc", 700, 32)])
+def test_no_way_to_fill_the_gaps_changes_a_result(quick, monkeypatch, arms, tests, seed):
+    """Missing results: whatever the verdict says holds for every value that they could have had."""
+    monkeypatch.setattr(verdict, "_more_tasks", lambda *args: (None, False))
+    rng = random.Random(seed)
+    costs = {a: (float(i), "USD") for i, a in enumerate(arms)}
+    said = held_back = needlessly = 0
+    for _ in range(tests):
+        n, gap = rng.choice([8, 12, 16, 24]), rng.choice([0.2, 0.3, 0.4, 0.5])
+        rates = [rng.choice([0.2, 0.5, 0.8, 0.95, 1.0])] * len(arms)
+        if rng.random() < 0.5:
+            rates = [rng.choice([0.2, 0.5, 0.8, 0.95, 1.0]) for _ in arms]
+        full = {a: {f"t{t}": float(rng.random() < rate) for t in range(n)} for a, rate in zip(arms, rates, strict=True)}
+        cells = [(a, t) for a in arms for t in full[a]]
+        wrong = [(a, t) for a, t in cells if a == "a" and not full[a][t]]
+        # Often only wrong answers of one model have no mark.
+        cells = wrong[:4] if wrong and rng.random() < 0.6 else rng.sample(cells, rng.randint(1, 5))
+        decide = functools.partial(verdict.decide, gap=gap, alpha=ALPHA, costs=costs, resamples=1)
+        seen = decide({a: {t: None if (a, t) in cells else v for t, v in full[a].items()} for a in arms})
+        fillings = set()
+        for values in itertools.product((0.0, 1.0), repeat=len(cells)):
+            filled = {a: dict(row) for a, row in full.items()}
+            for (a, t), value in zip(cells, values, strict=True):
+                filled[a][t] = value
+            fillings.add(conclusion(decide(filled)))
+        if seen["outcome"] in ("better", "tied"):
+            said += 1
+            assert fillings == {conclusion(seen)}
+        elif seen["missing"]["result_without_them"] in ("better", "tied"):
+            held_back += 1
+            needlessly += len(fillings) == 1 and next(iter(fillings))[0] == seen["missing"]["result_without_them"]
+    assert said > 100 and held_back > 50
+    assert needlessly == 0 if len(arms) == 2 else needlessly <= 0.02 * (said + held_back)

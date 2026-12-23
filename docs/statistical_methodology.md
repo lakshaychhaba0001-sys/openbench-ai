@@ -711,8 +711,8 @@ difference is off by 14 points in the first setting.
 ## 23. The verdict: better, tied or not settled (`openbench.verdict`, v0.6.0)
 
 - **Input.** Tasks solved or not solved, on the tasks that every model has a result for. With
-  repetitions, a task counts as solved when more than half of the repetitions with a result solved
-  it, so each task is one binary outcome per model.
+  repetitions, a task counts as solved when more than half of them solved it, so each task is one
+  binary outcome per model. If repetitions without a result could change that, the task has none.
 - **Difference test.** The exact McNemar test (section 4) for each pair, Holm-adjusted over all
   pairs. *Exact* when the two models are interchangeable on every task they disagree on.
 - **Tie test.** The exact unconditional score TOST (section 8) with the gap the user chose, in a
@@ -724,6 +724,27 @@ difference is off by 14 points in the first setting.
   significant difference is never reported as a tie.
 - **Several models.** A model is out when some model is better than it. One model left: better.
   Several left, every pair tied: tied. Anything else: not settled.
+- **Missing results.** They are rarely missing at random: a judge can fail most on wrong answers. So
+  a pair is only better or tied if it stays so for every way to fill the gaps, over all tasks that
+  every model was asked. Three cases stand for all of them: every gap against one model, every gap
+  against the other, and the one that brings the two closest together. That is enough because the
+  paired p-value and each side of the tie test only move one way as the leader wins or loses a task.
+  With several pairs, Holm's method gets the worst p-value of every pair at once, which is safe and a
+  little strict. *Checked* against every filling in 27,000 invented tests with 2 to 4 models and 1 to 6
+  gaps: no result was said that some filling would change. With two models none was held back without
+  need, and with three or four fewer than 1% of those said or held back were. A result that is said
+  therefore keeps the error rates below, whatever the reason for the gaps.
+- **What that costs.** Share of the "better" results on full data that are still said when marks are
+  missing at random for every model alike (gap 0.1, 400 to 1,000 tests per number):
+
+| Tasks | Solved | 1% missing | 5% | 10% |
+| --- | --- | --- | --- | --- |
+| 60 | 85% and 55% | 0.98 | 0.79 | 0.46 |
+| 100 | 85% and 65% | 0.95 | 0.64 | 0.25 |
+| 100 | 85% and 55% | 1.00 | 0.95 | 0.74 |
+| 200 | 85% and 70% | 0.97 | 0.61 | 0.11 |
+| 200 | 85% and 65% | 1.00 | 0.88 | 0.38 |
+
 - **Interval.** A 95% percentile bootstrap interval per pair (section 3). *Approximate*, not adjusted
   for the number of pairs, and not used for the decision.
 - **Large p-values of the tie test.** Certifying them to nine digits can take over a minute, so a

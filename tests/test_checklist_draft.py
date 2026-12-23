@@ -85,7 +85,7 @@ def test_a_draft_is_written_and_becomes_a_checklist_when_renamed(folder, fake, c
 
 def test_a_draft_cannot_be_used_by_accident(folder, fake, capsys) -> None:
     assert draft(folder) == 0
-    with pytest.raises(DatasetValidationError, match="refund.md has no answer and no checklist"):
+    with pytest.raises(DatasetValidationError, match="refund.md has no sample answer and no checklist"):
         DatasetLoader.load(folder)
     assert main(["validate-dataset", str(folder / "refund.checklist.draft.md")]) == 1
 
