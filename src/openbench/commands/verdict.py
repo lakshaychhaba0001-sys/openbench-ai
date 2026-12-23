@@ -32,7 +32,8 @@ def register(subparsers: Any) -> None:
         epilog=(
             "examples:\n"
             "  openbench verdict --runs run_<a> run_<b> --gap 0.1\n"
-            "  openbench verdict --runs grp_<a> grp_<b> --gap 0.1 --metric exact_match --output verdict.html"
+            "  openbench verdict --runs grp_<a> grp_<b> --gap 0.1 --metric exact_match --output verdict.html\n"
+            "  openbench verdict --runs run_<a> run_<b> --gap 0.1 --people review/report.json"
         ),
     )
     parser.add_argument("--runs", nargs="+", required=True, metavar="RUN",
@@ -45,6 +46,9 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--review", default=None, metavar="FILE",
                         help="v0.6.0: The report.json that `openbench review report` wrote for these runs, to show how "
                              "people checked the judge and the corrected rates.")
+    parser.add_argument("--people", default=None, metavar="FILE",
+                        help="v0.6.0: The same report.json, to decide by people's marks alone, without a judge. A judge's "
+                             "marks on these runs aren't used then.")
     parser.add_argument("--alpha", type=float, default=0.05,
                         help="v0.6.0: Error rate of the tests (default: 0.05).")
     parser.add_argument("--resamples", type=int, default=10_000,
@@ -71,6 +75,10 @@ def handle(args: argparse.Namespace) -> int:
         problem = "--runs needs at least two runs or repeat groups to compare."
     elif len(set(args.runs)) != len(args.runs):
         problem = "--runs names the same run twice."
+    elif args.people is not None and args.review is not None:
+        problem = "use --people (people's marks decide) or --review (a judge's marks decide, checked by people), not both."
+    elif args.people is not None and args.metric != "checklist_solved":
+        problem = "--people takes the place of --metric. Leave one of them out."
     if problem:
         print(f"Error: {problem}", file=sys.stderr)
         return 2
@@ -83,7 +91,7 @@ def handle(args: argparse.Namespace) -> int:
         return 1
     report = verdict_report(
         arms, manager, gap=args.gap, metric=args.metric, alpha=args.alpha, resamples=args.resamples,
-        analysis_seed=args.seed, review=args.review,
+        analysis_seed=args.seed, review=args.review, people=args.people,
     )
     report_format = args.format or _format_from_output_extension(args.output, FORMATS)
     _write_or_print(render_verdict(report, report_format), args.output, f"Verdict ({report_format})")

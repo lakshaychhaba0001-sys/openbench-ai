@@ -29,6 +29,14 @@ When evaluating a response file collected on an earlier subset of a dataset (suc
 openbench evaluate   --dataset datasets/reasoning/sample.jsonl   --responses legacy_12_responses.json   --ids-file legacy_reasoning_ids.txt   --output results/
 ```
 
+### Paste Answers from a Chat Window (`paste`)
+
+*v0.6.0.* Without an API key, copy each task into a chat and paste the answers back. They are stored as a run. See [Paste answers from a chat](paste_answers.md).
+
+```bash
+openbench paste --tasks my_tasks/ --model-name "Model A"
+```
+
 ### Execute a Model Provider & Manage Experiment Runs (`run` / `runs`)
 
 ```bash

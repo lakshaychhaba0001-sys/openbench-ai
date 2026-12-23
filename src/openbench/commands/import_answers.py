@@ -63,6 +63,7 @@ def _config(args: argparse.Namespace, dataset: Any) -> Any:
     from openbench.judging import (
         CHECKLIST_METRICS,
         JudgeOptionError,
+        judge_key_notes,
         judge_metrics,
         require_judge_model,
         with_judge,
@@ -92,6 +93,8 @@ def _config(args: argparse.Namespace, dataset: Any) -> Any:
     require_judge_model(config)
     if args.max_cost is not None and not judge_metrics(config.metric_names):
         raise JudgeOptionError("--max-cost limits what a judge can cost, and none is used here.")
+    for note in judge_key_notes(config):
+        print(f"Note: {note}", file=sys.stderr)
     return config if names else None
 
 

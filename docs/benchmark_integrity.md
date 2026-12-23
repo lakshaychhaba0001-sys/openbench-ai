@@ -24,7 +24,7 @@ Every experiment run records SHA-256 checksums for:
 OpenBench AI enforces a strict distinction between three run origins:
 1. **`"provider_executed"`**: Generated live by `ExecutionEngine` calling a model provider adapter.
 2. **`"external_responses_evaluated"`**: Evaluated from an externally supplied JSON response file.
-3. **`"manually_imported"`**: Imported from an external report.
+3. **`"manually_imported"`**: Imported from an external report, or [pasted in by hand](paste_answers.md).
 
 External or imported evaluations are **never** labeled as `provider_executed`, and `MockModelProvider` runs are permanently flagged with `is_mock_provider: true`.
 

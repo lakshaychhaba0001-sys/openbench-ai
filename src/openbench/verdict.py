@@ -626,6 +626,10 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
         sentences.append(
             f"{names[payload['recommended']]} costs {least}, so it is the sensible choice."
         )
+    elif any(c is None for c in costs) and any(
+        w["code"] in ("cost_not_measured", "cost_partly_known") for w in payload["warnings"]
+    ):
+        sentences.append(f"Not every cost is known, so this can't say which one costs {least}.")
     elif any(c is None for c in costs):
         sentences.append(f"Add prices to see which one costs {least}.")
     elif len({m["currency"] for m in tied}) > 1:

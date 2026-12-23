@@ -125,6 +125,15 @@ def solved_in_most(results: Iterable[bool | None]) -> bool | None:
 # ---------------------------------------------------------------------------
 
 
+#: Why a task can't be drawn, in words.
+LEFT_OUT_REASONS = {
+    "no_answer_from_every_model": "not answered by every model",
+    "prompt_differs": "asked with different prompts",
+    "no_checklist": "no checklist found",
+    "checklist_differs": "different checklists",
+}
+
+
 @dataclass(frozen=True)
 class _Answer:
     """One model's answer to one task in one repetition."""
@@ -512,13 +521,7 @@ def _eligible(
 
 
 def _nothing_to_mark(left_out: Counter[str], finder: _Checklists) -> str:
-    reasons = {
-        "no_answer_from_every_model": "not answered by every model",
-        "prompt_differs": "asked with different prompts",
-        "no_checklist": "no checklist found",
-        "checklist_differs": "different checklists",
-    }
-    counts = ", ".join(f"{reasons[name]}: {count}" for name, count in sorted(left_out.items()))
+    counts = ", ".join(f"{LEFT_OUT_REASONS[name]}: {count}" for name, count in sorted(left_out.items()))
     message = f"No task can be marked ({counts or 'the runs hold no tasks'})."
     if left_out["no_checklist"]:
         message += " The checklists are read from the dataset of the run."
@@ -1031,41 +1034,96 @@ def _named(result: dict[str, Any], labels: Mapping[str, str]) -> dict[str, Any]:
     return out
 
 
-def _people_solved(
+def _people_results(
     key: Mapping[str, Any],
     marks: Mapping[tuple[str, str], ReviewMark],
     reviewers: Sequence[str],
     pass_mark: float,
-) -> dict[str, dict[str, float | None]]:
-    """Return ``{arm_id: {record_id: share of people who found it solved}}`` for the drawn tasks.
+) -> list[dict[str, Any]]:
+    """What people found for each drawn task: how many count for it, and how many found it solved.
 
     A person counts for a task only with a result for every model's answer to it, so that all
-    models are marked by the same people. A task without such a person is ``None`` for all.
+    models are marked by the same people. A task that people didn't settle has a ``reason``:
+
+    * ``not_marked``: nobody marked all of its answers, so ``people`` is 0;
+    * ``undecided``: somebody did, but left a point that matters open or marked it "unsure";
+    * ``split``: exactly half of its people found a model's answer solved.
+
+    ``answers`` are the numbers of the task's answers in the review file. ``failed_points`` are the
+    points that made a model fail in the eyes of at least half of these people.
     """
     arms = [model["arm_id"] for model in key["models"]]
     shown: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for entry in key["tasks"]:
+    for entry in sorted(key["tasks"], key=lambda entry: entry["repetition_index"]):
         shown.setdefault((entry["record_id"], entry["arm_id"]), []).append(entry)
     empty = Counter((entry["record_id"], entry["arm_id"]) for entry in key["not_shown"])
-    points = {entry["task_id"]: parse_checklist(entry["checklist"]) for entry in key["tasks"]}
+    numbers: dict[str, list[int]] = {}
+    for number, entry in enumerate(key["tasks"], start=1):
+        numbers.setdefault(entry["record_id"], []).append(number)
+    scored = {
+        (entry["task_id"], reviewer): score_checklist(
+            parse_checklist(entry["checklist"]), marks[entry["task_id"], reviewer].points, pass_mark=pass_mark
+        )
+        for entry in key["tasks"]
+        for reviewer in reviewers
+        if (entry["task_id"], reviewer) in marks
+    }
 
     def result(reviewer: str, record_id: str, arm_id: str) -> bool | None:
         results: list[bool | None] = [False] * empty[record_id, arm_id]
         for entry in shown.get((record_id, arm_id), []):
-            mark = marks.get((entry["task_id"], reviewer))
-            if mark is None:
+            one = scored.get((entry["task_id"], reviewer))
+            if one is None:
                 return None
-            scored = score_checklist(points[entry["task_id"]], mark.points, pass_mark=pass_mark)
-            results.append(scored["solved"])
+            results.append(one["solved"])
         return None if None in results else solved_in_most(results)
 
-    out: dict[str, dict[str, float | None]] = {arm: {} for arm in arms}
+    def failed_points(people: Sequence[str], record_id: str, arm_id: str) -> list[dict[str, Any]]:
+        for entry in shown.get((record_id, arm_id), []):
+            by_person = [scored[entry["task_id"], person] for person in people]
+            if solved_in_most(one["solved"] for one in by_person):
+                continue
+            failed = [
+                {"id": point["id"], "text": point["text"], "avoid": point["avoid"]}
+                for position, point in enumerate(by_person[0]["points"])
+                if solved_in_most(one["points"][position]["kept"] for one in by_person) is False
+            ]
+            if failed:
+                return failed
+        return []
+
+    out = []
     for record_id in key["sampling"]["record_ids"]:
-        rows = [{arm: result(reviewer, record_id, arm) for arm in arms} for reviewer in reviewers]
-        settled = [row for row in rows if None not in row.values()]
-        for arm in arms:
-            out[arm][record_id] = sum(bool(row[arm]) for row in settled) / len(settled) if settled else None
+        rows = {reviewer: {arm: result(reviewer, record_id, arm) for arm in arms} for reviewer in reviewers}
+        people = [reviewer for reviewer, row in rows.items() if None not in row.values()]
+        solved = {arm: sum(bool(rows[person][arm]) for person in people) for arm in arms}
+        answers = [entry["task_id"] for arm in arms for entry in shown.get((record_id, arm), [])]
+        all_marked = any(all((answer, reviewer) in scored for answer in answers) for reviewer in reviewers)
+        if people:
+            reason = "split" if any(2 * count == len(people) for count in solved.values()) else None
+        else:
+            reason = "undecided" if all_marked else "not_marked"
+        out.append({
+            "record_id": record_id,
+            "answers": numbers.get(record_id, []),
+            "people": len(people),
+            "reason": reason,
+            "solved": solved if people else None,
+            "failed_points": {
+                arm: failed_points(people, record_id, arm) for arm in arms if 2 * solved[arm] <= len(people)
+            } if people else {},
+        })
     return out
+
+
+def _people_solved(
+    results: Sequence[Mapping[str, Any]], arm_ids: Sequence[str]
+) -> dict[str, dict[str, float | None]]:
+    """Return ``{arm_id: {record_id: share of people who found it solved}}`` for the drawn tasks."""
+    return {
+        arm: {row["record_id"]: row["solved"][arm] / row["people"] if row["people"] else None for row in results}
+        for arm in arm_ids
+    }
 
 
 def _differences(
@@ -1160,7 +1218,8 @@ def build_report(
     ]
     judge = key["judge"]
     pass_mark = judge["pass_mark"] if judge else DEFAULT_PASS_MARK
-    people = _people_solved(key, marks, reviewers, pass_mark)
+    people_results = _people_results(key, marks, reviewers, pass_mark)
+    people = _people_solved(people_results, [model["arm_id"] for model in key["models"]])
     corrected = None
     try:
         agreement = _named(judge_check(rows, **settings), labels)
@@ -1193,6 +1252,8 @@ def build_report(
             {"arm_id": arm, "tasks": len(values), "solved_rate": sum(values) / len(values) if values else None}
             for arm, values in settled.items()
         ],
+        # A list, because names of tasks as keys could look like secrets and be scrubbed.
+        "people_results": people_results,
         "judge_check": agreement,
         "corrected_rates": corrected,
         "differences": _differences(key, marks, reviewers),

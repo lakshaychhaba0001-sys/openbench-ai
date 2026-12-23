@@ -120,6 +120,9 @@ agreement, and the points that were marked differently. Those points often need 
 
 Good to know:
 
+- **No judge at all?** People's marks can
+  [decide between the models alone](verdict.md#let-peoples-marks-decide-without-a-judge). `review report` prints
+  the command.
 - **No judge yet?** You can still mark. The report then shows how often people agree with each other
   and how many of the marked tasks each model solved.
 - **Several people:** a person counts towards a model's solved rate on a task only if they settled
