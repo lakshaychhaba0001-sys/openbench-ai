@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
-import subprocess
 from collections.abc import Sequence
 
 
@@ -15,5 +15,13 @@ def command_line(words: Sequence[str], *, windows: bool | None = None) -> str:
     and only when it needs them. A path such as ``C:\\test\\report.json`` stays as it is.
     """
     if os.name == "nt" if windows is None else windows:
-        return subprocess.list2cmdline(words)
+        return " ".join(map(_windows_word, words))
     return shlex.join(words)
+
+
+def _windows_word(word: str) -> str:
+    if re.fullmatch(r"[\w.:\\/+@~-]+", word):
+        return word
+    # Before a double quote, a backslash would escape it, so backslashes there are doubled.
+    word = re.sub(r'(\\*)"', r'\1\1\\"', word)
+    return '"' + re.sub(r"(\\+)$", r"\1\1", word) + '"'
