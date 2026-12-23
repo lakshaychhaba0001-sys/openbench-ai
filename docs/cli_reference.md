@@ -83,25 +83,27 @@ Show what is in the cache: entries per provider and model, and how old they are.
 
 ## `openbench checklist`
 
-v0.6.0: draft a checklist for a task, for you to change and approve.
+v0.6.0: draft checklists for your tasks, for you to change and approve.
 
 ## `openbench checklist draft`
 
-v0.6.0: let a model propose a checklist. Nothing uses it until you rename the file.
+v0.6.0: let a model propose checklists. Nothing uses them until you rename the files.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `task` | yes |  |  | v0.6.0: the task's file, NAME.md or NAME.txt. The draft goes next to it. |
-| `--provider` | yes |  |  | v0.6.0: provider of the model that writes the draft. |
+| `target` | yes |  |  | v0.6.0: the file of one task (NAME.md or NAME.txt), or a folder, for every task in it that has no checklist. The drafts go next to the tasks. |
+| `--shared` |  |  |  | v0.6.0: with a folder, draft one checklist for all its tasks in one request, instead of one for each. |
+| `--redraft` |  |  |  | v0.6.0: ask also for a task that has a checklist. The checklist stays as it is, and the draft goes next to it. |
+| `--provider` | yes |  |  | v0.6.0: provider of the model that writes the draft. 'openai' is OpenAI itself, unless --endpoint says otherwise. |
 | `--model` | yes |  |  | v0.6.0: model that writes the draft. Take one that you won't compare. |
-| `--reference` |  |  |  | v0.6.0: text file that shows what a good answer needs, such as a policy, a sample answer or your own notes. It's sent to the model too. |
+| `--reference` |  |  |  | v0.6.0: text file that shows what a good answer needs, such as a policy, a sample answer or your own notes. It's sent to the model too, with every request. |
 | `--compared-models` |  | `[]` |  | v0.6.0: models you will compare with this checklist; warns if the drafting model is one of them. |
 | `--endpoint` |  |  |  | v0.6.0: override the provider's default endpoint URL. |
 | `--api-key-env` |  |  |  | v0.6.0: environment variable that holds the provider's API key (default: the provider's own variable, at the provider's own address or on this computer). |
 | `--max-tokens` |  | `4096` |  | v0.6.0: longest reply, with the model's reasoning included (default: 4096). |
-| `--timeout` |  | `120.0` |  | v0.6.0: timeout in seconds for the request (default: 120). |
-| `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices by model name, to show the highest cost before the request. |
-| `--max-cost` |  |  |  | v0.6.0: don't send the request if it could cost more than this; needs --pricing-file. |
+| `--timeout` |  | `120.0` |  | v0.6.0: timeout in seconds for each request (default: 120). |
+| `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices by model name, to show the highest cost before the first request. |
+| `--max-cost` |  |  |  | v0.6.0: send nothing if all requests together could cost more than this; needs --pricing-file. |
 | `--dry-run` |  |  |  | v0.6.0: show what would be sent and what it could cost, without a request or a file. |
 
 ## `openbench compare`
@@ -352,16 +354,17 @@ v0.6.0: Paste a model's answers from a chat window and store them as a run. Need
 | `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL dataset. |
 | `--model-name` | yes |  |  | v0.6.0: The name of the model whose answers you paste, as you want to see it in reports. |
 | `--model-version` |  |  |  | v0.6.0: Its version, if the chat tells you (default: unspecified). |
-| `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json). |
+| `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json, with a number after TASKS if another test has a folder of that name). |
 | `--redo` |  | `[]` |  | v0.6.0: Ask for these tasks again, for example after a wrong paste. |
 | `--note` |  |  |  | v0.6.0: A remark about what this took, such as "a tenth of my weekly limit". Reports show it as your own words. Without it you are asked once at the end. |
 | `--end-line` |  |  |  | v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line. |
-| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: accuracy when every task has an expected answer; for tasks with a checklist, checklist_solved and checklist if you name a judge model, otherwise none, so that people can mark them). |
+| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: accuracy when every task has a sample answer; for tasks with a checklist, checklist_solved and checklist if you name a judge model, otherwise none, so that people can mark them). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--pricing-file` |  |  |  | v0.6.0: Read the judge model's token prices from a JSON file keyed by model name. |
+| `--max-cost` |  |  |  | v0.6.0: Stop before the first judge call if the judge could cost more than this, in the currency of its prices. Your answers stay saved. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 
 ## `openbench pick`

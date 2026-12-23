@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from itertools import count
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from openbench.dataset import Dataset
-    from openbench.evaluator import EvaluationConfig
+    from openbench.evaluator import EvaluationConfig, Evaluator
     from openbench.metrics import BaseMetric
-    from openbench.metrics.base import JudgeCallPlan
     from openbench.paste import AnswerFile
 
 NAME = "paste"
@@ -48,7 +49,8 @@ def register(subparsers: Any) -> None:
                         help="v0.6.0: Its version, if the chat tells you (default: unspecified).")
     parser.add_argument("--answers", default=None, metavar="FILE",
                         help="v0.6.0: The file that keeps the answers while you work "
-                             "(default: pasted_answers/TASKS/MODEL.json).")
+                             "(default: pasted_answers/TASKS/MODEL.json, with a number after TASKS if another "
+                             "test has a folder of that name).")
     parser.add_argument("--redo", nargs="+", default=[], metavar="TASK",
                         help="v0.6.0: Ask for these tasks again, for example after a wrong paste.")
     parser.add_argument("--note", default=None, metavar="TEXT",
@@ -57,22 +59,32 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--end-line", default=None, metavar="TEXT",
                         help="v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line.")
     parser.add_argument("--metrics", nargs="+", default=None,
-                        help="v0.6.0: Metrics to score with (default: accuracy when every task has an expected "
+                        help="v0.6.0: Metrics to score with (default: accuracy when every task has a sample "
                              "answer; for tasks with a checklist, checklist_solved and checklist if you name a "
                              "judge model, otherwise none, so that people can mark them).")
     _add_judge_arguments(parser)
     parser.add_argument("--pricing-file", default=None, metavar="FILE",
                         help="v0.6.0: Read the judge model's token prices from a JSON file keyed by model name.")
+    parser.add_argument("--max-cost", type=float, default=None, metavar="AMOUNT",
+                        help="v0.6.0: Stop before the first judge call if the judge could cost more than this, in the "
+                             "currency of its prices. Your answers stay saved.")
     parser.add_argument("--experiments-dir", default=None,
                         help="v0.6.0: Directory of the stored runs (default: experiments).")
 
 
 def handle(args: argparse.Namespace) -> int:
     from openbench.answer_import import answer_evaluator, judge_calls, store_answers
+    from openbench.commands.import_answers import _judge_addresses, _show_judge_calls
     from openbench.dataset import DatasetLoader
     from openbench.experiments import ExperimentManager
     from openbench.judging import JudgeOptionError
-    from openbench.paste import END_LINE, PasteSession, files_beside, prompts_differ
+    from openbench.paste import (
+        END_LINE,
+        PasteSession,
+        files_beside,
+        in_reading_order,
+        prompts_differ,
+    )
 
     dataset = DatasetLoader.load(args.tasks)
     try:
@@ -84,23 +96,39 @@ def handle(args: argparse.Namespace) -> int:
         unknown = [task for task in args.redo if task not in dataset.record_map]
         if unknown:
             raise _UsageError(f"--redo names a task that isn't in {args.tasks}: {', '.join(unknown)}.")
-        file = _answer_file(args, dataset)
+        file, place = _answer_file(args, dataset)
     except (JudgeOptionError, _UsageError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     # Anything that would stop the scoring has to stop here, before someone pastes for an hour.
     evaluator = answer_evaluator(dataset, config)
+    addresses = _judge_addresses(evaluator)
+    try:
+        judges = _judges_to_come(args, evaluator, dataset, addresses)
+    except JudgeOptionError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
-    records = dataset.records
+    records = in_reading_order(dataset.records) if os.path.isdir(args.tasks) else dataset.records
+    others, damaged = files_beside(file, records, place)
+    for path in damaged:
+        print(
+            f"Note: {path} can't be read, so it is passed over. It belongs to another model, and the answers of "
+            f"{file.model_name} aren't affected.", file=sys.stderr,
+        )
     changed = prompts_differ(file, records)
     if changed:
         print(f"The text of these tasks changed since you answered them, so they are asked again: {', '.join(changed)}.")
     done = sum(file.is_done(r) for r in records)
+    enough = _enough_tasks(len(records), 1 + max(1, sum(o.model_name != file.model_name for o in others)))
     if done < len(records) or args.redo:
+        if enough:
+            print(f"{enough}\n")
+        for line in judges:
+            print(line)
         print(_INTRO.format(model=file.model_name, path=file.path))
         if done:
             print(f"Done so far: {done} of {len(records)} tasks.")
-    others = files_beside(file)
     session = PasteSession(file, records, read=read, write=print, others=others, end_line=end_line)
     try:
         if not session.ask_all(args.redo):
@@ -127,9 +155,13 @@ def handle(args: argparse.Namespace) -> int:
     # The same answers scored in the same way are stored once, so that no judge is paid twice.
     is_new = before.get("content") != content or not (manager.root / str(before.get("run_id")) / "config.json").exists()
     if is_new:
-        for plan in judge_calls(evaluator, dataset, [answers]):
-            print(f"The judge marks the answers now: up to {plan.calls} call(s) with {plan.judge}{_price(plan)}. "
-                  "If this fails, your answers stay saved. Run the same command again.")
+        plans = judge_calls(evaluator, dataset, [answers])
+        if not _show_judge_calls(plans, addresses, args.max_cost):
+            print("Your answers stay saved. Run the same command again with a higher limit or another judge.", file=sys.stderr)
+            return 2
+        if plans:
+            print("The judge marks the answers now. If this fails, your answers stay saved. Run the same command again.")
+            sys.stdout.flush()
         result = evaluator.evaluate(dataset, answers)
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
@@ -144,17 +176,50 @@ def handle(args: argparse.Namespace) -> int:
     print(f"{'Stored' if is_new else 'Nothing changed. These answers are already stored'} as {run_id}: "
           f"{len(answers.responses)} of {len(records)} tasks answered{f', {skipped} skipped' if skipped else ''}. "
           "Cost and time: not measured.")
-    print(_next_step(args, file, others, evaluator.metrics))
+    print(_next_step(args, file, others, evaluator.metrics, dataset))
     return 0
 
 
-def _price(plan: JudgeCallPlan) -> str:
-    from openbench.judging import judge_cost
-    from openbench.performance import format_cost_amount
+def _enough_tasks(tasks: int, models: int) -> str | None:
+    """Say before the first paste how much these tasks can show, so that nobody works for nothing."""
+    from openbench.commands.review import _too_few
+    from openbench.verdict import _LOW_TASKS
 
-    if plan.pricing is None:
-        return ""
-    return f", at most about {format_cost_amount(judge_cost(plan))} {plan.pricing.currency} at your prices"
+    more = "You can add tasks at any time. The answers you have pasted are kept."
+    few = _too_few(models, tasks)
+    if few:
+        return f"{few} With these tasks you can only look at the answers side by side. {more}"
+    if tasks < _LOW_TASKS:
+        return f"With {tasks} tasks, only a large difference between two models can show. {more}"
+    return None
+
+
+def _judges_to_come(
+    args: argparse.Namespace, evaluator: Evaluator, dataset: Dataset, addresses: Mapping[str, str]
+) -> list[str]:
+    """Who will mark the answers, and where they go. Raises if ``--max-cost`` couldn't be kept."""
+    from openbench.answer_import import judge_calls
+    from openbench.evaluator import ModelResponseSet, ResponseItem
+    from openbench.judging import JudgeOptionError, judge_key_notes, judge_metrics
+
+    if args.max_cost is not None:
+        if not (math.isfinite(args.max_cost) and args.max_cost >= 0):
+            raise JudgeOptionError("--max-cost must be a number of 0 or more.")
+        if not judge_metrics(evaluator.config.metric_names):
+            raise JudgeOptionError("--max-cost limits what a judge can cost, and none is used here.")
+    # The number of calls and the prices don't depend on what the answers say.
+    all_answered = ModelResponseSet("answers", "", [ResponseItem(r.id, "an answer") for r in dataset.records])
+    lines = []
+    for plan in judge_calls(evaluator, dataset, [all_answered]):
+        if plan.pricing is None and args.max_cost is not None:
+            raise JudgeOptionError("--max-cost needs the judge's prices. Give them with --pricing-file.")
+        where = f" at {addresses[plan.metric]}" if plan.metric in addresses else ""
+        local = "this computer" in addresses.get(plan.metric, "")
+        cost = "" if plan.pricing or local else " The cost isn't known, because no prices were given (--pricing-file)."
+        lines.append(f"At the end, {plan.judge}{where} gets the tasks and the answers to mark them: up to {plan.calls} "
+                     f"call(s).{cost}")
+    lines += [f"Note: {note}" for note in judge_key_notes(evaluator.config)]
+    return [*lines, ""] if lines else []
 
 
 class _UsageError(ValueError):
@@ -181,7 +246,7 @@ def _scoring(args: argparse.Namespace, dataset: Dataset) -> EvaluationConfig | N
         names = ["accuracy"]
     else:
         raise _UsageError(
-            f"{with_checklist} of {len(dataset)} tasks have a checklist and {with_answer} have an expected answer, so "
+            f"{with_checklist} of {len(dataset)} tasks have a checklist and {with_answer} have a sample answer, so "
             "no metric can score all of them. Put the two kinds in separate folders and paste each on its own, or "
             "choose a metric with --metrics."
         )
@@ -217,33 +282,52 @@ def _reader() -> Callable[[], str]:
     return input
 
 
-def _answer_file(args: argparse.Namespace, dataset: Dataset) -> AnswerFile:
-    """Open the answer file of this model, or prepare a new one."""
+def _answer_file(args: argparse.Namespace, dataset: Dataset) -> tuple[AnswerFile, str]:
+    """Open the answer file of this model for this test, or prepare a new one. Also return its place."""
     from datetime import date
     from pathlib import Path
 
     from openbench.answer_import import UNSPECIFIED
     from openbench.cli import _slugify
-    from openbench.paste import AnswerFile
+    from openbench.paste import AnswerFile, choose_file, place_of
 
     name = " ".join(args.model_name.split())
     if not name:
         raise _UsageError("--model-name must not be empty.")
-    path = Path(args.answers) if args.answers else Path("pasted_answers", _slugify(dataset.name), f"{_slugify(name)}.json")
+    version = (args.model_version or "").strip()
+    copy, taken = None, False
+    if args.answers:
+        path = Path(args.answers)
+        place = place_of(args.tasks, path)
+    else:
+        folder, file_name = _slugify(dataset.name), f"{_slugify(name)}.json"
+        place = place_of(args.tasks, Path("pasted_answers", folder, file_name))
+        path, copy, taken = choose_file(Path("pasted_answers"), folder, file_name, dataset.records, place)
     if not path.exists():
-        version = (args.model_version or "").strip() or UNSPECIFIED
-        return AnswerFile(path, name, version, dataset.name, started=date.today().isoformat())
+        file = AnswerFile(path, name, version or UNSPECIFIED, dataset.name, started=date.today().isoformat())
+        file.belongs_to(dataset.records, place)
+        if copy is not None and copy.model_name == name:
+            file.take_over(copy)
+            file.model_version = version or file.model_version
+            file.save()
+            print(f"The same tasks were answered from another folder, in {copy.path}. These answers are copied to {path}.")
+        elif taken:
+            print(f"Another test has a folder with the name {dataset.name!r}. Its answers stay as they are, and the ones "
+                  f"for this test go to {path.parent}.")
+        return file, place
     file = AnswerFile.load(path)
     if file.model_name != name:
         raise _UsageError(
             f"{path} holds the answers of {file.model_name!r}, not {name!r}. Write the name as before, or "
             "name another file with --answers."
         )
-    if file.tasks_name != dataset.name:
-        raise _UsageError(f"{path} holds answers to the tasks {file.tasks_name!r}. Name another file with --answers.")
-    if args.model_version and args.model_version.strip():
-        file.model_version = args.model_version.strip()
-    return file
+    if file.fit(dataset.records, place) == "other":
+        raise _UsageError(
+            f"{path} holds answers to other tasks, from the test {file.tasks_name!r}. Name another file with --answers."
+        )
+    file.belongs_to(dataset.records, place)
+    file.model_version = version or file.model_version
+    return file, place
 
 
 def _scoring_key(config: EvaluationConfig) -> list[Any]:
@@ -259,10 +343,36 @@ def _say_where_it_stands(file: AnswerFile, dataset: Dataset) -> None:
     print(f"{done} of {len(dataset)} tasks done, saved in {file.path}. Run the same command again to go on.")
 
 
+def _review_folder(dataset: Dataset) -> tuple[str, list[str]]:
+    """A folder for marking that is still free, and the options that go with it.
+
+    If an earlier review holds some of these tasks, its marks can be taken over.
+    """
+    from pathlib import Path
+
+    from openbench.exceptions import OpenBenchError
+    from openbench.review import TASKS_FILE, load_tasks
+
+    earlier = None
+    for number in count(1):
+        name = "review" if number == 1 else f"review_{number}"
+        if not Path(name).exists():
+            break
+        try:
+            shown = {task["prompt"] for task in load_tasks(Path(name, TASKS_FILE))}
+        except (OSError, ValueError, OpenBenchError):
+            continue
+        if shown & {record.prompt for record in dataset.records}:
+            earlier = name
+    return name, ["--marks-from", f"{earlier}/"] if earlier else ["--reviewers", "me"]
+
+
 def _next_step(
-    args: argparse.Namespace, file: AnswerFile, others: list[AnswerFile], metrics: list[BaseMetric]
+    args: argparse.Namespace, file: AnswerFile, others: list[AnswerFile], metrics: list[BaseMetric], dataset: Dataset
 ) -> str:
     """The command that comes next, with the other models that were pasted for these tasks."""
+    from openbench.shell import command_line
+
     assert file.stored is not None
     same_tasks = [o for o in others if o.stored and o.stored.get("tasks_checksum") == file.stored["tasks_checksum"]]
     ready = [o for o in same_tasks if o.stored and o.stored.get("scoring") == file.stored["scoring"]]
@@ -277,25 +387,33 @@ def _next_step(
     if not ready:
         lines.append("Next: run the same command with the --model-name of another model.")
         return "\n".join(lines)
-    runs = " ".join([str(o.stored["run_id"]) for o in ready if o.stored] + [file.stored["run_id"]])
-    folder = f" --experiments-dir \"{args.experiments_dir}\"" if args.experiments_dir else ""
+    runs = [*(str(o.stored["run_id"]) for o in ready if o.stored), str(file.stored["run_id"])]
+    folder = ["--experiments-dir", str(args.experiments_dir)] if args.experiments_dir else []
+
+    def command(*words: str) -> str:
+        return f"  {command_line(['openbench', *words])}"
+
+    if len(dataset) == 1:
+        lines.append("One task can't show which model is better, but it can show what each one kept and missed.")
     if not metrics:
+        review, options = _review_folder(dataset)
         lines.append(
             "These tasks have a checklist, so a person or a judge model has to mark the answers.\n"
-            "By hand, without seeing which model wrote what (name everyone who marks):\n"
-            f"  openbench review create --runs {runs} --output review/ --reviewers me{folder}\n"
-            "and when the marks are filled in, with your own gap (0.1 is 10 points):\n"
-            "  openbench review report review/\n"
-            f"  openbench verdict --runs {runs} --gap 0.1 --people review/report.json{folder}\n"
+            "By hand, without seeing which model wrote what:\n"
+            f"{command('review', 'create', '--runs', *runs, '--output', f'{review}/', *options, *folder)}\n"
+            f"{command('review', 'mark', f'{review}/')}\n"
+            f"{command('review', 'report', f'{review}/')}\n"
+            "and then, with your own gap (0.1 is 10 percentage points):\n"
+            f"{command('verdict', '--runs', *runs, '--gap', '0.1', '--people', f'{review}/report.json', *folder)}\n"
             "With a judge model: run this command again for each model, with --judge-model."
         )
         return "\n".join(lines)
     metric = next((m.name for m in metrics if m.score_kind == "binary"), None)
     if metric is None:
-        lines.append(f"Next:\n  openbench runs compare {runs}{folder}")
+        lines.append(f"Next:\n{command('runs', 'compare', *runs, *folder)}")
         return "\n".join(lines)
     lines.append(
-        "Next, with the smallest difference that matters to you as the gap (0.1 is 10 points):\n"
-        f"  openbench verdict --runs {runs} --metric {metric} --gap 0.1{folder}"
+        "Next, with the smallest difference that matters to you as the gap (0.1 is 10 percentage points):\n"
+        f"{command('verdict', '--runs', *runs, '--metric', metric, '--gap', '0.1', *folder)}"
     )
     return "\n".join(lines)

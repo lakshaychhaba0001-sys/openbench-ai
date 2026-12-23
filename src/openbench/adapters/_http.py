@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email.utils
 import json
+import os
 import socket
 import time
 import urllib.error
@@ -86,6 +87,10 @@ def handle_json_response(
 ) -> Any:
     """Decode a JSON HTTP response or raise the appropriate OpenBench error."""
     lower = {str(k).lower(): v for k, v in headers.items()}
+    key = os.environ.get(api_key_env, "").strip() if api_key_env else ""
+    if status >= 400 and len(key) >= 4:
+        # Some servers repeat the key in their answer, and it isn't always one that looks like a key.
+        body = body.replace(key, "[REDACTED]")
     if status == 429:
         retry_after = parse_retry_after(lower.get("retry-after"))
         raise ProviderRateLimitError(

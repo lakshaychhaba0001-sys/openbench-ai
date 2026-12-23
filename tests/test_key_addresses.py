@@ -360,3 +360,51 @@ def test_a_key_still_works_when_a_server_moves_a_page_within_itself(servers) -> 
     first.moves["/models"] = (302, f"{first.url}/v1/models")
     provider = create_provider("openai_compatible", model_name="m", endpoint=first.url, api_key_env="OTHER_KEY", timeout_seconds=5)
     assert provider.check_connection().available
+
+
+@pytest.mark.parametrize("adapter", [OpenAICompatibleAdapter, AnthropicAdapter, GeminiAdapter])
+@pytest.mark.parametrize("status", [400, 401, 429, 500])
+@pytest.mark.parametrize("body", ['{{"error": {{"message": "{}No such user: {}"}}}}', "{}No such user: {}"])
+@pytest.mark.parametrize("before", [0, 280])  # a message is cut after 300 characters, and half a key is too much as well
+def test_a_key_that_the_server_repeats_isnt_shown(monkeypatch, adapter, status, body, before) -> None:
+    key = "team-7-of-the-lab"  # nothing in it looks like a key
+    monkeypatch.setenv("LAB", key)
+    provider = adapter("m", endpoint="https://lab.example/v1", api_key_env="LAB",
+                       transport_fn=lambda *request: (status, {}, body.format("x" * before, key)))
+    health = provider.check_connection()
+    assert not health.available and str(status) in health.message
+    assert key[:5] not in health.message
+
+
+def test_a_repeated_key_isnt_stored_with_the_run(monkeypatch, capsys) -> None:
+    key = "team-7-of-the-lab"
+    monkeypatch.setenv("LAB", key)
+
+    class Repeats(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = json.dumps({"error": {"message": f"No such user: {self.headers['Authorization'][7:]}"}}).encode()
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Repeats)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        Path("one.jsonl").write_text(json.dumps({
+            "id": "a", "category": "c", "difficulty": "easy", "prompt": "Say hi", "expected_answer": "hi",
+            "source": "own", "version": "1",
+        }), encoding="utf-8")
+        main(["run", "--dataset", "one.jsonl", "--provider", "openai_compatible", "--model", "m",
+              "--endpoint", f"http://127.0.0.1:{server.server_port}/v1", "--api-key-env", "LAB"])
+    finally:
+        server.shutdown()
+        server.server_close()
+    out = capsys.readouterr()
+    stored = "".join(p.read_text(encoding="utf-8") for p in Path("experiments").rglob("*") if p.is_file())
+    assert "No such user" in stored + out.err + out.out
+    assert key not in stored + out.err + out.out
