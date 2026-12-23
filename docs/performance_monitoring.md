@@ -101,6 +101,11 @@ No model requests were made. Cached answers are not looked up, so the real numbe
 
 The figure is a **ceiling**, not a forecast. Prompt tokens are estimated locally from the dataset text, and every completion is counted at `max_tokens` — the most the provider is allowed to return, not what it usually returns. A model that answers in twenty tokens costs a small fraction of this.
 
+Two things about the count:
+
+- **Failed tries aren't in it.** A request that fails is tried again, up to `--max-attempts` times. If your provider charges for failed tries, the bill can be higher than the ceiling.
+- **Prompt tokens are an upper estimate for text that tokenizers split finely.** That covers scripts such as Hindi, Tamil, Arabic, Chinese and Japanese, emoji, and pieces of more than 20 characters without a space, such as links. They count one token per byte, because a token of the common tokenizers never holds less. Newer models need two to nine times fewer tokens for such text. Plain English counts 1.3 tokens per word, which is a middle estimate and not an upper one. The bundled English prompts need about a tenth more with two common tokenizers. Text with much code or punctuation can need twice as many, and lists of numbers more than that.
+
 #### The judge is part of the ceiling
 
 When a metric uses a [judge model](llm_judge.md) that has prices, the judge's calls are counted too. This run asks for 2 repetitions of 2 items with at most 100 tokens per answer:
@@ -114,8 +119,10 @@ Estimated cost ceiling: 1.21 USD (model and judge; prompt tokens estimated local
 
 The judge's prompts are counted as if every answer were as long as the run's `max_tokens` allows, and its replies at the judge's own `max_tokens`. `--max-cost` checks the last line, the total. What the total can't include is said:
 
-- **A judge without prices:** the line says "judge calls not included". With `--max-cost`, a judge named with `--judge-model` or used by the checklist metrics must have prices, or the run is refused. A profile's `llm_judge` without prices still runs, and a note says that the limit doesn't cover it.
-- **A judge with prices in another currency:** its ceiling has a line of its own and isn't added. With `--max-cost`, a note says so.
+- **A judge without prices:** the line says "judge calls not included".
+- **A judge with prices in another currency:** its ceiling has a line of its own and isn't added.
+
+`--max-cost` can't limit such a judge. So the run is refused with exit code 2 when the judge is named with `--judge-model` or used by the checklist metrics. A profile's `llm_judge` still runs, as it always could, and a note says that the limit doesn't cover it.
 
 ### 2. Run it
 
