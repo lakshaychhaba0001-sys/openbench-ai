@@ -1,0 +1,486 @@
+"""``openbench verdict`` and its report (openbench.report_verdict)."""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+import _verdict_examples as ex
+from openbench import ExperimentManager, ResponseCache
+from openbench.cli import main
+from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
+from openbench.metrics import METRIC_REGISTRY
+from openbench.report_verdict import (
+    FORMATS,
+    JUDGE_NOT_CHECKED,
+    _excerpt,
+    _in_doubt,
+    render_verdict,
+    verdict_report,
+)
+from openbench.spend import arm_spend
+from openbench.verdict import describe
+
+STORED = Path(__file__).parent / "data" / "verdict"
+SUFFIX = {"markdown": "md", "json": "json", "html": "html"}
+IN_DOUBT = "their marks put this result in doubt"
+FAST = {"gap": 0.1, "resamples": 200}
+
+
+@pytest.fixture(autouse=True)
+def _stand_in_metrics(monkeypatch):
+    monkeypatch.setitem(METRIC_REGISTRY, "checklist_solved", ex.SolvedStandIn)
+    monkeypatch.setitem(METRIC_REGISTRY, "checklist", ex.MarksStandIn)
+
+
+@pytest.fixture
+def few(tmp_path):
+    """The 20-task example: run_a1 solved 14, run_b1 17."""
+    return ex.not_settled(tmp_path)
+
+
+def report(manager, runs, **options):
+    return verdict_report(ex.load(manager, runs), manager, **{**FAST, **options})
+
+
+def codes(payload) -> list[str]:
+    return [w["code"] for w in payload["warnings"]]
+
+
+def two_runs(tmp_path, count, a, b, **options):
+    """Two runs from their providers, on one file of tasks."""
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", count)
+    return manager, [ex.store_run(manager, tasks, run, provider, **options) for run, provider in (("run_a1", a), ("run_b1", b))]
+
+
+# --- the stored examples ----------------------------------------------------------------------
+
+
+def assert_same(new, old, where="report") -> None:
+    """Equal data; floats may differ in the last digits between systems."""
+    if isinstance(old, dict):
+        assert isinstance(new, dict) and list(new) == list(old), where
+        for key in old:
+            assert_same(new[key], old[key], f"{where}.{key}")
+    elif isinstance(old, list):
+        assert isinstance(new, list) and len(new) == len(old), where
+        for i, (one, other) in enumerate(zip(new, old, strict=True)):
+            assert_same(one, other, f"{where}[{i}]")
+    elif isinstance(old, float):
+        assert new == pytest.approx(old, rel=1e-6, abs=1e-9), where
+    else:
+        assert new == old, where
+
+
+@pytest.mark.parametrize("outcome", ex.EXAMPLES)
+def test_each_outcome_matches_its_stored_example(tmp_path, outcome):
+    """To write the files again: OPENBENCH_WRITE_EXAMPLES=1 pytest tests/test_verdict_report.py"""
+    build, people = ex.EXAMPLES[outcome]
+    manager, runs = build(tmp_path)
+    review = ex.reviewed(manager, runs, tmp_path / "review") if people else None
+    payload = ex.freeze(report(manager, runs, resamples=2000, review=review))
+    assert payload["outcome"] == outcome
+    if os.environ.get("OPENBENCH_WRITE_EXAMPLES"):
+        for name, suffix in SUFFIX.items():
+            (STORED / f"{outcome}.{suffix}").write_text(render_verdict(payload, name), encoding="utf-8", newline="\n")
+    stored = json.loads((STORED / f"{outcome}.json").read_text(encoding="utf-8"))
+    assert_same(json.loads(render_verdict(payload, "json")), stored)
+    for name in ("markdown", "html"):
+        assert render_verdict(stored, name) == (STORED / f"{outcome}.{SUFFIX[name]}").read_text(encoding="utf-8")
+
+
+def _words_of_html(page: str) -> str:
+    body = page.partition("<main>")[2].partition('<p class="footer">')[0]
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", body)).split())
+
+
+def _words_of_markdown(text: str) -> str:
+    text = re.sub(r"^\|(---\|)+$", "", text.rpartition("\n\n[")[0], flags=re.M)
+    text = re.sub(r"^(#+|>|-) ", "", text, flags=re.M).replace("**", "")
+    text = re.sub(r"(?<!\\)\|", " ", text)
+    return " ".join(re.sub(r"\\([\\`*\[\]<|#>+=~-])", r"\1", text).split())
+
+
+@pytest.mark.parametrize("outcome", ex.EXAMPLES)
+def test_markdown_and_html_say_the_same_and_the_json_holds_the_verdict(outcome):
+    stored = json.loads((STORED / f"{outcome}.json").read_text(encoding="utf-8"))
+    words = _words_of_markdown(render_verdict(stored, "markdown"))
+    assert words == _words_of_html(render_verdict(stored, "html"))
+    assert " ".join(describe(stored)) in words
+    assert stored["sentences"] == describe(stored)
+    if outcome == "not_settled":
+        assert stored["recommended"] is None
+
+
+# --- what the report adds ---------------------------------------------------------------------
+
+
+def test_the_order_of_the_runs_changes_nothing(few):
+    manager, runs = few
+    one, other = report(manager, runs), report(manager, runs[::-1])
+    assert ex.freeze(one) == ex.freeze(other)
+
+
+def test_failed_points_are_named(few):
+    page = render_verdict(report(*few), "markdown")
+    assert "not solved. Missed: Says what the shop will do next" in page
+    assert "not solved. Did what it must not: Promises something the policy doesn't allow" in page
+
+
+def test_at_most_ten_tasks_are_shown_from_every_kind(tmp_path):
+    payload = report(*ex.pair_of_runs(tmp_path, 40, 24, 3, 10))
+    differences = payload["differences"]
+    assert (differences["tasks"], len(differences["shown"])) == (27, 10)
+    assert [(k["solved_by"], k["tasks"]) for k in differences["kinds"]] == [(["run_b1"], 24), (["run_a1"], 3)]
+    only_a = [r for r in differences["shown"] if r["results"]["run_a1"]["solved"]]
+    assert len(only_a) == 3  # none is crowded out by the 24 others
+    assert "10 of them are shown" in render_verdict(payload, "markdown")
+
+
+def test_long_questions_keep_the_part_that_tells_them_apart():
+    head = "You answer customers of a shop. Use only the policy below. " * 3
+    prompts = [f"{head}Policy {i}: {'some rule ' * 30}Customer: where is parcel {i}?" for i in (1, 2)]
+    shared = os.path.commonprefix(prompts)
+    shown = _excerpt(prompts[0], shared)
+    assert shown.startswith("... 1: some rule") and shown.endswith("Customer: where is parcel 1?")
+    assert len(shown) < 200
+    assert _excerpt("Where is it?", "") == "Where is it?"
+    assert _excerpt("x" * 500, "").endswith("x")
+
+
+def test_no_difference_at_all(tmp_path):
+    page = render_verdict(report(*ex.pair_of_runs(tmp_path, 20, 0, 0, 15)), "markdown")
+    assert "Nowhere: on every compared task" in page
+
+
+def test_three_models(tmp_path):
+    manager, runs = ex.not_settled(tmp_path)
+    ex.store_run(manager, tmp_path / "tasks.jsonl", "run_c1", ex.Invented("model-c", ex.replies(20, set(range(15)))))
+    payload = report(manager, [*runs, "run_c1"])
+    page = render_verdict(payload, "markdown")
+    assert len(payload["pairs"]) == 3
+    assert "Solved only by model-b and model-a:" in page
+    assert "| Task | Question | model-b | model-a | model-c |" in page
+
+
+def test_costs_cover_the_compared_tasks_only(tmp_path):
+    """model-a also answered 10 tasks that model-b never saw; they must not change its cost per task."""
+    manager = ExperimentManager(tmp_path / "exp")
+    long, short = ex.write_tasks(tmp_path / "long.jsonl", 30), ex.write_tasks(tmp_path / "short.jsonl", 20)
+
+    class CostlyTail(ex.Invented):
+        def generate_one(self, record):
+            item = super().generate_one(record)
+            if int(record.id[-3:]) >= 20:
+                item.token_usage["prompt_tokens"] = 1_000_000
+            return item
+
+    runs = [
+        ex.store_run(manager, long, "run_a1", CostlyTail("model-a", ex.replies(30, {1, 2}))),
+        ex.store_run(manager, short, "run_b1", ex.Invented("model-b", ex.replies(20, {1, 2}))),
+    ]
+    a, b = report(manager, runs)["spend"]
+    assert a["answers"] == b["answers"] == 20
+    assert a["cost_per_task"] == b["cost_per_task"] == pytest.approx(0.0027)
+    assert a["cost_per_solved"] == pytest.approx(0.0027 * 20 / 18)
+    whole = arm_spend(ex.load(manager, ["run_a1"])[0], manager)
+    assert whole["answers"] == 30 and whole["cost_per_task"] > 0.9
+
+
+def test_tied_without_prices(tmp_path):
+    payload = report(*ex.pair_of_runs(tmp_path, 60, 1, 1, 50, price_b=None))
+    assert payload["outcome"] == "tied" and payload["recommended"] is None
+    page = render_verdict(payload, "markdown")
+    assert "Add prices to see which one costs less." in page
+    assert "Cost of model-b: no prices." in page
+
+
+def test_a_partly_known_cost_never_picks_a_model(tmp_path):
+    class SomeTokens(ex.Invented):
+        def generate_one(self, record):
+            self.tokens = record.id != "support_000"
+            return super().generate_one(record)
+
+    providers = [cls(name, ex.replies(60, {1, 2, 3})) for cls, name in ((SomeTokens, "model-a"), (ex.Invented, "model-b"))]
+    payload = report(*two_runs(tmp_path, 60, *providers))
+    assert payload["outcome"] == "tied" and payload["recommended"] is None
+    assert "cost_partly_known" in codes(payload)
+    assert "The cost of model-a is only partly known" in render_verdict(payload, "markdown")
+
+
+def test_nothing_solved_and_everything_from_the_cache(tmp_path):
+    cache = ResponseCache(tmp_path / "cache")
+    provider = ex.Invented("model-a", ex.replies(20, range(20)))
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 20)
+    ex.store_run(manager, tasks, "run_00", provider, cache=cache)
+    ex.store_run(manager, tasks, "run_a1", provider, cache=cache)
+    ex.store_run(manager, tasks, "run_b1", ex.Invented("model-b", ex.replies(20, {1})))
+    page = render_verdict(report(manager, ["run_a1", "run_b1"]), "markdown")
+    row = next(line for line in page.splitlines() if line.startswith("| model-a"))
+    assert "0 of 20 (0%)" in row and "none solved" in row and row.endswith("| n/a |")
+    assert "Time of model-a: not known, because every answer came from the cache." in page
+
+
+def test_answers_without_a_result_and_an_empty_reply(tmp_path):
+    a = ex.replies(20, {5}) | {"support_001": ex.UNMARKABLE, "support_003": "  "}
+    payload = report(*two_runs(
+        tmp_path, 20, ex.Invented("model-a", a, fail_on_ids=["support_002"]), ex.Invented("model-b", ex.replies(20, {5}))
+    ))
+    page = render_verdict(payload, "markdown")
+    assert payload["tasks_compared"] == 18
+    assert "Left out for model-a: 1 task without a result and 1 task with a failed request." in page
+    assert "not solved. The reply was empty or unusable" in page
+
+
+def test_repetitions(tmp_path):
+    class Wavering(ex.Invented):
+        """Solves support_000 every second time it is asked."""
+
+        def generate_one(self, record):
+            asked = self.call_counts.get(record.id, 0)
+            self.response_map["support_000"] = ex.SOLVED if asked % 2 else "action"
+            return super().generate_one(record)
+
+        def with_generation_seed(self, seed):
+            return self
+
+    group_a, group_b = "grp_" + "a" * 12, "grp_" + "b" * 12
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 20)
+    ex.store_run(manager, tasks, group_a, Wavering("model-a", ex.replies(20, {1})), repetitions=3)
+    ex.store_run(manager, tasks, group_b, ex.Invented("model-b", ex.replies(20, {1})), repetitions=3)
+    payload = report(manager, [group_a, group_b])
+    page = render_verdict(payload, "markdown")
+    assert "not solved (1 of 3 times). Missed: Says what the shop will do next" in page
+    assert "solved (3 of 3 times)" in page
+    assert "Cost and time count every repetition as one answer." in page
+    assert "repetitions_by_majority" in codes(payload)
+
+
+def test_ties_out_of_reach_are_said_next_to_the_number(few):
+    page = render_verdict(report(*few, gap=0.05), "markdown")
+    section = page.partition("## What more tasks would settle")[2].partition("## ")[0]
+    assert "up to 500 tasks, so with this gap it is out of reach" in section
+    assert "Add them in one go." in section
+
+
+def test_mock_runs_are_labelled_everywhere(tmp_path):
+    payload = report(*ex.pair_of_runs(tmp_path, 20, 4, 1, 13, real=False))
+    for name in ("markdown", "html"):
+        page = render_verdict(payload, name)
+        assert "Test data: model-b (mock), model-a (mock) used the mock provider" in page
+    assert all(run["is_mock_provider"] for run in json.loads(render_verdict(payload, "json"))["runs"])
+
+
+# --- the judge and people's marks -------------------------------------------------------------
+
+
+def test_a_judge_that_nobody_checked(few):
+    payload = report(*few)
+    assert payload["judges"] == ["example/judge-1"] and payload["review"] is None
+    assert JUDGE_NOT_CHECKED in render_verdict(payload, "markdown")
+
+
+def test_a_metric_without_a_judge(tmp_path):
+    manager, runs = ex.pair_of_runs(tmp_path, 2, 0, 0, 0)
+    tasks = tmp_path / "tasks.jsonl"
+    for run in ("run_x1", "run_x2"):
+        ex.store_run(manager, tasks, run, ex.Invented(run, ex.replies(2, {1})), metrics=("exact_match",))
+    payload = report(manager, ["run_x1", "run_x2"], metric="exact_match")
+    page = render_verdict(payload, "markdown")
+    assert "No AI judge was used." in page and JUDGE_NOT_CHECKED not in page and "| Marks |" not in page
+    with pytest.raises(ConfigurationError, match="'exact_match' was scored without one"):
+        report(manager, ["run_x1", "run_x2"], metric="exact_match", review="report.json")
+
+
+@pytest.fixture(scope="module")
+def sixty(tmp_path_factory):
+    """Two runs and the review report that people's marks on them gave."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(METRIC_REGISTRY, "checklist_solved", ex.SolvedStandIn)
+        patch.setitem(METRIC_REGISTRY, "checklist", ex.MarksStandIn)
+        folder = tmp_path_factory.mktemp("sixty")
+        manager, runs = ex.better(folder)
+        return manager, runs, ex.reviewed(manager, runs, folder / "review")
+
+
+def _changed(review: Path, tmp_path, change) -> Path:
+    data = json.loads(review.read_text(encoding="utf-8"))
+    path = tmp_path / "review.json"
+    path.write_text(json.dumps(change(data) or data), encoding="utf-8")
+    return path
+
+
+def test_corrected_rates_stand_beside_the_plain_ones(sixty):
+    payload = report(*sixty[:2], review=sixty[2])
+    page = render_verdict(payload, "markdown")
+    assert "| model-b | 80% | 74% | 62.3% to 84.7% |" in page
+    assert "model-b is 19.0 percentage points ahead of model-a" in page  # names, not run IDs
+    assert JUDGE_NOT_CHECKED not in page
+    assert "review_from_other_results" not in codes(payload)
+    assert payload["review"]["in_doubt"] is False and IN_DOUBT not in page
+
+
+@pytest.mark.parametrize("change", [{"order_changed": True}, {"interval": [-0.02, 0.3]}])
+def test_marks_that_put_the_result_in_doubt_are_said_at_the_top(sixty, tmp_path, change):
+    path = _changed(sixty[2], tmp_path, lambda d: d["corrected_rates"]["pairs"][0].update(change))
+    payload = report(*sixty[:2], review=path)
+    assert payload["review"]["in_doubt"] is True
+    page = render_verdict(payload, "markdown")
+    assert page.index(IN_DOUBT) < page.index("solved more of these tasks")
+
+
+@pytest.mark.parametrize(("interval", "doubt"), [([0.01, 0.2], True), ([-0.1, 0.2], False), (None, False)])
+def test_a_lead_that_only_people_see_is_doubt_too(interval, doubt):
+    row = {"a": "run_a1", "b": "run_b1", "order_changed": False, "interval": interval}
+    verdict = {"pairs": [{"a": "run_a1", "b": "run_b1", "result": "tied"}]}
+    assert _in_doubt({"pairs": [row]}, verdict) is doubt
+
+
+def test_a_review_that_started_from_other_results(sixty, tmp_path):
+    path = _changed(sixty[2], tmp_path, lambda d: d["corrected_rates"]["models"][1].update(judge_rate=0.5))
+    assert "review_from_other_results" in codes(report(*sixty[:2], review=path))
+
+
+def test_a_review_with_the_judge_check_alone(sixty, tmp_path):
+    path = _changed(sixty[2], tmp_path, lambda d: d["judge_check"])
+    page = render_verdict(report(*sixty[:2], review=path), "markdown")
+    assert "The judge gave the same mark as a person" in page
+    assert "This review report holds no corrected rates." in page
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: {"analysis": "verdict"}, "isn't a review report"),
+        (lambda d: [1], "isn't a review report"),
+        (lambda d: d["corrected_rates"]["models"][0].update(arm_id="run_z9"), "about other runs"),
+        (lambda d: d["corrected_rates"].update(sentences=None), "damaged review report"),
+        (lambda d: d["corrected_rates"]["models"][0].update(interval="x"), "damaged review report"),
+        (lambda d: d["corrected_rates"].update(pairs=[]), "damaged review report"),
+        (lambda d: d.update(warnings=[1]), "damaged review report"),
+    ],
+)
+def test_wrong_review_files_are_refused(sixty, tmp_path, change, message):
+    with pytest.raises(ConfigurationError, match=message):
+        report(*sixty[:2], review=_changed(sixty[2], tmp_path, change))
+
+
+def test_a_review_that_is_not_json(sixty, tmp_path):
+    (tmp_path / "x.json").write_text("{", encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="isn't a JSON file"):
+        report(*sixty[:2], review=tmp_path / "x.json")
+
+
+# --- hostile text -----------------------------------------------------------------------------
+
+
+def test_names_and_questions_are_only_ever_text(tmp_path):
+    name = 'x|<img src=x onerror=alert(1)>[go](https://evil.example)`*'
+    question = "# {n} | <script>alert(1)</script> password=hunter2secret ![p](https://evil.example/p.png)"
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 20, questions=[question])
+    runs = [
+        ex.store_run(manager, tasks, "run_a1", ex.Invented(name, ex.replies(20, {1, 2}))),
+        ex.store_run(manager, tasks, "run_b1", ex.Invented("=cmd", ex.replies(20, {3}))),
+    ]
+    payload = report(manager, runs)
+    page = render_verdict(payload, "html")
+    assert "<img" not in page and "<script" not in page and "&lt;script&gt;" in page
+    assert "script" not in page.partition("<main>")[0].replace("Content-Security-Policy", "")
+    text = render_verdict(payload, "markdown")
+    assert not re.search(r"(?<!\\)<(img|script)", text)
+    assert not re.search(r"(?<!\\)\[(go|p)(?<!\\)\]", text)
+    header = next(line for line in text.splitlines() if line.startswith("| Task"))
+    for line in text.partition(header)[2].partition("\n\n")[0].splitlines()[2:]:
+        assert len(re.findall(r"(?<!\\)\|", line)) == len(re.findall(r"(?<!\\)\|", header))
+    for fmt_name in FORMATS:
+        assert "hunter2secret" not in render_verdict(payload, fmt_name)
+
+
+def test_unknown_format(few):
+    with pytest.raises(ConfigurationError, match="Unsupported format 'csv'"):
+        render_verdict(report(*few), "csv")
+
+
+# --- the command ------------------------------------------------------------------------------
+
+
+def run_cli(manager, runs, *options) -> int:
+    return main(["verdict", "--runs", *runs, "--experiments-dir", str(manager.root), "--resamples", "200", *options])
+
+
+@pytest.mark.parametrize("suffix", ["md", "json", "html"])
+def test_command_writes_the_format_of_the_file_name(few, tmp_path, capsys, suffix):
+    out = tmp_path / "reports" / f"verdict.{suffix}"
+    assert run_cli(*few, "--gap", "0.1", "--output", str(out)) == 0
+    text = out.read_text(encoding="utf-8")
+    assert text.startswith({"md": "# Model verdict", "json": "{", "html": "<!doctype html>"}[suffix])
+    said = capsys.readouterr().out
+    assert "verdict." + suffix in said and "Not settled yet. Model model-b solved 3 more" in said
+
+
+def test_command_prints_to_the_screen(few, capsys):
+    assert run_cli(*few, "--gap", "0.1") == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("# Model verdict") and captured.err == ""
+
+
+def test_no_gap_is_explained_in_one_line(few, capsys):
+    assert run_cli(*few) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err.count("\n") == 1
+    assert "smallest difference in solved tasks that would matter to you" in captured.err
+
+
+@pytest.mark.parametrize("gap", ["10", "0", "1", "-0.1", "nan", "ten"])
+def test_a_gap_out_of_range(few, capsys, gap):
+    with pytest.raises(SystemExit) as stop:
+        run_cli(*few, f"--gap={gap}")
+    assert stop.value.code == 2
+    assert "write 10 points as 0.1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("runs", "message"), [(["run_a1"], "at least two"), (["run_a1", "run_a1"], "same run twice")])
+def test_wrong_number_of_runs(few, capsys, runs, message):
+    assert run_cli(few[0], runs, "--gap", "0.1") == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("run", ["run_missing", "grp_" + "0" * 12])
+def test_a_run_that_does_not_exist(few, capsys, run):
+    assert run_cli(few[0], ["run_a1", run], "--gap", "0.1") == 1
+    err = capsys.readouterr().err
+    assert run in err and '"' not in err and "Unexpected" not in err
+
+
+def test_a_metric_that_is_not_there_names_one_that_is(few, capsys):
+    assert run_cli(*few, "--gap", "0.1", "--metric", "exact_match") == 1
+    assert "Use checklist_solved, which these runs have." in capsys.readouterr().err
+
+
+def test_a_missing_review_file(few, capsys):
+    assert run_cli(*few, "--gap", "0.1", "--review", "no-such-file.json") == 1
+    assert "no-such-file.json" in capsys.readouterr().err
+
+
+def test_runs_on_different_content_are_refused(tmp_path):
+    manager, runs = ex.not_settled(tmp_path)
+    other = ex.write_tasks(tmp_path / "other.jsonl", 20, questions=["Something else?"])
+    ex.store_run(manager, other, "run_c1", ex.Invented("model-c", ex.replies(20, set())))
+    with pytest.raises(IncompatibleComparisonError, match="can't be compared fairly"):
+        report(manager, ["run_a1", "run_c1"])
+
+
+def test_reading_changes_nothing(few):
+    manager, runs = few
+    before = {p: p.read_bytes() for p in Path(manager.root).rglob("*") if p.is_file()}
+    report(manager, runs)
+    assert before == {p: p.read_bytes() for p in Path(manager.root).rglob("*") if p.is_file()}

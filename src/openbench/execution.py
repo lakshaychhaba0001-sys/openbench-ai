@@ -21,6 +21,7 @@ from openbench.performance import (
     PricingConfig,
     RequestTelemetry,
     estimate_local_tokens,
+    token_source_of,
 )
 from openbench.security import redact_prompt_if_private, sanitize_error_message
 
@@ -243,7 +244,7 @@ class ExecutionEngine:
         for rec in dataset.records:
             if rec.id in preserved_map:
                 prev_item = preserved_map[rec.id]
-                tok_src = "provider_reported" if prev_item.token_usage else "unavailable"
+                tok_src = token_source_of(prev_item.token_usage, prev_item.token_source)
                 p_tok = prev_item.token_usage.get("prompt_tokens") if prev_item.token_usage else None
                 c_tok = prev_item.token_usage.get("completion_tokens") if prev_item.token_usage else None
                 t_tok = prev_item.token_usage.get("total_tokens") if prev_item.token_usage else None
@@ -291,8 +292,9 @@ class ExecutionEngine:
                         response=cached_rec.response,
                         latency_ms=0.0,
                         token_usage=cached_rec.token_usage,
+                        token_source=cached_rec.token_source,
                     )
-                    tok_src = "provider_reported" if cached_rec.token_usage else "unavailable"
+                    tok_src = token_source_of(cached_rec.token_usage, cached_rec.token_source)
                     p_tok = cached_rec.token_usage.get("prompt_tokens") if cached_rec.token_usage else None
                     c_tok = cached_rec.token_usage.get("completion_tokens") if cached_rec.token_usage else None
                     t_tok = cached_rec.token_usage.get("total_tokens") if cached_rec.token_usage else None
@@ -370,6 +372,7 @@ class ExecutionEngine:
                             response=resp_item.response,
                             latency_ms=latency_val,
                             token_usage=tok_usage,
+                            token_source="locally_estimated" if tok_source == "locally_estimated" else None,
                         )
 
                         # Store in cache
