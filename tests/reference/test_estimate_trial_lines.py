@@ -16,8 +16,12 @@ Protocol, fixed before the first run:
   least 80% of the good trials and in at most 10% of the bad ones.
 * 12 jobs first, then 16, 20, 24, 32 and 48, to see how many each line needs.
 
+Added after the first run, so not part of the protocol: how the results change when tokens per word
+vary more or less than in ``good`` (``spread``), and when one ``bad`` model is always dearer (``dearer``).
+
 The normal suite runs 40 trials of 12 jobs, and ``OPENBENCH_RUN_SLOW=1`` runs 1,000. To print the numbers:
-``PYTHONPATH=src python tests/reference/test_estimate_trial_lines.py good`` (or ``between``, ``bad``).
+``PYTHONPATH=src python tests/reference/test_estimate_trial_lines.py good`` (or ``between``, ``bad``,
+``extra``).
 """
 
 from __future__ import annotations
@@ -52,8 +56,16 @@ TRIALS = 1000 if os.environ.get("OPENBENCH_RUN_SLOW") == "1" else 40
 Result = tuple[FinishedJob, float, float]
 
 
-def invented_job(rng: random.Random, world: str, name: str) -> list[Result]:
-    """Return one job as done by two models."""
+def invented_job(
+    rng: random.Random, world: str, name: str, *, spread: float | None = None, dearer: float = 1.0
+) -> list[Result]:
+    """Return one job as done by two models.
+
+    ``spread`` is how much tokens per word vary from section to section (0.1 in ``good``, 0.4 in
+    ``between``). ``dearer`` makes the second model of a ``bad`` job use that many times the tokens.
+    """
+    if spread is None:
+        spread = 0.1 if world == "good" else 0.4
     hard = set(rng.sample(range(SECTIONS), rng.randint(1, 4)))
     parts = [
         Part(f"s{i}", max(50, round(rng.lognormvariate(math.log(700), 0.4))),
@@ -70,9 +82,10 @@ def invented_job(rng: random.Random, world: str, name: str) -> list[Result]:
         for part in parts:
             if world == "bad":
                 output = 1000 * rng.lognormvariate(0.0, 0.6) * (4 if rng.random() < 0.1 else 1)
+                output *= dearer if model_factor > 1 else 1.0
                 marks = float(rng.random() < 0.6)
             else:
-                output = part.size * rate * rng.lognormvariate(0.0, 0.1 if world == "good" else 0.4)
+                output = part.size * rate * rng.lognormvariate(0.0, spread)
                 output *= hard_factor if part.kind == "hard" else 1.0
                 marks = min(1.0, max(0.0, level + rng.gauss(0.0, 0.1)))
             seconds = 1.0 + output / 50 * rng.lognormvariate(0.0, 0.1)
@@ -131,11 +144,13 @@ def read_lines(trial: list[list[Result]]) -> dict[str, str]:
     return lines
 
 
-def run_world(world: str, trials: int, job_counts: tuple[int, ...]) -> dict[int, dict[str, Counter]]:
+def run_world(
+    world: str, trials: int, job_counts: tuple[int, ...], **changes: float
+) -> dict[int, dict[str, Counter]]:
     found: dict[int, dict[str, Counter]] = {count: {} for count in job_counts}
     for number in range(trials):
         rng = random.Random(f"openbench-trial-lines-v1|{world}|{number}")
-        jobs = [invented_job(rng, world, f"j{i}") for i in range(max(job_counts))]
+        jobs = [invented_job(rng, world, f"j{i}", **changes) for i in range(max(job_counts))]
         for count in job_counts:
             lines = read_lines(jobs[:count])
             for kind in ("cost", "time"):
@@ -180,6 +195,16 @@ def test_rates_match_the_page(passed):
         assert passed["bad"][name] == pytest.approx(bad, abs=0.03), name
 
 
+@pytest.mark.skipif(TRIALS < 1000, reason="set OPENBENCH_RUN_SLOW=1 for 1,000 trials")
+def test_the_two_warnings_on_the_page_hold():
+    uneven = run_world("good", TRIALS, (12,), spread=0.2)[12]
+    assert uneven["cost: every line"]["pass"] / TRIALS == pytest.approx(0.34, abs=0.05)
+    assert uneven["time: every line"]["pass"] / TRIALS == pytest.approx(0.18, abs=0.05)
+    dear = run_world("bad", TRIALS, (12,), dearer=3.0)[12]
+    assert dear["cost: which model is dearer"]["pass"] / TRIALS == pytest.approx(0.86, abs=0.05)
+    assert dear["cost: every line"]["pass"] == 0
+
+
 def test_a_line_with_fewer_than_six_jobs_cannot_tell():
     assert right_often_enough([True] * 5, 5, 6) == OPEN
     assert right_often_enough([True] * 5 + [False], 5, 6) == "pass"
@@ -200,6 +225,18 @@ def invented_trial(world: str) -> list[list[Result]]:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["extra"]:
+        for size in (0.05, 0.1, 0.15, 0.2, 0.25):
+            row = run_world("good", 1000, (12,), spread=size)[12]
+            print(f"tokens per word vary by {size:4.0%}: every cost line "
+                  f"{row['cost: every line']['pass'] / 10:5.1f}%, every time line "
+                  f"{row['time: every line']['pass'] / 10:5.1f}%")
+        for times in (1.0, 2.0, 3.0, 5.0):
+            row = run_world("bad", 1000, (12,), dearer=times)[12]
+            print(f"bad, one model {times:.0f} times as dear: which model is dearer "
+                  f"{row['cost: which model is dearer']['pass'] / 10:5.1f}%, every cost line "
+                  f"{row['cost: every line']['pass'] / 10:5.1f}%")
+        sys.exit()
     for each_world in sys.argv[1:] or WORLDS:
         for count, lines in run_world(each_world, 1000, JOB_COUNTS).items():
             for name, values in lines.items():

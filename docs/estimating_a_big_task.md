@@ -43,7 +43,7 @@ The prices are made up. If a kind has no tested part, the other kind's rate is u
 
 A range is only as good as the record behind it, so it comes from finished jobs and never from a formula alone. `replay_finished_job` takes a job in which every part was measured, estimates it from a few of them, and keeps the estimate beside the true total.
 
-With at least 10 finished jobs of the same kind of work, `predict_whole` looks at how far off those estimates were and gives an 80% range (the split conformal method). For cost and time, the error is `abs(log(actual / predicted))`, so being twice too high counts the same as being twice too low. For marks, it is the difference between the two shares, because 0 marks is a normal result and has no logarithm. With `m` finished jobs, the range uses error number `ceil(0.8 * (m + 1))`, counted from the smallest: number 9 of 10, or number 17 of 20.
+With at least 10 finished jobs of the same kind of work, `predict_whole` looks at how far off those estimates were and gives an 80% range (the split conformal method). For cost and time, the error is `abs(log(actual / predicted))`, so being twice too high counts the same as being twice too low. For marks, it is the difference between the two shares, because 0 marks is a normal result and has no logarithm. With `m` finished jobs, the range uses error number `ceil(0.8 * (m + 1))`, counted from the smallest: number 9 of 10, or number 17 of 20. The range never starts below what the tested parts already used or earned, and marks never go above what can still be earned.
 
 With fewer than 10, there is no range. You get the lowest and highest rate seen among the tested parts, labelled "not a tested range".
 
@@ -107,8 +107,17 @@ The marks in "in between" are as easy to predict as in "good", so that line has 
 We said beforehand that a line means something when it passes in at least 80% of good trials and at most 10% of bad ones. With 12 jobs, that gives:
 
 - **"Better than guessing" is too weak on its own.** Bad estimates pass it by luck in about 1 trial in 6. It would take about 80 jobs to bring that below 10% for both cost and time. It stays because it asks a fair question, and because bad estimates never passed it together with "narrow enough".
-- **Every other line means something with 12 jobs.**
+- **"Which model is dearer" says little when one model always costs much more.** Bad estimates then get it right too: 49% of bad trials passed when one model cost twice as much, 86% at three times and 99% at five times. Look at the other cost lines first. Bad estimates never passed those together.
+- **Every other line means something with 12 jobs.** So does "which model is dearer" when the two models cost about the same.
 - **Time is a little short of jobs.** Taken together, its lines wrongly fail good estimates in about 1 trial in 5. With 16 jobs, that is about 1 in 8.
-- **The test is strict.** If real sections behave like "in between", cost and time fail. Two sections of ten are then too few to give a range that is narrow enough to use.
+- **The test is strict, and a real trial may well fail it.** What matters most is how much the tokens per word vary from one section to the next. In "good" that is about 10%, in "in between" about 40%. When it is 20% or more, cost and time will probably fail, because two sections of ten are then too few for a range that is narrow enough to use:
+
+| Tokens per word vary by about | Cost passes every line | Time passes every line |
+| --- | --- | --- |
+| 5% | 100% | 90% |
+| 10% | 93% | 79% |
+| 15% | 73% | 48% |
+| 20% | 34% | 18% |
+| 25% | 8% | 4% |
 
 These rates depend on how the jobs were invented, and real reports can behave differently. The code is in [`tests/reference/test_estimate_trial_lines.py`](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/tests/reference/test_estimate_trial_lines.py).
