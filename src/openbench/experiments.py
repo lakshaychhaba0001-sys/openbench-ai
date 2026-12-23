@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import stat
+import sys
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -36,7 +37,7 @@ from openbench.integrity import (
     compute_dict_sha256,
     compute_file_sha256,
 )
-from openbench.judging import judge_metrics, judge_options
+from openbench.judging import judge_metrics, judge_options, judge_plans, why_not_limited
 from openbench.lineage import (
     GROUP_INDEX_SCHEMA_VERSION,
     RUN_SCHEMA_VERSION,
@@ -326,6 +327,8 @@ class ExperimentManager:
                 "used_in_all": round(spend_guard.spent, 9),
                 "counted_at_most": round(spend_guard.assumed, 9),
                 "stopped": spend_guard.reason,
+                # Finer than completed_at, to tell which limit of a repeat group was given last.
+                "updated_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
             }
 
         failure_info = {
@@ -749,7 +752,8 @@ class ExperimentManager:
         doesn't store that name, so a run with a hosted judge can't be finished without it.
 
         A run with a cost limit keeps it (v0.6.0), and what was used under it before still counts,
-        failed attempts included. ``max_cost`` sets another limit for the same total.
+        failed attempts included. ``max_cost`` sets another limit for the same total. A run that
+        had none is refused if its judge has no prices in the currency of the limit.
         """
         run_dir = self._run_dir(run_id)
         if not run_dir.exists():
@@ -760,7 +764,7 @@ class ExperimentManager:
             raise ConfigurationError(
                 f"Run '{rec.run_id}' has origin '{rec.execution_origin}' and is not eligible for provider resumption"
             )
-        if rec.status == "completed" and rec.failed_items == 0:
+        if _is_finished(rec):
             eval_res = EvaluationResult.from_dict(
                 json.loads((run_dir / "evaluation.json").read_text(encoding="utf-8"))
             )
@@ -789,9 +793,12 @@ class ExperimentManager:
         eval_cfg = evaluation_config_from_record(rec, judge_api_key_env=judge_api_key_env)
         lineage = RunLineage.from_dict(rec.lineage) if is_v040 else None
         exec_cfg = execution_config_from_record(rec, provider) if is_v040 else None
+        if max_cost is None and spend_guard is None:
+            max_cost = (self._limit_of_group(rec) or {}).get("limit")
         if max_cost is not None:
             exec_cfg = replace(exec_cfg or ExecutionConfig(timeout_seconds=provider.timeout_seconds), max_cost=max_cost)
         if spend_guard is None and exec_cfg is not None:
+            _check_judges_are_limited(rec, eval_cfg, exec_cfg, provider, dataset)
             spend_guard = self._guard_for_resume(rec.run_id, exec_cfg)
 
         return self.execute_and_record(
@@ -816,6 +823,8 @@ class ExperimentManager:
             return None
         stored = self.load_performance(run_id).get("cost_limit")
         if not isinstance(stored, dict):
+            stored = self._limit_of_group(self.load_run_record(run_id))
+        if not isinstance(stored, dict):
             return _guard_from_config(config, already_spent=self._reported_cost(run_id))
         newest = stored
         for record in self.list_runs():
@@ -835,6 +844,19 @@ class ExperimentManager:
             already_assumed=float(newest.get("counted_at_most") or 0.0),
             budget_id=stored.get("budget_id"),
         )
+
+    def _limit_of_group(self, record: ExperimentRecord) -> dict[str, Any] | None:
+        """The newest limit stored in a run's repeat group. One first given on resume isn't in every run."""
+        group_id = record.lineage.get("repeat_group_id")
+        newest, found = (-1.0, ""), None
+        for member in self.list_runs(repeat_group_id=group_id) if group_id else []:
+            limit = self.load_performance(member.run_id).get("cost_limit")
+            if isinstance(limit, dict):
+                # A resume that sends nothing changes the limit, but not what was used.
+                age = (float(limit.get("used_in_all") or 0.0), str(limit.get("updated_at") or ""))
+                if age >= newest:
+                    newest, found = age, limit
+        return found
 
     def _reported_cost(self, run_id: str) -> float:
         """What a run without a limit cost by its reported tokens, with the rest of its group."""
@@ -1204,9 +1226,20 @@ class ExperimentManager:
             )
         template = members[0]
         template_config = execution_config_from_record(template, provider)
+        if max_cost is None:
+            max_cost = (self._limit_of_group(template) or {}).get("limit")
         if max_cost is not None:
             template_config = replace(template_config, max_cost=max_cost)
-        spend_guard = self._guard_for_resume(template.run_id, template_config)
+        spend_guard = None
+        if any(not by_index.get(i) or not _is_finished(by_index[i][0]) for i in range(planned)):
+            _check_judges_are_limited(
+                template,
+                evaluation_config_from_record(template, judge_api_key_env=judge_api_key_env),
+                template_config,
+                provider,
+                DatasetLoader.load(template.dataset_path),
+            )
+            spend_guard = self._guard_for_resume(template.run_id, template_config)
         records: list[ExperimentRecord] = []
         evaluations: list[EvaluationResult] = []
         perfs: list[PerformanceReport] = []
@@ -1394,6 +1427,51 @@ def _guard_from_config(
 
 class JudgeKeyVariableError(ConfigurationError):
     """A stored run can't say which environment variable holds its judge's API key (v0.6.0)."""
+
+
+class JudgeNotLimitedError(ConfigurationError):
+    """A run can't be resumed under a cost limit, because the limit can't count its judge (v0.6.0)."""
+
+
+def _is_finished(rec: ExperimentRecord) -> bool:
+    """Whether resuming the run has nothing left to ask, neither the model nor a judge."""
+    return rec.status == "completed" and rec.failed_items == 0
+
+
+def _check_judges_are_limited(
+    rec: ExperimentRecord,
+    evaluation_config: EvaluationConfig,
+    execution_config: ExecutionConfig,
+    provider: BaseModelAdapter,
+    dataset: Dataset,
+) -> None:
+    """Refuse a first cost limit on a run whose judge it can't count, before any request.
+
+    A run that was started under a limit was checked then, so it goes on with the same note.
+    """
+    pricing = execution_config.pricing
+    if execution_config.max_cost is None or pricing is None:
+        return
+    evaluator = Evaluator(config=evaluation_config)
+    records = evaluator._apply_configured_filters(dataset).records
+    guard = SpendGuard(execution_config.max_cost, pricing.currency)
+    for plan in judge_plans(
+        evaluator.metrics, records, max_response_tokens=int(provider.generation_config.max_tokens)
+    ):
+        if not plan.calls or guard.covers(plan.pricing):
+            continue
+        reason = why_not_limited(plan)
+        if (rec.execution_configuration or {}).get("max_cost") is None:
+            raise JudgeNotLimitedError(
+                f"--max-cost requires token prices for the judge too, in {pricing.currency}. It can't limit "
+                f"{plan.judge}, because {reason}. A stored run keeps the prices it was started with, so resume it "
+                "without --max-cost, or start a new run."
+            )
+        print(
+            f"Note: --max-cost does not limit the judge of {plan.metric} with {plan.judge}, because {reason}. "
+            "What it costs isn't in the amount used.",
+            file=sys.stderr,
+        )
 
 
 def _with_judge_key_variable(config: EvaluationConfig, api_key_env: str | None) -> EvaluationConfig:

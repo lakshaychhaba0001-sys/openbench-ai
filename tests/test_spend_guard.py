@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import random
+import shutil
 import socket
 import threading
 import time
@@ -84,10 +85,10 @@ def test_a_request_that_no_longer_fits_is_not_sent() -> None:
     first = guard.reserve(PRICE, prompt_tokens=100, max_tokens=500)
     first.answered({"prompt_tokens": 90, "completion_tokens": 310, "total_tokens": 400})
     assert guard.spent == pytest.approx(0.4) and not guard.stopped
-    guard.reserve(PRICE, prompt_tokens=100, max_tokens=500).answered({"prompt_tokens": 1, "completion_tokens": 0})
+    guard.reserve(PRICE, prompt_tokens=100, max_tokens=500).answered({"prompt_tokens": 1, "completion_tokens": 1})
     with pytest.raises(SpendLimitError, match="can cost up to 0.6 USD, which no longer fits"):
         guard.reserve(PRICE, prompt_tokens=100, max_tokens=500, label="p/m")
-    assert guard.stopped and "0.401 of 1.0 USD used" in guard.message()
+    assert guard.stopped and "0.402 of 1.0 USD used" in guard.message()
     with pytest.raises(SpendLimitError):  # stopped is stopped, also for a cheap request
         guard.reserve(PRICE, prompt_tokens=0, max_tokens=1)
 
@@ -111,6 +112,13 @@ def test_what_an_attempt_counts() -> None:
     assert spent(lambda t: t.answered(None)) == (1.0, 1.0, 0)
     assert spent(lambda t: t.answered({"prompt_tokens": 5})) == (1.0, 1.0, 0)
     assert spent(lambda t: t.answered({"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 500})) == (0.5, 0.0, 0)
+    assert spent(lambda t: t.answered({"prompt_tokens": 100, "completion_tokens": 5, "reasoning_tokens": 800})) == (0.9, 0.0, 0)
+    # A server that writes 0 didn't count. A prompt and an answer always have a token.
+    assert spent(lambda t: t.answered({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})) == (1.0, 1.0, 0)
+    assert spent(lambda t: t.answered({"prompt_tokens": 0, "completion_tokens": 50})) == (1.0, 1.0, 0)
+    assert spent(lambda t: t.answered({"prompt_tokens": 100, "completion_tokens": 0})) == (1.0, 1.0, 0)
+    # What is above the limit of one answer counts as well, even where the prompt wasn't counted.
+    assert spent(lambda t: t.answered({"prompt_tokens": 0, "completion_tokens": 2000})) == (2.1, 2.1, 0)
 
 
 def test_a_model_that_took_more_is_expected_to_do_so_again() -> None:
@@ -455,7 +463,79 @@ def test_a_run_that_ignores_max_tokens_is_stopped_and_exits_1(world, capsys) -> 
     err = capsys.readouterr().err
     assert "fake_model/m wrote 700 tokens for one answer, although max_tokens is 100" in err
     assert "Used: 0.701 of 5.0 USD." in err and "1 of 10 answers are kept" in err
+    assert "A higher limit won't help" in err and "runs resume" not in err
     assert world.model.sent == ["r0"]
+
+
+def test_a_stop_in_the_first_repetition_says_how_to_go_on(world, capsys) -> None:
+    _slow_then_fine(world, 100)
+    assert main([*RUN, "--repetitions", "2", "--max-cost", str(20 * ONE)]) == 1
+    captured = capsys.readouterr()
+    (group,) = ExperimentManager("experiments").list_groups()
+    assert "Error" not in captured.err and "variance analysis" not in captured.out
+    assert f"Used: {20 * ONE:.1f} of" in captured.err and f"runs resume {group['repeat_group_id']} --max-cost" in captured.err
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_group_that_began_without_a_limit_has_one_budget_from_then_on(world, missing) -> None:
+    """Its first repetition is finished, so it never stores the limit. The others do."""
+    def late(record, output):
+        world.model.charge(0, 50)
+        raise TimeoutError("timed out")
+
+    world.model.act = lambda record, output: Provider.reply(record, output) if len(world.model.sent) <= 12 else late(record, output)
+    assert main([*RUN, "--repetitions", "3", "--max-attempts", "1"]) == 1
+    manager = ExperimentManager("experiments")
+    group_id = manager.list_groups()[0]["repeat_group_id"]
+    if missing:
+        for record in manager.list_runs():
+            if record.repetition_index:
+                shutil.rmtree(manager._run_dir(record.run_id))
+    world.model.act = late
+    earlier = world.model.bill
+    limit = 12 * 0.051 + 5 * ONE  # the reported cost, and room for five tries
+    assert main(["runs", "resume", group_id, "--max-cost", str(limit)]) == 1
+    bill = world.model.bill
+    assert earlier < bill <= earlier + 5 * ONE
+    for again in ([], ["--max-cost", str(limit)], ["--max-cost", str(limit / 2)], []):
+        assert main(["runs", "resume", group_id, *again]) == 1
+    assert world.model.bill == bill
+    # The limit given last is the one that is kept, for a single repetition too.
+    guard = manager._limit_of_group(manager.list_runs(repeat_group_id=group_id)[0])
+    assert guard["limit"] == pytest.approx(limit / 2)
+    stopped = next(r.run_id for r in manager.list_runs() if r.status != "completed" and r.repetition_index == 2 - missing)
+    assert main(["runs", "resume", stopped]) == 1 and world.model.bill == bill
+
+
+def test_a_group_keeps_the_limit_that_was_given_last(world, capsys) -> None:
+    def late_after_ten(record, output):
+        if len(world.model.sent) > 10:
+            raise TimeoutError("timed out")
+        return Provider.reply(record, output)
+
+    world.model.act = late_after_ten
+    assert main([*RUN, "--repetitions", "2", "--max-cost", "2.4"]) == 1  # stops in the second one
+    group_id = ExperimentManager("experiments").list_groups()[0]["repeat_group_id"]
+    assert main(["runs", "resume", group_id, "--max-cost", "3"]) == 1
+    sent = len(world.model.sent)
+    capsys.readouterr()
+    assert main(["runs", "resume", group_id]) == 1
+    assert " of 3.0 USD." in capsys.readouterr().err and len(world.model.sent) == sent
+
+
+def test_the_last_limit_counts_when_a_later_repetition_has_an_older_one(world, capsys) -> None:
+    def second_one_fails(record, output):
+        if len(world.model.sent) == 15:
+            raise TimeoutError("timed out")
+        return Provider.reply(record, output)
+
+    world.model.act = second_one_fails
+    assert main([*RUN, "--repetitions", "3", "--max-attempts", "1", "--max-cost", "9"]) == 1
+    group_id = ExperimentManager("experiments").list_groups()[0]["repeat_group_id"]
+    capsys.readouterr()
+    for extra in (["--max-cost", "1"], []):  # stops in the second, and the third keeps the 9
+        assert main(["runs", "resume", group_id, *extra]) == 1
+        assert " of 1.0 USD." in capsys.readouterr().err and len(world.model.sent) == 30
 
 
 def test_without_a_limit_nothing_is_guarded_or_stored(world, capsys) -> None:
@@ -477,6 +557,67 @@ def test_a_limit_that_is_given_first_on_resume_counts_the_reported_cost(world, c
     assert main(["runs", "resume", record.run_id, "--max-cost", str(used + ONE / 2)]) == 1
     assert "Used: 0.459 of" in capsys.readouterr().err and len(world.model.sent) == 10
     assert main(["runs", "resume", record.run_id, "--max-cost", str(used + ONE)]) == 0
+
+
+def _with_a_checklist_judge(world, currency: str) -> list[str]:
+    """Give the tasks a checklist and the judge prices in ``currency``. One answer in ten fails."""
+    rows = [json.loads(row) for row in Path("d.jsonl").read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        row["metadata"] = {"checklist": [{"id": "a", "text": "Says yes"}]}
+    Path("d.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    prices = json.loads(Path("p.json").read_text(encoding="utf-8"))
+    prices["j"]["currency"] = currency
+    Path("p.json").write_text(json.dumps(prices), encoding="utf-8")
+    world.model.act = lambda record, output: Provider.reply(record, output) if record.id != "r9" else 1 / 0
+    world.judge.act = lambda record, output: ResponseItem(
+        id=record.id, response="1 | YES | yes", latency_ms=1.0, token_usage={"prompt_tokens": 1, "completion_tokens": output}
+    )
+    return [*RUN[:-1], "checklist_solved", "checklist", "--judge-model", "fake_judge=j", "--max-attempts", "1"]
+
+
+def test_the_cost_before_a_first_limit_counts_shared_judge_calls_once(world, capsys) -> None:
+    assert main(_with_a_checklist_judge(world, "USD")) == 1
+    record, _ = _only_run()
+    assert len(world.judge.sent) == 9 and record.aggregate_scores["checklist"] == 0.9
+    assert main(["runs", "resume", record.run_id, "--max-cost", "0.95"]) == 1
+    assert "Used: 0.918 of 0.95 USD." in capsys.readouterr().err  # 9 answers and 9 judge calls at 0.051
+
+
+@pytest.mark.parametrize("repetitions", ["1", "2"])
+def test_a_first_limit_is_refused_when_it_cannot_count_the_judge(world, capsys, repetitions) -> None:
+    assert main([*_with_a_checklist_judge(world, "EUR"), "--repetitions", repetitions]) == 1
+    run = ExperimentManager("experiments").list_runs()[0]
+    target = run.repeat_group_id or run.run_id
+    sent = len(world.model.sent), len(world.judge.sent)
+    capsys.readouterr()
+    world.model.act = lambda record, output: Provider.reply(record, output)
+    assert main(["runs", "resume", target, "--max-cost", "100"]) == 2
+    err = capsys.readouterr().err
+    assert "--max-cost requires token prices for the judge too, in USD. It can't limit fake_judge/j" in err
+    assert "because its prices are in EUR" in err and "without --max-cost" in err
+    assert (len(world.model.sent), len(world.judge.sent)) == sent
+    # Without a limit it goes on, and a finished run has nothing left that a limit could miss.
+    assert main(["runs", "resume", target]) == 0
+    sent = len(world.model.sent), len(world.judge.sent)
+    assert main(["runs", "resume", target, "--max-cost", "100"]) == 0
+    assert (len(world.model.sent), len(world.judge.sent)) == sent
+
+
+def test_a_run_that_began_under_a_limit_says_again_that_its_judge_is_not_counted(world, capsys) -> None:
+    options = {"provider": "fake_judge", "model": "unpriced", "rubric": "Score it."}
+    Path("c.json").write_text(
+        json.dumps({"name": "p", "metrics": ["llm_judge"], "metric_options": {"llm_judge": options}}), encoding="utf-8"
+    )
+    world.model.act = lambda record, output: Provider.reply(record, output) if record.id != "r9" else 1 / 0
+    assert main([*RUN[:-2], "--config", "c.json", "--max-attempts", "1", "--max-cost", "5"]) == 1
+    assert "does not limit the judge of llm_judge" in capsys.readouterr().err
+    world.model.act = lambda record, output: Provider.reply(record, output)
+    record, _ = _only_run()
+    for extra in ([], ["--max-cost", "6"]):
+        assert main(["runs", "resume", record.run_id, *extra]) == 0
+    err = capsys.readouterr().err
+    assert err.count("Note: --max-cost does not limit the judge of llm_judge with fake_judge/unpriced, because it has no prices") == 1
+    assert "What it costs isn't in the amount used." in err
 
 
 @pytest.mark.parametrize("bad", ["-1", "nan", "inf"])

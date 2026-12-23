@@ -176,10 +176,10 @@ Stopped by --max-cost: the next request to openai_compatible/m can cost up to 0.
 ```
 
 - **Failed tries** count at the most they can cost, because an answer that came too late may still be on your bill. A request that the provider turned away counts nothing. Examples are a wrong key, an unknown model, or too many requests (HTTP 429).
-- **Answers without token counts** also count at the most.
-- **A provider that writes more than `max_tokens`** stops the run at once, and the message says so. The most that a request can cost isn't known any more.
+- **Answers without token counts,** or with counts of 0, also count at the most.
+- **A provider that writes more than `max_tokens`** stops the run at once, and the message says so. The most that a request can cost isn't known any more. A higher limit won't help then. Start a new run with a higher `--max-tokens`, which models that think before they answer often need, or without `--max-cost`.
 - **A stopped run** keeps its answers, is stored as `partial`, and the command ends with exit code 1.
-- **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, failed tries included, so a limit of 3 means 3 for the whole run. Without the option, the run keeps its old limit.
+- **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, failed tries included, so a limit of 3 means 3 for the whole run. Without the option, the run keeps its old limit. A run that had no limit can get one here, unless its judge has no prices in the run's currency. Then the limit is refused with exit code 2, as it would be for a new run.
 
 `openbench runs show` prints the amount used as `Cost limit`, and `performance.json` has it under `cost_limit`. A run without `--max-cost` has neither.
 
@@ -187,9 +187,10 @@ What the limit can't promise:
 
 - **A provider may bill something it doesn't report,** such as a fee for each request or hidden tokens. Only the tokens it reports are counted. Set a spending limit at the provider too if an amount must never be passed.
 - **The first answer that is too long** is already paid for when it is noticed, and so are the requests on their way at that moment. The run can go over by that much.
+- **The first requests of a model that counts far more prompt tokens than expected** can go over by the difference. Later ones allow for it.
 - **The prices are yours.** If one is too low, the limit is too high by as much.
 - **A judge without prices** in the run's currency [isn't limited](#the-judge-is-part-of-the-ceiling).
-- **A run that is killed** before it is stored, for example by a power cut, leaves no record of what it used.
+- **A run that ends before it is stored** leaves no record of what it used. That happens with Ctrl+C, a crash, or a judge that fails on every answer. The same command starts counting at 0 again.
 
 ### 3. Read the cost after the run
 

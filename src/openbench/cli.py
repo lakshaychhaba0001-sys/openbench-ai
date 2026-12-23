@@ -48,7 +48,7 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
-from openbench.experiments import ExperimentManager, JudgeKeyVariableError
+from openbench.experiments import ExperimentManager, JudgeKeyVariableError, JudgeNotLimitedError
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
@@ -60,6 +60,7 @@ from openbench.judging import (
     judge_options,
     judge_plans,
     require_judge_model,
+    why_not_limited,
     with_judge,
 )
 from openbench.metrics import create_metric
@@ -75,6 +76,7 @@ from openbench.performance import (
 )
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
+from openbench.spend_guard import PAST_MAX_TOKENS
 
 
 def _slugify(value: str) -> str:
@@ -2643,7 +2645,7 @@ def _handle_run(args: argparse.Namespace) -> int:
 
     if max_cost is not None:
         for plan in ceiling.not_counted:
-            reason = "it has no prices" if plan.pricing is None else f"its prices are in {plan.pricing.currency}"
+            reason = why_not_limited(plan)
             # A profile's llm_judge could always run like this under a limit, so it still can.
             if plan.metric != "llm_judge" or args.judge_model is not None:
                 print(
@@ -2775,11 +2777,11 @@ def _handle_run(args: argparse.Namespace) -> int:
     if seed_status and seed_status != "not_supplied":
         print(f"Generation seed status: {seed_status} (a seed does not guarantee deterministic output)")
 
-    if repeat_count > 1:
+    if len(eval_results) > 1:  # a cost limit can stop the run after the first repetition
         variance_summary = BenchmarkAnalytics.analyze_repeated_runs(eval_results)
         var_file = Path(run_records[-1].run_dir) / "repeated_runs_analysis.json"
         var_file.write_text(json.dumps(variance_summary, indent=2) + "\n", encoding="utf-8")
-        print(f"Repeated-run variance analysis (n={repeat_count}) saved to: {var_file}")
+        print(f"Repeated-run variance analysis (n={len(eval_results)}) saved to: {var_file}")
 
     if args.output:
         out_dir = Path(args.output)
@@ -2806,11 +2808,18 @@ def _print_cost_limit(records: Sequence[Any], reports: Sequence[Any], group_id: 
             f" Of that, {assumed} is counted at the most it can be, for failed attempts and answers without token counts."
         )
     print(line, file=sys.stderr)
-    print(
-        f"  {records[-1].completed_items} of {records[-1].total_items} answers are kept. To go on: openbench runs resume "
-        f"{group_id or records[-1].run_id} --max-cost LIMIT, with a limit that includes what was used.",
-        file=sys.stderr,
-    )
+    kept = f"  {records[-1].completed_items} of {records[-1].total_items} answers are kept."
+    if PAST_MAX_TOKENS in spend["stopped"]:
+        advice = (
+            "A higher limit won't help, because every new answer can be too long again. Start a new run with a "
+            "higher max_tokens for this model, or without --max-cost."
+        )
+    else:
+        advice = (
+            f"To go on: openbench runs resume {group_id or records[-1].run_id} --max-cost LIMIT, with a limit that "
+            "includes what was used."
+        )
+    print(f"{kept} {advice}", file=sys.stderr)
 
 
 def _truncate(text: str, width: int) -> str:
@@ -3082,7 +3091,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
                 args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
                 max_cost=args.max_cost,
             )
-        except JudgeKeyVariableError as exc:
+        except (JudgeKeyVariableError, JudgeNotLimitedError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         print(
@@ -3378,7 +3387,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
             group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
             max_cost=args.max_cost,
         )
-    except JudgeKeyVariableError as exc:
+    except (JudgeKeyVariableError, JudgeNotLimitedError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     for rec in result.records:
