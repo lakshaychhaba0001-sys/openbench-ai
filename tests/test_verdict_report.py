@@ -401,6 +401,14 @@ def test_warnings_that_limit_the_trust_stay_in_the_judge_section(sixty, tmp_path
     assert "- Only 8 task(s) with people's results." in judge_section(render_verdict(report(*sixty[:2], review=path), "markdown"))
 
 
+def test_a_model_that_solves_nearly_everything_has_its_warning_beside_the_rates(tmp_path):
+    """The warning is about the interval in the short table, so it stands there and not in the details."""
+    manager, runs = ex.pair_of_runs(tmp_path, 60, 13, 0, 46)
+    page = render_verdict(report(manager, runs, review=ex.reviewed(manager, runs, tmp_path / "review")), "markdown")
+    line = "- By people's marks, fewer than 5 marked tasks were not solved for model-b."
+    assert line in judge_section(page) and page.count(line) == 1
+
+
 def test_the_web_page_shows_the_details_closed(few):
     page = render_verdict(report(*few), "html")
     before, _, details = page.partition("<details>")
