@@ -587,10 +587,10 @@ v0.6.0: Write a small test that runs right away: three example tasks, or a task 
 | `--yes` |  |  |  | v0.6.0: Write the tasks from --from without asking first. |
 | `--provider` |  |  |  | v0.6.0: Provider of the models that name none (default: mock, which stands in for a real model). |
 | `--model, --models` |  |  |  | v0.6.0: The two or more models to compare. A NAME alone uses --provider. |
-| `--endpoint` |  |  |  | v0.6.0: Address of the models, if they all use one provider. |
+| `--endpoint` |  |  |  | v0.6.0: Address of the models, if they all use one provider. openai=NAME goes to OpenAI itself without it, and openai_compatible=NAME to a server on this computer. |
 | `--api-key-env` |  |  |  | v0.6.0: Name of the environment variable with the models' API key, if they all use one provider. Never the key itself. |
 | `--judge-model` |  |  |  | v0.6.0: A model that marks the answers by checklist. Needed with --from and --model. A NAME alone uses --provider. |
-| `--judge-endpoint` |  |  |  | v0.6.0: Address of the judge (default: that of the models, if it has the same provider). |
+| `--judge-endpoint` |  |  |  | v0.6.0: Address of the judge (default: that of the models, if it has the same provider. openai=NAME goes to OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: Name of the environment variable with the judge's API key. |
 
 ## `openbench pick`

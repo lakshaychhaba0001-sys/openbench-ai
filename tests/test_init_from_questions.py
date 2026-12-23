@@ -221,11 +221,26 @@ def test_models_need_a_judge(tmp_path, capsys) -> None:
      {"provider": "openai_compatible", "model": "c", "endpoint": "https://y.example.com/v1"}),
     (["--provider", "openai", "--model", "a", "b", "--api-key-env", "K", "--judge-model", "gemini=c"],
      {"provider": "gemini", "model": "c"}),
+    # openai=NAME is OpenAI itself, wherever the models are. A key goes along only to the same address.
     (["--model", "openai=a", "ollama=b", "--judge-model", "openai=c", "--judge-api-key-env", "J"],
-     {"provider": "openai_compatible", "model": "c", "api_key_env": "J"}),
+     {"provider": "openai_compatible", "model": "c", "endpoint": "https://api.openai.com/v1", "api_key_env": "J"}),
+    (["--provider", "openai", "--model", "a", "b", "--api-key-env", "K", "--judge-model", "openai=c"],
+     {"provider": "openai_compatible", "model": "c", "endpoint": "https://api.openai.com/v1", "api_key_env": "K"}),
+    (["--model", "openai_compatible=a", "openai_compatible=b", "--endpoint", "https://x.example.com/v1", "--api-key-env", "K",
+      "--judge-model", "openai=c"],
+     {"provider": "openai_compatible", "model": "c", "endpoint": "https://api.openai.com/v1"}),
+    (["--model", "openai=a", "openai=b", "--api-key-env", "K", "--judge-model", "openai_compatible=c",
+      "--judge-endpoint", "http://localhost:1/v1"],
+     {"provider": "openai_compatible", "model": "c", "endpoint": "http://localhost:1/v1"}),
+    # openai_compatible=NAME stays on this computer, also when the models are at OpenAI.
+    (["--model", "openai=a", "openai=b", "--api-key-env", "K", "--judge-model", "openai_compatible=c"],
+     {"provider": "openai_compatible", "model": "c"}),
+    (["--provider", "openai", "--model", "a", "ollama=b", "--judge-model", "c"],
+     {"provider": "openai_compatible", "model": "c", "endpoint": "https://api.openai.com/v1"}),
 ])
 def test_the_judge_in_the_file(monkeypatch, capsys, args, judge) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", "not-a-real-key")
+    for name in ("GEMINI_API_KEY", "OPENAI_API_KEY", "J", "K"):
+        monkeypatch.setenv(name, "not-a-real-key")
     assert main(["init", "--from", _file("q.txt", "\n".join(THREE)), *args]) == 0
     data = json.loads(Path("my_test.json").read_text(encoding="utf-8"))
     assert data["judge"] == judge and data["metrics"] == ["checklist_solved", "checklist"]

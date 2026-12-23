@@ -32,6 +32,7 @@ CHECKLIST_METRICS = ("checklist_solved", "checklist")
 #: The built-in metrics that take a judge model through ``metric_options``.
 JUDGE_METRICS = ("llm_judge", *CHECKLIST_METRICS)
 DEFAULT_JUDGE_PROVIDER = "openai_compatible"
+OPENAI_ENDPOINT = "https://api.openai.com/v1"
 
 _PRICE_OPTIONS = (
     "prompt_cost_per_1k_tokens",
@@ -73,6 +74,16 @@ def parse_judge_model(value: str, *, option: str = "--judge-model") -> tuple[str
             f"has '=' in it as PROVIDER=NAME, for example {DEFAULT_JUDGE_PROVIDER}=NAME."
         )
     return provider or None, model
+
+
+def endpoint_for(provider: str, endpoint: str | None = None) -> str | None:
+    """Return the address of a model whose provider was written as ``provider``.
+
+    ``openai`` without an address is OpenAI itself in ``pick``, ``init`` and suite files. In ``run``
+    it stays what it was in 0.5.1, another word for ``openai_compatible``: any server of that kind,
+    one on this computer unless told otherwise. ``None`` leaves the address to the provider.
+    """
+    return endpoint or (OPENAI_ENDPOINT if _key(provider) == "openai" else None)
 
 
 def judge_options(config: EvaluationConfig, name: str) -> dict[str, Any]:

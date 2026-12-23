@@ -129,7 +129,8 @@ A model on your own computer can be slow. If answers are missing because of a ti
 `suite run` command.
 
 **From a company, with a key:** put in the company's address and the names of two of its models. Many companies offer an
-address that works with `openai_compatible`; {_DOCS}/providers.md lists the other choices.
+address that works with `openai_compatible`. For OpenAI itself it is `https://api.openai.com/v1`. {_DOCS}/providers.md
+lists the other choices.
 
 ```json
 "models": [
@@ -280,17 +281,17 @@ More about the file: {_DOCS}/suites.md
 
 
 def starter_suite(
-    models: Sequence[tuple[str, str]], *, endpoint: str | None = None, api_key_env: str | None = None,
+    models: Sequence[tuple[str, str, str | None]], *, api_key_env: str | None = None,
     judge: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Return the content of a suite file for ``(provider, model)`` pairs.
+    """Return the content of a suite file for models given as ``(provider, model, endpoint)``.
 
     With a ``judge`` (its ``provider``, ``model`` and maybe ``endpoint`` and ``api_key_env``) the
     answers are marked by checklist, and otherwise by looking for the sample answer.
     """
     taken: set[str] = set()
     entries = []
-    for provider, name in models:
+    for provider, name, endpoint in models:
         entry = {"id": _short_name(name, taken), "provider": provider, "model": name}
         if endpoint is not None:
             entry["endpoint"] = endpoint

@@ -56,7 +56,8 @@ def register(subparsers: Any) -> None:
     add("--model", "--models", nargs="+", default=None, metavar="[PROVIDER=]NAME", dest="models",
         help="v0.6.0: The two or more models to compare. A NAME alone uses --provider.")
     add("--endpoint", default=None, metavar="URL",
-        help="v0.6.0: Address of the models, if they all use one provider.")
+        help="v0.6.0: Address of the models, if they all use one provider. openai=NAME goes to OpenAI itself without "
+             "it, and openai_compatible=NAME to a server on this computer.")
     add("--api-key-env", default=None, metavar="NAME", dest="env_var_name",
         help="v0.6.0: Name of the environment variable with the models' API key, if they all use one provider. Never "
              "the key itself.")
@@ -64,7 +65,8 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: A model that marks the answers by checklist. Needed with --from and --model. A NAME alone uses "
              "--provider.")
     add("--judge-endpoint", default=None, metavar="URL",
-        help="v0.6.0: Address of the judge (default: that of the models, if it has the same provider).")
+        help="v0.6.0: Address of the judge (default: that of the models, if it has the same provider. "
+             "openai=NAME goes to OpenAI itself).")
     add("--judge-api-key-env", default=None, metavar="NAME",
         help="v0.6.0: Name of the environment variable with the judge's API key.")
 
@@ -85,7 +87,7 @@ def handle(args: argparse.Namespace) -> int:
         judge = _judge(args, models)
         data = None
         if questions is None or args.models is not None:
-            data = starter_suite(models, endpoint=args.endpoint, api_key_env=args.env_var_name, judge=judge)
+            data = starter_suite(models, api_key_env=args.env_var_name, judge=judge)
         texts = questions.texts if questions else None
         suite = check_starter(args.dir, data, texts)
         if questions is not None:
@@ -149,7 +151,7 @@ def _tell_what_is_there(args: argparse.Namespace, suite: Suite | None, questions
         providers = sorted({model.provider for model in suite.models})
         print()
         print("Checks on this computer (nothing is sent):")
-        lines = [line for name in providers for line in _checks(name, args.endpoint, args.env_var_name)]
+        lines = [line for model in suite.models for line in _checks(model.provider, model.endpoint, model.api_key_env)]
         if suite.judge:
             judge = suite.judge
             lines += _checks(judge["provider"], judge.get("endpoint"), judge.get("api_key_env"))
@@ -191,43 +193,48 @@ def _next_steps_for_questions(tasks: Path, readme: Path, test_file: str | None, 
               "and usually many more.")
 
 
-def _models(args: argparse.Namespace) -> list[tuple[str, str]]:
+def _models(args: argparse.Namespace) -> list[tuple[str, str, str | None]]:
+    """Provider, name and address of every model."""
     from openbench.exceptions import ConfigurationError
-    from openbench.judging import parse_judge_model
+    from openbench.judging import endpoint_for, parse_judge_model
     from openbench.suite import _provider_name
 
-    default = args.provider and _provider_name(args.provider.strip(), "--provider")
+    if args.provider:
+        mock = _provider_name(args.provider.strip(), "--provider") == _MOCK  # an unknown name stops here
     if args.models is None:
-        if default not in (None, _MOCK):
+        if args.provider and not mock:
             raise ConfigurationError(
-                f"name the models to compare too, for example: --provider {default} --model MODEL-A MODEL-B"
+                f"name the models to compare too, for example: --provider {args.provider} --model MODEL-A MODEL-B"
             )
         if args.endpoint or args.env_var_name:
             raise ConfigurationError("--endpoint and --api-key-env need real models. Name them with --model.")
-        return [(_MOCK, "first"), (_MOCK, "second")]
+        return [(_MOCK, "first", None), (_MOCK, "second", None)]
     models = []
     for value in args.models:
         provider, name = parse_judge_model(value, option="--model")
-        if not (provider or default):
+        provider = provider or (args.provider or "").strip()
+        if not provider:
             raise ConfigurationError(f"which provider has the model {name!r}? Add --provider, or write PROVIDER={name}.")
-        models.append((_provider_name(provider, "--model") if provider else str(default), name))
+        models.append((_provider_name(provider, "--model"), name, endpoint_for(provider, args.endpoint)))
     if len(models) < 2:
+        provider, name, endpoint = models[0]
+        address = f" --endpoint {endpoint}" if endpoint else ""
         raise ConfigurationError(
-            f"a test compares two or more models, and only {models[0][1]!r} was named. Name another one after it. To "
+            f"a test compares two or more models, and only {name!r} was named. Name another one after it. To "
             f"try one model alone, run `openbench init` and then: openbench run --dataset my_tasks/ --provider "
-            f"{models[0][0]} --model {models[0][1]} --metrics accuracy"
+            f"{provider} --model {name}{address} --metrics accuracy"
         )
-    if (args.endpoint or args.env_var_name) and len({provider for provider, _ in models}) > 1:
+    if (args.endpoint or args.env_var_name) and len({(provider, endpoint) for provider, _, endpoint in models}) > 1:
         raise ConfigurationError(
-            "--endpoint and --api-key-env are for models of one provider, and a key must never go to a provider it "
-            "doesn't belong to. Leave them out and add them to each model in the file."
+            "--endpoint and --api-key-env are for models of one provider at one address, and a key must never go to a "
+            "provider it doesn't belong to. Leave them out and add them to each model in the file."
         )
     return models
 
 
-def _judge(args: argparse.Namespace, models: list[tuple[str, str]]) -> dict[str, str] | None:
+def _judge(args: argparse.Namespace, models: list[tuple[str, str, str | None]]) -> dict[str, str] | None:
     from openbench.exceptions import ConfigurationError
-    from openbench.judging import parse_judge_model
+    from openbench.judging import endpoint_for, parse_judge_model
     from openbench.suite import _provider_name
 
     if args.judge_model is None:
@@ -246,11 +253,16 @@ def _judge(args: argparse.Namespace, models: list[tuple[str, str]]) -> dict[str,
     provider, name = parse_judge_model(args.judge_model)
     if not (provider or args.provider):
         raise ConfigurationError(f"which provider has the judge {name!r}? Write --judge-model PROVIDER={name}.")
-    judge = {"provider": _provider_name((provider or args.provider).strip(), "--judge-model"), "model": name}
-    endpoint, key = args.judge_endpoint, args.judge_api_key_env
-    if endpoint is None and {p for p, _ in models} == {judge["provider"]}:
-        # The same address as the models, so the same key goes to nobody new.
-        endpoint, key = args.endpoint, key or args.env_var_name
+    word = (provider or args.provider).strip()
+    judge = {"provider": _provider_name(word, "--judge-model"), "model": name}
+    # openai=NAME is OpenAI itself, also when the models are somewhere else.
+    endpoint, key = endpoint_for(provider or "", args.judge_endpoint), args.judge_api_key_env
+    places = {(place, address) for place, _, address in models}
+    if endpoint is None:
+        same = {place for place, _ in places} == {judge["provider"]}
+        endpoint = endpoint_for(word, args.endpoint if same else None)
+    if key is None and places == {(judge["provider"], endpoint)}:
+        key = args.env_var_name  # the same address as the models, so the key goes to nobody new
     if endpoint is not None:
         judge["endpoint"] = endpoint
     if key is not None:
