@@ -186,3 +186,16 @@ def test_a_run_of_an_older_version_opens_compares_and_resumes(desk, capsys):
 def test_the_folder_with_a_judges_answers_does_not_keep_runs_apart():
     assert comparable_options({"model": "m", "cache_dir": "/x/c"}) == comparable_options({"model": "m", "cache_dir": "c"})
     assert comparable_options({"model": "m", "cache_dir": "/x/c"}) != comparable_options({"model": "n", "cache_dir": "/x/c"})
+
+
+def test_new_marks_for_a_stored_run_keep_full_paths_out(desk):
+    run_id = _run(desk, "a")
+    manager = ExperimentManager(desk / "exp")
+    folder = desk / "exp" / run_id
+    performance = json.loads((folder / "performance.json").read_text(encoding="utf-8"))
+    manager.update_evaluation(
+        _record(desk / "exp", run_id), manager.load_evaluation(run_id), performance, {"event": "marked_again"}
+    )
+    assert _leaks(folder) == []
+    assert (folder / "logs.jsonl").read_text(encoding="utf-8").endswith('{"event": "marked_again"}\n')
+    assert manager.verify_run(run_id).valid
