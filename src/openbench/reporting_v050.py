@@ -10,15 +10,19 @@ from __future__ import annotations
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.reporting import escape_markdown_cell
 from openbench.reporting_v040 import (
     REPORT_DOC_MARKDOWN,
     _csv,
     _provenance_md,
     _table,
+    arm_names,
     fmt,
     fmt_ci,
     fmt_p,
+    name_with_id,
     report_doc_markdown,
+    settings_lines,
     to_json,
 )
 
@@ -74,10 +78,19 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
                         comparison["verdict"],
                     ]
                 )
+        if any(arm.get("variant") for arm in payload.get("arms") or []):
+            labels = {arm["arm_id"]: arm["label"] for arm in payload["arms"]}
+            headers = headers + ["Label"]
+            for row, model in zip(rows, payload["models"], strict=True):
+                row.append(labels.get(model["model"]))
         return _csv(headers, rows)
+    names = arm_names(payload)
+    for row, model in zip(rows, payload["models"], strict=True):
+        row[2] = name_with_id(names, model["model"])
     lines = ["# OpenBench AI model ranking", ""]
     if payload.get("banner"):
         lines += [f"> **{payload['banner']}**", ""]
+    lines += [f"- {escape_markdown_cell(line)}" for line in settings_lines(payload)]
     lines += [
         f"- Metric: `{payload['metric']}` ({payload['score_kind']}); items: {payload['items']} "
         f"(excluded as incomplete: {payload.get('items_excluded_incomplete', 0)})",
@@ -89,7 +102,7 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
     lines += ["", payload["interpretation"], ""]
     if baseline_comparisons:
         ci_label = f"{int(round(payload['confidence_level'] * 100))}% CI (unadjusted)"
-        lines += [f"## Comparisons against baseline `{payload['baseline']}`", ""]
+        lines += [f"## Comparisons against baseline `{escape_markdown_cell(names[payload['baseline']])}`", ""]
         lines += [payload["baseline_interpretation"], ""]
         lines += _table(
             [
@@ -103,7 +116,7 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
             ],
             [
                 [
-                    c["challenger"],
+                    names[c["challenger"]],
                     fmt(c["mean_difference_challenger_minus_baseline"]),
                     fmt_ci(c["difference_confidence_interval"]),
                     c["test"],
@@ -118,7 +131,7 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
     lines += ["## Pairwise tests", ""]
     lines += _table(
         ["Model A", "Model B", "Mean difference (B - A)", "Test", "p", "Adjusted p (Holm)", "Significant"],
-        [[t["model_a"], t["model_b"], fmt(t["mean_difference_b_minus_a"]), t["test"], fmt_p(t["p_value"]),
+        [[names[t["model_a"]], names[t["model_b"]], fmt(t["mean_difference_b_minus_a"]), t["test"], fmt_p(t["p_value"]),
           fmt_p(t.get("adjusted_p_value")), fmt(t.get("significant"))] for t in payload["pairwise_tests"]],
     )
     if payload.get("warnings"):

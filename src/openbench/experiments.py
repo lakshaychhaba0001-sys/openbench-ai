@@ -44,18 +44,22 @@ from openbench.lineage import (
     RunLineage,
     generation_config_without_seed,
     ids_sha256,
+    is_variant_name,
     legacy_lineage,
     new_repeat_group_id,
     record_content_hashes,
     seed_status,
     validate_repeat_group_id,
     validate_run_id,
+    validate_variant,
+    variant_label,
 )
 from openbench.performance import (
     PerformanceMonitor,
     PerformanceReport,
     PricingConfig,
     RequestTelemetry,
+    stored_price_source,
     token_source_of,
 )
 from openbench.reporting import ReportGenerator
@@ -102,6 +106,17 @@ class ExperimentRecord:
     @property
     def repetition_index(self) -> int:
         return int(self.lineage.get("repetition_index", 0)) if self.lineage else 0
+
+    @property
+    def variant(self) -> str | None:
+        """The short name given to this run's settings, or ``None`` (v0.6.0)."""
+        name = self.lineage.get("variant") if self.lineage else None
+        return name if is_variant_name(name) else None
+
+    @property
+    def model_label(self) -> str:
+        """``MODEL [NAME]`` for a run with a variant name, otherwise the model name (v0.6.0)."""
+        return variant_label(self.model_name, self.variant)
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
@@ -779,8 +794,18 @@ class ExperimentManager:
             if not eval_file.exists():
                 raise KeyError(f"Evaluation artifact not found for run '{rid}' at {eval_file}")
             payload = json.loads(eval_file.read_text(encoding="utf-8"))
-            eval_results.append(EvaluationResult.from_dict(payload))
+            result = EvaluationResult.from_dict(payload)
+            # Two named runs of one model would otherwise share a name in every table.
+            result.model_name = variant_label(result.model_name, self.run_variant(rid))
+            eval_results.append(result)
         return ModelComparator.compare(eval_results)
+
+    def run_variant(self, run_id: str) -> str | None:
+        """A run's variant name, or ``None`` if it has none or its config.json can't be read (v0.6.0)."""
+        try:
+            return self.load_run_record(run_id).variant
+        except (KeyError, OpenBenchError, OSError, ValueError):
+            return None
 
     def load_run_record(self, run_id: str) -> ExperimentRecord:
         """Load a run's :class:`ExperimentRecord` (read-only; v0.4.0)."""
@@ -823,14 +848,17 @@ class ExperimentManager:
         experiment_id: str | None = None,
         parent_experiment_id: str | None = None,
         on_repetition: Callable[[ExperimentRecord], None] | None = None,
+        variant: str | None = None,
     ) -> RepeatGroupResult:
         """Execute ``repetitions`` independent repetitions of one configuration.
 
         ``repetitions == 1`` is a single run (no group). ``repetitions >= 2`` creates a repeat
         group ``grp_<12 hex>``: every repetition is its own run with lineage, its own cache
         context and, when ``generation_base_seed`` is given, the seed
-        ``generation_base_seed + repetition_index``.
+        ``generation_base_seed + repetition_index``. ``variant`` (v0.6.0) is a short name for
+        these settings, stored with every run and shown next to the model in comparisons.
         """
+        validate_variant(variant)
         if isinstance(repetitions, bool) or not isinstance(repetitions, int) or repetitions < 1:
             raise ConfigurationError("repetitions must be an integer >= 1")
         if generation_base_seed is not None and (
@@ -844,6 +872,7 @@ class ExperimentManager:
                 repetition_seed=generation_base_seed,
                 experiment_id=experiment_id,
                 parent_experiment_id=parent_experiment_id,
+                variant=variant,
             )
             rec, ev, perf = self.execute_and_record(
                 dataset=dataset,
@@ -882,6 +911,7 @@ class ExperimentManager:
                 generation_base_seed=generation_base_seed,
                 experiment_id=experiment_id or group_id,
                 parent_experiment_id=parent_experiment_id,
+                variant=variant,
             )
             rec, ev, perf = self.execute_and_record(
                 dataset=dataset,
@@ -1127,6 +1157,7 @@ class ExperimentManager:
                     generation_base_seed=template.lineage.get("generation_base_seed"),
                     experiment_id=template.lineage.get("experiment_id"),
                     parent_experiment_id=template.lineage.get("parent_experiment_id"),
+                    variant=template.variant,
                 )
                 rec, ev, perf = self.execute_and_record(
                     dataset=DatasetLoader.load(template.dataset_path),
@@ -1393,6 +1424,7 @@ def execution_config_from_record(
     raw = rec.execution_configuration or {}
     retry_raw = raw.get("retry_policy") or {}
     pricing_raw = raw.get("pricing")
+    price_source, price_source_file = stored_price_source(raw)
     rate_raw = raw.get("max_requests_per_minute")
     try:
         pricing = (
@@ -1400,6 +1432,8 @@ def execution_config_from_record(
                 prompt_cost_per_1k_tokens=float(pricing_raw["prompt_cost_per_1k_tokens"]),
                 completion_cost_per_1k_tokens=float(pricing_raw["completion_cost_per_1k_tokens"]),
                 currency=str(pricing_raw.get("currency") or "USD"),
+                source=price_source,
+                source_file=price_source_file,
             )
             if isinstance(pricing_raw, dict)
             else None
