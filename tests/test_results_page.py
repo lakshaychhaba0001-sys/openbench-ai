@@ -421,6 +421,11 @@ def test_a_page_that_is_not_ours_is_never_replaced(three, tmp_path):
     assert [p.name for p in folder.iterdir()] == ["index.html"]
     with pytest.raises(ConfigurationError, match="is a file"):
         write_pages(pages, folder / "index.html")
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "models").write_text("", encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="is a file"):
+        write_pages(pages, tmp_path / "other")
+    assert not (tmp_path / "other" / "index.html").exists()
 
 
 @pytest.mark.parametrize(

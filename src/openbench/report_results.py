@@ -592,8 +592,9 @@ def write_pages(pages: Mapping[str, str], folder: str | Path) -> Path:
     other file stays as it is; if one is in the way, nothing is written.
     """
     root = validate_safe_output_path(folder)
-    if root.exists() and not root.is_dir():
-        raise ConfigurationError(f"{root} is a file. Choose a folder for the pages.")
+    for place in (root, root / "models"):
+        if place.exists() and not place.is_dir():
+            raise ConfigurationError(f"{place} is a file, and a folder is needed there. Choose another folder for the pages.")
     targets = {root / name: text for name, text in pages.items()}
     for path in targets:
         if path.exists() and not _is_ours(path):
