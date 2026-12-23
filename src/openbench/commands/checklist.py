@@ -43,7 +43,8 @@ def register(subparsers: Any) -> None:
     )
     draft.add_argument("--endpoint", default=None, help="v0.6.0: override the provider's default endpoint URL.")
     draft.add_argument(
-        "--api-key-env", default=None, help="v0.6.0: environment variable that holds the provider's API key."
+        "--api-key-env", default=None, help="v0.6.0: environment variable that holds the provider's API key "
+        "(default: the provider's own variable, and only at the provider's own address)."
     )
     draft.add_argument(
         "--max-tokens", type=int, default=DEFAULT_MAX_TOKENS,
@@ -79,6 +80,7 @@ def _draft(args: argparse.Namespace) -> int:
     from openbench.cli import _instantiate_provider_from_args_or_profile
     from openbench.exceptions import ResponseValidationError
     from openbench.judge import _same_model
+    from openbench.judging import key_variable_for, no_key_note
     from openbench.performance import ceiling_tokens, format_cost_amount, load_pricing_file
 
     if args.max_tokens < 1:
@@ -102,8 +104,11 @@ def _draft(args: argparse.Namespace) -> int:
         endpoint=args.endpoint,
         gen_cfg=GenerationConfig(temperature=0.0, max_tokens=args.max_tokens),
         timeout_seconds=args.timeout,
-        extra_prov_cfg={"api_key_env": args.api_key_env} if args.api_key_env else {},
+        extra_prov_cfg={"api_key_env": key_variable_for(args.provider, args.endpoint, args.api_key_env)},
     )
+    note = no_key_note("the model", args.provider, args.endpoint, args.api_key_env, option="--api-key-env")
+    if note is not None:
+        print(f"Note: {note}", file=sys.stderr)
     name = f"{model.provider_name}/{model.model_name}"
 
     # What is sent and what it can cost comes before the request, on stderr like other progress.

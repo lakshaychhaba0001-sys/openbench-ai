@@ -37,7 +37,13 @@ from openbench.integrity import (
     compute_dict_sha256,
     compute_file_sha256,
 )
-from openbench.judging import judge_metrics, judge_options, judge_plans, why_not_limited
+from openbench.judging import (
+    judge_metrics,
+    judge_options,
+    judge_plans,
+    no_key_note,
+    why_not_limited,
+)
 from openbench.lineage import (
     GROUP_INDEX_SCHEMA_VERSION,
     RUN_SCHEMA_VERSION,
@@ -768,6 +774,9 @@ class ExperimentManager:
         A run with a cost limit keeps it (v0.6.0), and what was used under it before still counts,
         failed attempts included. ``max_cost`` sets another limit for the same total. A run that
         had none is refused if its judge has no prices in the currency of the limit.
+
+        ``provider`` must have the run's own ``extra_options`` and reasoning effort (v0.6.0).
+        Otherwise :class:`ResumeSettingsError` is raised before any request.
         """
         run_dir = self._run_dir(run_id)
         if not run_dir.exists():
@@ -799,6 +808,7 @@ class ExperimentManager:
             )
             return rec, eval_res, perf_rep
 
+        _check_resume_settings([rec], provider)
         dataset = DatasetLoader.load(rec.dataset_path)
         existing_resp_set = ResponseLoader.load_file(run_dir / "responses.json")
         preserved_items = existing_resp_set.response_item_map
@@ -1234,6 +1244,7 @@ class ExperimentManager:
         keeping their completed items. Missing repetition indices are executed under the
         same group ID with their own lineage, seed and cache context. ``judge_api_key_env`` and
         ``max_cost`` are as for :meth:`resume_run`, with one limit for the whole group.
+        Every member must have the ``extra_options`` and reasoning effort of ``provider`` (v0.6.0).
         """
         group = self.load_group(repeat_group_id)
         index = group["index"]
@@ -1253,6 +1264,9 @@ class ExperimentManager:
                 f"Repeat group '{repeat_group_id}' has no member runs to take its configuration "
                 "from; it cannot be resumed."
             )
+        if len(members) < planned or not all(_is_finished(m) for m in members):
+            # Checked for all of them first, so a group is never continued halfway.
+            _check_resume_settings(members, provider)
         template = members[0]
         template_config = execution_config_from_record(template, provider)
         if max_cost is None:
@@ -1455,6 +1469,50 @@ def _guard_from_config(
     )
 
 
+class ResumeSettingsError(ConfigurationError):
+    """A stored run can't be continued with the model settings it was started with (v0.6.0)."""
+
+
+def _hidden_setting_names(value: Any, path: str = "") -> list[str]:
+    """Where a redacted value stands in stored settings, such as ``extra_options.user_token``."""
+    if isinstance(value, dict):
+        return [n for key, item in value.items() for n in _hidden_setting_names(item, f"{path}.{key}" if path else str(key))]
+    if isinstance(value, (list, tuple)):
+        return [n for i, item in enumerate(value) for n in _hidden_setting_names(item, f"{path}[{i}]")]
+    # Also the marker for a token inside a longer text, "[REDACTED_TOKEN]".
+    return [path] if isinstance(value, str) and "[REDACTED" in value else []
+
+
+def _check_resume_settings(records: list[ExperimentRecord], provider: BaseModelAdapter) -> None:
+    """Refuse to continue runs with other ``extra_options`` or another reasoning effort than theirs.
+
+    One run would otherwise hold answers from different settings, with nothing that shows it.
+    """
+    hidden = _hidden_setting_names(
+        {
+            "extra_options": provider.generation_config.extra_options,
+            "stop_sequences": provider.generation_config.stop_sequences,
+            "system_prompt": getattr(provider, "system_prompt", None),
+        }
+    )
+    if hidden:
+        raise ResumeSettingsError(
+            f"a run doesn't store settings that could hold a secret, and this one has some: {', '.join(hidden)}. "
+            "The rest would be answered with other settings, so nothing was sent. Start a new run instead."
+        )
+    current = redact_sensitive_data(provider.reproducibility_metadata())
+    for rec in records:
+        stored = rec.generation_configuration
+        for key, label in (("extra_options", "extra options"), ("reasoning_effort", "reasoning effort")):
+            # Compared as JSON, which is how a run stores them.
+            theirs, ours = (json.dumps(cfg.get(key) or None, sort_keys=True, default=str) for cfg in (stored, current))
+            if theirs != ours:
+                raise ResumeSettingsError(
+                    f"run '{rec.run_id}' was made with other {label} than it would be continued with. "
+                    "It would hold answers from both, so nothing was sent. Start a new run instead."
+                )
+
+
 class JudgeKeyVariableError(ConfigurationError):
     """A stored run can't say which environment variable holds its judge's API key (v0.6.0)."""
 
@@ -1521,6 +1579,13 @@ def _with_judge_key_variable(config: EvaluationConfig, api_key_env: str | None) 
         if not api_key_env:
             raise JudgeKeyVariableError("the judge's API key variable must have a name")
         if not unnamed:
+            # A judge that got no key by itself, because its address isn't its provider's own.
+            for name in judge_metrics(config.metric_names):
+                options = judge_options(config, name)
+                provider = str(options.get("provider") or "openai_compatible").strip().lower()
+                if options.get("model") and no_key_note("", provider, options.get("endpoint"), option=""):
+                    unnamed[name] = (provider, options.get("endpoint"))
+        if not unnamed:
             raise JudgeKeyVariableError(
                 "this run doesn't record that its judge had a key variable of its own, so there is "
                 "none to name. Leave the option out."
@@ -1530,10 +1595,12 @@ def _with_judge_key_variable(config: EvaluationConfig, api_key_env: str | None) 
                 "this run used judges at different providers or endpoints, and one key variable can't "
                 "be right for all of them. Start a new run instead; cached answers are used again."
             )
+        # Set where the options are written: checklist_solved can take those of checklist.
+        used = [judge_options(config, name) for name in unnamed]
         return replace(
             config,
             metric_options={
-                name: {**options, "api_key_env": api_key_env} if options.get("api_key_env") == "[REDACTED]" else options
+                name: {**options, "api_key_env": api_key_env} if options in used else options
                 for name, options in config.metric_options.items()
             },
         )
