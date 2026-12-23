@@ -316,7 +316,7 @@ def test_the_example_in_the_docs_runs(capsys):
 
     page = Path(__file__).resolve().parents[1] / "docs" / "estimating_a_big_task.md"
     text = page.read_text(encoding="utf-8")
-    exec(text.split("```python\n")[1].split("```")[0], {})  # noqa: S102
+    exec(text.split("```python\n")[1].split("```")[0], {})
     printed = capsys.readouterr().out
     assert "2 of 5 parts were tested, 35% of the job by size." in printed
     assert "experiment" in text.splitlines()[0].lower()
