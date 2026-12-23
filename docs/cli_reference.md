@@ -577,3 +577,48 @@ v0.6.0: let a model propose a checklist. Nothing uses it until you rename the fi
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices by model name, to show the highest cost before the request. |
 | `--max-cost` |  |  |  | v0.6.0: don't send the request if it could cost more than this; needs --pricing-file. |
 | `--dry-run` |  |  |  | v0.6.0: show what would be sent and what it could cost, without a request or a file. |
+
+## `openbench review`
+
+v0.6.0: let people mark checklist answers without knowing which model wrote them, and check the judge against them.
+
+## `openbench review create`
+
+v0.6.0: draw tasks at random from stored runs and write blind marking files.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--runs` | yes |  |  | v0.6.0: stored runs or repeat groups, one per model. |
+| `--experiments-dir` |  |  |  | v0.6.0: directory holding the runs (default: experiments). |
+| `--tasks` |  |  |  | v0.6.0: how many tasks to draw; people mark every model's answer to each (default: the number advised for the size of the test, from 50 to 300, or all if there are fewer). |
+| `--seed` |  |  |  | v0.6.0: seed for the draw and the order, to make the same files again (default: a secret random one, stored in the key). |
+| `--output` | yes |  |  | v0.6.0: folder for the files. |
+| `--reviewers` |  | `['reviewer_1', 'reviewer_2']` |  | v0.6.0: a short name for each person, not an email address. Each gets a marks-NAME.jsonl to fill in. |
+| `--dataset` |  |  |  | v0.6.0: the dataset with the checklists, if it isn't where the run found it. |
+| `--key-output` |  |  |  | v0.6.0: where to write the key that names the models (default: OUTPUT/tasks.key.json). |
+| `--overwrite` |  |  |  | v0.6.0: replace existing files. Files with marks in them are never replaced. |
+
+## `openbench review validate`
+
+v0.6.0: check filled-in marks files. Needs no key, so people can check their own.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `folder` | yes |  |  | v0.6.0: folder with tasks.jsonl and the marks files. |
+| `--marks` |  |  |  | v0.6.0: marks files to check (default: every marks-*.jsonl in the folder). |
+| `--format` |  | `text` | `text`, `json` | v0.6.0: output format (default: text). |
+
+## `openbench review report`
+
+v0.6.0: compare people with the judge and with each other, and correct the judge's solved rates.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `folder` | yes |  |  | v0.6.0: folder with the marks files and the key. |
+| `--marks` |  |  |  | v0.6.0: marks files to use (default: every marks-*.jsonl in the folder). |
+| `--key` |  |  |  | v0.6.0: the key file (default: FOLDER/tasks.key.json). |
+| `--output` |  |  |  | v0.6.0: folder for report.md and report.json (default: FOLDER). |
+| `--seed` |  | `0` |  | v0.6.0: seed for the intervals (default: 0). |
+| `--confidence-level` |  | `0.95` |  | v0.6.0: confidence level between 0.5 and 0.999 (default: 0.95). |
+| `--resamples` |  | `10000` |  | v0.6.0: number of bootstrap resamples (default: 10000). |
+| `--overwrite` |  |  |  | v0.6.0: replace an existing report. |
