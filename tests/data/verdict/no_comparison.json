@@ -176,6 +176,7 @@
   "differences": {
     "tasks": 0,
     "kinds": [],
+    "often_failed": [],
     "shown": []
   },
   "judges": [
