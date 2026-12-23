@@ -43,6 +43,8 @@ class ResponseItem:
     response: str
     latency_ms: float | None = None
     token_usage: dict[str, int] | None = None
+    #: v0.6.0: ``"locally_estimated"`` when ``token_usage`` is OpenBench's own estimate, else ``None``.
+    token_source: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -53,6 +55,9 @@ class ResponseItem:
             payload["latency_ms"] = round(self.latency_ms, 3)
         if self.token_usage is not None:
             payload["token_usage"] = dict(self.token_usage)
+            # Written only for estimates, so every other response is stored as before.
+            if self.token_source == "locally_estimated":
+                payload["token_source"] = self.token_source
         return payload
 
 
@@ -251,12 +256,16 @@ class ResponseLoader:
                     )
                 token_usage = dict(tu)
 
+            # Any other value is ignored, as this optional field was before v0.6.0.
+            estimated = token_usage is not None and raw_item.get("token_source") == "locally_estimated"
+
             items.append(
                 ResponseItem(
                     id=item_id,
                     response=raw_item["response"],
                     latency_ms=latency_ms,
                     token_usage=token_usage,
+                    token_source="locally_estimated" if estimated else None,
                 )
             )
 
