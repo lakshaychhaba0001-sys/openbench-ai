@@ -28,6 +28,7 @@ from openbench.checklist import MAX_MARKS, ChecklistError, ChecklistPoint, parse
 from openbench.dataset import Dataset, DatasetLoader, DatasetRecord
 from openbench.exceptions import DatasetValidationError, EmptyDatasetError
 from openbench.filewrite import is_link
+from openbench.jsonread import TOO_LARGE, read_limited
 from openbench.security import validate_safe_output_path
 
 TASK_CATEGORY = "tasks"
@@ -232,7 +233,10 @@ def _decode(data: bytes) -> str:
 
 def _read(path: Path) -> str:
     try:
-        text = _decode(path.read_bytes())
+        data = read_limited(path)
+        if data is None:
+            raise DatasetValidationError(f"{path.name} {TOO_LARGE}, too much for one task", file_path=path)
+        text = _decode(data)
     except UnicodeDecodeError as exc:
         raise DatasetValidationError(
             f"{path.name} is not UTF-8 text; save it again as UTF-8", file_path=path

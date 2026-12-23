@@ -23,9 +23,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openbench.exceptions import ConfigurationError, DatasetValidationError
+from openbench.jsonread import read_json
 
 SPLITS = ("line", "empty-line")
 MAX_FILE_BYTES = 5_000_000
+MAX_QUESTIONS = 10_000
 
 _TEXT = (".txt", ".md", ".markdown")
 _TABLE = (".csv", ".tsv")
@@ -73,8 +75,8 @@ def explain_text_file(path: Path) -> None:
 
 def _is_record(line: str) -> bool:
     try:
-        return isinstance(json.loads(line), dict)
-    except (json.JSONDecodeError, RecursionError):
+        return isinstance(read_json(line), dict)
+    except json.JSONDecodeError:
         return False
 
 
@@ -119,6 +121,11 @@ def read_questions(path: str | Path, split: str | None = None) -> Questions:
         found = _from_text(text, split)
     if not found.texts:
         raise ConfigurationError(f"{path.name} has no questions in it")
+    if len(found.texts) > MAX_QUESTIONS:
+        raise ConfigurationError(
+            f"{path.name} has {len(found.texts):,} questions, and a test can have {MAX_QUESTIONS:,}. "
+            "Every question becomes a file of its own. Keep a part of them."
+        )
     twice = len(found.texts) - len(set(found.texts))
     if twice:
         note = f"{twice} question{'s are' if twice > 1 else ' is'} there more than once."

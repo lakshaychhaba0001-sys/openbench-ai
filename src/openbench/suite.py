@@ -29,6 +29,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.filewrite import write_text
+from openbench.jsonread import TOO_DEEP, TOO_LARGE, read_json, read_limited
 from openbench.judging import (
     CHECKLIST_METRICS,
     DEFAULT_JUDGE_PROVIDER,
@@ -131,7 +133,11 @@ def load_suite(path: str | Path, *, allow_outside: bool = False) -> Suite:
     """
     target = Path(path)
     try:
-        text = target.read_text(encoding="utf-8-sig")
+        data = read_limited(target)
+        if data is None:
+            raise SuiteError(f"{target} {TOO_LARGE}, too much for a test file")
+        # As a file opened for text does, so that a file from Windows reads the same.
+        text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     except FileNotFoundError:
         raise SuiteError(f"test file not found: {target}") from None
     except UnicodeDecodeError:
@@ -141,7 +147,7 @@ def load_suite(path: str | Path, *, allow_outside: bool = False) -> Suite:
     if target.suffix.lower() in (".yaml", ".yml"):
         return parse_suite(_read_yaml(text, target), target, allow_outside=allow_outside)
     try:
-        return parse_suite(json.loads(text, object_pairs_hook=_no_duplicates), target, allow_outside=allow_outside)
+        return parse_suite(read_json(text, _no_duplicates), target, allow_outside=allow_outside)
     except json.JSONDecodeError as exc:
         raise SuiteError(f"{target} is not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})") from None
     except _DuplicateFieldError as exc:
@@ -173,6 +179,10 @@ def _read_yaml(text: str, target: Path) -> Any:
         return yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise SuiteError(f"{target} is not valid YAML: {' '.join(str(exc).split())}") from None
+    except RecursionError:
+        raise SuiteError(f"{target} is not valid YAML: {TOO_DEEP}") from None
+    except ValueError as exc:  # a date that doesn't exist, or a number with thousands of digits
+        raise SuiteError(f"{target} has a value that can't be read: {exc}") from None
 
 
 def parse_suite(data: Any, path: str | Path, *, allow_outside: bool = False) -> Suite:
@@ -563,7 +573,7 @@ class SuiteStart:
         path = manager.root / _STARTS / f"{self.batch}.json"
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"schema_version": "0.6.0", **asdict(self)}, indent=2) + "\n", encoding="utf-8")
+            write_text(path, json.dumps({"schema_version": "0.6.0", **asdict(self)}, indent=2) + "\n")
         except OSError as exc:
             raise ConfigurationError(f"cannot write to {path.parent}: {exc}") from None
 

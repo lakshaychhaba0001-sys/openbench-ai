@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from openbench import answer_import
+from openbench import answer_import, jsonread
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.answer_import import read_answers
 from openbench.checklist import ChecklistPoint
@@ -228,8 +228,8 @@ def test_size_limits(work, monkeypatch) -> None:
     assert "line 1: the answer is longer than 20 characters" in _problem(work, rows, "jsonl")
     monkeypatch.setattr(answer_import, "MAX_MODELS", 1)
     assert "names 2 different models" in _problem(work, "id,model,answer\nrefund,a,x\nrefund,b,x\n")
-    monkeypatch.setattr(answer_import, "MAX_IMPORT_BYTES", 10)
-    assert "is larger than" in _problem(work, LONG)
+    monkeypatch.setattr(jsonread, "MAX_IMPORT_BYTES", 1000)
+    assert "is larger than" in _problem(work, LONG + "x" * 1000)
 
 
 def test_a_folder_and_a_missing_file_are_refused(work) -> None:

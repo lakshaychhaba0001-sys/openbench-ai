@@ -67,6 +67,7 @@ from openbench.experiments import (
 from openbench.filewrite import write_text
 from openbench.history import ResultHistoryStore
 from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c
+from openbench.jsonread import read_json
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
     CHECKLIST_METRICS,
@@ -2009,7 +2010,7 @@ def _handle_compare(results_args: list[list[str]], output_arg: str) -> int:
             raise FileNotFoundError(f"Evaluation result file does not exist: {target}")
         raw_text = target.read_text(encoding="utf-8")
         try:
-            payload = json.loads(raw_text)
+            payload = read_json(raw_text)
         except json.JSONDecodeError as exc:
             raise OpenBenchError(
                 f"Malformed JSON in result file {target}: {exc.msg}"
@@ -2316,7 +2317,7 @@ def _handle_export(args: argparse.Namespace) -> int:
 
     raw_text = in_path.read_text(encoding="utf-8")
     try:
-        payload = json.loads(raw_text)
+        payload = read_json(raw_text)
     except json.JSONDecodeError as exc:
         raise OpenBenchError(f"Malformed JSON in {in_path}: {exc.msg}") from exc
 
@@ -4895,6 +4896,9 @@ def _main(argv: Sequence[str] | None) -> int:
         return 1
     except OpenBenchError as exc:
         print(f"Validation/Evaluation Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
+        return 1
+    except RecursionError:
+        print("Validation/Evaluation Error: something in the input is nested too deeply to work with", file=sys.stderr)
         return 1
     except Exception as exc:  # pragma: no cover
         if isinstance(exc, OSError) and _is_closed_pipe_error(exc):

@@ -11,6 +11,7 @@ from typing import Any
 
 from openbench.checklist import ChecklistError, ChecklistPoint, parse_checklist
 from openbench.exceptions import DatasetValidationError, EmptyDatasetError
+from openbench.jsonread import read_json
 
 REQUIRED_RECORD_FIELDS = ("id", "category", "prompt", "expected_answer")
 ALLOWED_DIFFICULTIES = {"easy", "medium", "hard"}
@@ -94,7 +95,7 @@ def load_ids_file(file_path: str | Path) -> IdFilterSpec:
 
     if stripped_all.startswith("["):
         try:
-            parsed = json.loads(stripped_all)
+            parsed = read_json(stripped_all)
         except json.JSONDecodeError as exc:
             raise DatasetValidationError(
                 f"Malformed JSON array in ID filter file: {exc.msg}",
@@ -460,7 +461,7 @@ class DatasetLoader:
                 )
 
             try:
-                payload = json.loads(stripped)
+                payload = read_json(stripped)
             except json.JSONDecodeError as exc:
                 raise DatasetValidationError(
                     f"Malformed JSON on line {idx}: {exc.msg}",

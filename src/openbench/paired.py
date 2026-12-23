@@ -40,6 +40,7 @@ from openbench.itemscores import (
     metric_version_of,
     validate_cluster_by,
 )
+from openbench.jsonread import read_json
 from openbench.judging import comparable_options
 from openbench.lineage import is_variant_name, variant_label
 from openbench.places import file_name
@@ -199,7 +200,7 @@ class ComparisonArm:
             raise FileNotFoundError(f"Evaluation result file does not exist: {target}")
         raw = target.read_bytes()
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            payload = read_json(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise OpenBenchError(f"Malformed JSON in evaluation file {target}: {exc}") from exc
         if not isinstance(payload, dict):

@@ -12,6 +12,7 @@ from statistics import median
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.jsonread import read_json
 
 
 def compute_percentile(sorted_values: list[float], percentile: float) -> float:
@@ -198,7 +199,7 @@ def _read_pricing_file(path: str | Path) -> tuple[Path, dict[str, Any]]:
         return result
 
     try:
-        data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
+        data = read_json(raw, _reject_duplicate_keys)
     except json.JSONDecodeError as exc:
         raise ConfigurationError(
             f"pricing file {pricing_path} is not valid JSON: {exc.msg} "

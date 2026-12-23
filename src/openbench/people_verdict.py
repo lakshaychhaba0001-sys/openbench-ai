@@ -21,13 +21,13 @@ are left out, because the review file is in random order.
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.jsonread import read_json
 from openbench.judge_check import SIMPLE_RANDOM_TASKS
 from openbench.metrics.base import AggregateMetricResult, MetricResult
 from openbench.review import NO_ANSWER, NOT_SOLVED, OPEN, SOLVED
@@ -55,7 +55,7 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
     target = Path(path)
     raw = target.read_bytes()
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = read_json(raw.decode("utf-8"))
     except ValueError as exc:
         raise ConfigurationError(f"{target} isn't a JSON file: {exc}") from exc
     if not isinstance(data, dict) or data.get("analysis") != "checklist_review":

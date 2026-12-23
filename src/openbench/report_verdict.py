@@ -15,7 +15,6 @@ was checked, warnings and provenance. :func:`render_verdict` writes the result.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 from collections import Counter
@@ -26,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
+from openbench.jsonread import read_json
 from openbench.judge_check import FEW_TASKS
 from openbench.missing_marks import what_to_fill_in
 from openbench.people_verdict import METRIC as PEOPLE
@@ -508,7 +508,7 @@ def _load_review(
     target = Path(path)
     raw = target.read_bytes()
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = read_json(raw.decode("utf-8"))
     except ValueError as exc:
         raise ConfigurationError(f"{target} isn't a JSON file: {exc}") from exc
     # The two results may stand alone, or side by side in one report.

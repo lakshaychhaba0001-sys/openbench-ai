@@ -31,6 +31,7 @@ from typing import Any
 
 from openbench.checklist import ChecklistError, ChecklistPoint, parse_checklist
 from openbench.exceptions import DatasetValidationError
+from openbench.jsonread import read_json
 from openbench.lineage import canonical_record_sha256
 
 AUDIT_SCHEMA_VERSION = "0.4.0"
@@ -210,7 +211,7 @@ def load_review_notes(path: str | Path | None = None) -> list[dict[str, Any]]:
         text = resources.files("openbench").joinpath("quality_notes.json").read_text(encoding="utf-8")
     else:
         text = Path(path).read_text(encoding="utf-8")
-    data = json.loads(text)
+    data = read_json(text)
     notes = data.get("notes") if isinstance(data, dict) else None
     if not isinstance(notes, list):
         raise ValueError("review notes must be an object with a 'notes' list")
@@ -308,7 +309,7 @@ class DatasetAuditor:
                 if not line.strip():
                     continue
                 try:
-                    payload = json.loads(line)
+                    payload = read_json(line)
                 except json.JSONDecodeError as exc:
                     findings.append(AuditFinding("DQ012", "error", f"{path.name}:{line_no}: invalid JSON ({exc.msg}).", details={"file": str(path), "line": line_no}, remediation="Fix the JSON syntax on this line."))
                     continue
@@ -812,7 +813,7 @@ class ExperimentAuditor:
         responses_path = Path(rec.run_dir) / "responses.json"
         if responses_path.exists():
             try:
-                payload = json.loads(responses_path.read_text(encoding="utf-8"))
+                payload = read_json(responses_path.read_text(encoding="utf-8"))
                 ids: list[Any] = [r.get("id") for r in payload.get("responses", []) if isinstance(r, dict)]
                 dups = sorted(i for i, c in Counter(ids).items() if c > 1)
                 if dups:

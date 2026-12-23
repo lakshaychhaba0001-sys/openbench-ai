@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 from openbench.evaluator import ModelResponseSet, ResponseItem, ResponseLoader
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.filewrite import write_text
+from openbench.jsonread import MAX_IMPORT_BYTES, TOO_LARGE, read_json
 from openbench.security import validate_safe_output_path
 
 if TYPE_CHECKING:
@@ -99,9 +100,11 @@ class AnswerFile:
     def load(cls, path: str | Path) -> AnswerFile:
         """Read an answer file. Raises for a file that ``openbench paste`` didn't write."""
         target = Path(path)
+        if target.is_file() and target.stat().st_size > MAX_IMPORT_BYTES:
+            raise ConfigurationError(f"{target} {TOO_LARGE}, too much for a file of pasted answers")
         answers = ResponseLoader.load_file(target)
         text = target.read_text(encoding="utf-8")
-        payload = json.loads(text)
+        payload = read_json(text)
         extra: Any = payload.get("paste") if isinstance(payload, dict) else None
         try:
             if extra["schema_version"] != SCHEMA_VERSION:
@@ -293,7 +296,7 @@ def files_beside(
 def _may_be_ours(path: Path) -> bool:
     """Whether a file that can't be read could be an answer file: it is no JSON, or it says so."""
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = read_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return True
     return isinstance(payload, dict) and "paste" in payload

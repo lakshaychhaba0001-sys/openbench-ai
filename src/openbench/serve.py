@@ -17,7 +17,6 @@ Safety rules:
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +38,7 @@ from openbench.html_report import (
     ranking_html_body,
     render_html,
 )
+from openbench.jsonread import read_json
 from openbench.performance import format_cost_amount, format_performance_lines
 from openbench.reporting_v040 import fmt
 
@@ -576,7 +576,7 @@ class Dashboard:
         route = "/reports/" + name
 
         try:
-            payload = json.loads(text)
+            payload = read_json(text)
             if not isinstance(payload, dict):
                 return None
             if view == "standalone":

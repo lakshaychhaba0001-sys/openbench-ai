@@ -9,13 +9,13 @@ open the key. So nothing here can say which model wrote an answer, or in which o
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.jsonread import read_json
 from openbench.marking import HELP, NOTE, SavedLines, Session, checked_note, command_in, one_line
 from openbench.preferences import (
     DEFAULT_INSTRUCTIONS,
@@ -56,7 +56,7 @@ def load_pairs(path: str | Path) -> list[dict[str, Any]]:
         if not line.strip():
             continue
         try:
-            row = json.loads(line)
+            row = read_json(line)
             tid = row["task_id"]
             texts = [tid, row["prompt"], row["response_1"], row["response_2"], row.get("instructions") or ""]
             for one in row.get("rubric") or []:

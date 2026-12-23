@@ -42,6 +42,7 @@ from openbench.checklist import (
 )
 from openbench.exceptions import ConfigurationError, DatasetValidationError
 from openbench.filewrite import is_link, write_bytes
+from openbench.jsonread import MAX_IMPORT_BYTES, read_json
 from openbench.judge_check import (
     SIMPLE_RANDOM_TASKS,
     PointMark,
@@ -52,7 +53,6 @@ from openbench.judge_check import (
 from openbench.paired import ComparisonArm
 from openbench.preferences import (
     ANNOTATOR_ID_RE,
-    MAX_IMPORT_BYTES,
     PreferenceSource,
     PreferenceTaskBuilder,
     _seed_int,
@@ -698,7 +698,7 @@ def _has_marks(path: Path) -> bool:
     try:
         for line in _read(path).split("\n"):
             if line.strip():
-                row = json.loads(line)
+                row = read_json(line)
                 if any(row["points"].values()) or row.get("note"):
                     return True
     except (ConfigurationError, ValueError, KeyError, TypeError, AttributeError):
@@ -778,7 +778,7 @@ def load_tasks(path: str | Path) -> list[dict[str, Any]]:
         if not line.strip():
             continue
         try:
-            row = json.loads(line)
+            row = read_json(line)
             if row["kind"] != TASK_KIND or row["schema_version"] != SCHEMA_VERSION:
                 raise ValueError("not a checklist review task")
             tid, ids = row["task_id"], [point["id"] for point in row["points"]]
@@ -808,7 +808,7 @@ def load_key(path: str | Path) -> dict[str, Any]:
     """Read ``tasks.key.json`` and check the parts that a report relies on."""
     target = Path(path)
     try:
-        key = json.loads(_read(target))
+        key = read_json(_read(target))
     except json.JSONDecodeError as exc:
         raise ConfigurationError(f"{target}, line {exc.lineno}: not valid JSON ({exc.msg})") from exc
     if not isinstance(key, dict) or key.get("kind") != KEY_KIND:
@@ -1587,7 +1587,7 @@ def _is_own_report(path: Path) -> bool:
         text = _read(path)
         if path.suffix == ".md":
             return text.startswith(tuple(f"{title}\n" for title in _TITLES))
-        return json.loads(text)["analysis"] == "checklist_review"
+        return read_json(text)["analysis"] == "checklist_review"
     except (ConfigurationError, OSError, ValueError, KeyError, TypeError):
         return False
 

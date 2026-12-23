@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.jsonread import read_json
 
 FORMATS = ("qa-jsonl", "qa-csv", "qa-json", "mcq-jsonl", "mcq-csv", "mcq-json")
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -56,13 +57,13 @@ def _read_rows(path: Path, fmt: str) -> list[tuple[int, Any]]:
             if not line.strip():
                 continue
             try:
-                rows.append((i, json.loads(line)))
+                rows.append((i, read_json(line)))
             except json.JSONDecodeError as exc:
                 rows.append((i, exc))
         return rows
     if fmt.endswith("-json"):
         try:
-            parsed = json.loads(text)
+            parsed = read_json(text)
         except json.JSONDecodeError as exc:
             raise ConfigurationError(f"Invalid JSON in {path}: {exc}") from exc
         if isinstance(parsed, dict) and isinstance(parsed.get("data"), list):
