@@ -66,6 +66,7 @@ nav:
       - Model execution: model_execution.md
       - Reliability and caching: reliability.md
       - Performance monitoring: performance_monitoring.md
+      - Estimating a big task (experiment): estimating_a_big_task.md
       - Custom providers: custom_provider.md
       - Plugins: plugins.md
   - Datasets and metrics:
