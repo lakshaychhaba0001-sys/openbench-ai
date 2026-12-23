@@ -83,8 +83,6 @@ def test_what_to_do_with_a_text_file_can_be_copied(tmp_path, monkeypatch, name):
 _CHECKED = {
     "' '.join(names)", "group_id or records[-1].run_id", "rec.run_id", "repeat_group_id",
     "SUITE_NAME", "TASKS_NAME", "folder", "numbers", "test_file", "_shown(tasks)",
-    # Replaced by command_line in the change that makes a test go on after a stop.
-    "test.suite.path", "args.suite_file", "place",
 }
 _COMMAND = re.compile(r"openbench (?:[a-z]+(?:-[a-z]+)*\b)(?!:)")
 

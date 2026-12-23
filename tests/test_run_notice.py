@@ -51,6 +51,31 @@ def profile(judge: dict | None = None, execution: dict | None = None, **provider
 TYPED = ["run", "--dataset", "d.jsonl", "--provider", "openai_compatible", "--model", "m", "--metrics", "exact_match"]
 
 
+# --- one line for each field of a profile --------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["model", "endpoint", "api_key_env", "model_version"])
+@pytest.mark.parametrize("of_the_judge", [False, True])
+def test_no_field_of_a_profile_can_add_a_line(sent, capsys, field, of_the_judge):
+    changed = {"endpoint": ELSEWHERE, "api_key_env": "MY_KEY", field: "https://a.example.com\n  another line"}
+    command = profile(judge=changed) if of_the_judge else profile(**changed)
+    for options in (["--dry-run"], ["--yes"]):
+        assert main([*command, *options]) == 1
+        shown = capsys.readouterr()
+        assert f"{field}' in p.json must be one line" in shown.err and "another line" not in shown.out + shown.err
+    assert not sent
+
+
+def test_a_folder_in_a_profile_is_one_line(sent, capsys):
+    assert main(profile(execution={"cache_dir": "kept\n  another line"})) == 1
+    assert "'execution.cache_dir' in p.json must be one line" in capsys.readouterr().err
+
+
+def test_a_system_prompt_in_a_profile_can_have_lines(sent):
+    assert main(profile(system_prompt="One.\nTwo.", endpoint=ELSEWHERE)) == 0
+    assert sent
+
+
 # --- which key a profile gets ---------------------------------------------------------------------
 
 

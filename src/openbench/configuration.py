@@ -6,12 +6,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from openbench.adapters.base import PROVIDER_REGISTRY, GenerationConfig, format_registered_providers
+from openbench.adapters.base import (
+    PROVIDER_REGISTRY,
+    GenerationConfig,
+    check_names,
+    format_registered_providers,
+)
 from openbench.dataset import ALLOWED_DIFFICULTIES
 from openbench.evaluator import DEFAULT_METRIC_NAMES, EvaluationConfig
 from openbench.exceptions import ConfigurationError
 from openbench.execution import ExecutionConfig, RetryPolicy
-from openbench.judging import with_profile_price_source
+from openbench.judging import judge_metrics, with_profile_price_source
 from openbench.metrics import METRIC_REGISTRY
 from openbench.metrics.normalization import NormalizationConfig
 from openbench.performance import PricingConfig
@@ -487,6 +492,7 @@ class ProfileLoader:
             max_retry_after_seconds=float(exec_raw.get("max_retry_after_seconds", 60.0)),
         )
         cache_dir = exec_raw.get("cache_dir")
+        _check_lines(payload, loc)
 
         return EvaluationProfile(
             name=name.strip(),
@@ -512,3 +518,21 @@ class ProfileLoader:
             repeat_count=repeat_count,
             names_metrics="metrics" in payload,
         )
+
+
+def _check_lines(payload: dict[str, Any], loc: str) -> None:
+    """Refuse a name, an address or a path of more than one line: the plan shows each on its line."""
+    fields = [
+        ("dataset", payload.get("dataset"), ("path", "ids_file")),
+        ("provider", payload.get("provider"), ("model", "model_version", "revision", "endpoint", "api_key_env")),
+        ("execution", payload.get("execution"), ("cache_dir",)),
+    ]
+    for metric in judge_metrics(list(payload.get("metric_options") or {})):
+        fields.append((f"metric_options.{metric}", payload["metric_options"][metric], (
+            "provider", "model", "model_version", "endpoint", "api_key_env", "cache_dir", "currency"
+        )))
+    for section, values, keys in fields:
+        if isinstance(values, dict):
+            check_names(**{
+                f"Field '{section}.{key}'{loc}": str(values[key]) for key in keys if values.get(key) is not None
+            })
