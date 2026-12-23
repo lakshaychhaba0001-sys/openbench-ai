@@ -329,6 +329,17 @@ def left_open(report: Path, open_answers: dict[str, set[int]]) -> Path:
     return changed(report, change)
 
 
+def test_open_answers_come_before_more_tasks(tmp_path):
+    """The marked tasks show no winner, but the open answers could. Then the page names no number of tasks."""
+    manager = two_runs(tmp_path, 60, {1, 2, 3}, {4, 5, 6, 7, 8})
+    report = mark(manager, tmp_path, {"ana": one_person}, RUNS, "--tasks", "60")
+    assert any("more tasks would be needed" in text for text in by_people(manager, report)["sentences"])
+    payload = by_people(manager, left_open(report, {"run_b1": set(range(20, 40))}))
+    assert payload["missing"]["result_without_them"] == "not_settled" and payload["missing"]["could_change_result"]
+    assert payload["more_tasks"] is None
+    assert not any("more tasks" in text for text in payload["sentences"])
+
+
 def test_a_clear_result_stands_with_a_few_open_answers(tmp_path):
     manager = two_runs(tmp_path, 40, {1}, set(range(20)))
     report = mark(manager, tmp_path, {"ana": one_person})
