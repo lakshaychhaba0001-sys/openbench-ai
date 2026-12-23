@@ -35,10 +35,16 @@ openbench pick --tasks my_tasks/ --models ollama=llama3.2:3b openai_compatible=M
 - **`--models`** takes `PROVIDER=NAME` for each model. If all models use one provider, write the
   names alone and add `--provider`. `--endpoint` and `--api-key-env` work only then, so that a key
   never goes to a provider it doesn't belong to.
-- **`--gap`** is the smallest difference that would matter to you: 0.2 is 20 points, such as 60%
+- **Which service:** `openai=NAME` goes to OpenAI itself, with the key in `OPENAI_API_KEY`.
+  `openai_compatible=NAME` goes to a server on your computer, or wherever `--endpoint` says. A server
+  on your computer gets that key too, if it is set. A server anywhere else gets a key only if you name
+  its variable with `--api-key-env`.
+- **`--gap`** is the smallest difference that would matter to you: 0.2 is 20 percentage points, such as 60%
   against 80% solved. [Choose it before you look at the results](verdict.md#choose-the-gap-first).
-- **`--output`** decides the format: a web page (`.html`), Markdown (`.md`) or data (`.json`).
-  [The verdict page](verdict.md) explains what the report shows.
+- **`--output`** saves the whole report, as a web page (`.html`), Markdown (`.md`) or data (`.json`).
+  [The verdict page](verdict.md) explains what it shows. A file that `pick` didn't make is never
+  replaced, unless you add `--overwrite`. Without `--output`, you get the result in one or two
+  sentences, and the command that makes the report.
 
 Every model gets the same tasks, the same settings and the same scoring. Two settings to know:
 
@@ -91,7 +97,7 @@ way of scoring.
 ```text
 Plan: 2 models on 20 tasks
 Solved means: a judge model finds enough of the checklist in the answer (checklist_solved)
-Smallest difference that matters to you: 20 points
+Smallest difference that matters to you: 20 percentage points
   openai_compatible/model-a           20 requests  up to 0.0106 USD
   openai_compatible/model-b           20 requests  up to 0.0053 USD
   openai_compatible/judge (judge)  up to 40 calls  up to 0.68196 USD
@@ -105,8 +111,9 @@ Who gets your tasks:
 The prices here are invented. Notice the judge: it reads every answer and may write long replies, so
 it often costs more than the models.
 
-A real run prints the same plan on standard error before its first request, and then goes on without
-a question. With `--dry-run --format json` you get the plan as data.
+A real run prints the same plan on standard error before its first request. If a model or judge that
+isn't on your computer has no price, it asks "Go on? (y/n)". It never asks in a script, with prices for
+all of them, with `--max-cost` or with `--yes`. With `--dry-run --format json` you get the plan as data.
 
 ## Set a limit
 
@@ -135,6 +142,9 @@ set a limit in your account at the provider too.
   and then only the tasks that every model answered count. If that leaves too few, the command prints
   a second line that compares only the complete models.
 - **A judge that fails on every call stops the comparison**, before the next model is paid for.
+- **A wrong API key stops it too.** Before the first task is sent, each provider is asked for its list of
+  models with your key, which costs nothing. If a provider shows its list to anyone, the first task tells,
+  and nothing more is sent.
 - **The same command again asks only for what is missing.** See the next section.
 
 | Exit code | Meaning |
