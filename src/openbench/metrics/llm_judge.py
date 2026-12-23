@@ -317,8 +317,9 @@ class LLMJudgeMetric(BaseMetric):
             usage = item.token_usage if item is not None and item.token_usage else {}
             prompt_tokens_total += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens_total += int(usage.get("completion_tokens", 0) or 0)
-        # A run that its cost limit stopped keeps its answers. They can be judged after a resume.
-        if parsed == 0 and outcome.stopped_by_limit is None:
+        # A run that was stopped, by its cost limit or with Ctrl+C, keeps its answers. They can be
+        # judged after a resume.
+        if parsed == 0 and outcome.stopped_by_limit is None and not outcome.was_cancelled:
             raise ConfigurationError(
                 f"llm_judge: the judge failed on all {planned} response(s) sent (failed requests or "
                 "replies that were not a single integer within the scale); no scores to report"

@@ -453,8 +453,9 @@ class ChecklistJudge:
             usage = (item.token_usage if item is not None else None) or {}
             prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens += int(usage.get("completion_tokens", 0) or 0)
-        # A run that its cost limit stopped keeps its answers. They can be judged after a resume.
-        if failed_calls == len(calls) and outcome.stopped_by_limit is None:
+        # A run that was stopped, by its cost limit or with Ctrl+C, keeps its answers. They can be
+        # judged after a resume.
+        if failed_calls == len(calls) and outcome.stopped_by_limit is None and not outcome.was_cancelled:
             errors = [log["error_message"] for log in outcome.execution_logs if log.get("error_message")]
             raise ConfigurationError(
                 f"checklist: the judge failed on all {len(calls)} call(s) (failed requests or replies "

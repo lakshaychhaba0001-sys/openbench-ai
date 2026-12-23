@@ -17,6 +17,9 @@ One guard can be shared by several models, their judges and any number of thread
     if guard.stopped:
         print(guard.message())
 
+With ``limit=None`` it only counts, and never stops anything. That is how a command can say what a
+run without a limit really cost.
+
 What it can't promise: a provider can bill something that it doesn't report, and the prices are
 the ones the user gave.
 """
@@ -26,6 +29,7 @@ from __future__ import annotations
 import math
 import threading
 import uuid
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError, OpenBenchError, ProviderRateLimitError
@@ -61,6 +65,10 @@ def _cost(pricing: PricingConfig, prompt_tokens: float, completion_tokens: float
     )
 
 
+def _and(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 class Reservation:
     """Money set aside for one request. Close it once: answered, failed or not sent."""
 
@@ -92,22 +100,23 @@ class SpendGuard:
 
     ``already_spent`` is what earlier work under the same limit used, for example before a run was
     resumed, and ``already_assumed`` the part of it that no provider reported. ``budget_id`` stays
-    the same for all runs that share the limit.
+    the same for all runs that share the limit. Without a ``limit`` it only counts.
     """
 
     def __init__(
         self,
-        limit: float,
+        limit: float | None,
         currency: str = "USD",
         *,
         already_spent: float = 0.0,
         already_assumed: float = 0.0,
         budget_id: str | None = None,
     ) -> None:
-        for name, value in (("limit", limit), ("already_spent", already_spent), ("already_assumed", already_assumed)):
+        given = 0.0 if limit is None else limit
+        for name, value in (("limit", given), ("already_spent", already_spent), ("already_assumed", already_assumed)):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
                 raise ConfigurationError(f"SpendGuard: {name} must be a finite number of 0 or more")
-        self.limit = float(limit)
+        self.limit = None if limit is None else float(limit)
         self.currency = currency
         self.budget_id = budget_id or f"budget_{uuid.uuid4().hex[:12]}"
         #: Why no more requests are sent, or ``None``.
@@ -151,15 +160,32 @@ class SpendGuard:
     def used(self) -> str:
         """The amount used and the limit, in words."""
         with self._changed:
-            text = (
-                f"{format_cost_amount(round(self._spent, 6))} of {format_cost_amount(self.limit)} {self.currency} used"
-            )
+            of_limit = "" if self.limit is None else f"of {format_cost_amount(self.limit)} "
+            text = f"{format_cost_amount(round(self._spent, 6))} {of_limit}{self.currency} used"
             if self._assumed:
-                text += (
-                    f" (of that, {format_cost_amount(round(self._assumed, 6))} is counted at the most it can be, "
-                    "for failed attempts and answers without token counts)"
-                )
+                text += self._assumed_in_words()
             return text
+
+    def _assumed_in_words(self) -> str:
+        return (
+            f" (of that, {format_cost_amount(round(self._assumed, 6))} is counted at the most it can be, "
+            "for failed attempts and answers without token counts)"
+        )
+
+    def cost_line(self, *, before: float = 0.0, without: Sequence[str] = ()) -> str:
+        """One line for the end of a run: what it cost, and how much of the limit that is.
+
+        Answers and marks from the cache aren't in it, because nothing was paid for them. ``before``
+        is what an earlier part of the same run cost, and ``without`` names models without a price.
+        """
+        with self._changed:
+            text = f"This run cost about {format_cost_amount(round(self._spent, 6))} {self.currency}"
+            if self.limit is not None:
+                text += f" of your limit of {format_cost_amount(self.limit)} {self.currency}"
+            text += self._assumed_in_words() if self._assumed else ""
+            if before:
+                text += f", {format_cost_amount(round(before, 6))} of it before the stop"
+        return f"{text}{f', without {_and(without)} (no price given)' if without else ''}."
 
     def message(self) -> str:
         """One line for people: why it stopped, if it did, and how much was used."""
@@ -201,6 +227,8 @@ class SpendGuard:
                 # A model that took more than was set aside may do so again.
                 more_prompt, more_output = self._beyond.get(label, (0, 0))
                 amount = _cost(pricing, prompt_tokens + more_prompt, max_tokens + more_output)
+                if self.limit is None:
+                    break
                 if not self._spent + amount <= self.limit + _TOLERANCE:
                     self._stop(
                         f"the next request to {label} can cost up to {format_cost_amount(round(amount, 6))} "
@@ -234,7 +262,7 @@ class SpendGuard:
             self._beyond[ticket.label] = (
                 max(old_prompt, prompt - ticket.prompt_tokens), max(old_output, output - ticket.max_tokens)
             )
-            if output > ticket.max_tokens + _EXTRA_OUTPUT_TOKENS:
+            if self.limit is not None and output > ticket.max_tokens + _EXTRA_OUTPUT_TOKENS:
                 self._stop(
                     f"{ticket.label} wrote {output} tokens for one answer, although max_tokens is "
                     f"{ticket.max_tokens}. {PAST_MAX_TOKENS}, so the most that a request can cost isn't known"
