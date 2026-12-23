@@ -39,6 +39,7 @@ from openbench.itemscores import (
     metric_version_of,
     validate_cluster_by,
 )
+from openbench.judging import comparable_options
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reporting_v040 import fmt
 from openbench.security import redact_sensitive_data
@@ -454,7 +455,7 @@ def check_compatibility(
             report.add("hard", "metric_version_differs", f"Metric '{metric}' version differs ({va} vs {vb}).", metric=metric, baseline=va, challenger=vb)
         opts_a = (ev_a.config.get("metric_options") or {}).get(metric)
         opts_b = (ev_b.config.get("metric_options") or {}).get(metric)
-        if opts_a != opts_b:
+        if comparable_options(opts_a) != comparable_options(opts_b):
             report.add("hard", "metric_options_differ", f"Options of metric '{metric}' differ between arms.", metric=metric, baseline=opts_a, challenger=opts_b)
     if ev_a.config.get("normalization") != ev_b.config.get("normalization"):
         report.add("hard", "normalization_differs", "Text normalization configuration differs between arms.", baseline=ev_a.config.get("normalization"), challenger=ev_b.config.get("normalization"))
