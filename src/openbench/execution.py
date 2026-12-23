@@ -468,8 +468,8 @@ class ExecutionEngine:
                         return final_item, telem, log_entry
 
                     except KeyboardInterrupt:
-                        if ticket is not None:
-                            ticket.failed()  # nobody waits for the answer, but it may be billed
+                        if ticket is not None and active_event() is not None:
+                            ticket.failed()  # the run goes on without the answer, but it may be billed
                         raise
                     except Exception as exc:
                         if ticket is not None:
