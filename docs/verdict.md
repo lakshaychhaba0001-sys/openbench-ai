@@ -189,7 +189,7 @@ slightly ahead of model-a: it solved 13 more of 300 tasks, which is more than lu
 others wrong, and the judge could mark none of those 20.
 
 > Not settled yet. 20 of model-b's 60 answers have no mark, and that could change the result. What
-> helps: have those answers marked by another judge or by people. This is about these tasks. Other
+> helps: get the missing marks from another judge or from people. This is about these tasks. Other
 > tasks can come out differently.
 
 On the 40 tasks with a mark, `model-b` solved all 40 and `model-a` 32. That looks like a clear win for
@@ -245,7 +245,9 @@ case: every missing result is filled in against each model in turn. "Better" and
 if they hold however the missing results would have come out.
 
 - **They could change the result:** it is "not settled yet", and the verdict says how many answers of
-  which model have no mark. Nothing is recommended.
+  which model have no mark. Nothing is recommended. That is also so when nothing is settled without
+  them. The verdict then names what helps, and no number of extra tasks: new tasks with the same judge
+  would leave the same gaps.
 - **They can't change it:** the result stands, with a note such as "3 of model-b's 60 answers have no
   mark. That can't change the result." The solved rates still cover the other tasks only.
 
@@ -291,7 +293,7 @@ fields:
 | `pairs[].open_tasks` | Tasks where at least one of the two models has no result, though both were asked |
 | `pairs[].p_difference_worst` | `p_difference` with every missing result counted against the model that is ahead |
 | `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
-| `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. Also `could_change_result`, and `result_without_them`: what the marked tasks alone would have said |
+| `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
 | `recommended_because` | `solved_more`, `costs_less` or `null` |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |

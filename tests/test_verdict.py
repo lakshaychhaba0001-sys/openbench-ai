@@ -637,12 +637,12 @@ def test_unmarked_wrong_answers_cant_make_a_winner():
     assert payload["sentences"] == [
         "Not settled yet.",
         "20 of b's 60 answers have no mark, and that could change the result.",
-        "What helps: have those answers marked by another judge or by people.",
+        "What helps: get the missing marks from another judge or from people.",
         CLOSING_SENTENCE,
     ]
     assert payload["missing"] == {
         "by_model": {"b": {"answers": 60, "no_mark": 20, "request_failed": 0, "tasks_open": 20}},
-        "could_change_result": True, "result_without_them": "better",
+        "tasks_asked": 60, "could_change_result": True, "result_without_them": "better",
     }
     (compared,) = payload["pairs"]
     assert compared["gaps_decide"] and compared["open_tasks"] == 20
@@ -675,7 +675,55 @@ def test_an_open_result_just_names_the_gaps():
     assert payload["sentences"][1:3] == [
         "b solved 3 more of 19 tasks, which could still be luck.", "1 of a's 20 answers has no mark.",
     ]
+    # The mark alone settles nothing, so the number of tasks is there too, but after it.
     assert payload["more_tasks"] and not payload["missing"]["could_change_result"]
+    said = text(payload)
+    assert said.index("What helps: get the missing marks") < said.index(" more tasks would be needed")
+
+
+@pytest.mark.parametrize("models", [2, 3])
+def test_marks_that_could_settle_it_come_instead_of_more_tasks(models):
+    """b got 40 of 60 wrong and none of these has a mark. The marked tasks alone show nothing."""
+    outcomes = with_gaps(columns(60, range(60), range(40, 60), *([range(50)] if models == 3 else [])), "b", range(40))
+    if models == 3:
+        outcomes = with_gaps(outcomes, "c", range(50, 60))
+    payload = decide(outcomes, gap=0.1, **FAST)
+    assert payload["outcome"] == payload["missing"]["result_without_them"] == "not_settled"
+    assert payload["missing"]["could_change_result"] and payload["more_tasks"] is None
+    assert "could change the result. What helps: get the missing marks" in text(payload)
+    assert "more tasks" not in text(payload)
+
+
+def test_above_the_limit_of_the_tie_test_marks_that_cant_help_arent_asked_for():
+    payload = decide(with_gaps(columns(503, range(450), range(450)), "b", [1, 2, 3]), gap=0.1, **FAST)
+    assert payload["missing"]["result_without_them"] == "tied" and not payload["missing"]["could_change_result"]
+    assert payload["sentences"][:3] == [
+        "Not settled yet.", "3 of b's 503 answers have no mark.",
+        "Even with them, a tie couldn't be confirmed: these runs have 503 tasks, and the tie test covers up to 500.",
+    ]
+
+
+def test_could_change_the_result_means_that_some_marks_would_settle_it():
+    """Compared with every way of filling the gaps, for many small invented tests of two models."""
+    rng, seen = random.Random(51), set()
+    for _ in range(60):
+        n, gap = rng.choice([8, 12, 16]), rng.choice([0.2, 0.3, 0.5])
+        rates = rng.choice([(0.9, 0.9), (0.9, 0.4), (0.7, 0.6)])
+        outcomes = columns(n, *({t for t in range(n) if rng.random() < rate} for rate in rates))
+        cells = [(a, t) for a in "ab" for t in outcomes[a]]
+        gaps = rng.sample(cells, rng.randint(1, 4))
+        open_ = {a: {t: None if (a, t) in gaps else v for t, v in row.items()} for a, row in outcomes.items()}
+        payload = decide(open_, gap=gap, resamples=10)
+        if payload["outcome"] != "not_settled":
+            continue
+        ends = set()
+        for marks in itertools.product((0.0, 1.0), repeat=len(gaps)):
+            filled = dict(zip(gaps, marks, strict=True))
+            whole = {a: {t: filled.get((a, t), v) for t, v in row.items()} for a, row in open_.items()}
+            ends.add(decide(whole, gap=gap, resamples=10)["outcome"])
+        assert payload["missing"]["could_change_result"] == (ends != {"not_settled"})
+        seen.add(payload["missing"]["could_change_result"])
+    assert seen == {True, False}
 
 
 def test_failed_requests_follow_the_same_rule():
@@ -684,8 +732,8 @@ def test_failed_requests_follow_the_same_rule():
     payload = decide(outcomes, gap=0.1, details=details, **FAST)
     assert payload["sentences"][1:3] == [
         "1 of a's 60 answers has no mark and 20 of b's 60 answers are missing, and that could change the result.",
-        "What helps: have those answers marked by another judge or by people and get the missing answers, for "
-        "example by sending failed requests again.",
+        "What helps: get the missing answers, for example by sending failed requests again, and the missing marks "
+        "from another judge or from people.",
     ]
 
 
