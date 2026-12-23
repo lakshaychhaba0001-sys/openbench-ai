@@ -577,15 +577,21 @@ v0.6.0: let a model propose a checklist. Nothing uses it until you rename the fi
 
 ## `openbench init`
 
-v0.6.0: Write a small test that runs right away: three example tasks and a file that compares two models.
+v0.6.0: Write a small test that runs right away: three example tasks, or a task for each of your questions.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--dir` |  | `.` |  | v0.6.0: Folder to write into (default: the current folder). |
+| `--from` |  |  |  | v0.6.0: Make the tasks from this file of questions: a text file, or a CSV file with a column 'question'. Shows what was read before it writes. |
+| `--split` |  |  | `line`, `empty-line` | v0.6.0: How the questions in a text file are told apart, if the guess is wrong: every line is one, or there is an empty line between them. |
+| `--yes` |  |  |  | v0.6.0: Write the tasks from --from without asking first. |
 | `--provider` |  |  |  | v0.6.0: Provider of the models that name none (default: mock, which stands in for a real model). |
 | `--model, --models` |  |  |  | v0.6.0: The two or more models to compare. A NAME alone uses --provider. |
 | `--endpoint` |  |  |  | v0.6.0: Address of the models, if they all use one provider. |
 | `--api-key-env` |  |  |  | v0.6.0: Name of the environment variable with the models' API key, if they all use one provider. Never the key itself. |
+| `--judge-model` |  |  |  | v0.6.0: A model that marks the answers by checklist. Needed with --from and --model. A NAME alone uses --provider. |
+| `--judge-endpoint` |  |  |  | v0.6.0: Address of the judge (default: that of the models, if it has the same provider). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: Name of the environment variable with the judge's API key. |
 
 ## `openbench pick`
 

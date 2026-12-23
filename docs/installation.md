@@ -55,6 +55,15 @@ If you know which models to compare, name them at the start:
 openbench init --dir support --provider ollama --model llama3.2:3b qwen2.5:7b
 ```
 
+If you have a list of questions, start from that. This makes one task for each question, and one checklist for all of
+them that you fill in. It shows what it read before it writes anything:
+
+```bash
+openbench init --from questions.txt
+```
+
+[Your own tasks as text files](task_folders.md#start-from-a-list-of-questions) explains how the file is read.
+
 Hosted models work too, with `--endpoint` for the address and `--api-key-env` for the name of the variable that holds
 the key. `init` sends nothing, and it never replaces a file that exists.
 

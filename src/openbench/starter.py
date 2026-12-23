@@ -1,15 +1,19 @@
-"""The files that ``openbench init`` writes: example tasks and a suite file (v0.6.0).
+"""The files that ``openbench init`` writes: tasks and a suite file (v0.6.0).
 
 :func:`starter_suite` returns the content of a suite file for the models given, and
 :func:`write_starter` writes it next to a small task folder. Nothing that exists is replaced.
 The tasks are invented. Each has an answer, so that ``accuracy`` can score it without a judge, and
 a checklist, for when a judge model marks the answers.
+
+With the user's own questions, there is one task for each and one ``ALL.checklist.md`` for all of
+them. Those tasks have no answers, so a suite file for them needs a judge.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -151,14 +155,20 @@ To see the highest cost there and to set a limit, add your prices: {_DOCS}/suite
 
 ## Write your own tasks
 
-Copy the files of a task, give them a new name and change the text. `NAME.md` is the task and `NAME.answer.md` the words
+If you have a list of questions in a text file, this makes a new test from it:
+
+```bash
+openbench init --dir my_questions --from questions.txt
+```
+
+Or do it by hand. Copy the files of a task, give them a new name and change the text. `NAME.md` is the task and `NAME.answer.md` the words
 that a right reply has to contain. Delete the examples when you no longer need them. Then check the files:
 
 ```bash
 openbench validate-dataset {TASKS_NAME}
 ```
 
-`gap` in `{SUITE_NAME}` is the smallest difference that matters to you: 0.2 is 20 points, such as 60% against 80%
+`gap` in `{SUITE_NAME}` is the smallest difference that matters to you: 0.2 is 20 percentage points, such as 60% against 80%
 solved. Choose it before you see a result.
 
 ## Let a model mark the checklists
@@ -175,10 +185,109 @@ The judge should be another model than the ones you compare. More about checklis
 """
 
 
+SHARED_CHECKLIST = """# What a good answer does. This list counts for every task in this folder that has no checklist
+# and no sample answer of its own.
+#
+# These lines are only a start. Change them to what matters for YOUR questions: the more exactly
+# you say it, the more the result is worth. One point per line, and [3] means 3 marks.
+- [3, overall] Answers the question that was asked, and all parts of it
+- [2, overall] Says plainly what to do or what to know, without anything beside the point
+- [1, overall] Short, friendly and easy to read
+- [must not] Asks the reader to look for the answer somewhere else
+"""
+
+_PASTE = f"""**Without a key, from a chat window.** This shows you one task after the other. You paste the answers back:
+
+```bash
+openbench paste --tasks {TASKS_NAME}/ --model-name "Model A"
+```
+
+Do the same for the second model. The command then says how to mark the answers by hand.
+
+"""
+
+
+def questions_readme(*, with_paste: bool) -> str:
+    """The README of a folder made from the user's questions."""
+    return f"""# Your test
+
+Two or more models get your questions, and you learn which one answers them better.
+
+## What is here
+
+- `q01.md` and so on: one file for each question. That is what a model gets to read. You can change the text, add
+  files and delete files.
+- `ALL.checklist.md`: what a good answer does. It counts for every question that has no checklist of its own.
+
+## 1. Say what a good answer does
+
+Open `ALL.checklist.md` in a text editor. The lines in there are only a start. Each line is one point:
+
+- `- [3] Names the price` is worth 3 marks.
+- `- [must not] Promises a refund` means that an answer which does this has failed, whatever its marks.
+- `- [1, overall] Friendly` is about the answer as a whole, such as its tone.
+
+If one question needs points of its own, such as the right price, write them into a file like `q01.checklist.md`. For
+that question they take the place of `ALL.checklist.md`, so repeat there what should still count.
+
+This shows what was read, with the marks:
+
+```bash
+openbench validate-dataset {TASKS_NAME}
+```
+
+## 2. Ask the models
+
+**With models on your own computer, or from a company with a key.** A judge, which is one more model, marks the
+answers by your checklist:
+
+```bash
+openbench pick --tasks {TASKS_NAME}/ --models ollama=llama3.2:3b ollama=qwen2.5:7b --judge-model ollama=JUDGE-MODEL --gap 0.2 --dry-run
+```
+
+With `--dry-run` nothing is sent. You see the plan, and who would get your questions. Leave it out to start. `--gap` is
+the smallest difference that matters to you: 0.2 is 20 percentage points, such as 60% against 80% solved. Models on
+your own computer come from https://ollama.com and are free. For others, see {_DOCS}/pick.md
+
+{_PASTE if with_paste else ""}## 3. Keep the test, to repeat it
+
+Save this as `{SUITE_NAME}`, one folder up, with your models in it. If the file is already there, you have this step
+behind you:
+
+```json
+{{
+  "suite_version": 1,
+  "name": "my first test",
+  "tasks": "{TASKS_NAME}/",
+  "gap": 0.2,
+  "models": [
+    {{"id": "first", "provider": "ollama", "model": "llama3.2:3b"}},
+    {{"id": "second", "provider": "ollama", "model": "qwen2.5:7b"}}
+  ],
+  "metrics": ["checklist_solved", "checklist"],
+  "judge": {{"provider": "ollama", "model": "JUDGE-MODEL"}},
+  "max_tokens": 500
+}}
+```
+
+```bash
+openbench suite run {SUITE_NAME} --dry-run
+```
+
+A change of a question or of a checklist makes it a new test. Results from before are then not mixed with new ones.
+More about the file: {_DOCS}/suites.md
+"""
+
+
 def starter_suite(
     models: Sequence[tuple[str, str]], *, endpoint: str | None = None, api_key_env: str | None = None,
+    judge: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Return the content of a suite file for ``(provider, model)`` pairs."""
+    """Return the content of a suite file for ``(provider, model)`` pairs.
+
+    With a ``judge`` (its ``provider``, ``model`` and maybe ``endpoint`` and ``api_key_env``) the
+    answers are marked by checklist, and otherwise by looking for the sample answer.
+    """
     taken: set[str] = set()
     entries = []
     for provider, name in models:
@@ -188,15 +297,18 @@ def starter_suite(
         if api_key_env is not None:
             entry["api_key_env"] = api_key_env
         entries.append(entry)
-    return {
+    data = {
         "suite_version": 1,
         "name": "my first test",
         "tasks": f"{TASKS_NAME}/",
         "gap": 0.2,
         "models": entries,
-        "metrics": ["accuracy"],
-        "max_tokens": 500,
+        "metrics": ["checklist_solved", "checklist"] if judge else ["accuracy"],
     }
+    if judge:
+        data["judge"] = dict(judge)
+    data["max_tokens"] = 500
+    return data
 
 
 def _short_name(model: str, taken: set[str]) -> str:
@@ -223,46 +335,81 @@ def suite_text(data: dict[str, Any]) -> str:
     return "{\n" + ",\n".join(fields) + "\n}\n"
 
 
-def check_starter(data: dict[str, Any], folder: str | Path) -> Suite:
-    """Raise ``ConfigurationError`` if ``openbench suite run`` would refuse this content."""
-    from openbench.dataset import Dataset
-    from openbench.suite import SuiteTest, make_provider, parse_suite
+def check_starter(
+    folder: str | Path, data: dict[str, Any] | None, questions: Sequence[str] | None = None
+) -> Suite | None:
+    """Raise ``ConfigurationError`` if these files can't be written, or if they wouldn't run.
 
-    suite = parse_suite(data, Path(folder) / SUITE_NAME)
-    test = SuiteTest(
-        suite=suite, dataset=Dataset(name=TASKS_NAME, records=[], source_path=suite.tasks), metric="accuracy",
-        metrics=("accuracy",), system_prompt=None, task_hashes={}, fingerprint="",
-    )
-    for model in suite.models:
-        try:
-            make_provider(test, model)
-        except TypeError:  # it needs something that only a program can give, such as a function
-            raise ConfigurationError(f"the provider {model.provider} can only be used from Python") from None
-    return suite
-
-
-def write_starter(folder: str | Path, data: dict[str, Any]) -> list[Path]:
-    """Write the example tasks and the suite file, and return the files.
-
-    Refused before anything is written when the suite file or a task folder with anything in it is
-    already there.
+    The files are made in a temporary folder and planned there, as ``openbench suite run`` does it.
+    Nothing is sent, and nothing is written to ``folder``.
     """
-    from openbench.taskfolder import parse_checklist_text, write_task
+    from openbench.exceptions import OpenBenchError
+    from openbench.suite import open_suite, plan_suite
 
+    _refuse_to_replace(folder)
+    if data is None:
+        return None
+    with tempfile.TemporaryDirectory() as trial:
+        try:
+            write_starter(trial, data, questions)
+            test = open_suite(Path(trial) / SUITE_NAME)
+            plan_suite(test)
+        except (OpenBenchError, ValueError) as exc:
+            raise ConfigurationError(str(exc).replace(str(Path(trial)), str(Path(folder)))) from exc
+        except TypeError:  # it needs something that only a program can give, such as a function
+            names = sorted({str(model["provider"]) for model in data["models"]})
+            raise ConfigurationError(f"the provider {' or '.join(names)} can only be used from Python") from None
+    return test.suite
+
+
+def _refuse_to_replace(folder: str | Path) -> tuple[Path, Path]:
     target = validate_safe_output_path(folder)
     suite_file, tasks = target / SUITE_NAME, target / TASKS_NAME
     there = [path for path in (suite_file, tasks) if _is_there(path)]
     if there:
         raise ConfigurationError(
             f"{' and '.join(str(path) for path in there)} already exist{'s' if len(there) == 1 else ''}. "
-            "Nothing was written, because your files are never replaced."
+            "Nothing was written, because your files are never replaced. Choose another folder with --dir."
         )
+    return suite_file, tasks
+
+
+def question_ids(count: int) -> list[str]:
+    """``q01``, ``q02`` ...: long enough that the order of the file stays."""
+    width = max(2, len(str(count)))
+    return [f"q{number:0{width}}" for number in range(1, count + 1)]
+
+
+def write_starter(
+    folder: str | Path, data: dict[str, Any] | None, questions: Sequence[str] | None = None
+) -> list[Path]:
+    """Write the tasks and, unless ``data`` is ``None``, the suite file. Return the files.
+
+    The tasks are the examples, or one for each of ``questions`` with one checklist for all.
+    Refused before anything is written when the suite file or a task folder with anything in it is
+    already there.
+    """
+    from openbench.commands import find
+    from openbench.taskfolder import SHARED_NAME, parse_checklist_text, write_task
+
+    suite_file, tasks = _refuse_to_replace(folder)
     written: list[Path] = []
-    for task in TASKS:
-        written += write_task(
-            tasks, task.id, task.prompt, answer=task.answer, checklist=parse_checklist_text(task.checklist)
-        )
-    for path, text in ((tasks / "README.md", README), (suite_file, suite_text(data))):
+    texts: list[tuple[Path, str]] = []
+    if questions is None:
+        for task in TASKS:
+            written += write_task(
+                tasks, task.id, task.prompt, answer=task.answer, checklist=parse_checklist_text(task.checklist)
+            )
+        texts.append((tasks / "README.md", README))
+    else:
+        tasks.mkdir(parents=True, exist_ok=True)
+        for task_id, question in zip(question_ids(len(questions)), questions, strict=True):
+            texts.append((tasks / f"{task_id}.md", f"{question}\n"))
+        texts.append((tasks / f"{SHARED_NAME}.checklist.md", SHARED_CHECKLIST))
+        texts.append((tasks / "README.md", questions_readme(with_paste=find("paste") is not None)))
+    if data is not None:
+        texts.append((suite_file, suite_text(data)))
+    for path, text in texts:
         with path.open("x", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
         written.append(path)

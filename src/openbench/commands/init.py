@@ -1,4 +1,4 @@
-"""``openbench init``: write a first test that runs, with example tasks (v0.6.0)."""
+"""``openbench init``: write a first test, with example tasks or with the user's questions (v0.6.0)."""
 
 from __future__ import annotations
 
@@ -8,32 +8,49 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+
+from openbench.questions import SPLITS
+
+if TYPE_CHECKING:
+    from openbench.questions import Questions
+    from openbench.suite import Suite
 
 NAME = "init"
 _MOCK = "mock"
+#: With fewer tasks even a model that wins every one of them could have been lucky.
+_FEW = 6
 
 
 def register(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         NAME,
-        help="v0.6.0: Write a small test that runs right away: three example tasks and a file that compares two models.",
+        help="v0.6.0: Write a small test that runs right away: three example tasks, or a task for each of "
+             "your questions.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Write my_tasks/ (three example tasks as text files) and my_test.json (which models get them, and how\n"
             "answers are scored). Without options the test uses the mock provider: no key, no cost, no real model.\n"
+            "With --from, the tasks are your own questions, and one checklist says what a good answer does.\n"
             "Nothing is sent, and a file that exists is never replaced."
         ),
         epilog=(
             "examples:\n"
             "  openbench init\n"
-            "  openbench init --dir support\n"
+            "  openbench init --from questions.txt\n"
             "  openbench init --provider ollama --model llama3.2:3b qwen2.5:7b"
         ),
     )
     add = parser.add_argument
     add("--dir", default=".", metavar="DIR", help="v0.6.0: Folder to write into (default: the current folder).")
+    add("--from", default=None, metavar="FILE", dest="questions_file",
+        help="v0.6.0: Make the tasks from this file of questions: a text file, or a CSV file with a column 'question'. "
+             "Shows what was read before it writes.")
+    add("--split", choices=SPLITS, default=None,
+        help="v0.6.0: How the questions in a text file are told apart, if the guess is wrong: every line is one, or "
+             "there is an empty line between them.")
+    add("--yes", action="store_true", help="v0.6.0: Write the tasks from --from without asking first.")
     add("--provider", default=None,
         help="v0.6.0: Provider of the models that name none (default: mock, which stands in for a real model).")
     add("--model", "--models", nargs="+", default=None, metavar="[PROVIDER=]NAME", dest="models",
@@ -43,40 +60,105 @@ def register(subparsers: Any) -> None:
     add("--api-key-env", default=None, metavar="NAME", dest="env_var_name",
         help="v0.6.0: Name of the environment variable with the models' API key, if they all use one provider. Never "
              "the key itself.")
+    add("--judge-model", default=None, metavar="[PROVIDER=]NAME",
+        help="v0.6.0: A model that marks the answers by checklist. Needed with --from and --model. A NAME alone uses "
+             "--provider.")
+    add("--judge-endpoint", default=None, metavar="URL",
+        help="v0.6.0: Address of the judge (default: that of the models, if it has the same provider).")
+    add("--judge-api-key-env", default=None, metavar="NAME",
+        help="v0.6.0: Name of the environment variable with the judge's API key.")
 
 
 def handle(args: argparse.Namespace) -> int:
-    from openbench.exceptions import OpenBenchError
+    from openbench.exceptions import ConfigurationError, OpenBenchError
+    from openbench.questions import read_questions
     from openbench.security import sanitize_error_message
-    from openbench.starter import (
-        SUITE_NAME,
-        TASKS,
-        TASKS_NAME,
-        check_starter,
-        starter_suite,
-        write_starter,
-    )
+    from openbench.starter import check_starter, starter_suite, write_starter
 
+    questions: Questions | None = None
     try:
-        data = starter_suite(_models(args), endpoint=args.endpoint, api_key_env=args.env_var_name)
-        suite = check_starter(data, args.dir)
-        write_starter(args.dir, data)
+        if args.questions_file is not None:
+            questions = read_questions(args.questions_file, args.split)
+        elif args.split is not None:
+            raise ConfigurationError("--split goes with --from FILE.")
+        models = _models(args)
+        judge = _judge(args, models)
+        data = None
+        if questions is None or args.models is not None:
+            data = starter_suite(models, endpoint=args.endpoint, api_key_env=args.env_var_name, judge=judge)
+        texts = questions.texts if questions else None
+        suite = check_starter(args.dir, data, texts)
+        if questions is not None:
+            _show(questions, args.questions_file)
+            if not args.yes and not _agreed(len(questions.texts)):
+                print("Nothing was written.")
+                return 1
+        write_starter(args.dir, data, texts)
     except (OpenBenchError, ValueError, OSError) as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 2
+    _tell_what_is_there(args, suite, questions)
+    return 0
+
+
+def _show(questions: Questions, file: str) -> None:
+    """Show what was read, so that a wrong guess is seen before anything is written."""
+    from openbench.starter import question_ids
+
+    count = len(questions.texts)
+    print(f"{count} question{'' if count == 1 else 's'} read from {file}, {questions.how}:")
+    rows = []
+    for name, text in zip(question_ids(count), questions.texts, strict=True):
+        first, *more = text.strip().split("\n")
+        first = first if len(first) <= 80 else first[:77] + "..."
+        rows.append(f"  {name}  {first}" + (f"  (and {len(more)} more line{'' if len(more) == 1 else 's'})" if more else ""))
+    if count > 30:
+        rows[20:-5] = [f"  ... {count - 25} more ..."]
+    print("\n".join(rows))
+    for note in questions.notes:
+        print(note)
+    print()
+
+
+def _agreed(count: int) -> bool:
+    """Ask a person at a terminal. In a script there is nobody to ask, and nothing is replaced anyway."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return True
+    try:
+        return input(f"Write {count} task{'' if count == 1 else 's'}? (y/n) ").strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+
+
+def _tell_what_is_there(args: argparse.Namespace, suite: Suite | None, questions: Questions | None) -> None:
+    from openbench.starter import SUITE_NAME, TASKS, TASKS_NAME
 
     folder = Path(args.dir)
     test_file, readme = _shown(folder / SUITE_NAME), folder / TASKS_NAME / "README.md"
-    providers = sorted({model.provider for model in suite.models})
+    count = len(questions.texts) if questions else len(TASKS)
     print("Written:")
-    print(f"  {folder / TASKS_NAME}  {len(TASKS)} example tasks as text files, and a README")
-    print(f"  {folder / SUITE_NAME}  the test: {' against '.join(model.label for model in suite.models)}")
+    if questions is None:
+        print(f"  {folder / TASKS_NAME}  {count} example tasks as text files, and a README")
+    else:
+        print(f"  {folder / TASKS_NAME}  {count} task{'' if count == 1 else 's'} as text files, one checklist for all "
+              "of them, and a README")
+    providers: list[str] = []
+    if suite is not None:
+        print(f"  {folder / SUITE_NAME}  the test: {' against '.join(model.label for model in suite.models)}")
+        providers = sorted({model.provider for model in suite.models})
+        print()
+        print("Checks on this computer (nothing is sent):")
+        lines = [line for name in providers for line in _checks(name, args.endpoint, args.env_var_name)]
+        if suite.judge:
+            judge = suite.judge
+            lines += _checks(judge["provider"], judge.get("endpoint"), judge.get("api_key_env"))
+        for line in dict.fromkeys(lines):
+            print(f"  {line}")
     print()
-    print("Checks on this computer (nothing is sent):")
-    for line in dict.fromkeys(line for name in providers for line in _checks(name, args)):
-        print(f"  {line}")
-    print()
-    if providers == [_MOCK]:
+    if questions is not None:
+        _next_steps_for_questions(folder / TASKS_NAME, readme, test_file if suite is not None else None, count)
+    elif providers == [_MOCK] and suite is not None and not suite.judge:
         print("Run it now. It needs no key and costs nothing:")
         print(f"  openbench suite run {test_file}")
         print()
@@ -88,7 +170,25 @@ def handle(args: argparse.Namespace) -> int:
         print()
         print("The same command without --dry-run asks the models. Hosted models can cost money.")
         print(f"How to go on from there: {readme}")
-    return 0
+
+
+def _next_steps_for_questions(tasks: Path, readme: Path, test_file: str | None, count: int) -> None:
+    from openbench.taskfolder import SHARED_NAME
+
+    print(f"1. Open {tasks / (SHARED_NAME + '.checklist.md')} and say what a good answer does. The lines in it are only a "
+          "start.")
+    print("2. See what was read, with the marks:")
+    print(f"     openbench validate-dataset {_shown(tasks)}")
+    if test_file is None:
+        print(f"3. Choose the models. {readme} shows how, step by step.")
+    else:
+        print("3. See what would be sent, and to whom. This sends nothing:")
+        print(f"     openbench suite run {test_file} --dry-run")
+        print("   Without --dry-run it asks the models. Hosted models can cost money.")
+    if count < _FEW:
+        print()
+        print(f"{count} task{' is' if count == 1 else 's are'} too few to tell two models apart. It takes at least {_FEW}, "
+              "and usually many more.")
 
 
 def _models(args: argparse.Namespace) -> list[tuple[str, str]]:
@@ -125,17 +225,50 @@ def _models(args: argparse.Namespace) -> list[tuple[str, str]]:
     return models
 
 
-def _checks(provider: str, args: argparse.Namespace) -> list[str]:
+def _judge(args: argparse.Namespace, models: list[tuple[str, str]]) -> dict[str, str] | None:
+    from openbench.exceptions import ConfigurationError
+    from openbench.judging import parse_judge_model
+    from openbench.suite import _provider_name
+
+    if args.judge_model is None:
+        if args.judge_endpoint or args.judge_api_key_env:
+            raise ConfigurationError("--judge-endpoint and --judge-api-key-env need --judge-model.")
+        if args.questions_file is not None and args.models is not None:
+            raise ConfigurationError(
+                "your questions have no sample answers to compare with, so a judge model has to mark the answers by "
+                "your checklist. Name one with --judge-model PROVIDER=NAME, best a model that isn't one of those you "
+                "compare. Or leave out --model: the tasks are then written without a test file, and their README "
+                "shows how to go on."
+            )
+        return None
+    if args.models is None:
+        raise ConfigurationError("--judge-model needs the models to compare too. Name them with --model.")
+    provider, name = parse_judge_model(args.judge_model)
+    if not (provider or args.provider):
+        raise ConfigurationError(f"which provider has the judge {name!r}? Write --judge-model PROVIDER={name}.")
+    judge = {"provider": _provider_name((provider or args.provider).strip(), "--judge-model"), "model": name}
+    endpoint, key = args.judge_endpoint, args.judge_api_key_env
+    if endpoint is None and {p for p, _ in models} == {judge["provider"]}:
+        # The same address as the models, so the same key goes to nobody new.
+        endpoint, key = args.endpoint, key or args.env_var_name
+    if endpoint is not None:
+        judge["endpoint"] = endpoint
+    if key is not None:
+        judge["api_key_env"] = key
+    return judge
+
+
+def _checks(provider: str, endpoint: str | None, env_var_name: str | None) -> list[str]:
     """What ``openbench doctor --provider NAME`` finds, without what doesn't matter for this test."""
     from openbench.cli import _handle_doctor
 
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        _handle_doctor(argparse.Namespace(provider=provider, env_var_name=args.env_var_name, format="json"))
+        _handle_doctor(argparse.Namespace(provider=provider, env_var_name=env_var_name, format="json"))
     needed = {"python", "experiments_dir"}
     # A server on this computer usually takes requests without a key. Without an address that is what is asked.
-    here = urlsplit(args.endpoint or "http://localhost").hostname in ("localhost", "127.0.0.1", "::1")
-    if args.env_var_name or provider != "openai_compatible" or not here:
+    here = urlsplit(endpoint or "http://localhost").hostname in ("localhost", "127.0.0.1", "::1")
+    if env_var_name or provider != "openai_compatible" or not here:
         needed.add("api_key")
     if provider == "huggingface_transformers":
         needed.add("extra:huggingface")
