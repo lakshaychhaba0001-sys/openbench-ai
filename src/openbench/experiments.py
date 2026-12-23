@@ -54,6 +54,7 @@ from openbench.performance import (
     PerformanceReport,
     PricingConfig,
     RequestTelemetry,
+    token_source_of,
 )
 from openbench.reporting import ReportGenerator
 from openbench.security import redact_sensitive_data
@@ -453,7 +454,7 @@ class ExperimentManager:
         for rec in dataset.records:
             if rec.id in resp_map:
                 ri = resp_map[rec.id]
-                tok_src = "provider_reported" if ri.token_usage else "unavailable"
+                tok_src = token_source_of(ri.token_usage, ri.token_source)
                 telemetry_items.append(
                     RequestTelemetry(
                         record_id=rec.id,
