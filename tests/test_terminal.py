@@ -11,6 +11,7 @@ import time
 import pytest
 
 from openbench.cli import main
+from openbench.performance import PricingConfig
 from openbench.suite import SuiteError, parse_suite
 from openbench.terminal import is_one_line, library_output, safe_terminal, without_controls
 
@@ -177,6 +178,10 @@ def test_a_model_name_and_a_currency_in_a_profile_are_one_line(small, capsys):
         shown = capsys.readouterr()
         assert "one line" in shown.err and "Total requests: 0" not in shown.out
         section[key] = good
+
+
+def test_prices_without_a_currency_still_work():
+    assert PricingConfig(1, 1, currency=None).estimate_cost(1000, 0)["estimated_total_cost"] == 1
 
 
 def test_a_name_from_a_dataset_stays_on_its_line(small, capsys):
