@@ -16,12 +16,13 @@ import hashlib
 import re
 import string
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
-from openbench.metrics.base import AggregateMetricResult, BaseMetric, MetricResult
+from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
 
 JUDGE_PROMPT_VERSION = "rubric-v1"
 
@@ -168,7 +169,9 @@ class LLMJudgeMetric(BaseMetric):
         from openbench.adapters.base import GenerationConfig, create_provider
 
         if not model or not str(model).strip():
-            raise ConfigurationError("llm_judge: metric_options.model (the judge model) is required")
+            raise ConfigurationError(
+                "llm_judge: metric_options.model (the judge model) is required; name it there or with --judge-model"
+            )
         kwargs: dict[str, Any] = {
             "model_name": str(model),
             "model_version": model_version,
@@ -219,6 +222,29 @@ class LLMJudgeMetric(BaseMetric):
         return summary
 
     # -- judging ---------------------------------------------------------------------------
+
+    def plan_judge_calls(
+        self,
+        records: Sequence[DatasetRecord],
+        *,
+        max_response_tokens: int,
+        repetitions: int = 1,
+    ) -> JudgeCallPlan:
+        """One call per response, as if every response is judged and is as long as allowed (v0.6.0)."""
+        from openbench.performance import estimate_local_tokens
+
+        calls = len(records) * repetitions
+        prompt_tokens = sum(
+            estimate_local_tokens(self.build_prompt(record, "")) + max_response_tokens for record in records
+        )
+        return JudgeCallPlan(
+            metric=self.name,
+            judge=f"{self.judge.provider_name}/{self.judge.model_name}",
+            calls=calls,
+            prompt_tokens=prompt_tokens * repetitions,
+            completion_tokens=calls * int(self.judge.generation_config.max_tokens),
+            pricing=self.pricing,
+        )
 
     def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
         from openbench.cache import ResponseCache

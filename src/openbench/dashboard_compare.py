@@ -11,6 +11,7 @@ from openbench.exceptions import OpenBenchError
 from openbench.experiments import ExperimentManager, ExperimentRecord
 from openbench.html_report import esc
 from openbench.itemscores import metric_version_of
+from openbench.judging import comparable_options
 from openbench.reporting_v040 import fmt
 
 
@@ -50,8 +51,8 @@ def _compatible(a: EvaluationResult, b: EvaluationResult, metric: str) -> bool:
     return (
         metric_version_of(a, metric) == metric_version_of(b, metric)
         and a.config.get("normalization") == b.config.get("normalization")
-        and (a.config.get("metric_options") or {}).get(metric, {})
-        == (b.config.get("metric_options") or {}).get(metric, {})
+        and comparable_options((a.config.get("metric_options") or {}).get(metric, {}))
+        == comparable_options((b.config.get("metric_options") or {}).get(metric, {}))
     )
 
 

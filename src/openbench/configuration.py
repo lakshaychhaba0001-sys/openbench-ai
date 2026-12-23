@@ -128,6 +128,8 @@ class EvaluationProfile:
     cache_dir: str | None = None
     experiments_dir: str | None = None
     repeat_count: int = 1
+    #: Whether the profile names its metrics, or ``metrics`` holds the defaults (v0.6.0).
+    names_metrics: bool = True
 
     def to_evaluation_config(
         self,
@@ -507,4 +509,5 @@ class ProfileLoader:
             cache_dir=str(cache_dir) if cache_dir else None,
             experiments_dir=str(experiments_dir) if experiments_dir else None,
             repeat_count=repeat_count,
+            names_metrics="metrics" in payload,
         )
