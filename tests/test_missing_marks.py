@@ -288,7 +288,7 @@ def test_a_second_failure_loses_nothing_and_a_cached_reply_is_not_served(fakes, 
     assert _again(run) == 1
     captured = capsys.readouterr()
     assert "2 answers had no mark. 0 have one now, and 2 still have none." in captured.out
-    assert f"openbench runs resume {run} --judge-model PROVIDER=NAME" in captured.out
+    assert command_line(["openbench", "runs", "resume", run, "--judge-model", "PROVIDER=NAME"]) in captured.out
     assert "failed on all 2 call(s)" in captured.err and "First error" in captured.err
     after = _evaluation(run)
     assert after["individual_results"] == before["individual_results"] and after["warnings"] == before["warnings"]
