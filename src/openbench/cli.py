@@ -48,7 +48,7 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
-from openbench.experiments import ExperimentManager, JudgeKeyVariableError
+from openbench.experiments import ExperimentManager, JudgeKeyVariableError, JudgeNotLimitedError
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
@@ -60,6 +60,7 @@ from openbench.judging import (
     judge_options,
     judge_plans,
     require_judge_model,
+    why_not_limited,
     with_judge,
 )
 from openbench.metrics import create_metric
@@ -2642,7 +2643,7 @@ def _handle_run(args: argparse.Namespace) -> int:
 
     if max_cost is not None:
         for plan in ceiling.not_counted:
-            reason = "it has no prices" if plan.pricing is None else f"its prices are in {plan.pricing.currency}"
+            reason = why_not_limited(plan)
             # A profile's llm_judge could always run like this under a limit, so it still can.
             if plan.metric != "llm_judge" or args.judge_model is not None:
                 print(
@@ -3073,7 +3074,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
                 args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
                 max_cost=args.max_cost,
             )
-        except JudgeKeyVariableError as exc:
+        except (JudgeKeyVariableError, JudgeNotLimitedError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         print(
@@ -3359,7 +3360,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
             group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
             max_cost=args.max_cost,
         )
-    except JudgeKeyVariableError as exc:
+    except (JudgeKeyVariableError, JudgeNotLimitedError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     for rec in result.records:

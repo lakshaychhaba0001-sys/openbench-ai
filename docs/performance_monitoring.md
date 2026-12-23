@@ -163,7 +163,7 @@ Stopped by --max-cost: the next request to openai_compatible/m can cost up to 0.
 - **Answers without token counts** also count at the most.
 - **A provider that writes more than `max_tokens`** stops the run at once, and the message says so. The most that a request can cost isn't known any more.
 - **A stopped run** keeps its answers, is stored as `partial`, and the command ends with exit code 1.
-- **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, failed tries included, so a limit of 3 means 3 for the whole run. Without the option, the run keeps its old limit.
+- **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, failed tries included, so a limit of 3 means 3 for the whole run. Without the option, the run keeps its old limit. A run that had no limit can get one here, unless its judge has no prices in the run's currency. Then the limit is refused with exit code 2, as it would be for a new run.
 
 `openbench runs show` prints the amount used as `Cost limit`, and `performance.json` has it under `cost_limit`. A run without `--max-cost` has neither.
 

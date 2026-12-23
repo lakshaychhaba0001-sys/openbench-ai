@@ -479,6 +479,67 @@ def test_a_limit_that_is_given_first_on_resume_counts_the_reported_cost(world, c
     assert main(["runs", "resume", record.run_id, "--max-cost", str(used + ONE)]) == 0
 
 
+def _with_a_checklist_judge(world, currency: str) -> list[str]:
+    """Give the tasks a checklist and the judge prices in ``currency``. One answer in ten fails."""
+    rows = [json.loads(row) for row in Path("d.jsonl").read_text(encoding="utf-8").splitlines()]
+    for row in rows:
+        row["metadata"] = {"checklist": [{"id": "a", "text": "Says yes"}]}
+    Path("d.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    prices = json.loads(Path("p.json").read_text(encoding="utf-8"))
+    prices["j"]["currency"] = currency
+    Path("p.json").write_text(json.dumps(prices), encoding="utf-8")
+    world.model.act = lambda record, output: Provider.reply(record, output) if record.id != "r9" else 1 / 0
+    world.judge.act = lambda record, output: ResponseItem(
+        id=record.id, response="1 | YES | yes", latency_ms=1.0, token_usage={"prompt_tokens": 1, "completion_tokens": output}
+    )
+    return [*RUN[:-1], "checklist_solved", "checklist", "--judge-model", "fake_judge=j", "--max-attempts", "1"]
+
+
+def test_the_cost_before_a_first_limit_counts_shared_judge_calls_once(world, capsys) -> None:
+    assert main(_with_a_checklist_judge(world, "USD")) == 1
+    record, _ = _only_run()
+    assert len(world.judge.sent) == 9 and record.aggregate_scores["checklist"] == 0.9
+    assert main(["runs", "resume", record.run_id, "--max-cost", "0.95"]) == 1
+    assert "Used: 0.918 of 0.95 USD." in capsys.readouterr().err  # 9 answers and 9 judge calls at 0.051
+
+
+@pytest.mark.parametrize("repetitions", ["1", "2"])
+def test_a_first_limit_is_refused_when_it_cannot_count_the_judge(world, capsys, repetitions) -> None:
+    assert main([*_with_a_checklist_judge(world, "EUR"), "--repetitions", repetitions]) == 1
+    run = ExperimentManager("experiments").list_runs()[0]
+    target = run.repeat_group_id or run.run_id
+    sent = len(world.model.sent), len(world.judge.sent)
+    capsys.readouterr()
+    world.model.act = lambda record, output: Provider.reply(record, output)
+    assert main(["runs", "resume", target, "--max-cost", "100"]) == 2
+    err = capsys.readouterr().err
+    assert "--max-cost requires token prices for the judge too, in USD. It can't limit fake_judge/j" in err
+    assert "because its prices are in EUR" in err and "without --max-cost" in err
+    assert (len(world.model.sent), len(world.judge.sent)) == sent
+    # Without a limit it goes on, and a finished run has nothing left that a limit could miss.
+    assert main(["runs", "resume", target]) == 0
+    sent = len(world.model.sent), len(world.judge.sent)
+    assert main(["runs", "resume", target, "--max-cost", "100"]) == 0
+    assert (len(world.model.sent), len(world.judge.sent)) == sent
+
+
+def test_a_run_that_began_under_a_limit_says_again_that_its_judge_is_not_counted(world, capsys) -> None:
+    options = {"provider": "fake_judge", "model": "unpriced", "rubric": "Score it."}
+    Path("c.json").write_text(
+        json.dumps({"name": "p", "metrics": ["llm_judge"], "metric_options": {"llm_judge": options}}), encoding="utf-8"
+    )
+    world.model.act = lambda record, output: Provider.reply(record, output) if record.id != "r9" else 1 / 0
+    assert main([*RUN[:-2], "--config", "c.json", "--max-attempts", "1", "--max-cost", "5"]) == 1
+    assert "does not limit the judge of llm_judge" in capsys.readouterr().err
+    world.model.act = lambda record, output: Provider.reply(record, output)
+    record, _ = _only_run()
+    for extra in ([], ["--max-cost", "6"]):
+        assert main(["runs", "resume", record.run_id, *extra]) == 0
+    err = capsys.readouterr().err
+    assert err.count("Note: --max-cost does not limit the judge of llm_judge with fake_judge/unpriced, because it has no prices") == 1
+    assert "What it costs isn't in the amount used." in err
+
+
 @pytest.mark.parametrize("bad", ["-1", "nan", "inf"])
 def test_resume_refuses_a_limit_that_is_no_amount(world, capsys, bad) -> None:
     assert main(["runs", "resume", "run_x", f"--max-cost={bad}"]) == 2
