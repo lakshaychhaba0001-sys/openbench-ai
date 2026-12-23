@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +22,8 @@ def register(subparsers: Any) -> None:
             "examples:\n"
             "  openbench suite run support.json --dry-run\n"
             "  openbench suite run support.json\n"
-            "  openbench suite report support.json --output report.html"
+            "  openbench suite report support.json --output report.html\n"
+            "  openbench suite check support.json"
         ),
     )
     actions = parser.add_subparsers(dest="suite_command", required=True, metavar="ACTION")
@@ -56,6 +58,25 @@ def register(subparsers: Any) -> None:
                         help="v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), "
                              "otherwise markdown.")
 
+    check = actions.add_parser(
+        "check", help="v0.6.0: Fail if a model of the last run is worse than the baseline. Calls no model.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "exit codes:\n"
+            "  0  every candidate is better than the baseline, or no worse\n"
+            "  1  a candidate is worse\n"
+            "  2  it can't be checked: a wrong file, no matching run, or answers are missing\n"
+            "  3  not settled yet (see --not-settled)"
+        ),
+    )
+    check.add_argument("suite_file", metavar="FILE", help="v0.6.0: The suite file. It has to name a baseline.")
+    check.add_argument("--not-settled", choices=["ok", "fail"], default=None,
+                       help="v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. "
+                            "Default: exit code 3. Missing answers never count as ok.")
+    check.add_argument("--experiments-dir", default=None,
+                       help="v0.6.0: Directory of the stored runs (default: experiments).")
+    check.add_argument("--format", choices=["text", "json"], default="text", help="v0.6.0: Output format.")
+
 
 def handle(args: argparse.Namespace) -> int:
     from openbench.exceptions import OpenBenchError
@@ -66,7 +87,7 @@ def handle(args: argparse.Namespace) -> int:
         test = open_suite(args.suite_file)
     except OpenBenchError as exc:
         return _stop(exc)
-    return _run(args, test) if args.suite_command == "run" else _report(args, test)
+    return {"run": _run, "report": _report, "check": _check}[args.suite_command](args, test)
 
 
 def _stop(problem: object) -> int:
@@ -146,3 +167,30 @@ def _report(args: argparse.Namespace, test: SuiteTest) -> int:
     if args.output:
         print(" ".join(payload["sentences"]))
     return 0
+
+
+def _check(args: argparse.Namespace, test: SuiteTest) -> int:
+    from openbench.exceptions import OpenBenchError
+    from openbench.experiments import ExperimentManager
+    from openbench.security import redact_sensitive_data
+    from openbench.suite import INCOMPLETE, NOT_SETTLED, PASS, WORSE, describe_check, suite_check
+
+    # Exit code 1 means "worse" here, so that every error has to be 2.
+    try:
+        payload = suite_check(test, ExperimentManager(experiments_root=args.experiments_dir))
+    except (OpenBenchError, KeyError, OSError, ValueError) as exc:
+        return _stop(exc)
+    code = {PASS: 0, WORSE: 1, INCOMPLETE: 2, NOT_SETTLED: {"ok": 0, "fail": 1, None: 3}[args.not_settled]}[
+        payload["outcome"]
+    ]
+    payload = redact_sensitive_data({**payload, "exit_code": code})
+    if args.format == "json":
+        print(json.dumps(payload, indent=2))
+        return code
+    result = {
+        PASS: "passed", WORSE: "failed, a model is worse", INCOMPLETE: "failed, answers are missing",
+        NOT_SETTLED: "not settled yet" + {"ok": ", accepted by --not-settled ok", "fail": ", failed by --not-settled fail",
+                                          None: ""}[args.not_settled],
+    }[payload["outcome"]]
+    print("\n".join([*describe_check(payload), f"Result: {result} (exit code {code})."]))
+    return code

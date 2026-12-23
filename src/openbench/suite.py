@@ -8,7 +8,7 @@ A suite names the tasks, the models, how the answers are marked and the gap that
 * :func:`plan_suite` hands the test to :func:`openbench.pick.plan_pick`, which has the only cost
   estimate, and :func:`run_suite` runs it.
 * :func:`suite_runs` finds the stored runs of a test again, and :func:`suite_report` compares the
-  models of the last one.
+  models of the last one. :func:`suite_check` asks whether a model is worse than the baseline.
 
 The link between a run and its suite is the run's ``experiment_id``:
 ``suite:<name>:<fingerprint>:<when>``. All runs of one ``suite run`` share it. A run whose
@@ -47,7 +47,7 @@ _FIELDS = (
     "max_cost", "baseline", "temperature", "max_tokens", "seed", "system_prompt_file",
 )
 _REQUIRED = ("suite_version", "name", "tasks", "gap", "models")
-_MODEL_FIELDS = ("id", "provider", "model", "model_version", "endpoint", "api_key_env")
+_MODEL_FIELDS = ("id", "provider", "model", "model_version", "endpoint", "api_key_env", "mock_error_rate")
 _JUDGE_FIELDS = (
     "provider", "model", "model_version", "endpoint", "api_key_env", "pass_mark", "per_point", "cache_dir",
     "concurrency", "timeout_seconds", "max_requests_per_minute", "max_tokens", "prompt_cost_per_1k_tokens",
@@ -82,6 +82,8 @@ class SuiteModel:
     model_version: str = "1.0"
     endpoint: str | None = None
     api_key_env: str | None = None
+    #: Only for the mock provider: the share of answers it gets wrong, to try out a suite.
+    mock_error_rate: float | None = None
 
     @property
     def label(self) -> str:
@@ -249,13 +251,20 @@ class _Fields:
         hint: str = "",
     ) -> float:
         value = self.data[key]
-        good = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        good = isinstance(value, (int, float)) and not isinstance(value, bool) and _is_finite(value)
         good = good and (above is None or value > above) and (below is None or value < below)
         good = good and (at_least is None or value >= at_least)
         if not good:
             limits = f"{at_least:g} or more" if at_least is not None else f"above {above:g} and below {below:g}"
             self.fail(key, f"must be a number, {limits}{hint}")
         return float(value)
+
+
+def _is_finite(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # a whole number with hundreds of digits
+        return False
 
 
 _WHY = {
@@ -269,8 +278,16 @@ def _parse_model(data: Any, place: str) -> SuiteModel:
     model_id = read.text("id")
     if not _ID.fullmatch(model_id):
         read.fail("id", "must be 1 to 64 letters, digits, dots, dashes or underscores")
+    provider = _provider_name(read.text("provider"), place)
+    error_rate = None
+    if data.get("mock_error_rate") is not None:
+        if provider != "mock":
+            read.fail("mock_error_rate", "is only for the provider mock, which is not a real model")
+        error_rate = read.number("mock_error_rate", at_least=0.0)
+        if error_rate > 1:
+            read.fail("mock_error_rate", "must be a number from 0 to 1")
     return SuiteModel(
-        id=model_id, provider=_provider_name(read.text("provider"), place), model=read.text("model"),
+        id=model_id, provider=provider, model=read.text("model"), mock_error_rate=error_rate,
         model_version=read.optional_text("model_version") or "1.0", endpoint=read.optional_text("endpoint"),
         api_key_env=read.variable("api_key_env"),
     )
@@ -394,7 +411,13 @@ def open_suite(suite: Suite | str | Path) -> SuiteTest:
     task_hashes = record_content_hashes(dataset.records)
     content = {
         "tasks": task_hashes,
-        "models": sorted([*_identity(m), (m.endpoint or "").rstrip("/")] for m in suite.models),
+        "models": sorted(
+            [
+                *_identity(m), (m.endpoint or "").rstrip("/"),
+                *([str(m.mock_error_rate)] if m.mock_error_rate is not None else []),
+            ]
+            for m in suite.models
+        ),
         "metrics": [metric, *sorted(set(metrics) - {metric})],
         "judge": {k: v for k, v in suite.judge.items() if k not in _JUDGE_FIELDS_WITHOUT_EFFECT},
         "repetitions": suite.repetitions,
@@ -503,6 +526,7 @@ def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float 
     the same test.
     """
     from openbench.adapters.base import GenerationConfig
+    from openbench.adapters.mock import MockModelProvider
     from openbench.cli import _instantiate_provider_from_args_or_profile
 
     settings = {"api_key_env": model.api_key_env, "system_prompt": test.system_prompt}
@@ -515,6 +539,12 @@ def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float 
         timeout_seconds=timeout_seconds,
         extra_prov_cfg={key: value for key, value in settings.items() if value is not None},
     )
+    if model.mock_error_rate is not None and isinstance(provider, MockModelProvider):
+        provider = MockModelProvider(
+            model.model, model.model_version, simulated_latency_ms=provider.simulated_latency_ms,
+            generation_config=provider.generation_config, timeout_seconds=timeout_seconds,
+            stochastic_error_rate=model.mock_error_rate,
+        )
     for given, attribute, what in (
         (model.endpoint, "endpoint", "endpoint"),
         (model.api_key_env, "_api_key_env", "api_key_env"),
@@ -713,3 +743,99 @@ def _suite_warnings(test: SuiteTest, runs: SuiteRuns) -> list[dict[str, str]]:
                 "runs_do_not_match", f"{_runs(len(ids))} left out ({shown}): {reason}."
             ))
     return [{"code": code, "message": message} for code, message in found]
+
+
+# ---------------------------------------------------------------------------
+# The check
+# ---------------------------------------------------------------------------
+
+#: Outcomes of :func:`suite_check`.
+PASS, WORSE, INCOMPLETE, NOT_SETTLED = "pass", "worse", "incomplete", "not_settled"
+
+
+def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0.05) -> dict[str, Any]:
+    """Ask for every candidate of the last ``suite run`` whether it is worse than the baseline.
+
+    See :func:`openbench.gate.compare_with_baseline` for the two tests. ``outcome`` is:
+
+    * ``worse`` when a candidate is worse, also if something else is missing;
+    * ``incomplete`` when a run, a repetition or an answer is missing. It never passes, because the
+      missing answers could be the ones that a model gets wrong;
+    * ``not_settled`` when the tasks don't settle it for some candidate;
+    * ``pass`` when every candidate is better than the baseline or no worse.
+
+    Raises :class:`ConfigurationError` when the suite names no baseline or no run matches.
+    """
+    from openbench.gate import PASSING, compare_with_baseline
+    from openbench.gate import WORSE as CANDIDATE_WORSE
+    from openbench.verdict import outcomes_from_arms
+
+    baseline = test.suite.baseline
+    if baseline is None:
+        raise SuiteError(
+            f"{test.suite.path}: a check needs a baseline, the model that you use now. Add \"baseline\": "
+            f"\"{test.models[0].id}\", or the id of another model in the file."
+        )
+    runs = suite_runs(test, manager)
+    arms = suite_arms(test, manager, runs)
+    problems = [f"{model_id} has no answers: {why}" for model_id, why in runs.missing.items()]
+    problems += [
+        f"{model_id} has {number} of {test.suite.repetitions} repetitions" for model_id, number in runs.short.items()
+    ]
+    for model_id, arm in arms.items():
+        failed = sum(int(record["failed_items"]) for record in arm.run_records)
+        if failed:
+            problems.append(f"{model_id} is missing {failed} answers, because the requests failed")
+        elif any(record["status"] != "completed" for record in arm.run_records):
+            problems.append(f"{model_id} has a run that didn't finish")
+    warnings: list[dict[str, str]] = _suite_warnings(test, runs)
+    by_arm: Mapping[str, Mapping[str, float | None]] = {}
+    if len(arms) >= 2:
+        by_arm, details = outcomes_from_arms(list(arms.values()), test.metric)
+        warnings = [dict(w) for w in details.warnings] + warnings
+    # Every model of the suite is in the family, also one without answers.
+    outcomes = {m.id: by_arm.get(runs.arms.get(m.id, ""), {}) for m in test.models}
+    rows = compare_with_baseline(outcomes, baseline=baseline, gap=test.suite.gap, alpha=alpha)
+    if any(row["result"] == CANDIDATE_WORSE for row in rows):
+        outcome = WORSE
+    elif problems:
+        outcome = INCOMPLETE
+    elif all(row["result"] in PASSING for row in rows):
+        outcome = PASS
+    else:
+        outcome = NOT_SETTLED
+    return {
+        "schema_version": "0.6.0",
+        "analysis": "suite_check",
+        "outcome": outcome,
+        "suite": test.suite.name,
+        "fingerprint": test.fingerprint,
+        "experiment_id": runs.experiment_id,
+        "started_at": runs.started_at.isoformat(timespec="seconds"),
+        "metric": test.metric,
+        "gap": test.suite.gap,
+        "alpha": alpha,
+        "baseline": baseline,
+        "candidates": rows,
+        "runs": dict(runs.arms),
+        "mock": [model_id for model_id, arm in arms.items() if arm.is_mock],
+        "problems": problems,
+        "warnings": warnings,
+    }
+
+
+def describe_check(payload: Mapping[str, Any]) -> list[str]:
+    """The result of :func:`suite_check` for people to read, one paragraph to a line."""
+    from openbench.gate import describe_row, what_it_rests_on
+
+    rows, gap, alpha = payload["candidates"], payload["gap"], payload["alpha"]
+    when = payload["started_at"][:16].replace("T", " ")
+    lines = [f"Suite {payload['suite']}, last run on {when} UTC, scored by {payload['metric']}."]
+    if payload["mock"]:
+        lines.append(f"Test data: {', '.join(payload['mock'])} used the mock provider, which is not a real model.")
+    lines += [
+        describe_row(row, name=row["model"], baseline=payload["baseline"], gap=gap, alpha=alpha) for row in rows
+    ]
+    lines += [f"Incomplete: {problem}." for problem in payload["problems"]]
+    lines += [f"Note: {warning['message']}" for warning in payload["warnings"] if warning["code"] != "mock_provider"]
+    return [*lines, *what_it_rests_on(rows, gap=gap, alpha=alpha)]
