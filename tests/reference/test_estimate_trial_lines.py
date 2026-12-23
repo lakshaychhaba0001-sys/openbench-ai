@@ -29,7 +29,7 @@ import sys
 from collections import Counter
 from statistics import median
 
-import pytest  # noqa: F401
+import pytest
 
 from openbench.estimate import (
     FinishedJob,
@@ -144,6 +144,59 @@ def run_world(world: str, trials: int, job_counts: tuple[int, ...]) -> dict[int,
             for name, value in lines.items():
                 found[count].setdefault(name, Counter())[value] += 1
     return found
+
+
+@pytest.fixture(scope="module")
+def passed() -> dict[str, dict[str, float]]:
+    """The share of trials of 12 jobs that passed each line, by world."""
+    return {
+        world: {name: values["pass"] / TRIALS for name, values in run_world(world, TRIALS, (12,))[12].items()}
+        for world in ("good", "bad")
+    }
+
+
+def test_every_line_can_pass_and_can_fail(passed):
+    for name, share in passed["good"].items():
+        assert share >= 0.6, name
+        assert passed["bad"][name] <= 0.35, name
+
+
+def test_bad_estimates_never_pass_every_cost_or_time_line(passed):
+    assert passed["bad"]["cost: every line"] == passed["bad"]["time: every line"] == 0
+
+
+@pytest.mark.skipif(TRIALS < 1000, reason="set OPENBENCH_RUN_SLOW=1 for 1,000 trials")
+def test_rates_match_the_page(passed):
+    """Within 3 points, which leaves room for other computers' rounding and nothing else."""
+    page = {
+        "cost: narrow enough": (1.00, 0.00), "cost: better than guessing": (0.94, 0.16),
+        "cost: which model is dearer": (0.99, 0.10), "cost: every line": (0.93, 0.00),
+        "time: narrow enough": (0.95, 0.00), "time: better than guessing": (0.83, 0.16),
+        "time: every line": (0.79, 0.00), "marks: who did better": (0.91, 0.07),
+    }
+    assert set(page) == set(passed["good"])
+    for name, (good, bad) in page.items():
+        assert passed["good"][name] == pytest.approx(good, abs=0.03), name
+        assert passed["bad"][name] == pytest.approx(bad, abs=0.03), name
+
+
+def test_a_line_with_fewer_than_six_jobs_cannot_tell():
+    assert right_often_enough([True] * 5, 5, 6) == OPEN
+    assert right_often_enough([True] * 5 + [False], 5, 6) == "pass"
+    assert right_often_enough([True] * 4 + [False] * 2, 5, 6) == "fail"
+
+
+def test_one_good_model_does_not_carry_the_other():
+    good = invented_trial("good")
+    bad = invented_trial("bad")
+    assert read_lines(good)["cost: narrow enough"] == "pass"
+    mixed = [[a[0], b[1]] for a, b in zip(good, bad, strict=True)]
+    assert read_lines(mixed)["cost: narrow enough"] == "fail"
+
+
+def invented_trial(world: str) -> list[list[Result]]:
+    rng = random.Random(f"openbench-trial-lines-v1|{world}|0")
+    return [invented_job(rng, world, f"j{i}") for i in range(12)]
 
 
 if __name__ == "__main__":

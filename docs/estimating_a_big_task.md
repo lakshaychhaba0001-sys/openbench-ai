@@ -57,25 +57,58 @@ What the 80% means:
 
 ## The test it must pass
 
-Fixed on 23 December 2026, before any real run. The limits are not options, and they don't change after the results are seen.
+The limits below were fixed on 23 December 2026, before any real run. They are not options, and they don't change after the results are seen.
 
 **Material.** 12 jobs, each a report of 10 sections, done in full by 2 models. That gives 24 full results. For each result, 2 of the 10 sections count as tested, one typical and one hard. `choose_parts` picks them with a share so small that only the first part of each kind is taken. For each result, the range is built from the other 11 jobs of the same model.
 
-| What | Pass |
+| Line | Pass |
 | --- | --- |
-| Cost: the true total is inside the 80% range | at least 17 of 24 |
-| Cost: the range is narrow enough to use | half of the ranges have a top at most 1.6 times their bottom |
-| Cost: which model is dearer | right in at least 10 of 12 jobs, leaving out jobs where the totals are within 10% |
-| Time: inside the 80% range | at least 17 of 24 |
-| Marks: who did better | right in at least 8 of 10 jobs where the full marks differ by 10 points or more; with fewer than 6 such jobs the answer is "can't tell" |
-| Better than guessing | a smaller typical error than "average cost per section times 10", which ignores size |
+| Cost: the range is narrow enough to use | for each model, at least 6 of its 12 ranges have a top at most 1.6 times their bottom |
+| Cost: better than guessing | for each model, a smaller typical error than "average cost per section times 10", which ignores size |
+| Cost: which model is dearer | right in at least 5 in 6 of the jobs that count (10 of 12), leaving out jobs where the totals are within 10%; with fewer than 6 jobs left the answer is "can't tell" |
+| Time: the range is narrow enough to use | for each model, at least 6 of its 12 ranges have a top at most 1.6 times their bottom |
+| Time: better than guessing | for each model, a smaller typical error than "average time per section times 10", which ignores size |
+| Marks: who did better | right in at least 8 in 10 of the jobs where the full marks differ by 10 points or more; with fewer than 6 such jobs the answer is "can't tell" |
 
-If cost and time pass and marks don't, cost and time stay, and we say that marks can't be predicted this way. If cost fails, the feature is dropped.
+Each model must pass on its own. A good result for one never makes up for a bad one for the other.
+
+**What follows from it.** Cost, time and marks each pass only when all their lines pass. If cost fails, the feature is dropped. If only time or only marks fails, the rest stays, and we say that this one can't be predicted this way. "Can't tell" is not a pass: the line stays open, and we say so.
 
 **How the lines are read**
 
-- **Which model is dearer:** totals are within 10% when the higher one is at most 1.1 times the lower one. If jobs are left out, the same share is needed of the rest: at least 5 in 6. With fewer than 6 jobs left, the answer is "can't tell".
-- **Who did better:** at least 8 in 10 of the jobs that count.
-- **Typical error:** the middle value (median) over the 24 results of `max(actual / predicted, predicted / actual)`. "Average cost per section" is the plain average of the two tested sections.
+- **Within 10%:** the higher total is at most 1.1 times the lower one.
+- **Typical error:** the middle value (median) over a model's 12 results of `max(actual / predicted, predicted / actual)`. The average per section is the plain average of the two tested sections.
 
-**What the two "inside the range" lines can't show.** When each range is built from the other 11 jobs, and the record is the same 12 jobs, exactly 10 of the 12 results fall inside, however good or bad the estimates are. Only ties can raise that. So these lines come to 20 of 24 every time. They check that the code is right and say nothing about whether the method works. For cost, the evidence is in the other lines, above all in how narrow the ranges are. Time has no other line, so this table alone can't show that time estimates work.
+**A check of the code, not a line of the test.** The number of true totals inside their own range is also printed, for cost and time. It comes to 10 of 12 for each model every time, however good or bad the estimates are, because each range is built from the other 11 results in the same record. Only ties can raise it. Another number means a mistake in the code, and 10 of 12 is no evidence that the method works.
+
+### Can each line pass, and can it fail?
+
+A line is only worth having if good estimates pass it and bad ones don't. So the lines were applied to invented jobs, 1,000 trials of 12 jobs in each of three worlds:
+
+- **Good:** tokens and time follow size closely.
+- **In between:** they follow size loosely, and hard sections differ a lot from job to job.
+- **Bad:** tokens, time and marks have nothing to do with size, kind or model.
+
+The share of trials that passed:
+
+| Line | Good | In between | Bad |
+| --- | --- | --- | --- |
+| Cost: narrow enough | 100% | 0% | 0% |
+| Cost: better than guessing | 94% | 50% | 16% |
+| Cost: which model is dearer | 99% | 58% | 10% |
+| **Cost: every line** | 93% | 0% | 0% |
+| Time: narrow enough | 95% | 0% | 0% |
+| Time: better than guessing | 83% | 48% | 16% |
+| **Time: every line** | 79% | 0% | 0% |
+| Marks: who did better | 91% | 91% | 7% |
+
+The marks in "in between" are as easy to predict as in "good", so that line has no middle case. It ended in "can't tell" in 5% to 7% of trials.
+
+We said beforehand that a line means something when it passes in at least 80% of good trials and at most 10% of bad ones. With 12 jobs, that gives:
+
+- **"Better than guessing" is too weak on its own.** Bad estimates pass it by luck in about 1 trial in 6. It would take about 80 jobs to bring that below 10% for both cost and time. It stays because it asks a fair question, and because bad estimates never passed it together with "narrow enough".
+- **Every other line means something with 12 jobs.**
+- **Time is a little short of jobs.** Taken together, its lines wrongly fail good estimates in about 1 trial in 5. With 16 jobs, that is about 1 in 8.
+- **The test is strict.** If real sections behave like "in between", cost and time fail. Two sections of ten are then too few to give a range that is narrow enough to use.
+
+These rates depend on how the jobs were invented, and real reports can behave differently. The code is in [`tests/reference/test_estimate_trial_lines.py`](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/tests/reference/test_estimate_trial_lines.py).
