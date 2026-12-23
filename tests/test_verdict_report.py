@@ -287,6 +287,61 @@ def test_repetitions(tmp_path):
     assert "repetitions_by_majority" in codes(payload)
 
 
+def unmarked_for_b(folder, repetitions: int):
+    """model-a gets 8 of 60 tasks wrong. model-b gets 20 others wrong, and the judge can't mark those.
+
+    With repetitions, model-b still solves each of the 20 the first time.
+    """
+    class Wavering(ex.Invented):
+        def generate_one(self, record):
+            hard, first = 8 <= int(record.id[-3:]) < 28, not self.call_counts.get(record.id)
+            self.response_map[record.id] = ex.UNMARKABLE if hard and not (first and repetitions > 1) else ex.SOLVED
+            return super().generate_one(record)
+
+        def with_generation_seed(self, seed):
+            return self
+
+    ids = ["grp_" + "a" * 12, "grp_" + "b" * 12] if repetitions > 1 else ["run_a1", "run_b1"]
+    manager = ExperimentManager(folder / "exp")
+    tasks = ex.write_tasks(folder / "tasks.jsonl", 60)
+    ex.store_run(manager, tasks, ids[0], ex.Invented("model-a", ex.replies(60, set(range(8)))), repetitions=repetitions)
+    ex.store_run(manager, tasks, ids[1], Wavering("model-b", ex.replies(60, set())), price=0.001, repetitions=repetitions)
+    return report(manager, ids)
+
+
+@pytest.mark.parametrize(("repetitions", "gaps"), [(1, "20 of model-b's 60"), (3, "40 of model-b's 180")])
+def test_missing_marks_never_make_the_winner(tmp_path, repetitions, gaps):
+    payload = unmarked_for_b(tmp_path, repetitions)
+    page = render_verdict(payload, "markdown")
+    top = page.partition("## ")[0]
+    assert f"**Not settled yet.** {gaps} answers have no mark, and that could change the result." in top
+    assert payload["recommended"] is None
+    assert "| model-b | 40 of 40 (100%), 20 more without a result |" in page
+    assert "whatever its p-values" in page.partition("### The tests")[2]
+    assert payload["missing"]["result_without_them"] == "better"
+
+
+def test_a_missing_repetition_that_changes_nothing_is_still_named(tmp_path):
+    class OnceUnmarked(ex.Invented):
+        def generate_one(self, record):
+            first = record.id == "support_001" and not self.call_counts.get(record.id)
+            self.response_map["support_001"] = ex.UNMARKABLE if first else "action"
+            return super().generate_one(record)
+
+        def with_generation_seed(self, seed):
+            return self
+
+    ids = ["grp_" + "a" * 12, "grp_" + "b" * 12]
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 20)
+    ex.store_run(manager, tasks, ids[0], OnceUnmarked("model-a", ex.replies(20, set(range(9)))), repetitions=3)
+    ex.store_run(manager, tasks, ids[1], ex.Invented("model-b", ex.replies(20, set())), repetitions=3)
+    page = render_verdict(report(manager, ids), "markdown")
+    assert "model-b solved more" in page
+    assert "1 of model-a's 60 answers has no mark. That can't change the result." in page.partition("## ")[0]
+    assert "not solved (0 of 3 times, 1 without a result)" in page
+
+
 def test_ties_out_of_reach_are_said_next_to_the_number(few):
     page = render_verdict(report(*few, gap=0.05), "markdown")
     section = page.partition("## What more tasks would settle")[2].partition("## ")[0]

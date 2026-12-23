@@ -157,6 +157,7 @@ def test_left_out_tasks_are_counted_with_the_reason(tmp_path):
     payload = by_people(manager, mark(manager, tmp_path, {"ana": gaps}))
     assert payload["tasks_compared"] == 27
     assert (payload["people"]["not_marked"], payload["people"]["undecided"]) == (2, 1)
+    assert payload["missing"] is None  # said in the words for people's marks, not as gaps of a judge
     message = warnings(payload)["tasks_not_settled_by_people"]
     assert "Left out: 3 of the 30 tasks to mark, 2 because nobody marked every model's answer and 1 because a point" in message
     assert "tasks_left_out" not in warnings(payload)

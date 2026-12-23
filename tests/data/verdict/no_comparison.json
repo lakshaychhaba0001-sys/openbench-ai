@@ -48,6 +48,7 @@
   "recommended": null,
   "recommended_because": null,
   "more_tasks": null,
+  "missing": null,
   "warnings": [
     {
       "code": "mock_provider",
@@ -59,7 +60,7 @@
     },
     {
       "code": "tasks_left_out",
-      "message": "20 of 20 tasks were left out, because at least one model has no result for them. If a model tends to fail on harder tasks, that flatters it."
+      "message": "20 of 20 tasks were left out, because at least one model has no result for them. The solved rates don't cover them. If those are the harder tasks, the rates look too good."
     },
     {
       "code": "tasks_not_in_every_run",

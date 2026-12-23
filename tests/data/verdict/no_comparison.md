@@ -26,7 +26,7 @@ openbench review create --runs run_a1 run_b1 --output review
 
 ## Warnings
 
-- 20 of 20 tasks were left out, because at least one model has no result for them. If a model tends to fail on harder tasks, that flatters it.
+- 20 of 20 tasks were left out, because at least one model has no result for them. The solved rates don't cover them. If those are the harder tasks, the rates look too good.
 - The runs don't cover one shared set of tasks: model-a (mock) lacks 10, model-b (mock) lacks 10.
 
 ## Details for checking

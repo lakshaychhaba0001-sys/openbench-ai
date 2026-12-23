@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError
-from openbench.itemscores import INVALID, collect_item_scores
+from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.judge_check import FEW_TASKS
 from openbench.people_verdict import (
     load_people,
@@ -111,7 +111,9 @@ def verdict_report(
         by_hand = load_people(people, [a.arm_id for a in arms])
         by_hand["judges_not_used"] = _judges(arms, metric)
         arms = marked_by_people(arms, by_hand)
-    outcomes, details = outcomes_from_arms(arms, metric)
+    # What people didn't mark, or are split on, says nothing about a model. It is told in their own words.
+    left_out = {row["record_id"] for row in by_hand["results"] if row["reason"]} if by_hand else ()
+    outcomes, details = outcomes_from_arms(arms, metric, not_asked=left_out)
     arms = sorted(arms, key=lambda a: a.arm_id)
     judges = _judges(arms, metric)
     # Read first: a wrong file is told before the tests, which can take a while.
@@ -345,6 +347,7 @@ def _results(
                 "solved": bool(outcomes[arm.arm_id][task]),
                 "solved_repetitions": sum(v == 1.0 for v in values),
                 "repetitions": sum(v is not None or s == INVALID for v, s in zip(values, statuses, strict=True)),
+                "repetitions_without_result": sum(s in (MISSING, METRIC_UNAVAILABLE) for s in statuses),
                 "unusable_reply": INVALID in statuses,
             }
     return out
@@ -462,6 +465,8 @@ def _in_doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -
         return False
     after = {(q["a"], q["b"]): q for q in corrected["pairs"]}
     for pair in payload["pairs"]:
+        if pair.get("gaps_decide"):
+            continue  # held back for missing marks, which the correction doesn't have either
         row = after[pair["a"], pair["b"]]
         if row["order_changed"]:
             return True
@@ -590,16 +595,18 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
     marks = any(m["marks_share"] is not None for m in p["models"])
     one_task = p["tasks_compared"] == 1  # no rates then: "100%" would say too much
     spend = {s["arm_id"]: s for s in p["spend"]}
+    gaps = {a: count["tasks_open"] for a, count in (p.get("missing") or {"by_model": {}})["by_model"].items()}
     rows = []
     for m in p["models"]:
         s = spend[m["arm_id"]]
         per_solved = _money(s["cost_per_solved"], s["currency"], s["cost_note"])
+        without = f", {gaps[m['arm_id']]} more without a result" if gaps.get(m["arm_id"]) else ""
         if s["cost_per_solved_note"] == "none solved" and s["cost_per_task"] is not None:
             per_solved = "none solved"
         solved = f"{m['solved']} of {m['tasks']} ({_percent(m['solved_rate'])})"
         rows.append([
             names[m["arm_id"]],
-            solved if not one_task else "yes" if m["solved"] else "no",
+            solved + without if not one_task else "yes" if m["solved"] else "no",
             *([_percent(m["marks_share"])] if marks else []),
             _money(s["cost_per_task"], s["currency"], s["cost_note"]),
             *([] if one_task else [per_solved]),
@@ -733,8 +740,10 @@ def _point_result(point: Mapping[str, Any], arm_id: str, result: Mapping[str, An
 def _task_result(task: Mapping[str, Any], arm_id: str) -> str:
     result = task["results"][arm_id]
     text = "yes" if result["solved"] else "no"
-    if result["repetitions"] > 1:
-        text += f", {result['solved_repetitions']} of {result['repetitions']} times"
+    gaps = result["repetitions_without_result"]
+    if result["repetitions"] + gaps > 1:
+        text += f", {result['solved_repetitions']} of {result['repetitions'] + gaps} times"
+        text += f", {gaps} without a result" if gaps else ""
     elif result["marks_available"]:
         text += f", {result['marks_earned']} of {_count(result['marks_available'], 'mark')}"
         mine = [(point["must_pass"], point["models"][arm_id]) for point in task["points"]]
@@ -745,8 +754,10 @@ def _task_result(task: Mapping[str, Any], arm_id: str) -> str:
 
 def _answer(result: Mapping[str, Any]) -> str:
     text = "solved" if result["solved"] else "not solved"
-    if result["repetitions"] > 1:
-        text += f" ({result['solved_repetitions']} of {result['repetitions']} times)"
+    gaps = result["repetitions_without_result"]
+    if result["repetitions"] + gaps > 1:
+        without = f", {gaps} without a result" if gaps else ""
+        text += f" ({result['solved_repetitions']} of {result['repetitions'] + gaps} times{without})"
     if result["solved"]:
         return text
     if result["missed"]:
@@ -847,6 +858,9 @@ def _test_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
         ("text", f"Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of "
                  f"{_points(p['gap'])}. Both are Holm-adjusted for the number of pairs and count at or below "
                  f"{p['alpha']:g}. The interval is for one pair alone, so it can point another way than the result."),
+        *([("text", "Some answers have no result. A pair that they could change reads \"not settled\", "
+                    "whatever its p-values, which cover the compared tasks only.")]
+          if any(q.get("gaps_decide") for q in p["pairs"]) else []),
     ]
 
 

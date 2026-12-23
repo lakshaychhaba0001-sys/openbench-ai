@@ -7,7 +7,7 @@ results support, in plain sentences, and never more than that:
 | --- | --- | --- |
 | **Better** | One model solved more tasks than the others, by more than luck would explain. | That model |
 | **Tied** | A test confirmed that the difference is smaller than the gap you chose. | The cheapest one, if every tied model has a price in one currency |
-| **Not settled yet** | Neither of the two could be shown. More tasks would be needed. | Nothing, even if one model is much cheaper |
+| **Not settled yet** | Neither of the two could be shown. More tasks would be needed, or marks that are missing. | Nothing, even if one model is much cheaper |
 | **No comparison** | The runs share one task, or none. For one task, the report shows [what each model kept and missed](#one-task-or-a-few). | Nothing |
 
 "Not settled yet" is not a weak form of "tied". A tie has to be shown, just like a win.
@@ -181,6 +181,16 @@ slightly ahead of model-a: it solved 13 more of 300 tasks, which is more than lu
 > similar ones, such as last week's and next week's version of it: from 6 tasks on, a large
 > difference can show.
 
+**Not settled yet, because marks are missing.** 60 tasks. `model-a` got 8 wrong. `model-b` got 20
+others wrong, and the judge could mark none of those 20.
+
+> Not settled yet. 20 of model-b's 60 answers have no mark, and that could change the result. What
+> helps: have those answers marked by another judge or by people. This is about these tasks. Other
+> tasks can come out differently.
+
+On the 40 tasks with a mark, `model-b` solved all 40 and `model-a` 32. That looks like a clear win for
+the wrong model.
+
 **No comparison.** The two runs used different task files.
 
 > These runs can't be compared: there is no task that every model has a result for.
@@ -216,10 +226,40 @@ and more rounds add to that.
   under `left_out`, by model and reason.
 - **An empty reply counts as not solved.** So does a reply whose required structure is broken.
 - **A failed request, or an answer that couldn't be marked, has no result.** It isn't counted
-  against the model. If one model fails often, look at `left_out` before you trust the verdict.
-- **Repeated runs.** A task counts as solved when it was solved in more than half of the
-  repetitions that have a result. Exactly half counts as not solved, so use an odd number.
+  against the model, but the result has to hold without it. See
+  [When marks are missing](#when-marks-are-missing).
+- **Repeated runs.** A task counts as solved when more than half of its repetitions solved it.
+  Exactly half counts as not solved, so use an odd number. If a repetition has no result and could
+  change that, the task has no result either.
 - **Runs that differ in task content, metric version or metric options are refused.**
+
+## When marks are missing
+
+A judge may fail most often on the very answers that a model got wrong. If those were just left out,
+the weaker model would look better, and could even win. So the verdict is also worked out for the worst
+case: every missing result is filled in against each model in turn. "Better" and "tied" are only said
+if they hold however the missing results would have come out.
+
+- **They could change the result:** it is "not settled yet", and the verdict says how many answers of
+  which model have no mark. Nothing is recommended.
+- **They can't change it:** the result stands, with a note such as "3 of model-b's 60 answers have no
+  mark. That can't change the result." The solved rates still cover the other tasks only.
+
+What helps:
+
+- **Failed requests:** `openbench runs resume RUN` sends them again and keeps the other answers.
+- **Answers the judge couldn't mark:** use another judge, reword a point that it can't decide, or let
+  people mark them. Asking the same judge again gives the same reply, because clear replies and unclear
+  ones are both kept in its cache. Only a judge request that failed is sent again.
+
+One missing mark in a hundred rarely matters. More do, because the verdict can't know that they are
+missing by chance. In invented tests of 100 tasks, where one model solves 85% and the other 65%, a
+"better" that all marks would have shown was still said 95% of the time with 1% of the marks missing at
+random, 64% with 5% and 25% with 10%. With 85% against 55% it was 100%, 95% and 74%. So get missing
+marks before you add tasks.
+
+Tasks that nobody was asked to mark, for example because people marked a random part, aren't missing
+in this sense. They say nothing about any model and are simply left out.
 
 ## Three or more models
 
@@ -241,6 +281,10 @@ fields:
 | `pairs[].difference` | Solved rate of `b` minus solved rate of `a` |
 | `pairs[].interval` | 95% bootstrap [confidence interval](glossary.md#confidence-interval) for that difference. Approximate, for that pair alone, and not used for the decision |
 | `pairs[].p_difference`, `pairs[].p_tie` | p-values of the two tests after [Holm correction](glossary.md#holm-correction), so they can be compared with `alpha` directly. When `p_tie` is well above `alpha`, it can be up to 0.001 too high before the correction, never too low. It is `null` when the tie test wasn't run |
+| `pairs[].open_tasks` | Tasks where at least one of the two models has no result, though both were asked |
+| `pairs[].p_difference_worst` | `p_difference` with every missing result counted against the model that is ahead |
+| `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
+| `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. Also `could_change_result`, and `result_without_them`: what the marked tasks alone would have said |
 | `recommended_because` | `solved_more`, `costs_less` or `null` |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |
