@@ -157,7 +157,8 @@ although nothing got worse. Run it again on more tasks before you act on it, not
 
 [`examples/github_actions/`](https://github.com/lakshaychhaba0001-sys/openbench-ai/tree/main/examples/github_actions)
 has a workflow to copy. It runs a suite, keeps the report and fails when the candidate is worse. It
-works as it is, with mock models and without any secret.
+needs no secret as it is, because it uses mock models. It does need the first release after 0.5.1:
+older versions have no `openbench suite`.
 
 ## Which runs belong to the suite
 

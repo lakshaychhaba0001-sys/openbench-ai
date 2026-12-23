@@ -1,5 +1,7 @@
 name: Model check
 
+# This needs the first release after 0.5.1: up to 0.5.1 there is no `openbench suite`.
+#
 # Copy this file to .github/workflows/ and the folder evals/ to the top of your repository.
 # It asks two models the same tasks and fails when the candidate is worse than the baseline.
 # As it stands it uses the mock provider, which is not a real model: no secret, no cost.
@@ -30,8 +32,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install OpenBench AI  # a version that has `openbench suite`, so newer than 0.5.1
-        run: python -m pip install openbench-ai
+      - name: Install OpenBench AI
+        run: python -m pip install "openbench-ai>0.5.1"
 
       - name: Ask both models all tasks
         run: openbench suite run evals/suite.json
