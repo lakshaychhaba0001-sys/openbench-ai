@@ -49,7 +49,8 @@ class ExactMatchMetric(BaseMetric):
             )
 
         matched_answer: str | None = None
-        if norm_expected == norm_response:
+        # Without an expected answer, an empty reply must not match it.
+        if record.has_reference and norm_expected == norm_response:
             matched_answer = record.expected_answer
         else:
             for candidate in accepted:
