@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 NAME = "suite"
 _MADE_BY = "openbench suite report"
 _ACTIONS = ("run", "report", "check")
+_OUTSIDE_HELP = (
+    "v0.6.0: Take paths in the test file that lead out of its folder. Without it, the command stops and names the "
+    "path. Look at the file first if someone else made it."
+)
 
 
 def register(subparsers: Any) -> None:
@@ -45,7 +49,10 @@ def register(subparsers: Any) -> None:
     run.add_argument("--dry-run", action="store_true",
                      help="v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then "
                           "stop. Nothing is sent.")
-    run.add_argument("--yes", action="store_true", help=YES_HELP)
+    run.add_argument("--yes", action="store_true",
+                     help=f"{YES_HELP} Also says that a key may go where the test file sends it. A script needs it "
+                          "for that when the address isn't the provider's own.")
+    run.add_argument("--allow-outside", action="store_true", help=_OUTSIDE_HELP)
     again = run.add_mutually_exclusive_group()
     again.add_argument("--go-on", action="store_true",
                        help="v0.6.0: Finish a run that didn't say how it ended, for example because the computer went "
@@ -69,6 +76,7 @@ def register(subparsers: Any) -> None:
         "report", help="v0.6.0: Compare the models of the test's last run. Calls no model.",
     )
     report.add_argument("suite_file", metavar="FILE", help="v0.6.0: The test file.")
+    report.add_argument("--allow-outside", action="store_true", help=_OUTSIDE_HELP)
     report.add_argument("--experiments-dir", default=None,
                         help="v0.6.0: Directory of the stored runs (default: experiments).")
     report.add_argument("--output", default=None, help="v0.6.0: Write the report to this file instead of stdout.")
@@ -92,6 +100,7 @@ def register(subparsers: Any) -> None:
     check.add_argument("--not-settled", choices=["ok", "fail"], default=None,
                        help="v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. "
                             "Default: exit code 3. Missing answers, or marks that matter, never count as ok.")
+    check.add_argument("--allow-outside", action="store_true", help=_OUTSIDE_HELP)
     check.add_argument("--experiments-dir", default=None,
                        help="v0.6.0: Directory of the stored runs (default: experiments).")
     check.add_argument("--format", choices=["text", "json"], default="text", help="v0.6.0: Output format.")
@@ -119,7 +128,7 @@ def handle(args: argparse.Namespace) -> int:
 
     # Everything wrong with the file, or with what it points to, is told here with exit code 2.
     try:
-        test = open_suite(args.suite_file)
+        test = open_suite(args.suite_file, allow_outside=args.allow_outside)
     except (OpenBenchError, OSError, ValueError) as exc:  # ValueError: a file that isn't UTF-8
         return _stop(exc)
     return {"run": _run, "report": _report, "check": _check}[args.suite_command](args, test)
@@ -147,6 +156,7 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.security import sanitize_error_message
     from openbench.suite import (
         SuiteStillOpenError,
+        outside_option,
         plan_suite,
         run_suite,
         stopped_suite,
@@ -154,7 +164,7 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     )
 
     manager = ExperimentManager(experiments_root=args.experiments_dir)
-    place = ["--experiments-dir", args.experiments_dir] if args.experiments_dir else []
+    place = [*(["--experiments-dir", args.experiments_dir] if args.experiments_dir else []), *outside_option(test.suite)]
     again = command_line(["openbench", "suite", "run", args.suite_file, *place])
     try:
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
@@ -187,6 +197,11 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     if args.dry_run:
         for blocker in blockers:
             print(f"A real run would stop: {blocker}")
+        if plan.keys_to_confirm:
+            print(
+                "A real run asks first, because the test file sends a key to an address that isn't the provider's own: "
+                f"{'; '.join(plan.keys_to_confirm)}. A script needs --yes for that."
+            )
         print("Nothing was sent and no file was written.")
         return 0
     if blockers:

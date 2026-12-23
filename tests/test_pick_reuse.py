@@ -408,7 +408,7 @@ def test_a_missing_key_doesnt_matter_for_stored_answers(capsys):
     assert plan_pick(data, models, evaluation, **options).blockers()
     manager.execute_repeated(data, models[0].provider, 1, evaluation_config=evaluation)
     plan = plan_pick(data, models, evaluation, reuse_from=manager, **options)
-    assert plan.blockers() == [] and [who for who, _, _ in plan.destinations] == ["fake/bad"]
+    assert plan.blockers() == [] and [service.who for service in plan.destinations] == ["fake/bad"]
 
 
 def test_from_python_nothing_is_reused_unless_asked():

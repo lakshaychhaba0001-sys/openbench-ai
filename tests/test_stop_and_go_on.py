@@ -519,12 +519,12 @@ def test_marks_from_the_cache_are_not_money_spent(shop, capsys):
     suite_file()
     run_suite(capsys)
     main(["suite", "report", "s.json"])
-    assert "Not paid again" not in capsys.readouterr().out
+    assert "stored before" not in capsys.readouterr().out
     code, err = run_suite(capsys)  # the same answers, so every mark is in the judge's cache
     assert code == 0 and "cost about 2.4 USD." in err
     main(["suite", "report", "s.json"])
     out = capsys.readouterr().out
-    assert "Not paid again, because the marks were in the cache: all of the 12 calls for" in out
+    assert "these replies of the judge were stored before, in the folder judged: all of the 12 replies for" in out
 
 
 def test_a_run_says_what_it_cost(shop, capsys):

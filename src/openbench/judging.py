@@ -15,6 +15,7 @@ The amounts are estimates at the prices the user gives. OpenBench has no prices 
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -53,6 +54,8 @@ _KEY_OWNERS = {
 }
 _KEY_OWNERS["openai"] = _KEY_OWNERS["openai-compatible"] = _KEY_OWNERS["openai_compatible"]
 _THIS_COMPUTER = frozenset({"localhost", "127.0.0.1", "::1"})
+#: Our providers that run the model here and have no address.
+LOCAL_PROVIDERS = ("mock", "huggingface_transformers", "huggingface", "hf")
 
 _PRICE_OPTIONS = (
     "prompt_cost_per_1k_tokens",
@@ -146,8 +149,8 @@ def key_variable_for(provider: str, endpoint: str | None = None, given: str | No
         return None
     variable, owner, usual = _KEY_OWNERS[_key(provider)]
     address = _address(endpoint or usual)
-    on_this_computer = address is not None and address[1] in _THIS_COMPUTER
-    return variable if on_this_computer or same_address(endpoint or usual, owner) else None
+    here = address is not None and address[1] in _THIS_COMPUTER
+    return variable if here or same_address(endpoint or usual, owner) else None
 
 
 def no_key_note(
@@ -168,6 +171,32 @@ def no_key_note(
 def takes_key_variable(provider: str) -> bool:
     """Whether the adapter of ``provider`` is one of ours that reads an API key."""
     return _key(provider) in _KEY_OWNERS
+
+
+def on_this_computer(endpoint: str | None) -> bool:
+    """Whether an endpoint is a server on this computer."""
+    address = _address(endpoint)
+    return address is not None and address[1] in _THIS_COMPUTER
+
+
+def key_in_words(provider: str, variable: str | None) -> str:
+    """Which key a model gets, by the name of its variable. ``""`` for a plugin, which may do anything."""
+    if variable:
+        there = os.environ.get(variable, "").strip()
+        return f"with the key in {variable}" if there else f"without a key, because {variable} isn't set"
+    ours = takes_key_variable(provider) or _key(provider) in (*LOCAL_PROVIDERS, "ollama")
+    return "without a key" if ours else ""
+
+
+def sends_key_elsewhere(provider: str, endpoint: str | None, variable: str | None) -> bool:
+    """Whether the key in ``variable`` would leave this computer for an address that isn't the provider's own.
+
+    That is only right if someone who knows the address named the variable for it. So a command asks,
+    when a file named both. ``False`` when the variable isn't set, because then no key is sent.
+    """
+    if not endpoint or not variable or not os.environ.get(variable, "").strip() or on_this_computer(endpoint):
+        return False
+    return _key(provider) not in _KEY_OWNERS or not same_address(endpoint, _KEY_OWNERS[_key(provider)][1])
 
 
 def judge_key_notes(config: EvaluationConfig) -> list[str]:

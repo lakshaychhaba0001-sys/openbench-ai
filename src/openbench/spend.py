@@ -16,7 +16,8 @@ Assumptions:
 from __future__ import annotations
 
 import math
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.performance import compute_percentile, stored_price_source
@@ -108,7 +109,24 @@ def _judge_blocks(evaluation: EvaluationResult) -> list[dict[str, Any]]:
     return list(blocks.values())
 
 
-def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
+def _judge_folders(records: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Names of the folders with the judge's stored replies. Not the whole path: it can hold a user's name."""
+    from openbench.evaluator import EvaluationConfig
+    from openbench.judging import judge_metrics, judge_options
+    from openbench.metrics.llm_judge import JUDGE_CACHE_DIR
+
+    found = set()
+    for record in records:
+        stored = record.get("metric_configuration") or {}
+        config = EvaluationConfig(
+            metric_names=list(stored.get("metric_names") or []), metric_options=stored.get("metric_options") or {}
+        )
+        for name in judge_metrics(config.metric_names):
+            found.add(Path(str(judge_options(config, name).get("cache_dir") or JUDGE_CACHE_DIR)).name)
+    return sorted(found)
+
+
+def _judge_spend(evaluations: list[EvaluationResult], records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     calls = cached = 0
     amounts: list[float] = []
     currencies: set[str] = set()
@@ -130,7 +148,7 @@ def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
         "judge_calls": calls,
         "judge_cost": round(math.fsum(amounts), _MONEY_DECIMALS) if known else None,
         "judge_currency": currencies.pop() if known else None,
-        **({"judge_calls_cached": cached} if cached else {}),
+        **({"judge_calls_cached": cached, "judge_reply_folders": _judge_folders(records)} if cached else {}),
     }
 
 
@@ -284,5 +302,5 @@ def arm_spend(
         "timed_answers": len(seconds),
         "median_seconds": round(compute_percentile(seconds, 50.0), 6) if seconds else None,
         "p95_seconds": round(compute_percentile(seconds, 95.0), 6) if seconds else None,
-        **_judge_spend(arm.evaluations),
+        **_judge_spend(arm.evaluations, arm.run_records),
     }

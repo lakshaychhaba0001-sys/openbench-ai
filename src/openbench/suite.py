@@ -35,6 +35,7 @@ from openbench.judging import (
     endpoint_for,
     judge_metrics,
     key_variable_for,
+    sends_key_elsewhere,
     takes_key_variable,
     with_judge,
 )
@@ -119,10 +120,15 @@ class Suite:
     max_tokens: int = 256
     seed: int | None = None
     system_prompt_file: Path | None = None
+    #: A path in it leads out of its folder, and that was allowed.
+    outside: bool = False
 
 
-def load_suite(path: str | Path) -> Suite:
-    """Read and check a suite file. Raises :class:`SuiteError` with the file and the field."""
+def load_suite(path: str | Path, *, allow_outside: bool = False) -> Suite:
+    """Read and check a suite file. Raises :class:`SuiteError` with the file and the field.
+
+    A path in the file may only lead out of its folder with ``allow_outside``.
+    """
     target = Path(path)
     try:
         text = target.read_text(encoding="utf-8-sig")
@@ -133,9 +139,9 @@ def load_suite(path: str | Path) -> Suite:
     except OSError as exc:
         raise SuiteError(f"cannot read the test file {target}: {exc.strerror or exc}") from exc
     if target.suffix.lower() in (".yaml", ".yml"):
-        return parse_suite(_read_yaml(text, target), target)
+        return parse_suite(_read_yaml(text, target), target, allow_outside=allow_outside)
     try:
-        return parse_suite(json.loads(text, object_pairs_hook=_no_duplicates), target)
+        return parse_suite(json.loads(text, object_pairs_hook=_no_duplicates), target, allow_outside=allow_outside)
     except json.JSONDecodeError as exc:
         raise SuiteError(f"{target} is not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})") from None
     except _DuplicateFieldError as exc:
@@ -169,9 +175,10 @@ def _read_yaml(text: str, target: Path) -> Any:
         raise SuiteError(f"{target} is not valid YAML: {' '.join(str(exc).split())}") from None
 
 
-def parse_suite(data: Any, path: str | Path) -> Suite:
+def parse_suite(data: Any, path: str | Path, *, allow_outside: bool = False) -> Suite:
     """Check the content of a suite file. ``path`` is where it is, or will be, stored."""
     path = Path(path)
+    paths = _Paths(path.parent, allow_outside)
     read = _Fields(data, str(path), _FIELDS, _REQUIRED)
     version = data["suite_version"]
     if isinstance(version, bool) or version != SUITE_VERSION:
@@ -186,26 +193,26 @@ def parse_suite(data: Any, path: str | Path) -> Suite:
     baseline = read.optional_text("baseline")
     if baseline is not None and baseline not in {m.id for m in models}:
         read.fail("baseline", f"must be the id of a model in this file ({', '.join(m.id for m in models)})")
-    folder = path.parent
     tasks = read.text("tasks")
     prompt_file = read.optional_text("system_prompt_file")
     pricing_file = read.optional_text("pricing_file")
     return Suite(
         path=path,
         name=name,
-        tasks=tasks if tasks.startswith("plugin:") else str(folder / tasks),
+        tasks=tasks if tasks.startswith("plugin:") else str(paths.read(read, "tasks", tasks)),
         gap=read.number("gap", above=0.0, below=1.0, hint=", for example 0.1 for 10 percentage points"),
         models=models,
         repetitions=read.whole("repetitions", 1, at_least=1),
         metrics=_parse_metrics(data.get("metrics"), read),
-        judge=_parse_judge(data.get("judge"), path),
-        pricing_file=folder / pricing_file if pricing_file else None,
+        judge=_parse_judge(data.get("judge"), path, paths),
+        pricing_file=paths.read(read, "pricing_file", pricing_file) if pricing_file else None,
         max_cost=None if data.get("max_cost") is None else read.number("max_cost", at_least=0.0),
         baseline=baseline,
         temperature=0.0 if data.get("temperature") is None else read.number("temperature", at_least=0.0),
         max_tokens=read.whole("max_tokens", 256, at_least=1),
         seed=None if data.get("seed") is None else read.whole("seed", 0),
-        system_prompt_file=folder / prompt_file if prompt_file else None,
+        system_prompt_file=paths.read(read, "system_prompt_file", prompt_file) if prompt_file else None,
+        outside=paths.outside,
     )
 
 
@@ -347,7 +354,43 @@ def _parse_metrics(value: Any, read: _Fields) -> tuple[str, ...] | None:
     return names
 
 
-def _parse_judge(value: Any, path: Path) -> dict[str, Any]:
+class _Paths:
+    """Reads the paths in a suite file. One that leads out of the file's folder has to be allowed.
+
+    Whoever wrote the file chose its paths, and what they lead to is sent to the models or written to.
+    Links are followed first, so that a link can't hide where a path ends.
+    """
+
+    def __init__(self, folder: Path, allow_outside: bool) -> None:
+        self.folder = folder
+        self.allowed = allow_outside
+        self.outside = False
+
+    def read(self, read: _Fields, key: str, value: str | Path) -> Path:
+        """The path as the suite uses it: with its real place if it leads outside, so that the plan names that."""
+        given = self.folder / value
+        # Not even looked up when it isn't allowed: on Windows, this can be another computer.
+        if isinstance(value, str) and value.replace("\\", "/").startswith("//") and not self.allowed:
+            self._refuse(read, key, value)
+        try:
+            real, home = given.resolve(), self.folder.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            read.fail(key, f"can't be followed: {exc}")
+        if real.is_relative_to(home):
+            return given
+        if not self.allowed:
+            self._refuse(read, key, str(real))
+        self.outside = True
+        return real
+
+    def _refuse(self, read: _Fields, key: str, place: str) -> None:
+        read.fail(
+            key, f"leads out of the test file's folder, to {place}. What a test needs belongs next to its file. If "
+                 "you know that place and want it used, add --allow-outside"
+        )
+
+
+def _parse_judge(value: Any, path: Path, paths: _Paths) -> dict[str, Any]:
     if value is None:
         return {}
     read = _Fields(value, f"{path}, judge", _JUDGE_FIELDS, ("model",))
@@ -363,7 +406,10 @@ def _parse_judge(value: Any, path: Path) -> dict[str, Any]:
     if "api_key_env" in judge:
         judge["api_key_env"] = read.variable("api_key_env")
     if "cache_dir" in judge:
-        judge["cache_dir"] = str(path.parent / read.text("cache_dir"))
+        folder = paths.read(read, "cache_dir", read.text("cache_dir"))
+        judge["cache_dir"] = str(folder)
+        for name in ("cache_entries.jsonl", "cache_entries.lock"):  # written to, so a link there counts too
+            paths.read(read, "cache_dir", folder.absolute() / name)
     return judge
 
 
@@ -391,8 +437,10 @@ class SuiteTest:
         return self.suite.models
 
 
-def open_suite(suite: Suite | str | Path) -> SuiteTest:
+def open_suite(suite: Suite | str | Path, *, allow_outside: bool = False) -> SuiteTest:
     """Read the tasks and the system prompt of a suite and work out its fingerprint.
+
+    ``allow_outside`` is for a file whose paths may lead out of its folder: see :func:`load_suite`.
 
     The fingerprint covers the content of the tasks, the models with their version and endpoint, the
     metrics, the judge, the repetitions, the generation settings and the system prompt. It leaves out
@@ -404,7 +452,7 @@ def open_suite(suite: Suite | str | Path) -> SuiteTest:
     from openbench.verdict import _is_solved_or_not
 
     if not isinstance(suite, Suite):
-        suite = load_suite(suite)
+        suite = load_suite(suite, allow_outside=allow_outside)
     # Checked here, because the loader would go on to look for a built-in dataset of that name.
     if not suite.tasks.startswith("plugin:") and not Path(suite.tasks).exists():
         raise SuiteError(
@@ -671,7 +719,30 @@ def plan_suite(
         max_cost=suite.max_cost,
         earlier=stopped.models if stopped else (),
     )
-    return replace(plan, fresh_option="--restart")
+    asked = [step.model.provider for step in plan.models if step.requests]
+    prompt = suite.system_prompt_file
+    return replace(
+        plan, fresh_option="--restart", keys_to_confirm=tuple(_keys_to_confirm(suite, plan)),
+        prompt_files=((str(prompt), len(test.system_prompt)),) if prompt and test.system_prompt and asked else (),
+    )
+
+
+def _keys_to_confirm(suite: Suite, plan: PickPlan) -> list[str]:
+    """Who gets a key at an address that isn't the provider's own, because the file names both."""
+    named = [
+        (step.model.label, model.provider, model.endpoint, model.api_key_env)
+        for step, model in zip(plan.models, suite.models, strict=True) if step.requests
+    ]
+    if plan.judge_calls:
+        judge = suite.judge
+        named.append((
+            f"{judge['provider']}/{judge['model']} (judge)", judge["provider"], judge.get("endpoint"),
+            judge.get("api_key_env"),
+        ))
+    return [
+        f"{who} gets the key in {variable}, at {endpoint}"
+        for who, provider, endpoint, variable in named if sends_key_elsewhere(provider, endpoint, variable)
+    ]
 
 
 def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float = 30.0) -> BaseModelAdapter:
@@ -863,8 +934,13 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
     )
 
 
+def outside_option(suite: Suite) -> list[str]:
+    """What a command on this suite needs so that it takes the file's paths."""
+    return ["--allow-outside"] if suite.outside else []
+
+
 def _run_command(test: SuiteTest) -> str:
-    return command_line(["openbench", "suite", "run", str(test.suite.path)])
+    return command_line(["openbench", "suite", "run", str(test.suite.path), *outside_option(test.suite)])
 
 
 def _runs(number: int) -> str:

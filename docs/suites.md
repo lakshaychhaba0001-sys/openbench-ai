@@ -53,7 +53,9 @@ Each model has an `id` (your short name for it), a `provider` and a `model`. It 
 `model_version`, an `endpoint` and an `api_key_env`. A model of the provider `mock` can have a
 `mock_error_rate` from 0 to 1, the share of answers it gets wrong, to try out a test for free.
 
-- **Paths are read from the test file's folder**, wherever you start the command.
+- **Paths are read from the test file's folder**, wherever you start the command. They have to stay in that
+  folder, also after links are followed. A path that leads out of it stops the command, which names the
+  place. If you know it, add `--allow-outside`.
 - **A key never goes in the file.** `api_key_env` holds the name of the environment variable that
   has the key.
 - **`openai` without an `endpoint` is OpenAI itself**, for the models and for the judge.
@@ -77,10 +79,18 @@ openbench suite run support/support.json --dry-run
 openbench suite run support/support.json
 ```
 
-The dry run shows the number of requests and judge calls, the highest cost at your prices, and who
-gets your tasks. It sends nothing. A real run shows the same plan first, and stops before the first
-request if the cost could pass `max_cost`. If a model or judge that isn't on your computer has no
-price, it asks "Go on? (y/n)" first. `--yes` skips the question, and a script is never asked.
+The dry run shows the number of requests and judge calls, the highest cost at your prices, which files are
+sent, who gets them, and the variable of the key that goes along. If the judge's folder already has stored
+replies, it says how many and where. It sends nothing. A real run shows the same plan first, and stops
+before the first request if the cost could pass `max_cost`.
+
+A real run asks "Go on? (y/n)" in two cases. `--yes` answers both.
+
+- **Nobody knows the cost**, because a model or judge that isn't on your computer has no price. A script is
+  never asked about this.
+- **The file sends a key somewhere else**: it names an address that isn't the provider's own, and a variable
+  whose key goes there. It asks whatever the prices say, because they come from the file too. A script stops
+  here with exit code 2, unless it says `--yes`.
 
 At the end, one line says what the run really cost at your prices, and how much of `max_cost` that
 is. Marks that come from the judge's cache aren't in it, because nothing was paid for them.
@@ -120,7 +130,8 @@ that is still going would pay for the same answers twice. Once you know that it 
 **A run that ended asks the models again next time.** A stored answer can't show that a model has changed. While you
 are still writing your tasks, `--use-cache` takes the answers that an earlier run with
 `--use-cache` stored. That works with one repetition only. The judge's marks are always taken from its own cache when it has marked the
-very same answer before, so equal answers get equal marks.
+very same answer before, so equal answers get equal marks. The plan says how many replies are stored, and the
+report says how many were used. To have every answer marked again, name an empty folder in `cache_dir`.
 
 | Exit code | Meaning |
 | --- | --- |

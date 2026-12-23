@@ -17,11 +17,11 @@ import json
 import math
 import os
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import count
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlparse
 
 from openbench.evaluator import EvaluationConfig, EvaluationResult, Evaluator
@@ -30,9 +30,11 @@ from openbench.execution import ExecutionConfig
 from openbench.interrupt import stop_requested
 from openbench.judging import (
     CHECKLIST_METRICS,
+    LOCAL_PROVIDERS,
     CostCeiling,
     judge_cost,
     judge_plans,
+    key_in_words,
     no_key_note,
     takes_key_variable,
 )
@@ -104,6 +106,28 @@ class ModelPlan:
         return sum(plan.calls for plan in self.ceiling.judges)
 
 
+class Destination(NamedTuple):
+    """A service that would receive the tasks. ``key`` is the variable that holds its API key."""
+
+    who: str
+    where: str
+    gets: str
+    provider: str
+    key: str | None
+
+    def __str__(self) -> str:
+        key = key_in_words(self.provider, self.key)
+        return f"{self.who}: {self.gets}, at {self.where}{', ' if key else ''}{key}"
+
+
+class StoredMarks(NamedTuple):
+    """Replies of a judge that are stored in ``folder``. Where one fits, the judge isn't asked."""
+
+    judge: str
+    replies: int
+    folder: str
+
+
 @dataclass(frozen=True)
 class PickPlan:
     """A checked comparison that hasn't started. Made by :func:`plan_pick`."""
@@ -121,13 +145,17 @@ class PickPlan:
     analysis_seed: int
     generation_base_seed: int | None
     max_cost: float | None
-    #: ``(who, where, what they get)`` for every service that would receive the tasks.
-    destinations: tuple[tuple[str, str, str], ...]
+    destinations: tuple[Destination, ...]
     warnings: tuple[str, ...] = field(default_factory=tuple)
     #: What stops a real run apart from the cost limit, such as a missing API key.
     missing: tuple[str, ...] = field(default_factory=tuple)
     #: The command-line option that asks every model again.
     fresh_option: str = "--fresh"
+    #: Files with a system prompt, and how many characters each has.
+    prompt_files: tuple[tuple[str, int], ...] = field(default_factory=tuple)
+    stored_marks: tuple[StoredMarks, ...] = field(default_factory=tuple)
+    #: Keys that go to an address only because a file names both. A real run asks about them first.
+    keys_to_confirm: tuple[str, ...] = field(default_factory=tuple)
 
     @property
     def requests(self) -> int:
@@ -179,7 +207,7 @@ class PickPlan:
     @property
     def unknown_costs(self) -> list[str]:
         """The part of :attr:`unpriced` that isn't on this computer, so it may cost something."""
-        here = {who for who, where, _ in self.destinations if "this computer" in where}
+        here = {service.who for service in self.destinations if "this computer" in service.where}
         return [name for name in self.unpriced if name not in here]
 
     def blockers(self) -> list[str]:
@@ -257,7 +285,12 @@ class PickPlan:
             "cost_ceiling": self.total,
             "currency": self.currencies[0] if self.total is not None and self.currencies else None,
             "max_cost": self.max_cost,
-            "sent_to": [{"who": who, "where": where, "gets": gets} for who, where, gets in self.destinations],
+            "system_prompt_files": [{"file": file, "characters": length} for file, length in self.prompt_files],
+            "stored_judge_replies": [marks._asdict() for marks in self.stored_marks],
+            "sent_to": [
+                {"who": service.who, "where": service.where, "gets": service.gets, "key_variable": service.key}
+                for service in self.destinations
+            ],
             "warnings": list(self.warnings),
             "blockers": self.blockers(),
         }
@@ -323,8 +356,17 @@ class PickPlan:
                 lines.append(f"{m.model.label}: stored answers aren't used, because {m.not_stored_because}.")
         if self.reuses_answers:
             lines.append(f"A hosted model can change behind the same name. {self.fresh_option} asks every model again.")
+        lines += [
+            f"{marks.judge} (judge): {marks.replies} of its replies are stored in {marks.folder}. Where one fits, it is "
+            "used, and the judge isn't asked."
+            for marks in self.stored_marks
+        ]
+        if self.destinations:
+            lines.append("What is sent:")
+            lines.append(f"  the tasks in {self.dataset.source_path}")
+            lines += [f"  the system prompt in {file} ({length} characters)" for file, length in self.prompt_files]
         lines.append("Who gets your tasks:" if self.destinations else "Nobody gets your tasks: everything is stored.")
-        lines += [f"  {who}: {gets}, at {where}" for who, where, gets in self.destinations]
+        lines += [f"  {service}" for service in self.destinations]
         lines += [f"Note: {warning}" for warning in self.warnings]
         return lines
 
@@ -497,7 +539,11 @@ def plan_pick(
         ))
 
     judge_adapters = _judge_adapters(evaluator)
-    services = [(m.model.label, m.model.provider, "the tasks") for m in plans if m.requests]
+    services = [
+        (m.model.label, m.model.provider,
+         "the tasks and the system prompt" if getattr(m.model.provider, "system_prompt", None) else "the tasks")
+        for m in plans if m.requests
+    ]
     asked = {plan.judge for m in plans for plan in m.ceiling.judges if plan.calls}
     services += [
         (f"{name} (judge)", judge, "the tasks and every answer")
@@ -512,7 +558,8 @@ def plan_pick(
         dataset=dataset, models=tuple(plans), evaluation=evaluator.config, execution=execution, metric=metric,
         tasks=len(records), repetitions=repetitions, gap=gap, alpha=alpha, resamples=resamples,
         analysis_seed=analysis_seed, generation_base_seed=generation_base_seed, max_cost=max_cost,
-        destinations=tuple((who, _where(provider), gets) for who, provider, gets in services),
+        destinations=tuple(destination(who, provider, gets) for who, provider, gets in services),
+        stored_marks=stored_marks(evaluator, asked),
         warnings=tuple(dict.fromkeys(warnings)), missing=tuple(missing),
     )
 
@@ -574,11 +621,44 @@ def _judge_adapters(evaluator: Evaluator) -> Mapping[str, BaseModelAdapter]:
 
 def _where(provider: BaseModelAdapter) -> str:
     """Where a provider sends its prompts, in words."""
-    endpoint = getattr(provider, "endpoint", None)
+    return place_of(provider.provider_name, getattr(provider, "endpoint", None))
+
+
+def place_of(provider: str, endpoint: str | None) -> str:
+    """Where a model gets its prompts, in words. ``endpoint`` is the address that is really used."""
     if not endpoint:
-        return "this computer" if provider.provider_name in ("mock", "huggingface_transformers") else "a place its plugin decides"
+        return "this computer" if provider.strip().lower() in LOCAL_PROVIDERS else "a place its plugin decides"
     local = urlparse(str(endpoint)).hostname in _LOCAL_HOSTS
     return f"{endpoint} (this computer)" if local else str(endpoint)
+
+
+def destination(who: str, provider: BaseModelAdapter, gets: str) -> Destination:
+    """Say where a provider sends its prompts, and with which key."""
+    name = provider.provider_name
+    return Destination(
+        who, _where(provider), gets, name, getattr(provider, "_api_key_env", None)
+    )
+
+
+def stored_marks(evaluator: Evaluator, asked: Collection[str]) -> tuple[StoredMarks, ...]:
+    """The judges of ``asked`` that have stored replies, with their number and folder."""
+    from openbench.cache import ResponseCache
+    from openbench.metrics.llm_judge import JUDGE_CACHE_DIR
+
+    found = {}
+    for scorer in evaluator.metrics:
+        judge = getattr(scorer, "checklist_judge", None) or scorer  # llm_judge is its own judge
+        adapter = getattr(judge, "model", None) or getattr(judge, "judge", None)
+        name = f"{getattr(adapter, 'provider_name', '')}/{getattr(adapter, 'model_name', '')}"
+        if name not in asked or not hasattr(judge, "cache_dir"):
+            continue
+        folder = str(judge.cache_dir or JUDGE_CACHE_DIR)
+        if (name, folder) not in found:
+            found[name, folder] = sum(
+                row["entries"] for row in ResponseCache(cache_dir=folder).stats()["by_model"]
+                if f"{row['provider']}/{row['model']}" == name
+            )
+    return tuple(StoredMarks(name, replies, folder) for (name, folder), replies in found.items() if replies)
 
 
 def _key_option(who: str) -> str:

@@ -756,7 +756,8 @@ v0.6.0: Ask every model of the test all of its tasks, and say which did better.
 | :--- | :---: | :--- | :--- | :--- |
 | `suite_file` | yes |  |  | v0.6.0: The test file (JSON, or YAML with the config extra). |
 | `--dry-run` |  |  |  | v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then stop. Nothing is sent. |
-| `--yes` |  |  |  | v0.6.0: Don't ask "Go on?" when the cost isn't known. |
+| `--yes` |  |  |  | v0.6.0: Don't ask "Go on?" when the cost isn't known. Also says that a key may go where the test file sends it. A script needs it for that when the address isn't the provider's own. |
+| `--allow-outside` |  |  |  | v0.6.0: Take paths in the test file that lead out of its folder. Without it, the command stops and names the path. Look at the file first if someone else made it. |
 | `--go-on` |  |  |  | v0.6.0: Finish a run that didn't say how it ended, for example because the computer went off. Make sure that it isn't still running in another window: both would then be paid for. |
 | `--restart` |  |  |  | v0.6.0: Ask every model everything again, also if the last run was stopped. Without it, a stopped run is finished, and its answers aren't asked for again. |
 | `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
@@ -773,6 +774,7 @@ v0.6.0: Compare the models of the test's last run. Calls no model.
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `suite_file` | yes |  |  | v0.6.0: The test file. |
+| `--allow-outside` |  |  |  | v0.6.0: Take paths in the test file that lead out of its folder. Without it, the command stops and names the path. Look at the file first if someone else made it. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
 | `--overwrite` |  |  |  | v0.6.0: Replace the --output file even if this command didn't make it. Files that the command reads are never replaced. |
@@ -786,6 +788,7 @@ v0.6.0: Fail if a model of the last run is worse than the baseline. Calls no mod
 | :--- | :---: | :--- | :--- | :--- |
 | `suite_file` | yes |  |  | v0.6.0: The test file. It has to name a baseline. |
 | `--not-settled` |  |  | `ok`, `fail` | v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. Default: exit code 3. Missing answers, or marks that matter, never count as ok. |
+| `--allow-outside` |  |  |  | v0.6.0: Take paths in the test file that lead out of its folder. Without it, the command stops and names the path. Look at the file first if someone else made it. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--format` |  | `text` | `text`, `json` | v0.6.0: Output format. |
 

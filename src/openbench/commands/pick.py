@@ -7,6 +7,7 @@ import json
 import math
 import os
 import sys
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from openbench.commands.verdict import _WHAT_A_GAP_IS, _gap
@@ -241,6 +242,7 @@ def _timeout(args: argparse.Namespace) -> float:
 
 
 def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseCache) -> PickPlan:
+    from openbench.cli import _read_system_prompt_file
     from openbench.dataset import DatasetLoader
     from openbench.evaluator import EvaluationConfig
     from openbench.exceptions import ConfigurationError
@@ -272,8 +274,9 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
         raise ConfigurationError(
             f"the judge options need tasks with a checklist, and the metric here is {metric}, which uses no judge."
         )
-    return plan_pick(
-        dataset, _models(args), evaluation, metric=metric, gap=args.gap, repetitions=args.repetitions,
+    models = _models(args)
+    plan = plan_pick(
+        dataset, models, evaluation, metric=metric, gap=args.gap, repetitions=args.repetitions,
         execution=ExecutionConfig(
             timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.fresh,
             max_requests_per_minute=args.max_requests_per_minute,
@@ -282,6 +285,12 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
         resamples=args.resamples, analysis_seed=args.seed,
         reuse_from=None if args.fresh else manager, cache=cache,
     )
+    files = dict.fromkeys(
+        settings.get("system-prompt-file", args.system_prompt_file) for _, settings in _variants(args.variant)
+    )
+    return replace(plan, prompt_files=tuple(
+        (str(file), len(_read_system_prompt_file(file))) for file in files if file is not None and plan.requests
+    ))
 
 
 def _check_can_write(path: str | None, *, folder: bool, option: str) -> None:

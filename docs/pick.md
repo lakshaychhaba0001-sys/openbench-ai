@@ -103,8 +103,10 @@ Smallest difference that matters to you: 20 percentage points
   openai_compatible/judge (judge)  up to 40 calls  up to 0.68196 USD
   Together                               80 calls  up to 0.69786 USD
 ...
+What is sent:
+  the tasks in my_tasks
 Who gets your tasks:
-  openai_compatible/model-a: the tasks, at https://api.example.com/v1
+  openai_compatible/model-a: the tasks, at https://api.example.com/v1, with the key in MY_KEY
   ...
 ```
 

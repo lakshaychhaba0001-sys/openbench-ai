@@ -801,10 +801,15 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     judge = [f"{_money(s['judge_cost'], s['judge_currency'])} for all answers of {names[s['arm_id']]}" for s in marking]
     if judge:
         notes.append(f"The judge cost {', '.join(judge)}. That comes on top of the costs above.")
-    kept = [f"{'all' if s['judge_calls_cached'] >= s['judge_calls'] else s['judge_calls_cached']} of the "
-            f"{s['judge_calls']} calls for {names[s['arm_id']]}" for s in marking if s.get("judge_calls_cached")]
-    if kept:
-        notes.append(f"Not paid again, because the marks were in the cache: {', '.join(kept)}.")
+    stored = [s for s in p["spend"] if s.get("judge_calls_cached")]
+    if stored:
+        kept = [f"{'all' if s['judge_calls_cached'] >= s['judge_calls'] else s['judge_calls_cached']} of the "
+                f"{s['judge_calls']} replies for {names[s['arm_id']]}" for s in stored]
+        folders = sorted({folder for s in stored for folder in s.get("judge_reply_folders", [])})
+        where = f", in the folder{'s' if len(folders) > 1 else ''} {' and '.join(folders)}" if folders else ""
+        notes.append(
+            f"Not asked or paid again, because these replies of the judge were stored before{where}: {', '.join(kept)}."
+        )
     if p.get("repriced"):
         notes.append(
             f"The cost of {', '.join(names[a] for a in p['repriced'])} uses the prices given for this report, not "
