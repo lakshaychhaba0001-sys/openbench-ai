@@ -18,10 +18,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import OpenBenchError
-from openbench.experiments import _hidden_setting_names
 from openbench.judging import comparable_options
 from openbench.lineage import record_content_hashes
-from openbench.security import redact_sensitive_data
+from openbench.security import hidden_setting_names, redact_sensitive_data
 from openbench.spend import arm_spend
 
 if TYPE_CHECKING:
@@ -198,7 +197,7 @@ def _masked(settings: Any) -> list[str]:
     differ only there look the same afterwards. The name of a key's variable is masked too, but it
     changes no answer.
     """
-    return [name for name in _hidden_setting_names(settings) if name.rpartition(".")[2] != "api_key_env"]
+    return [name for name in hidden_setting_names(settings) if name.rpartition(".")[2] != "api_key_env"]
 
 
 def _what_differs(

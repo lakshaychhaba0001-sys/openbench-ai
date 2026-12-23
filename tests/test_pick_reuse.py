@@ -168,6 +168,28 @@ def test_a_prompt_that_isnt_stored_in_full_is_never_taken_for_the_same(then, now
         assert file.is_dir() or "sunflower" not in file.read_text(encoding="utf-8")
 
 
+def test_nobody_is_told_that_answers_are_kept_when_they_arent(capsys):
+    from argparse import Namespace
+
+    from openbench.cache import ResponseCache
+    from openbench.commands.pick import _summary
+
+    def shaky(prompt: str) -> PickModel:
+        return PickModel(Fake(model_name="shaky", model_version="1", inference_config={"system_prompt": prompt}))
+
+    tasks = DatasetLoader.load(folder(4))
+    cache = ResponseCache()
+    for prompt, kept in (("Be brief.", True), ("The guest wifi password: sunflower", False)):
+        plan = plan_pick(tasks, [shaky(prompt)] + [PickModel(Fake(model_name="bad", model_version="1"))],
+                         EvaluationConfig(metric_names=["accuracy"]), metric="accuracy", gap=0.2, resamples=100, cache=cache)
+        result = run_pick(plan, ExperimentManager(), cache=cache)
+        args = Namespace(fresh=False, experiments_dir=None, gap=0.2, alpha=0.05, resamples=100, seed=0, pricing_file=None,
+                         output=None, format=None)
+        text = "\n".join(_summary(args, plan, result))
+        assert "Answers are kept in the cache" in text
+        assert ("That doesn't hold for fake/shaky:" in text) is not kept
+
+
 def test_a_judge_that_isnt_stored_in_full_is_never_taken_for_the_same(capsys):
     folder(2, checklists=2)
     assert pick(*FAST, "--repetitions", "2", "--judge-model", "fake=sk-aaaaaaaa-judge") == 0

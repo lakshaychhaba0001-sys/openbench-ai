@@ -1,0 +1,148 @@
+"""``openbench suite``: run a test that is kept in a file, and compare its models (v0.6.0)."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from openbench.suite import SuiteTest
+
+NAME = "suite"
+
+
+def register(subparsers: Any) -> None:
+    parser = subparsers.add_parser(
+        NAME,
+        help="v0.6.0: Keep a test in a file, run it the same way every time and compare its models.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  openbench suite run support.json --dry-run\n"
+            "  openbench suite run support.json\n"
+            "  openbench suite report support.json --output report.html"
+        ),
+    )
+    actions = parser.add_subparsers(dest="suite_command", required=True, metavar="ACTION")
+
+    run = actions.add_parser(
+        "run", help="v0.6.0: Ask every model of the suite all of its tasks, and say which did better.",
+    )
+    run.add_argument("suite_file", metavar="FILE", help="v0.6.0: The suite file (JSON, or YAML with the config extra).")
+    run.add_argument("--dry-run", action="store_true",
+                     help="v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then "
+                          "stop. Nothing is sent.")
+    run.add_argument("--concurrency", type=int, default=1, help="v0.6.0: Requests at the same time (default: 1).")
+    run.add_argument("--timeout", type=float, default=30.0,
+                     help="v0.6.0: Seconds to wait for one answer (default: 30).")
+    run.add_argument("--max-requests-per-minute", type=float, default=None,
+                     help="v0.6.0: Upper limit on requests per minute, for each model.")
+    run.add_argument("--use-cache", action="store_true",
+                     help="v0.6.0: Take stored answers where there are any. By default the models are asked again, "
+                          "because a stored answer can't show that a model changed.")
+    run.add_argument("--cache-dir", default=None, help="v0.6.0: Directory of the stored answers, for --use-cache.")
+    run.add_argument("--experiments-dir", default=None,
+                     help="v0.6.0: Directory for the stored runs (default: experiments).")
+
+    report = actions.add_parser(
+        "report", help="v0.6.0: Compare the models of the suite's last run. Calls no model.",
+    )
+    report.add_argument("suite_file", metavar="FILE", help="v0.6.0: The suite file.")
+    report.add_argument("--experiments-dir", default=None,
+                        help="v0.6.0: Directory of the stored runs (default: experiments).")
+    report.add_argument("--output", default=None, help="v0.6.0: Write the report to this file instead of stdout.")
+    report.add_argument("--format", choices=["markdown", "json", "html"], default=None,
+                        help="v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), "
+                             "otherwise markdown.")
+
+
+def handle(args: argparse.Namespace) -> int:
+    from openbench.exceptions import OpenBenchError
+    from openbench.suite import open_suite
+
+    # Everything wrong with the file, or with what it points to, is told here with exit code 2.
+    try:
+        test = open_suite(args.suite_file)
+    except OpenBenchError as exc:
+        return _stop(exc)
+    return _run(args, test) if args.suite_command == "run" else _report(args, test)
+
+
+def _stop(problem: object) -> int:
+    from openbench.security import sanitize_error_message
+
+    print(f"Error: {sanitize_error_message(str(problem))}", file=sys.stderr)
+    return 2
+
+
+def _tell(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def _run(args: argparse.Namespace, test: SuiteTest) -> int:
+    from openbench.cache import ResponseCache
+    from openbench.commands.pick import _check_can_write
+    from openbench.exceptions import ConfigurationError, OpenBenchError
+    from openbench.experiments import ExperimentManager
+    from openbench.security import sanitize_error_message
+    from openbench.suite import plan_suite, run_suite, suite_report
+
+    try:
+        _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
+        plan = plan_suite(
+            test, concurrency=args.concurrency, timeout_seconds=args.timeout,
+            max_requests_per_minute=args.max_requests_per_minute, use_cache=args.use_cache,
+        )
+    except OpenBenchError as exc:
+        return _stop(exc)
+    blockers = plan.blockers()
+    # A real run shows its plan on standard error, before anything is sent.
+    out = sys.stdout if args.dry_run else sys.stderr
+    print(f"Suite: {test.suite.name} (fingerprint {test.fingerprint})", file=out)
+    for line in plan.lines():
+        print(line, file=out)
+    if args.dry_run:
+        for blocker in blockers:
+            print(f"A real run would stop: {blocker}")
+        print("Nothing was sent and no file was written.")
+        return 0
+    if blockers:
+        for blocker in blockers:
+            _stop(blocker)
+        return 2
+    manager = ExperimentManager(experiments_root=args.experiments_dir)
+    result = run_suite(
+        test, plan, manager, cache=ResponseCache(cache_dir=args.cache_dir, enabled=args.use_cache), on_progress=_tell
+    )
+    unfinished = [
+        f"{model.id} ({run.answered} of {run.expected} answered)"
+        for model, run in zip(test.models, result.runs, strict=True) if not run.is_complete
+    ]
+    for problem in result.problems:
+        _tell(problem)
+    if unfinished:
+        _tell(f"Not complete: {', '.join(unfinished)}")
+    try:
+        sentences = suite_report(test, manager)["sentences"]
+    except ConfigurationError as exc:
+        print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
+        return 1
+    print(" ".join(sentences))
+    place = f" --experiments-dir {args.experiments_dir}" if args.experiments_dir else ""
+    print(f"Full report: openbench suite report {args.suite_file}{place} --output report.html")
+    return 0 if result.is_complete else 1
+
+
+def _report(args: argparse.Namespace, test: SuiteTest) -> int:
+    from openbench.cli import _format_from_output_extension, _write_or_print
+    from openbench.experiments import ExperimentManager
+    from openbench.report_verdict import FORMATS, render_verdict
+    from openbench.suite import suite_report
+
+    payload = suite_report(test, ExperimentManager(experiments_root=args.experiments_dir))
+    report_format = args.format or _format_from_output_extension(args.output, FORMATS)
+    _write_or_print(render_verdict(payload, report_format), args.output, f"Suite report ({report_format})")
+    if args.output:
+        print(" ".join(payload["sentences"]))
+    return 0
