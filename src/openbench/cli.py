@@ -56,7 +56,12 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
-from openbench.experiments import ExperimentManager, JudgeKeyVariableError, JudgeNotLimitedError
+from openbench.experiments import (
+    ExperimentManager,
+    JudgeKeyVariableError,
+    JudgeNotLimitedError,
+    ResumeSettingsError,
+)
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
@@ -3169,7 +3174,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
                 args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
                 max_cost=args.max_cost,
             )
-        except (JudgeKeyVariableError, JudgeNotLimitedError) as exc:
+        except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         print(
@@ -3318,6 +3323,7 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
     stops = gen.get("stop_sequences")
     seed = gen.get("seed")
     effort = gen.get("reasoning_effort")
+    options = gen.get("extra_options")
     return GenerationConfig(
         temperature=float(gen.get("temperature", 0.0)),
         max_tokens=int(gen.get("max_tokens", 256)),
@@ -3325,6 +3331,8 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
         seed=int(seed) if isinstance(seed, int) and not isinstance(seed, bool) else None,
         stop_sequences=[str(x) for x in stops] if isinstance(stops, list) else [],
         stream=bool(gen.get("stream", False)),
+        # A secret in them is stored as "[REDACTED]"; the manager refuses to continue with that.
+        extra_options=dict(options) if isinstance(options, dict) else {},
         reasoning_effort=str(effort) if effort is not None else None,
     )
 
@@ -3473,7 +3481,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
             group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
             max_cost=args.max_cost,
         )
-    except (JudgeKeyVariableError, JudgeNotLimitedError) as exc:
+    except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     for rec in result.records:

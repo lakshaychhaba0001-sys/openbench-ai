@@ -37,6 +37,7 @@ If an execution run is interrupted or experiences partial provider failures (`st
 - Completed responses are saved in `experiments/run_<id>/responses.json`.
 - Running `openbench runs resume run_<id>` reloads all previously completed items and dispatches only the remaining failed/missing dataset records.
 - The resumed run keeps the stored settings: timeout, concurrency, retries, cache use, token prices, the request-rate limit and the `Retry-After` cap.
+- It also sends the same model settings, including the profile's `extra_options` and the reasoning effort (v0.6.0; earlier versions left `extra_options` out). A run never stores a value that could be a secret, such as an option called `user_token` or a key inside the system prompt. A run with such a setting is not continued: the command names the setting and stops with exit code 2, before any request. Start a new run instead. With the cache on, a single run takes the answers it already has from there.
 - A run with a cost limit keeps that too, and what it already used counts. Give a higher one with `--max-cost` (see [performance_monitoring.md](performance_monitoring.md#the-limit-also-holds-during-the-run)).
 - For an `openai_compatible` run against a remote endpoint, pass `--api-key-env NAME`: the name of the key variable is not stored with a run (see [providers.md](providers.md)).
 - If all answers are there and only marks of a judge are missing, `openbench runs resume run_<id> --missing-marks` asks the judge again for those marks, and nothing else (see [verdict.md](verdict.md#when-marks-are-missing)).
