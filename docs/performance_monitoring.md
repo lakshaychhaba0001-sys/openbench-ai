@@ -95,7 +95,7 @@ Dataset: datasets/reasoning/sample.jsonl
 Items: 20
 Repetitions: 1
 Total requests: 20
-Estimated cost ceiling: 8.0095 USD (prompt tokens estimated locally; completions counted at max_tokens)
+Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions counted at max_tokens)
 No model requests were made. Cached answers are not looked up, so the real number can be lower.
 ```
 
@@ -104,7 +104,16 @@ The figure is a **ceiling**, not a forecast. Prompt tokens are estimated locally
 Two things about the count:
 
 - **Failed tries aren't in it.** A request that fails is tried again, up to `--max-attempts` times. If your provider charges for failed tries, the bill can be higher than the ceiling.
-- **Prompt tokens are an upper estimate for text that tokenizers split finely.** That covers scripts such as Hindi, Tamil, Arabic, Chinese and Japanese, emoji, and pieces of more than 20 characters without a space, such as links. They count one token per byte, because a token of the common tokenizers never holds less. Newer models need two to nine times fewer tokens for such text. Plain English counts 1.3 tokens per word, which is a middle estimate and not an upper one. The bundled English prompts need about a tenth more with two common tokenizers. Text with much code or punctuation can need twice as many, and lists of numbers more than that.
+- **Prompt tokens are counted from above.** The dry run doesn't know your model's tokenizer, so it counts enough for all the common ones: a token for every three letters of a word, one for each digit and sign, one for each byte of anything outside ASCII, and 8 more for each prompt.
+
+| Text | A newer model needs about |
+| --- | --- |
+| English, code | half to two thirds of what the ceiling counts |
+| Long numbers | half to nine tenths |
+| Chinese, Japanese, Arabic, Russian | a seventh to two fifths |
+| Hindi, Tamil and other Indian scripts | a ninth to two thirds |
+
+If `--max-cost` stops a run and most of the text is in such a script, the message says that it is counted on the high side, so that you know you can raise the limit. The token counts stored with a run, and the reports, don't use this count.
 
 #### The judge is part of the ceiling
 
@@ -112,12 +121,12 @@ When a metric uses a [judge model](llm_judge.md) that has prices, the judge's ca
 
 ```text
 Judge calls (llm_judge): up to 4 (openai_compatible/judge-x)
-Estimated model cost ceiling: 0.49 USD
-Estimated judge cost ceiling: 0.72 USD (llm_judge: up to 4 call(s) with openai_compatible/judge-x)
-Estimated cost ceiling: 1.21 USD (model and judge; prompt tokens estimated locally; completions counted at max_tokens)
+Estimated model cost ceiling: 0.6 USD
+Estimated judge cost ceiling: 0.9 USD (llm_judge: up to 4 call(s) with openai_compatible/judge-x)
+Estimated cost ceiling: 1.5 USD (model and judge; prompt tokens estimated locally; completions counted at max_tokens)
 ```
 
-The judge's prompts are counted as if every answer were as long as the run's `max_tokens` allows, and its replies at the judge's own `max_tokens`. `--max-cost` checks the last line, the total. What the total can't include is said:
+The judge's prompts are counted as if every answer were as long as the run's `max_tokens` allows, and its replies at the judge's own `max_tokens`. An answer in Hindi, for example, can be more tokens for the judge than it was for the model that wrote it, when the judge is an older model. Leave some room in the limit for that. `--max-cost` checks the last line, the total. What the total can't include is said:
 
 - **A judge without prices:** the line says "judge calls not included".
 - **A judge with prices in another currency:** its ceiling has a line of its own and isn't added.
@@ -134,7 +143,7 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 ```
 
 ```text
-Estimated cost ceiling: 8.0095 USD (prompt tokens estimated locally; completions counted at max_tokens)
+Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions counted at max_tokens)
 Run 'run_82741eeb833f' [completed]: 20/20 completed (provider=mock, model=m, scores={'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}) -> .../experiments/run_82741eeb833f
 ```
 
