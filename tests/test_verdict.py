@@ -1,0 +1,595 @@
+"""The verdict: better, tied or not settled yet (openbench.verdict)."""
+
+from __future__ import annotations
+
+import functools
+import json
+import random
+from pathlib import Path
+
+import pytest
+
+from _v040_helpers import correct_answers, evaluate, write_dataset
+from openbench import verdict
+from openbench.evaluator import EvaluationResult
+from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
+from openbench.metrics import METRIC_REGISTRY
+from openbench.metrics.exact_match import ExactMatchMetric
+from openbench.paired import ComparisonArm
+from openbench.verdict import CLOSING_SENTENCE, OutcomeDetails, decide, describe, outcomes_from_arms
+
+FAST = {"resamples": 200}
+#: The tie test and the planner are the slow parts, and many tests ask them the same question.
+TIE_TEST = functools.lru_cache(maxsize=None)(verdict.tost_paired_binary_exact)
+PLANNER = functools.lru_cache(maxsize=None)(verdict.plan_binary)
+
+
+@pytest.fixture(autouse=True)
+def _remember_answers(monkeypatch):
+    monkeypatch.setattr(verdict, "plan_binary", PLANNER)
+    monkeypatch.setattr(verdict, "tost_paired_binary_exact", TIE_TEST)
+
+
+def columns(n: int, *solved: set[int] | range) -> dict[str, dict[str, float | None]]:
+    """One model per set of solved task numbers, with arm IDs a, b, c, ..."""
+    return {
+        chr(ord("a") + i): {f"t{t:04d}": float(t in tasks) for t in range(n)}
+        for i, tasks in enumerate(solved)
+    }
+
+
+def pair(n: int, only_b: int, only_a: int, both: int = 0) -> dict[str, dict[str, float | None]]:
+    shared = set(range(only_a + only_b, only_a + only_b + both))
+    return columns(n, set(range(only_a)) | shared, set(range(only_a, only_a + only_b)) | shared)
+
+
+def text(payload: dict) -> str:
+    return " ".join(payload["sentences"])
+
+
+def codes(payload: dict) -> list[str]:
+    return [w["code"] for w in payload["warnings"]]
+
+
+# --- two models: the known answers ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("n", "only_b", "only_a", "p_difference", "p_tie", "result"),
+    [
+        (60, 19, 4, 0.0026, 0.978, "better"),
+        (200, 17, 14, 0.720, 0.0029, "tied"),
+        (300, 16, 3, 0.0044, 0.0012, "tied"),
+        (120, 12, 3, 0.0352, 0.247, "better"),
+        (20, 4, 1, 0.375, 0.748, "not_settled"),
+        (20, 6, 0, 0.0312, 0.998, "better"),
+        (20, 5, 0, 0.0625, 0.989, "not_settled"),
+    ],
+)
+def test_known_answers(n, only_b, only_a, p_difference, p_tie, result):
+    payload = decide(pair(n, only_b, only_a), gap=0.1, **FAST)
+    (compared,) = payload["pairs"]
+    assert (compared["only_a"], compared["only_b"]) == (only_a, only_b)
+    assert compared["difference"] == pytest.approx((only_b - only_a) / n)
+    # The table gives p-values to two or three significant digits.
+    assert compared["p_difference"] == pytest.approx(p_difference, rel=0.05)
+    assert compared["p_tie"] == pytest.approx(p_tie, rel=0.05)
+    assert compared["result"] == payload["outcome"] == result
+
+
+@pytest.mark.parametrize(("only_b", "only_a"), [(0, 0), (2, 1), (3, 1), (4, 2), (5, 1), (7, 3), (9, 0)])
+def test_the_quick_tie_test_decides_as_the_full_one(only_b, only_a):
+    full = verdict.tost_paired_binary_exact(only_b, only_a, 40, margin=0.15, compute_interval=False)
+    quick = verdict._tie_test(only_b, only_a, 40, 0.15, 0.05)
+    assert quick.result_unadjusted == full.result_unadjusted
+    assert full.p_tost <= quick.p_tost <= full.p_tost + 1.1e-3
+    if full.p_tost <= 0.05:
+        assert quick.p_tost == full.p_tost
+
+
+def test_payload_has_exactly_the_agreed_fields():
+    payload = decide(
+        pair(20, 4, 1, both=13), gap=0.1, costs={"a": (0.0021, "USD"), "b": (0.004, "USD")},
+        details=OutcomeDetails(metric="checklist_solved", labels={"a": "model-a"}), **FAST,
+    )
+    assert list(payload) == [
+        "schema_version", "analysis", "outcome", "headline", "sentences", "metric", "gap", "alpha",
+        "tasks_compared", "left_out", "models", "pairs", "recommended", "recommended_because",
+        "more_tasks", "warnings",
+    ]
+    assert (payload["schema_version"], payload["analysis"]) == ("0.6.0", "verdict")
+    assert payload["models"][1] == {
+        "arm_id": "a", "label": "model-a", "solved": 14, "tasks": 20, "solved_rate": 0.7,
+        "marks_share": None, "candidate": True, "cost_per_task": 0.0021, "currency": "USD",
+    }
+    assert set(payload["pairs"][0]) == {
+        "a", "b", "only_a", "only_b", "difference", "interval", "p_difference", "p_tie", "result",
+    }
+    low, high = payload["pairs"][0]["interval"]
+    assert low < 0.15 < high
+    assert payload["more_tasks"] == {
+        "about": 220, "for": "tie", "assumes_disagreement": pytest.approx(6 / 22),
+    }
+    # The sentences follow from the payload alone, also after a trip through JSON.
+    assert describe(json.loads(json.dumps(payload, allow_nan=False))) == payload["sentences"]
+
+
+# --- the words --------------------------------------------------------------------------------
+
+
+def test_wording_better():
+    payload = decide(
+        pair(60, 19, 4, both=29), gap=0.1, details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST
+    )
+    assert text(payload) == (
+        "Model B solved more of these tasks: 48 of 60, against 33 for model A. That is more than luck "
+        "would explain. " + CLOSING_SENTENCE
+    )
+    assert (payload["recommended"], payload["recommended_because"]) == ("b", "solved_more")
+    assert payload["more_tasks"] is None
+
+
+@pytest.mark.parametrize(
+    ("costs", "recommended", "ending"),
+    [
+        ({"a": (0.001, "USD"), "b": (0.002, "USD")}, "a", "Model A costs less, so it is the sensible choice."),
+        (None, None, "Add prices to see which one costs less."),
+        ({"a": (0.001, "USD")}, None, "Add prices to see which one costs less."),
+        (
+            {"a": (0.001, "USD"), "b": (0.002, "EUR")}, None,
+            "Their prices are in different currencies, so this can't say which one costs less.",
+        ),
+        (
+            {"a": (0.1 + 0.2, "USD"), "b": (0.3, "USD")}, None,
+            "Models A and B cost as much as each other, so cost doesn't decide it.",
+        ),
+        ({"a": (0.0, "USD"), "b": (0.002, "USD")}, "a", "Model A costs less, so it is the sensible choice."),
+    ],
+)
+def test_wording_tied_and_costs(costs, recommended, ending):
+    payload = decide(
+        pair(200, 14, 14, both=90), gap=0.1, costs=costs,
+        details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
+    )
+    assert text(payload) == (
+        "Models A and B are tied on these tasks: the difference is smaller than the 10 points you chose. "
+        f"{ending} {CLOSING_SENTENCE}"
+    )
+    assert payload["recommended"] == recommended
+    assert payload["recommended_because"] == ("costs_less" if recommended else None)
+
+
+def test_a_real_gap_inside_the_chosen_one_is_a_tie_that_names_who_is_ahead():
+    payload = decide(
+        pair(300, 16, 3), gap=0.1, costs={"a": (1.0, "USD"), "b": (2.0, "USD")},
+        details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
+    )
+    assert payload["outcome"] == "tied"
+    assert (
+        "Model B is slightly ahead of model A: it solved 13 more of 300 tasks, which is more than "
+        "luck would explain." in payload["sentences"]
+    )
+    assert payload["recommended"] == "a"
+
+
+def test_wording_not_settled_recommends_nothing_even_when_one_is_much_cheaper():
+    payload = decide(
+        pair(20, 4, 1), gap=0.1, costs={"a": (0.00001, "USD"), "b": (9.0, "USD")},
+        details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
+    )
+    assert text(payload) == (
+        "Not settled yet. Model B solved 3 more of 20 tasks, which could still be luck. Roughly 220 more "
+        "tasks would be needed to settle a gap of 10 points. " + CLOSING_SENTENCE
+    )
+    assert payload["recommended"] is payload["recommended_because"] is None
+
+
+def test_wording_not_settled_when_both_solved_as_many():
+    payload = decide(pair(20, 3, 3, both=5), gap=0.1, **FAST)
+    assert "Models a and b each solved 8 of 20 tasks, which isn't enough to call a tie." in text(payload)
+
+
+@pytest.mark.parametrize("shared", [0, 1])
+def test_fewer_than_two_shared_tasks(shared):
+    outcomes = {"a": {"t0": 1.0, "t1": None}, "b": {"t0": 0.0 if shared else None, "t1": 1.0}}
+    payload = decide(outcomes, gap=0.1, costs={"a": (1.0, "USD"), "b": (2.0, "USD")})
+    assert payload["outcome"] == "no_comparison"
+    assert payload["tasks_compared"] == shared
+    assert payload["pairs"] == [] and payload["recommended"] is payload["more_tasks"] is None
+    assert not any(m["candidate"] for m in payload["models"])
+    assert payload["sentences"] == [
+        "These runs can't be compared: they share fewer than two tasks.", CLOSING_SENTENCE,
+    ]
+
+
+def test_the_words_equal_and_the_same_never_appear():
+    a, b = set(range(40)), set(range(5, 45))
+    cases = [
+        decide(pair(n, x, y, both), gap=gap, costs=costs, **FAST)
+        for n, x, y, both in [(60, 19, 4, 9), (200, 14, 14, 9), (20, 4, 1, 3), (20, 3, 3, 3), (20, 0, 0, 5), (3, 3, 0, 0), (620, 9, 9, 9)]
+        for gap in (0.2, 0.3)
+        for costs in (None, {"a": (1.0, "USD"), "b": (1.0, "USD")}, {"a": (1.0, "USD"), "b": (1.0, "EUR")})
+    ]
+    cases += [decide(columns(50, a, b, b, set()), gap=0.3, **FAST), decide({"a": {}, "b": {}}, gap=0.1)]
+    for payload in cases:
+        words = " ".join([payload["headline"], *payload["sentences"], *(w["message"] for w in payload["warnings"])])
+        assert "equal" not in words.lower() and "the same" not in words.lower()
+        assert payload["sentences"][-1] == CLOSING_SENTENCE
+
+
+@pytest.mark.parametrize(
+    ("gap", "words"),
+    [(0.01, "1 point."), (0.07, "7 points."), (0.125, "12.5 points."), (0.29, "29 points.")],
+)
+def test_gap_in_points(gap, words):
+    payload = decide(pair(20, 4, 1), gap=gap, **FAST)
+    assert f"to settle a gap of {words}" in text(payload)
+
+
+def test_two_runs_of_one_model_are_told_apart():
+    payload = decide(pair(20, 4, 1), gap=0.1, details=OutcomeDetails(labels={"a": "m\n1", "b": "m 1"}), **FAST)
+    assert "Model m 1 (b) solved 3 more" in text(payload)
+
+
+# --- three and four models --------------------------------------------------------------------
+
+
+def test_three_models_one_winner():
+    payload = decide(columns(60, range(20), range(50), range(24)), gap=0.1, **FAST)
+    assert payload["outcome"] == "better" and payload["recommended"] == "b"
+    assert [m["arm_id"] for m in payload["models"]] == ["b", "c", "a"]
+    assert [(p["a"], p["b"]) for p in payload["pairs"]] == [("a", "b"), ("a", "c"), ("b", "c")]
+    assert payload["sentences"][0] == (
+        "Model b solved more of these tasks: 50 of 60, against 24 for model c and 20 for model a."
+    )
+
+
+def test_two_tied_leaders_and_a_third_that_is_out():
+    outcomes = columns(200, range(150), set(range(148)) | {198, 199}, range(90))
+    costs = {"a": (2.0, "USD"), "b": (1.0, "USD"), "c": (0.1, "USD")}
+    payload = decide(outcomes, gap=0.1, costs=costs, **FAST)
+    assert payload["outcome"] == "tied"
+    # The cheapest model of all is out, so it isn't the one named.
+    assert payload["recommended"] == "b"
+    assert (
+        "Model c is out: it solved 90 of 200 tasks, against 150 for model a, which is more than luck "
+        "would explain." in payload["sentences"]
+    )
+    # A missing price of a model that is out doesn't matter.
+    del costs["c"]
+    assert decide(outcomes, gap=0.1, costs=costs, **FAST)["recommended"] == "b"
+
+
+def test_three_tied_models_use_costs_least():
+    solved = range(150)
+    costs = {"a": (2.0, "USD"), "b": (1.0, "USD"), "c": (1.0, "USD")}
+    payload = decide(columns(200, solved, solved, solved), gap=0.1, costs=costs, **FAST)
+    assert payload["sentences"][:2] == [
+        "Models a, b and c are tied on these tasks: the differences are smaller than the 10 points you chose.",
+        "Models b and c cost as much as each other, so cost doesn't decide it.",
+    ]
+    assert payload["recommended"] is None
+    costs["c"] = (0.5, "USD")
+    payload = decide(columns(200, solved, solved, solved), gap=0.1, costs=costs, **FAST)
+    assert "Model c costs least, so it is the sensible choice." in payload["sentences"]
+
+
+def test_three_leaders_with_one_open_pair_are_not_settled():
+    # a and b are tied; c disagrees with both on many tasks, so those pairs stay open.
+    base = set(range(100))
+    outcomes = columns(150, base, base, set(range(25, 100)) | set(range(100, 122)))
+    costs = {"a": (1.0, "USD"), "b": (2.0, "USD"), "c": (3.0, "USD")}
+    payload = decide(outcomes, gap=0.1, costs=costs, **FAST)
+    assert [p["result"] for p in payload["pairs"]] == ["tied", "not_settled", "not_settled"]
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["sentences"][1] == (
+        "Models a, b and c solved 100, 100 and 97 of 150 tasks, which isn't enough to separate them "
+        "all or to call a tie."
+    )
+    assert payload["more_tasks"]["assumes_disagreement"] == pytest.approx(48 / 152)
+
+
+def test_four_models_two_out_and_two_open():
+    payload = decide(columns(40, range(30), range(3, 36), range(8), range(6)), gap=0.1, **FAST)
+    assert payload["outcome"] == "not_settled"
+    assert {m["arm_id"] for m in payload["models"] if m["candidate"]} == {"a", "b"}
+    assert text(payload).count("is out") == 2
+
+
+def test_p_values_are_adjusted_for_the_number_of_pairs():
+    two = decide(columns(20, set(), range(6)), gap=0.1, **FAST)
+    three = decide(columns(20, set(), range(6), set()), gap=0.1, **FAST)
+    assert two["outcome"] == "better"
+    first = three["pairs"][0]
+    assert first["p_difference"] == pytest.approx(3 * two["pairs"][0]["p_difference"])
+    assert first["result"] == "not_settled"
+    # An unadjusted tie at 0.0029 stays one after the adjustment; the p-value shows it.
+    tie = decide({**pair(200, 17, 14), "c": pair(200, 0, 0)["a"]}, gap=0.1, **FAST)["pairs"][0]
+    assert tie["p_tie"] > 0.0029 and tie["result"] == "tied"
+
+
+# --- tasks that can't be compared -------------------------------------------------------------
+
+
+def test_tasks_without_a_result_are_left_out_and_counted():
+    outcomes = pair(30, 6, 2)
+    outcomes["b"]["t0005"] = None
+    outcomes["b"]["t0006"] = None
+    del outcomes["a"]["t0007"]
+    details = OutcomeDetails(reasons={"b": {"t0005": "request_failed", "t0006": "no_result"}})
+    payload = decide(outcomes, gap=0.1, details=details, **FAST)
+    assert payload["tasks_compared"] == 27
+    assert payload["left_out"] == {
+        "a": {"no_result": 1, "request_failed": 0}, "b": {"no_result": 1, "request_failed": 1},
+    }
+    assert codes(payload) == ["tasks_left_out", "tasks_not_in_every_run", "few_tasks"]
+    assert "a lacks 1" in payload["warnings"][1]["message"]
+
+
+def test_order_of_arms_and_tasks_changes_nothing():
+    outcomes = columns(40, range(25), range(5, 32), range(12))
+    costs = {"a": (1.0, "USD"), "b": (2.0, "USD"), "c": (0.5, "USD")}
+    expected = json.dumps(decide(outcomes, gap=0.2, costs=costs, **FAST))
+    rng = random.Random(7)
+    for _ in range(3):
+        arms = list(outcomes)
+        rng.shuffle(arms)
+        shuffled = {}
+        for a in arms:
+            tasks = list(outcomes[a].items())
+            rng.shuffle(tasks)
+            shuffled[a] = dict(tasks)
+        assert json.dumps(decide(shuffled, gap=0.2, costs=dict(reversed(costs.items())), **FAST)) == expected
+
+
+def test_swapping_two_models_mirrors_the_result():
+    outcomes = pair(40, 9, 5)
+    one = decide(outcomes, gap=0.2, **FAST)["pairs"][0]
+    other = decide({"a": outcomes["b"], "b": outcomes["a"]}, gap=0.2, **FAST)["pairs"][0]
+    assert other["difference"] == -one["difference"]
+    assert (other["p_difference"], other["p_tie"], other["result"]) == (
+        one["p_difference"], one["p_tie"], one["result"],
+    )
+
+
+# --- size limits and the number of extra tasks ------------------------------------------------
+
+
+def test_above_500_tasks_a_tie_is_never_claimed():
+    payload = decide(pair(501, 0, 0, both=300), gap=0.1, costs={"a": (1.0, "USD"), "b": (2.0, "USD")}, resamples=1)
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["pairs"][0]["p_tie"] is None
+    assert "tie_not_tested" in codes(payload)
+    assert payload["more_tasks"] is None
+    assert "A tie can't be confirmed with more than 500 tasks." in payload["sentences"]
+    # A difference can still be found there.
+    assert decide(pair(501, 40, 10), gap=0.1, resamples=1)["outcome"] == "better"
+
+
+def test_above_500_tasks_only_a_difference_is_planned():
+    payload = decide(pair(600, 90, 80), gap=0.02, resamples=1)
+    assert payload["more_tasks"]["for"] == "difference"
+    assert "more tasks would be needed to find a gap of 2 points." in text(payload)
+
+
+def test_a_tie_that_needs_more_than_500_tasks_is_flagged():
+    payload = decide(pair(20, 4, 1), gap=0.05, **FAST)
+    assert payload["more_tasks"]["for"] == "tie" and payload["more_tasks"]["about"] > 480
+    assert "tie_out_of_reach" in codes(payload)
+    assert "tie_out_of_reach" not in codes(decide(pair(20, 4, 1), gap=0.1, **FAST))
+
+
+def test_enough_tasks_but_still_open_doesnt_promise_one_more_task():
+    payload = decide(pair(100, 14, 5), gap=0.15, **FAST)
+    assert payload["outcome"] == "not_settled"
+    assert payload["more_tasks"]["about"] == 1
+    assert "Roughly" not in text(payload)
+    assert "This many tasks usually settles a gap of 15 points" in text(payload)
+
+
+def test_numerical_failure_of_the_tie_test_is_not_a_tie(monkeypatch):
+    real = verdict.tost_paired_binary_exact
+    monkeypatch.setattr(verdict, "tost_paired_binary_exact", lambda *a, **k: real(*a, **{**k, "max_n": 1}))
+    payload = decide(pair(200, 0, 0), gap=0.1, **FAST)
+    assert payload["outcome"] == "not_settled" and "tie_not_tested" in codes(payload)
+
+
+@pytest.mark.parametrize(
+    ("value", "rounded"),
+    [(1, 1), (9, 9), (10, 10), (99, 99), (100, 100), (101, 110), (214, 220), (991, 1000), (1000, 1000), (1001, 1100)],
+)
+def test_round_up_to_two_significant_digits(value, rounded):
+    assert verdict._round_up(value) == rounded
+
+
+def test_few_tasks_warning_says_when_nothing_could_be_found():
+    assert "too few to find any model better" in decide(pair(5, 5, 0), gap=0.3, **FAST)["warnings"][0]["message"]
+    assert "only a large gap" in decide(pair(6, 5, 0), gap=0.3, **FAST)["warnings"][0]["message"]
+    assert "few_tasks" not in codes(decide(pair(30, 5, 0), gap=0.3, **FAST))
+    assert "interval_without_width" in codes(decide(pair(5, 5, 0), gap=0.3, **FAST))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"gap": 0}, {"gap": 1}, {"gap": -0.1}, {"gap": True}, {"gap": float("nan")}, {"gap": "0.1"},
+        {"gap": 0.1, "alpha": 0.5}, {"gap": 0.1, "alpha": 0},
+        {"gap": 0.1, "costs": {"x": (1.0, "USD")}}, {"gap": 0.1, "costs": {"a": (-1.0, "USD")}},
+        {"gap": 0.1, "costs": {"a": (float("inf"), "USD")}}, {"gap": 0.1, "costs": {"a": (1.0, "")}},
+    ],
+)
+def test_bad_options_are_refused(kwargs):
+    with pytest.raises(ConfigurationError):
+        decide(pair(10, 1, 1), **kwargs)
+
+
+def test_the_gap_has_no_default():
+    with pytest.raises(TypeError):
+        decide(pair(10, 1, 1))
+
+
+def test_bad_outcomes_are_refused():
+    with pytest.raises(ConfigurationError, match="at least two models"):
+        decide({"a": {"t": 1.0}}, gap=0.1)
+    with pytest.raises(ConfigurationError, match="task 't' for 'b'"):
+        decide({"a": {"t": 1.0}, "b": {"t": 0.5}}, gap=0.1)
+
+
+# --- from stored runs -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def make_arm(tmp_path):
+    dataset = write_dataset(tmp_path / "tasks.jsonl", 8)
+
+    def build(arm_id: str, *repetitions: dict, label: str | None = None, data: Path = dataset, metrics=("exact_match", "keyword_coverage"), edit=None):
+        evaluations = []
+        for i, answers in enumerate(repetitions):
+            path = evaluate(data, answers, label or f"model-{arm_id}", tmp_path / f"{arm_id}_{i}.json", metrics)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if edit:
+                edit(payload)
+            evaluations.append(EvaluationResult.from_dict(payload))
+        return ComparisonArm(arm_id=arm_id, label=evaluations[0].model_name, evaluations=evaluations)
+
+    return build
+
+
+def drop_scores(metric: str, *task_ids: str):
+    """Make stored answers look like ones that the metric couldn't mark."""
+    def edit(payload):
+        for item in payload["individual_results"]:
+            if item["id"] in task_ids:
+                del item["metrics"][metric]
+    return edit
+
+
+def test_empty_reply_failed_request_and_unmarked_answer(make_arm):
+    a = make_arm("a", correct_answers(8, wrong=(1,), empty=(2,)))
+    b = make_arm("b", correct_answers(8, missing=(3,)), edit=drop_scores("exact_match", "item_004"))
+    outcomes, details = outcomes_from_arms([b, a], "exact_match")
+    assert list(outcomes) == ["a", "b"]
+    assert outcomes["a"]["item_001"] == outcomes["a"]["item_002"] == 0.0
+    assert outcomes["b"]["item_003"] is None and outcomes["b"]["item_004"] is None
+    payload = decide(outcomes, gap=0.1, details=details, **FAST)
+    assert payload["left_out"] == {"b": {"no_result": 1, "request_failed": 1}}
+    assert payload["metric"] == "exact_match"
+    assert [m["label"] for m in payload["models"]] == ["model-b", "model-a"]
+    assert [m["solved"] for m in payload["models"]] == [6, 4]
+
+
+def test_repetitions_count_by_majority(make_arm):
+    good, bad = correct_answers(8), correct_answers(8, wrong=(1,))
+    three = make_arm("three", good, good, bad)
+    two = make_arm("two", good, bad)
+    outcomes, details = outcomes_from_arms([three, two], "exact_match")
+    assert outcomes["three"]["item_001"] == 1.0  # 2 of 3
+    assert outcomes["two"]["item_001"] == 0.0  # 1 of 2
+    (note,) = [w for w in details.warnings if w["code"] == "repetitions_by_majority"]
+    assert "exactly half counts as not solved" in note["message"] and "odd number" in note["message"]
+    # A repetition without a result isn't counted: 1 of 1 is a majority, none of none is no result.
+    gappy = make_arm("gappy", good, correct_answers(8, missing=(1, 2)))
+    gone = make_arm("gone", correct_answers(8, missing=(2,)), correct_answers(8, missing=(2,)))
+    outcomes, details = outcomes_from_arms([gappy, gone], "exact_match")
+    assert outcomes["gappy"]["item_001"] == 1.0
+    assert outcomes["gone"]["item_002"] is None
+    assert details.reasons["gone"] == {"item_002": "request_failed"}
+
+
+def test_only_a_solved_or_not_metric_is_allowed(make_arm):
+    arms = [make_arm("a", correct_answers(8)), make_arm("b", correct_answers(8))]
+    with pytest.raises(ConfigurationError, match="'keyword_coverage' doesn't. Use exact_match"):
+        outcomes_from_arms(arms, "keyword_coverage")
+    with pytest.raises(ConfigurationError, match="'accuracy' was not computed for every run. Use exact_match"):
+        outcomes_from_arms(arms, "accuracy")
+    arms = [make_arm(x, correct_answers(8), metrics=("keyword_coverage",)) for x in "ab"]
+    with pytest.raises(ConfigurationError, match="Run the tasks again with a metric such as exact_match"):
+        outcomes_from_arms(arms, "keyword_coverage")
+
+
+def test_a_metric_that_breaks_its_promise_or_runs_backwards_is_refused(make_arm, monkeypatch):
+    def half(payload):
+        payload["individual_results"][0]["metrics"]["exact_match"]["score"] = 0.5
+
+    arms = [make_arm("a", correct_answers(8), edit=half), make_arm("b", correct_answers(8))]
+    with pytest.raises(ConfigurationError, match="score other than 0 or 1"):
+        outcomes_from_arms(arms, "exact_match")
+    monkeypatch.setattr(ExactMatchMetric, "higher_is_better", False)
+    with pytest.raises(ConfigurationError, match="'exact_match' doesn't"):
+        outcomes_from_arms(arms, "exact_match")
+
+
+def test_checklist_runs_carry_the_marks_share(make_arm, monkeypatch):
+    for name, kind in (("checklist", "bounded_continuous"), ("checklist_solved", "binary")):
+        fake = type(name, (ExactMatchMetric,), {"name": name, "score_kind": kind})
+        monkeypatch.setitem(METRIC_REGISTRY, name, fake)
+
+    def edit(payload):
+        payload["aggregate_results"]["checklist"] = payload["aggregate_results"]["keyword_coverage"]
+        payload["aggregate_results"]["checklist_solved"] = payload["aggregate_results"]["exact_match"]
+        for item in payload["individual_results"]:
+            if item["metrics"]:
+                item["metrics"]["checklist_solved"] = item["metrics"]["exact_match"]
+                item["metrics"]["checklist"] = {**item["metrics"]["exact_match"], "score": 0.75}
+
+    arms = [make_arm("a", correct_answers(8, empty=(1,)), edit=edit), make_arm("b", correct_answers(8), edit=edit)]
+    outcomes, details = outcomes_from_arms(arms, "checklist_solved")
+    payload = decide(outcomes, gap=0.1, details=details, **FAST)
+    assert {m["arm_id"]: m["marks_share"] for m in payload["models"]} == {
+        "a": pytest.approx(0.75 * 7 / 8), "b": 0.75,
+    }
+    with pytest.raises(ConfigurationError, match="'checklist' doesn't. Use checklist_solved."):
+        outcomes_from_arms(arms, "checklist")
+
+
+def test_runs_that_cant_be_compared_fairly_are_refused(make_arm, tmp_path):
+    other = write_dataset(tmp_path / "other.jsonl", 8, tweak={"item_001": "changed"})
+    arms = [make_arm("a", correct_answers(8)), make_arm("b", correct_answers(8)), make_arm("c", correct_answers(8), data=other)]
+    with pytest.raises(IncompatibleComparisonError, match="a vs c"):
+        outcomes_from_arms(arms, "exact_match")
+    with pytest.raises(ConfigurationError, match="must be unique"):
+        outcomes_from_arms([arms[0], arms[0]], "exact_match")
+    with pytest.raises(ConfigurationError, match="at least two"):
+        outcomes_from_arms(arms[:1], "exact_match")
+
+
+def test_compatibility_warnings_are_passed_on_once(make_arm):
+    def mock(payload):
+        payload["model"]["model_provider"] = "mock"
+
+    arms = [make_arm(x, correct_answers(8), edit=mock) for x in "abc"]
+    _, details = outcomes_from_arms(arms, "exact_match")
+    messages = [w["message"] for w in details.warnings if w["code"] == "mock_provider"]
+    assert len(messages) == 3 == len(set(messages))
+
+
+# --- the docs page ----------------------------------------------------------------------------
+
+
+def test_docs_page_quotes_what_the_code_says():
+    page = (Path(__file__).resolve().parents[1] / "docs" / "verdict.md").read_text(encoding="utf-8")
+    quotes = " ".join(page.replace("\n> ", " ").split())
+    names = OutcomeDetails(labels={"a": "A", "b": "B"})
+    costs = {"a": (0.0021, "USD"), "b": (0.0040, "USD")}
+    for outcomes, prices in [
+        (pair(60, 19, 4, both=29), None),
+        (pair(200, 17, 14), costs),
+        (pair(20, 4, 1), None),
+        ({"a": {}, "b": {}}, None),
+    ]:
+        assert text(decide(outcomes, gap=0.1, details=names, costs=prices, **FAST)) in quotes
+    ahead = decide(pair(300, 16, 3), gap=0.1, details=names, **FAST)["sentences"][1]
+    assert ahead in quotes
+
+
+def test_docs_table_of_tasks_needed():
+    page = (Path(__file__).resolve().parents[1] / "docs" / "verdict.md").read_text(encoding="utf-8")
+    for gap, row in ((0.2, [None, 43, 65, 86]), (0.1, [86, 172, 257, 343]), (0.05, [343, 686, 1028, 1371])):
+        cells = ["-" if v is None else f"{v:,}" for v in row]
+        assert f"| {100 * gap:g} points | {' | '.join(cells)} |" in page
+        for share, expected in zip((10, 20, 30, 40), row, strict=True):
+            if expected is not None:
+                # 98 tasks with share% disagreement, counted as the code does: (b + c + 1) / (n + 2).
+                open_pair = {"only_a": share - 1, "only_b": 0}
+                more = verdict._more_tasks([open_pair], 98, gap, 0.05)
+                assert more["about"] == verdict._round_up(max(1, expected - 98))
