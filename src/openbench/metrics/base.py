@@ -123,7 +123,8 @@ class BaseMetric(ABC):
     #: ``None`` is an error, so every existing metric behaves as before.
     allows_missing_item_result: bool = False
     #: Whether the metric compares with ``expected_answer`` (v0.6.0). A metric that needs one is
-    #: refused, before any request is made, on a dataset where some task has none.
+    #: refused, before any request is made, on a dataset where some task has none and
+    #: ``has_own_reference`` is false for it.
     needs_reference: bool = True
     #: Whether the metric reads ``metadata.checklist`` (v0.6.0). Refused in the same way.
     needs_checklist: bool = False
@@ -140,14 +141,27 @@ class BaseMetric(ABC):
             optional_dependencies=list(cls.optional_dependencies),
         )
 
+    def has_own_reference(self, record: DatasetRecord) -> bool:
+        """Whether this metric can score ``record`` without an ``expected_answer`` (v0.6.0).
+
+        For a metric that can read what it needs from the record's metadata instead, such as
+        ``answer_pattern`` for ``regex_match``. The default is ``False``.
+        """
+        return False
+
     def check_records(self, records: Sequence[DatasetRecord]) -> None:
         """Raise ``ConfigurationError`` if this metric can't score these records (v0.6.0).
 
         Called with the selected records before any request is made. The default goes by
-        ``needs_reference`` and ``needs_checklist``. Override it for a finer rule.
+        ``needs_reference``, ``has_own_reference`` and ``needs_checklist``. Override it for a
+        finer rule.
         """
         if self.needs_reference:
-            without = [record.id for record in records if not record.has_reference]
+            without = [
+                record.id
+                for record in records
+                if not record.has_reference and not self.has_own_reference(record)
+            ]
             if without:
                 raise ConfigurationError(
                     f"Metric '{self.name}' needs an expected answer, but {len(without)} of "

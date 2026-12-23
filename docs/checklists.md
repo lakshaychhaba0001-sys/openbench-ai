@@ -53,18 +53,27 @@ still needs an `expected_answer`.
 
 ## Which metrics can score these tasks
 
-`exact_match`, `accuracy`, `keyword_coverage` and every other metric that compares with an
-expected answer can't score a task that has none. OpenBench stops with an error before the first
-request, so nothing is spent and no run is stored. That includes a dataset where only some of the
-tasks have no answer: the message says how many. The three metrics above are also the default, so
-choose the metrics yourself for these tasks.
+A metric that compares with an expected answer can't score a task that has none. OpenBench stops
+with an error before the first request, so nothing is spent and no run is stored. That includes a
+dataset where only some of the tasks have no answer: the message says how many. The default
+metrics are `exact_match`, `accuracy` and `keyword_coverage`, so choose the metrics yourself for
+these tasks.
+
+Four metrics can also work from a field of their own in `metadata`, and then accept the task:
+
+| Metric | Field |
+| --- | --- |
+| `exact_match` | `accepted_answers` |
+| `keyword_coverage` | `keywords` |
+| `regex_match` | `answer_pattern` |
+| `structured_output` | `required_keys`, `field_types` or `expected_schema` |
 
 [`llm_judge`](llm_judge.md) needs no expected answer. It gives one overall score and doesn't read
 the checklist.
 
 A custom metric is refused in the same way, unless its class sets `needs_reference = False`. Set
-`needs_checklist = True` on a metric that reads `record.checklist`, or override `check_records`
-for a finer rule.
+`needs_checklist = True` on a metric that reads `record.checklist`. If the metric can work from
+another field, override `has_own_reference`.
 
 ## How marks become a result
 

@@ -250,6 +250,19 @@ def test_a_mixed_dataset_is_refused_with_the_right_count(tmp_path) -> None:
         evaluator.check_dataset(dataset)
 
 
+@pytest.mark.parametrize(("metric", "field"), [
+    ("exact_match", {"accepted_answers": ["yes"]}), ("keyword_coverage", {"keywords": ["yes"]}),
+    ("regex_match", {"answer_pattern": "yes"}), ("structured_output", {"required_keys": ["yes"]}),
+])
+def test_a_metric_with_its_own_field_accepts_the_task_and_counts_only_the_others(tmp_path, metric, field) -> None:
+    own = _task("own", metadata={"checklist": CHECKLIST, **field})
+    create_metric(metric).check_records(_load(tmp_path, own, _plain("m1")).records)
+    with pytest.raises(ConfigurationError, match=r"but 1 of 3 task\(s\) have none \(for example 'support_001'\)"):
+        create_metric(metric).check_records(_load(tmp_path, own, TASK, _plain("m1")).records)
+    with pytest.raises(ConfigurationError, match="'accuracy' needs an expected answer"):
+        create_metric("accuracy").check_records(_load(tmp_path, own).records)
+
+
 def test_tasks_that_are_filtered_out_do_not_count(tmp_path) -> None:
     dataset = _load(tmp_path, _plain("m1"), TASK)
     config = EvaluationConfig(metric_names=["exact_match"], categories=["maths"])

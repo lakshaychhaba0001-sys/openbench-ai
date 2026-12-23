@@ -27,6 +27,9 @@ class ExactMatchMetric(BaseMetric):
     def __init__(self, normalization: NormalizationConfig | None = None) -> None:
         self.normalization = normalization or NormalizationConfig()
 
+    def has_own_reference(self, record: DatasetRecord) -> bool:
+        return bool(record.accepted_answers)
+
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         """Compare normalized expected answer (and any accepted alternatives) with response text."""
         norm_expected = normalize_text(record.expected_answer, self.normalization)
