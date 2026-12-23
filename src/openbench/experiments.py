@@ -37,7 +37,13 @@ from openbench.integrity import (
     compute_dict_sha256,
     compute_file_sha256,
 )
-from openbench.judging import judge_metrics, judge_options, judge_plans, why_not_limited
+from openbench.judging import (
+    judge_metrics,
+    judge_options,
+    judge_plans,
+    no_key_note,
+    why_not_limited,
+)
 from openbench.lineage import (
     GROUP_INDEX_SCHEMA_VERSION,
     RUN_SCHEMA_VERSION,
@@ -1609,6 +1615,13 @@ def _with_judge_key_variable(config: EvaluationConfig, api_key_env: str | None) 
         if not api_key_env:
             raise JudgeKeyVariableError("the judge's API key variable must have a name")
         if not unnamed:
+            # A judge that got no key by itself, because its address isn't its provider's own.
+            for name in judge_metrics(config.metric_names):
+                options = judge_options(config, name)
+                provider = str(options.get("provider") or "openai_compatible").strip().lower()
+                if options.get("model") and no_key_note("", provider, options.get("endpoint"), option=""):
+                    unnamed[name] = (provider, options.get("endpoint"))
+        if not unnamed:
             raise JudgeKeyVariableError(
                 "this run doesn't record that its judge had a key variable of its own, so there is "
                 "none to name. Leave the option out."
@@ -1618,10 +1631,12 @@ def _with_judge_key_variable(config: EvaluationConfig, api_key_env: str | None) 
                 "this run used judges at different providers or endpoints, and one key variable can't "
                 "be right for all of them. Start a new run instead; cached answers are used again."
             )
+        # Set where the options are written: checklist_solved can take those of checklist.
+        used = [judge_options(config, name) for name in unnamed]
         return replace(
             config,
             metric_options={
-                name: {**options, "api_key_env": api_key_env} if options.get("api_key_env") == "[REDACTED]" else options
+                name: {**options, "api_key_env": api_key_env} if options in used else options
                 for name, options in config.metric_options.items()
             },
         )
