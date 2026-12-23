@@ -644,22 +644,6 @@ v0.5.0: read-only local web dashboard for runs, repeat groups and saved reports.
 | `--allow-remote` |  |  |  | Allow listening on a non-loopback address (exposes your results). |
 | `--open` |  |  |  | Open the dashboard in your default browser. |
 
-## `openbench validate-dataset`
-
-Validate a JSONL dataset file or directory of JSONL files.
-
-| Argument | Required | Default | Choices | Help |
-| :--- | :---: | :--- | :--- | :--- |
-| `dataset_path` | yes |  |  | Path to a JSONL dataset file or directory. |
-| `--quality-checks` |  |  |  | *(v0.4.0)* also run the read-only dataset quality audit (exit 1 only for error findings). |
-| `--output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report to this file. |
-| `--format` |  |  | `json`, `markdown`, `csv`, `html` | *(v0.4.0)* with --quality-checks, override the format inferred from --output (.md or .markdown for Markdown, .csv for CSV, .html or .htm for HTML, otherwise JSON). v0.6.0: HTML writes a self-contained audit. |
-| `--near-duplicate-threshold` |  | `0.85` |  | *(v0.4.0)* DQ003 Jaccard threshold. |
-| `--metrics` |  |  |  | *(v0.4.0)* metric names to check (DQ008). |
-| `--near-duplicate-method` |  | `lexical` | `lexical`, `semantic` | v0.5.0: 'semantic' adds an embedding pass that finds paraphrases (needs the 'semantic' extra). |
-| `--embedding-model` |  | `sentence-transformers/all-MiniLM-L6-v2` |  | v0.5.0: local sentence-transformers model for --near-duplicate-method semantic. |
-| `--semantic-threshold` |  | `0.9` |  | v0.5.0: cosine threshold for semantic DQ003. |
-
 ## `openbench suite`
 
 v0.6.0: Keep a test in a file, run it the same way every time and compare its models.
@@ -689,6 +673,22 @@ v0.6.0: Compare the models of the suite's last run. Calls no model.
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
 | `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |
+
+## `openbench validate-dataset`
+
+Validate a JSONL dataset file or directory of JSONL files.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `dataset_path` | yes |  |  | Path to a JSONL dataset file or directory. |
+| `--quality-checks` |  |  |  | *(v0.4.0)* also run the read-only dataset quality audit (exit 1 only for error findings). |
+| `--output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report to this file. |
+| `--format` |  |  | `json`, `markdown`, `csv`, `html` | *(v0.4.0)* with --quality-checks, override the format inferred from --output (.md or .markdown for Markdown, .csv for CSV, .html or .htm for HTML, otherwise JSON). v0.6.0: HTML writes a self-contained audit. |
+| `--near-duplicate-threshold` |  | `0.85` |  | *(v0.4.0)* DQ003 Jaccard threshold. |
+| `--metrics` |  |  |  | *(v0.4.0)* metric names to check (DQ008). |
+| `--near-duplicate-method` |  | `lexical` | `lexical`, `semantic` | v0.5.0: 'semantic' adds an embedding pass that finds paraphrases (needs the 'semantic' extra). |
+| `--embedding-model` |  | `sentence-transformers/all-MiniLM-L6-v2` |  | v0.5.0: local sentence-transformers model for --near-duplicate-method semantic. |
+| `--semantic-threshold` |  | `0.9` |  | v0.5.0: cosine threshold for semantic DQ003. |
 
 ## `openbench verdict`
 
