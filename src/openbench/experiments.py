@@ -437,8 +437,13 @@ class ExperimentManager:
         eval_result: EvaluationResult,
         execution_origin: str = "external_responses_evaluated",
         run_id: str | None = None,
+        execution_details: dict[str, Any] | None = None,
     ) -> ExperimentRecord:
-        """Record an evaluation of externally supplied responses into the experiment store with honest provenance."""
+        """Record an evaluation of externally supplied responses into the experiment store with honest provenance.
+
+        v0.6.0: ``execution_details`` says more about where the responses came from. It is stored in
+        ``execution_configuration``, beside the origin.
+        """
         from openbench import __version__
 
         if execution_origin not in {"external_responses_evaluated", "manually_imported"}:
@@ -502,7 +507,7 @@ class ExperimentManager:
             is_mock_provider=False,
             metric_configuration=redact_sensitive_data(eval_result.config),
             generation_configuration=redact_sensitive_data(response_set.inference_config),
-            execution_configuration={"execution_origin": execution_origin},
+            execution_configuration={**(execution_details or {}), "execution_origin": execution_origin},
             openbench_version=__version__,
             environment_metadata=self._environment_metadata(),
             run_dir=str(run_dir),

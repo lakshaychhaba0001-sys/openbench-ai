@@ -26,7 +26,7 @@ from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, collect_item_scores
 from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
-from openbench.spend import arm_spend
+from openbench.spend import NOT_MEASURED, arm_spend
 from openbench.stats import BINARY_EXACT_MAX_N
 from openbench.verdict import CostView, _names, _points, decide, describe, outcomes_from_arms
 
@@ -94,8 +94,11 @@ def verdict_report(
         "review_sha256": checked["sha256"] if checked else None,
     }
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
+    payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
+    notes = _user_notes(arms)
     return {
         **payload,
+        **({"user_notes": notes} if notes else {}),
         "runs": [
             {**by_id[a].summary(), "tasks_with_result": sum(v is not None for v in outcomes[a].values())}
             for a in order
@@ -114,19 +117,40 @@ def _warning(code: str, message: str) -> dict[str, str]:
     return {"code": code, "message": message}
 
 
+def _user_notes(arms: Sequence[ComparisonArm]) -> dict[str, str]:
+    """What the user wrote about answers they pasted in, by arm."""
+    found = {}
+    for arm in arms:
+        texts = [(run.get("execution_configuration") or {}).get("user_note") for run in arm.run_records]
+        texts = [text for text in dict.fromkeys(texts) if isinstance(text, str) and text.strip()]
+        if texts:
+            found[arm.arm_id] = "; ".join(texts)
+    return found
+
+
 def _spend_warnings(
     payload: Mapping[str, Any], spend: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, str]]:
     """Say why a cost that the table shows wasn't used."""
     names = _names(payload)
     partly = [names[a] for a in names if spend[a]["cost_note"] and spend[a]["cost_per_task"] is not None]
-    if not partly or payload["outcome"] != "tied":
+    never = [names[a] for a in names if spend[a]["cost_note"] == NOT_MEASURED]
+    if payload["outcome"] != "tied":
         return []
-    return [_warning(
-        "cost_partly_known",
-        f"The cost of {', '.join(partly)} is only partly known, because some answers have no price or no "
-        "token counts. So it isn't used to say which model costs less.",
-    )]
+    out = []
+    if partly:
+        out.append(_warning(
+            "cost_partly_known",
+            f"The cost of {', '.join(partly)} is only partly known, because some answers have no price or no "
+            "token counts. So it isn't used to say which model costs less.",
+        ))
+    if never:
+        out.append(_warning(
+            "cost_not_measured",
+            f"The cost of {', '.join(never)} wasn't measured, because OpenBench didn't request the answers. So "
+            "cost can't decide between the tied models.",
+        ))
+    return out
 
 
 def _judges(arms: Sequence[ComparisonArm], metric: str) -> list[str]:
@@ -399,13 +423,15 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
         per_solved = _money(s["cost_per_solved"], s["currency"])
         if s["cost_per_solved_note"] == "none solved" and s["cost_per_task"] is not None:
             per_solved = "none solved"
+        # Prices could still fill an "n/a". Nothing can fill these, so they say so.
+        measured = s["cost_note"] != NOT_MEASURED
         rows.append([
             names[m["arm_id"]],
             f"{m['solved']} of {m['tasks']} ({_percent(m['solved_rate'])})",
             *([_percent(m["marks_share"])] if marks else []),
-            _money(s["cost_per_task"], s["currency"]),
-            per_solved,
-            _seconds(s["median_seconds"]),
+            _money(s["cost_per_task"], s["currency"]) if measured else NOT_MEASURED,
+            per_solved if measured else NOT_MEASURED,
+            _seconds(s["median_seconds"]) if measured or s["timed_answers"] else NOT_MEASURED,
         ])
     headers = ["Model", "Solved", *(["Marks"] if marks else []), "Cost per task", "Cost per solved task", "Typical time"]
     out.append(("table", headers, rows, set(range(1, len(headers)))))
@@ -429,12 +455,18 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
         notes.append("Tasks were run more than once. Cost and time count every repetition as one answer.")
     for s in p["spend"]:
         name = names[s["arm_id"]]
-        if s["cost_note"]:
+        if s["cost_note"] == NOT_MEASURED:
+            what = "Cost" if s["timed_answers"] else "Cost and time"
+            notes.append(f"{what} of {name}: not measured, because OpenBench didn't request these answers.")
+        elif s["cost_note"]:
             notes.append(f"Cost of {name}: {s['cost_note']}.")
         elif "estimated" in s["token_source"]:
             notes.append(f"Cost of {name}: rough, because its token counts were estimated, not reported.")
         if s["cached_answers"] and not s["timed_answers"]:
             notes.append(f"Time of {name}: not known, because every answer came from the cache.")
+        if s["arm_id"] in p.get("user_notes", {}):
+            notes.append(f"Note on {name}, written by the person who added its answers and not checked: "
+                         f"\"{p['user_notes'][s['arm_id']]}\"")
     judge = [f"{_money(s['judge_cost'], s['judge_currency'])} for all answers of {names[s['arm_id']]}"
              for s in p["spend"] if s["judge_cost"] is not None]
     if judge:

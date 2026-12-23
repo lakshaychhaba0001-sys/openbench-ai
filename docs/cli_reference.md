@@ -551,6 +551,27 @@ Analyse validated annotations (win rates, agreement, optional Elo).
 | `--output` |  |  |  | Write the report to this file instead of stdout. |
 | `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. If omitted, infer it from --output (.md, .markdown, .csv, .json, .html or .htm). Stdout and filenames without a recognized extension default to JSON. v0.6.0: HTML writes a self-contained, unblinded report. |
 
+## `openbench paste`
+
+v0.6.0: Paste a model's answers from a chat window and store them as a run. Needs no API key.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL dataset. |
+| `--model-name` | yes |  |  | v0.6.0: The name of the model whose answers you paste, as you want to see it in reports. |
+| `--model-version` |  |  |  | v0.6.0: Its version, if you know it (default: the day you started). |
+| `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json). |
+| `--redo` |  | `[]` |  | v0.6.0: Ask for these tasks again, for example after a wrong paste. |
+| `--note` |  |  |  | v0.6.0: A remark about what this took, such as "about 10%% of my weekly limit". Reports show it as your own words. Without it you are asked once at the end. |
+| `--end-line` |  |  |  | v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line. |
+| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: accuracy when every task has an expected answer; for tasks with a checklist, checklist_solved and checklist if you name a judge model, otherwise none, so that people can mark them). |
+| `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
+| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
+| `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--pricing-file` |  |  |  | v0.6.0: Read the judge model's token prices from a JSON file keyed by model name. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+
 ## `openbench review`
 
 v0.6.0: let people mark checklist answers without knowing which model wrote them, and check the judge against them.

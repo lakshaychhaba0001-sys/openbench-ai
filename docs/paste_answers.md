@@ -1,0 +1,123 @@
+# Compare models without an API key
+
+You can use a model through a chat subscription and still test it on your own tasks. OpenBench
+shows you one task at a time. You copy it into the chat, paste the answer back, and OpenBench keeps
+the books. When you have done this for two models, `openbench verdict` compares them.
+
+*New in v0.6.0, not yet on PyPI.*
+
+## Step by step
+
+**1. Write your tasks** as [text files in a folder](task_folders.md). If a task has one right
+answer, add an answer file. Then no judge is needed.
+
+**2. Paste the first model's answers:**
+
+```bash
+openbench paste --tasks my_tasks/ --model-name "Model A"
+```
+
+For each task you see the text to copy:
+
+```text
+========================================================================
+Task 2 of 3: refund    (answers of Model A)
+========================================================================
+A customer was charged 40 euros twice. How much do we owe them? Reply with the amount only.
+------------------------------------------------------------------------
+Paste the answer of Model A to this task.
+Then press Enter, and type /end on a line of its own.
+Or type /skip (no answer), /back (the task before this one) or /stop (go on another time).
+```
+
+Start a **new chat for every task**. In one long chat, the model sees your earlier tasks and its
+own earlier answers, and that changes the result.
+
+**3. Do the same for the second model**, with another `--model-name`. At the end you get the command
+that compares the two:
+
+```bash
+openbench verdict --runs run_<a> run_<b> --metric accuracy --gap 0.1
+```
+
+[The verdict](verdict.md) explains the gap and the result. A handful of tasks can rarely settle
+anything, so plan for more than a few.
+
+## Stop and go on
+
+Every answer is saved as soon as you finish it. Type `/stop`, press Ctrl+C or close the window, and
+run the same command later: it asks only for the tasks that are still open. An answer you were in
+the middle of isn't saved.
+
+The answers are in `pasted_answers/`, in one file per model. `--answers FILE` chooses another place.
+`openbench evaluate --responses` reads these files too.
+
+## If something went wrong
+
+| You want to | Do this |
+| --- | --- |
+| Fix the answer you just gave | Type `/back` at the next task |
+| Fix an earlier answer, even after the end | Add `--redo NAME` with the name of the task |
+| Leave a task without an answer | Type `/skip` |
+| Leave a saved answer as it is, after `/back` or `--redo` | Type `/keep` |
+
+These words count only before the answer starts. After that, only `/end` does, and everything else
+is part of the answer. If an answer has a line with `/end` in it, choose another word with
+`--end-line`.
+
+A pasted answer can easily land in the wrong place, so OpenBench asks before it saves a text that
+
+- is the task itself, or starts with it;
+- you already pasted for another task;
+- you already pasted as the answer of another model to these tasks.
+
+It asks only when the text is long enough (40 characters) that this is unlikely to be chance. After
+each answer it shows the name of the task and the first and last line it saved.
+
+**If you change the text of a task** after answering it, the task is asked again. Other answers are
+kept. All models have to be stored for the same version of the tasks, so run the command again for
+each model after any change to the folder, also to an answer or a checklist. OpenBench tells you when
+a model was stored before the change. Without that step, `verdict` refuses the runs and says that
+their dataset checksums differ.
+
+## How the answers are scored
+
+| Your tasks have | What happens |
+| --- | --- |
+| An expected answer | `accuracy`: is the expected answer somewhere in the reply? Ask for short answers, or choose another metric with `--metrics`. |
+| A [checklist](checklists.md), and you name a judge | A judge model marks each point, with `checklist_solved` and `checklist`. |
+| A checklist, and no judge | The answers are stored without a score, for people to mark. |
+| Some one, some the other | Put them in two folders. No metric can score both kinds. |
+
+**With a judge model.** A judge is called through a provider. One that runs on your own computer
+needs no key either, for example with [Ollama](ollama.md):
+
+```bash
+openbench paste --tasks my_tasks/ --model-name "Model A" --judge-model ollama=JUDGE
+```
+
+You can add the judge later. Run the command again for each model with `--judge-model`: your answers
+are already there, so it only marks them. If the judge fails, nothing is lost.
+
+**By hand.** [`openbench review`](checking_the_judge.md) shows you the answers without the names of
+the models and gives you a sheet to fill in. Its report says how many of the tasks each model solved.
+It doesn't give a verdict: for that, the tasks need an expected answer or a judge.
+
+## What to keep in mind
+
+- **Cost and time say "not measured".** OpenBench can't see your subscription. At the end you can
+  write down what the test took, such as "about 10% of my weekly limit". The verdict shows this as
+  your own words and doesn't use it. `--note TEXT` sets or changes it.
+- **A chat isn't the plain model.** The app may add its own instructions, your saved preferences, web
+  search or files. That is fine if you want to know which app to use. It says less about the
+  model behind an API. Use the same settings for every task and every model.
+- **Skip only when there is no answer.** A skipped task is left out and not counted against the model.
+  If you skip bad answers, the result is wrong. Paste a refusal like any other answer.
+- **Paste answers as they are**, without corrections.
+- **Your tasks go to the company behind the chat** when you paste them there. OpenBench itself sends
+  nothing, unless you name a judge model at a hosted provider.
+- One answer per task is stored for each model. Repeated answers aren't supported here.
+
+The run is marked `manually_imported`, so it can never be mistaken for one that OpenBench ran itself.
+Its version is the day you started, because a chat rarely says which version answers. Give it with
+`--model-version` if you know it.

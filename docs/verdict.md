@@ -163,7 +163,8 @@ every pair of them is tied, they are tied. In every other case the result is "no
 `decide` returns plain data that can be stored as JSON. `describe(verdict)` gives the sentences
 again from that data. The JSON report has the same fields, plus `runs`, `spend`
 ([what each field means](performance_monitoring.md)), `differences`, `judges`, `review` and
-`provenance`. The less obvious fields:
+`provenance`. If someone
+[pasted the answers in](paste_answers.md) and wrote a note, `user_notes` has it. The less obvious fields:
 
 | Field | Meaning |
 | --- | --- |

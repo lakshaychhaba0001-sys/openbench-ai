@@ -10,6 +10,7 @@ Assumptions:
 * A failed request has no answer and no token counts. It is counted, but adds no cost and isn't
   part of any average.
 * An unknown amount stays unknown (``None``). It is never counted as zero.
+* An imported answer has a cost only if token counts came with it. Prices alone can't give it one.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult
     from openbench.experiments import ExperimentManager
     from openbench.paired import ComparisonArm
+
+#: ``cost_note`` of answers that were pasted or imported without any token counts.
+NOT_MEASURED = "not measured"
 
 #: Metrics that can share one judge. The same calls must not be counted twice.
 _SHARED_JUDGE_METRICS = ("checklist_solved", "checklist")
@@ -211,6 +215,11 @@ def arm_spend(
         cost_note = "different currencies"
     elif not amounts:
         cost_note = "no prices" if tokens_in or unpriced_run else "no token counts"
+        # OpenBench didn't request these answers, so asking for prices would lead nowhere.
+        if not tokens_in and arm.run_records and all(
+            record.get("execution_origin") == "manually_imported" for record in arm.run_records
+        ):
+            cost_note = NOT_MEASURED
     elif len(amounts) < answers:
         cost_note = "some answers have no price or no token counts"
 

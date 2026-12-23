@@ -1,0 +1,279 @@
+"""``openbench paste``: compare models from a chat window, without an API key (v0.6.0)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from openbench.dataset import Dataset
+    from openbench.evaluator import EvaluationConfig
+    from openbench.metrics import BaseMetric
+    from openbench.paste import AnswerFile
+
+NAME = "paste"
+
+_INTRO = """\
+Open {model} in your browser or app. For each task:
+  1. start a new chat, so that earlier tasks can't influence the answer;
+  2. copy the task from here into the chat;
+  3. copy the whole answer back.
+Every answer is saved at once in {path}.
+You can stop at any time. The same command goes on where you stopped."""
+
+
+def register(subparsers: Any) -> None:
+    from openbench.cli import _add_judge_arguments
+
+    parser = subparsers.add_parser(
+        NAME,
+        help="v0.6.0: Paste a model's answers from a chat window and store them as a run. Needs no API key.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  openbench paste --tasks my_tasks/ --model-name \"Model A\"\n"
+            "  openbench paste --tasks my_tasks/ --model-name \"Model A\" --redo refund\n"
+            "  openbench paste --tasks my_tasks/ --model-name \"Model A\" --judge-model ollama=JUDGE"
+        ),
+    )
+    parser.add_argument("--tasks", required=True, metavar="PATH",
+                        help="v0.6.0: Your tasks: a folder of text files, or a JSONL dataset.")
+    parser.add_argument("--model-name", required=True, metavar="NAME",
+                        help="v0.6.0: The name of the model whose answers you paste, as you want to see it in reports.")
+    parser.add_argument("--model-version", default=None, metavar="TEXT",
+                        help="v0.6.0: Its version, if you know it (default: the day you started).")
+    parser.add_argument("--answers", default=None, metavar="FILE",
+                        help="v0.6.0: The file that keeps the answers while you work "
+                             "(default: pasted_answers/TASKS/MODEL.json).")
+    parser.add_argument("--redo", nargs="+", default=[], metavar="TASK",
+                        help="v0.6.0: Ask for these tasks again, for example after a wrong paste.")
+    parser.add_argument("--note", default=None, metavar="TEXT",
+                        help="v0.6.0: A remark about what this took, such as \"about 10%% of my weekly limit\". "
+                             "Reports show it as your own words. Without it you are asked once at the end.")
+    parser.add_argument("--end-line", default=None, metavar="TEXT",
+                        help="v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line.")
+    parser.add_argument("--metrics", nargs="+", default=None,
+                        help="v0.6.0: Metrics to score with (default: accuracy when every task has an expected "
+                             "answer; for tasks with a checklist, checklist_solved and checklist if you name a "
+                             "judge model, otherwise none, so that people can mark them).")
+    _add_judge_arguments(parser)
+    parser.add_argument("--pricing-file", default=None, metavar="FILE",
+                        help="v0.6.0: Read the judge model's token prices from a JSON file keyed by model name.")
+    parser.add_argument("--experiments-dir", default=None,
+                        help="v0.6.0: Directory of the stored runs (default: experiments).")
+
+
+def handle(args: argparse.Namespace) -> int:
+    from openbench.dataset import DatasetLoader
+    from openbench.experiments import ExperimentManager
+    from openbench.imported import make_evaluator, store_imported_answers
+    from openbench.judging import JudgeOptionError
+    from openbench.paste import END_LINE, PasteSession, files_beside, prompts_differ
+
+    dataset = DatasetLoader.load(args.tasks)
+    try:
+        config = _scoring(args, dataset)
+        read = _reader()
+        end_line = END_LINE if args.end_line is None else args.end_line.strip()
+        if not end_line or "\n" in end_line:
+            raise _UsageError("--end-line must be one line that isn't empty.")
+        unknown = [task for task in args.redo if task not in dataset.record_map]
+        if unknown:
+            raise _UsageError(f"--redo names a task that isn't in {args.tasks}: {', '.join(unknown)}.")
+        file = _answer_file(args, dataset)
+    except (JudgeOptionError, _UsageError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    # Anything that would stop the scoring has to stop here, before someone pastes for an hour.
+    evaluator = make_evaluator(config)
+    evaluator.check_dataset(dataset)
+
+    records = dataset.records
+    changed = prompts_differ(file, records)
+    if changed:
+        print(f"The text of these tasks changed since you answered them, so they are asked again: {', '.join(changed)}.")
+    done = sum(file.is_done(r) for r in records)
+    if done < len(records) or args.redo:
+        print(_INTRO.format(model=file.model_name, path=file.path))
+        if done:
+            print(f"Done so far: {done} of {len(records)} tasks.")
+    others = files_beside(file)
+    session = PasteSession(file, records, read=read, write=print, others=others, end_line=end_line)
+    try:
+        if not session.ask_all(args.redo):
+            _say_where_it_stands(file, dataset)
+            return 0
+        if args.note is not None:
+            file.note = args.note.strip()
+            file.save()
+        elif any(file.answer(r) is not None for r in records):
+            session.ask_note()
+    except (EOFError, KeyboardInterrupt):
+        print("\nAn answer you hadn't finished isn't saved.")
+        _say_where_it_stands(file, dataset)
+        return 1
+
+    answers = file.response_set(dataset)
+    if not answers.responses:
+        print("Every task was skipped, so there is nothing to store. Use --redo with the names of tasks to answer them.")
+        return 1
+    print()
+    if config is not None and args.judge_model:
+        print("The judge model marks the answers now. If this fails, they stay saved: run the same command again.")
+    run_id, is_new, warnings = store_imported_answers(
+        ExperimentManager(experiments_root=args.experiments_dir), dataset, answers, evaluator,
+        {"answers_from": "pasted by hand", **({"user_note": file.note} if file.note else {})},
+    )
+    for warning in warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
+    file.stored = {"run_id": run_id, "tasks_checksum": dataset.checksum, "scoring": _scoring_key(evaluator.config)}
+    file.save()
+    skipped = len(records) - len(answers.responses)
+    print(f"{'Stored' if is_new else 'Nothing changed. These answers are already stored'} as {run_id}: "
+          f"{len(answers.responses)} of {len(records)} tasks answered{f', {skipped} skipped' if skipped else ''}. "
+          "Cost and time: not measured.")
+    print(_next_step(args, file, others, evaluator.metrics))
+    return 0
+
+
+class _UsageError(ValueError):
+    """A wrong option. The command exits with code 2."""
+
+
+def _scoring(args: argparse.Namespace, dataset: Dataset) -> EvaluationConfig | None:
+    """How to score the answers, or ``None`` to store them for people to mark."""
+    from openbench.evaluator import EvaluationConfig
+    from openbench.judging import CHECKLIST_METRICS, judge_metrics, require_judge_model, with_judge
+
+    with_checklist = sum(bool(r.checklist) for r in dataset.records)
+    with_answer = sum(r.has_reference for r in dataset.records)
+    judge = any(v is not None for v in (args.judge_model, args.judge_endpoint, args.judge_api_key_env, args.pass_mark))
+    if args.metrics:
+        names = list(args.metrics)
+    elif with_checklist == len(dataset):
+        if not judge:
+            if args.pricing_file is not None:
+                raise _UsageError("--pricing-file gives the judge's prices here. Name the judge with --judge-model.")
+            return None
+        names = list(CHECKLIST_METRICS)
+    elif with_answer == len(dataset):
+        names = ["accuracy"]
+    else:
+        raise _UsageError(
+            f"{with_checklist} of {len(dataset)} tasks have a checklist and {with_answer} have an expected answer, so "
+            "no metric can score all of them. Put the two kinds in separate folders and paste each on its own, or "
+            "choose a metric with --metrics."
+        )
+    config = with_judge(
+        EvaluationConfig(metric_names=names), model=args.judge_model, endpoint=args.judge_endpoint,
+        api_key_env=args.judge_api_key_env, pass_mark=args.pass_mark, pricing_file=args.pricing_file,
+    )
+    if args.pricing_file is not None and not judge_metrics(config.metric_names):
+        raise _UsageError("--pricing-file gives the judge's prices here, and no selected metric uses a judge.")
+    require_judge_model(config)
+    return config
+
+
+def _reader() -> Callable[[], str]:
+    """Read lines from the terminal or from a pipe.
+
+    Without line editing, a terminal cuts every line after 1,024 characters on macOS and 4,096 on
+    Linux, and says nothing. Importing ``readline`` makes ``input`` read without that limit, but
+    only when the output goes to the terminal too.
+    """
+    if os.name == "posix" and sys.stdin.isatty():
+        try:
+            import readline
+        except ImportError:
+            readline = None  # type: ignore[assignment]
+        if readline is None or not sys.stdout.isatty():
+            why = "this Python was built without 'readline'" if readline is None else "its output is redirected"
+            raise _UsageError(
+                f"'openbench paste' can't read from this terminal, because {why}. Long lines would be cut off "
+                "without a warning."
+            )
+        readline.set_auto_history(False)
+    return input
+
+
+def _answer_file(args: argparse.Namespace, dataset: Dataset) -> AnswerFile:
+    """Open the answer file of this model, or prepare a new one."""
+    from datetime import date
+    from pathlib import Path
+
+    from openbench.cli import _slugify
+    from openbench.paste import AnswerFile
+
+    name = " ".join(args.model_name.split())
+    if not name:
+        raise _UsageError("--model-name must not be empty.")
+    path = Path(args.answers) if args.answers else Path("pasted_answers", _slugify(dataset.name), f"{_slugify(name)}.json")
+    if not path.exists():
+        version = (args.model_version or "").strip() or f"pasted {date.today().isoformat()}"
+        return AnswerFile(path, name, version, dataset.name)
+    file = AnswerFile.load(path)
+    if file.model_name != name:
+        raise _UsageError(
+            f"{path} holds the answers of {file.model_name!r}, not {name!r}. Write the name as before, or "
+            "name another file with --answers."
+        )
+    if file.tasks_name != dataset.name:
+        raise _UsageError(f"{path} holds answers to the tasks {file.tasks_name!r}. Name another file with --answers.")
+    if args.model_version and args.model_version.strip():
+        file.model_version = args.model_version.strip()
+    return file
+
+
+def _scoring_key(config: EvaluationConfig) -> list[Any]:
+    """What has to be the same for two runs to be compared. A judge's prices don't."""
+    from openbench.judging import comparable_options
+
+    options = config.to_dict().get("metric_options", {})
+    return [sorted(config.metric_names), {name: comparable_options(value) for name, value in options.items()}]
+
+
+def _say_where_it_stands(file: AnswerFile, dataset: Dataset) -> None:
+    done = sum(file.is_done(r) for r in dataset.records)
+    print(f"{done} of {len(dataset)} tasks done, saved in {file.path}. Run the same command again to go on.")
+
+
+def _next_step(
+    args: argparse.Namespace, file: AnswerFile, others: list[AnswerFile], metrics: list[BaseMetric]
+) -> str:
+    """The command that comes next, with the other models that were pasted for these tasks."""
+    assert file.stored is not None
+    same_tasks = [o for o in others if o.stored and o.stored.get("tasks_checksum") == file.stored["tasks_checksum"]]
+    ready = [o for o in same_tasks if o.stored and o.stored.get("scoring") == file.stored["scoring"]]
+    lines = []
+    for other in others:
+        if other.stored and other not in ready:
+            why = "scored in another way" if other in same_tasks else "stored before the tasks changed"
+            lines.append(
+                f"{other.model_name} was {why}, so the two can't be compared yet. Run this command for "
+                f"{other.model_name} too, with the same options. Its answers are kept."
+            )
+    if not ready:
+        lines.append("Next: run the same command with the --model-name of another model.")
+        return "\n".join(lines)
+    runs = " ".join([str(o.stored["run_id"]) for o in ready if o.stored] + [file.stored["run_id"]])
+    folder = f" --experiments-dir \"{args.experiments_dir}\"" if args.experiments_dir else ""
+    if not metrics:
+        lines.append(
+            "These tasks have a checklist, so a person or a judge model has to mark the answers.\n"
+            f"By hand, without seeing which model wrote what:\n"
+            f"  openbench review create --runs {runs} --output review/{folder}\n"
+            "With a judge model: run this command again for each model, with --judge-model."
+        )
+        return "\n".join(lines)
+    metric = next((m.name for m in metrics if m.score_kind == "binary"), None)
+    if metric is None:
+        lines.append(f"Next:\n  openbench runs compare {runs}{folder}")
+        return "\n".join(lines)
+    lines.append(
+        "Next, with the smallest difference that matters to you as the gap (0.1 is 10 points):\n"
+        f"  openbench verdict --runs {runs} --metric {metric} --gap 0.1{folder}"
+    )
+    return "\n".join(lines)
