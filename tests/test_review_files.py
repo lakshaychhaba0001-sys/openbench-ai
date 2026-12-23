@@ -272,7 +272,47 @@ def test_more_tasks_than_there_are_takes_all(two_runs: Path, tmp_path: Path, cap
     assert create(two_runs, tmp_path / "review") == 0
     out = capsys.readouterr().out
     assert "Drew 12 of 12 tasks at random: 24 answers to mark." in out
-    assert "Only 12 task(s) could be drawn" in out
+    assert "That is every task that could be drawn." in out
+
+
+def test_number_of_tasks_follows_the_size_of_the_test(tmp_path: Path, capsys) -> None:
+    dataset = write_dataset(tmp_path / "d.jsonl", 210)
+    store_run(tmp_path / "e", dataset, MODEL_A, "A", RUNS[0])
+    store_run(tmp_path / "e", dataset, MODEL_B, "B", RUNS[1], replies={i: None for i in range(201, 211)})
+    # 200 tasks have an answer from both models, 210 have one from model A.
+    for name, runs, extra, expected in (
+        ("r1", RUNS, [], ["Drew 50 of 200 tasks at random: 100 answers", "With 200 tasks to draw from, 50 are advised"]),
+        ("r2", RUNS[:1], [], ["Drew 100 of 210", "With 210 tasks to draw from, 100 are advised"]),
+        ("r3", RUNS[:1], ["--tasks", "30"], ["Drew 30 of 210", "You asked for 30. For 210 tasks, 100 are advised. With fewer"]),
+        ("r4", RUNS[:1], ["--tasks", "120"], ["Drew 120 of 210", "You asked for 120. For 210 tasks, 100 are advised."]),
+    ):
+        assert create(tmp_path / "e", tmp_path / name, *extra, runs=runs) == 0
+        out = capsys.readouterr().out
+        for part in expected:
+            assert part in out
+
+
+@pytest.mark.parametrize(("tasks", "sure"), [(19, False), (20, True)])
+def test_no_claim_about_a_lead_below_20_marked_tasks(tmp_path: Path, capsys, tasks: int, sure: bool) -> None:
+    """The judge puts B ahead, people put A ahead on every task: as clear as it gets."""
+    dataset = write_dataset(tmp_path / "d.jsonl", 40)
+    everything = range(1, 41)
+    store_run(tmp_path / "e", dataset, MODEL_A, "A", RUNS[0], {i: BAD if i % 8 else GOOD for i in everything})
+    store_run(tmp_path / "e", dataset, MODEL_B, "B", RUNS[1], {i: GOOD if i % 8 else BAD for i in everything})
+    folder = tmp_path / "r"
+    create(tmp_path / "e", folder, "--tasks", str(tasks), "--reviewers", "lc", "--seed", "0")
+    fill(folder, "lc", lambda text, point: says_good(text, point) if "Reply A" in text else "no")
+    capsys.readouterr()
+    assert main(["review", "report", str(folder), "--resamples", "1000"]) == 0
+    printed = capsys.readouterr()
+    markdown = (folder / "report.md").read_text(encoding="utf-8")
+    data = (folder / "report.json").read_text(encoding="utf-8")
+    for text in (printed.out + printed.err, markdown, data):
+        assert ("changes who is ahead" in text) is sure
+        assert ("Too few marked tasks to say how sure that is" in text) is not sure
+        assert ("far too narrow" in text) is not sure
+        if not sure:
+            assert "more than chance" not in text and "% interval" not in text
 
 
 def test_reading_copy_follows_the_sheet_line_by_line(two_runs: Path, tmp_path: Path) -> None:

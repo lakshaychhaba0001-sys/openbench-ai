@@ -60,8 +60,8 @@ person. Don't use email addresses.
 openbench review create --runs run_<a> run_<b> --output review/ --reviewers ana ben
 ```
 
-This draws 50 tasks at random (`--tasks` changes that) and takes every model's answer to each. The
-folder then holds:
+This draws tasks at random and takes every model's answer to each. How many follows the table above,
+and the output says why. `--tasks` changes the number. The folder then holds:
 
 | File | What it is |
 | --- | --- |
@@ -129,7 +129,7 @@ Good to know:
 - **Repeated runs:** every repetition is shown. A task counts as solved when more than half of the
   repetitions with a result solved it.
 - **Your marks are safe.** `create --overwrite` replaces blank files, but never one with marks in it.
-  To add a person later, run `create` again with the same runs and `--tasks`, `--seed` with the
+  To add a person later, run `create` again with the same runs (and `--tasks`, if you used it), `--seed` with the
   `seed` from the key, the new name only, and `--overwrite`.
 
 ## Reading the agreement
