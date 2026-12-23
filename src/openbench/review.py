@@ -23,10 +23,12 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -38,31 +40,30 @@ from openbench.checklist import (
     score_checklist,
 )
 from openbench.exceptions import ConfigurationError, DatasetValidationError
+from openbench.judge_check import SIMPLE_RANDOM_TASKS, PointMark, corrected_rates, judge_check
 from openbench.paired import ComparisonArm
 from openbench.preferences import (
     ANNOTATOR_ID_RE,
     MAX_IMPORT_BYTES,
     PreferenceSource,
     PreferenceTaskBuilder,
-    _parse_timestamp,
     _seed_int,
 )
+from openbench.reporting import escape_markdown_cell
 from openbench.security import validate_safe_output_path
 
 SCHEMA_VERSION = "0.6.0"
 TASK_KIND = "checklist_review_task"
 KEY_KIND = "checklist_review_key"
-SAMPLING_METHOD = "simple_random_tasks"
 #: The two checklist metrics share one set of judge decisions. The first one present is read.
 JUDGE_METRICS = ("checklist_solved", "checklist")
 ANSWERS = {"yes": True, "no": False, "unsure": None}
-DEFAULT_TASKS = 30
-DEFAULT_REVIEWERS = ("reviewer_1", "reviewer_2")
 MAX_NOTE_CHARS = 5_000
 
 TASKS_FILE = "tasks.jsonl"
 READING_FILE = "tasks.txt"
 KEY_FILE = "tasks.key.json"
+REPORT_FILES = ("report.md", "report.json")
 
 INSTRUCTIONS = (
     "For each point, say whether the reply does it: yes, no or unsure. Judge only the text shown. "
@@ -74,6 +75,7 @@ KEY_WARNING = (
 )
 
 _MARK_FIELDS = ("schema_version", "task_id", "reviewer_id", "points", "note", "timestamp")
+_TIMESTAMP = re.compile(r"(\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?)?)(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?")
 _CURLY_QUOTES = "\u201c\u201d\u201e\u201f"
 
 
@@ -258,7 +260,7 @@ def _arm_answers(arm: ComparisonArm, pass_marks: set[float]) -> dict[str, list[_
                     prompt=item.prompt,
                     text=item.model_response,
                     valid=item.is_valid_response,
-                    judge_found={p.get("id"): p.get("found") for p in points} if points else None,
+                    judge_found={str(p.get("id")): p.get("found") for p in points} if points else None,
                     judge_points=points,
                 )
             )
@@ -275,6 +277,7 @@ class _Checklists:
     def __init__(self, dataset_path: str | Path | None) -> None:
         self.override = dataset_path
         self.unread: dict[str, str] = {}
+        self.changed: set[str] = set()
         self._loaded: dict[str, dict[str, Any]] = {}
 
     def _records(self, path: str) -> dict[str, Any]:
@@ -298,9 +301,12 @@ class _Checklists:
         path = self.override or run.get("dataset_path")
         first = answers[0]
         record = self._records(str(path)).get(first.record_id) if path else None
-        if record is not None and record.prompt == first.prompt and record.checklist:
+        if record is not None:
             stored = ((run.get("lineage") or {}).get("record_content_sha256") or {}).get(record.id)
-            if stored is None or stored == canonical_record_sha256(record.to_dict()):
+            same = stored is None or stored == canonical_record_sha256(record.to_dict())
+            if not same or record.prompt != first.prompt:
+                self.changed.add(record.id)
+            elif record.checklist:
                 return tuple(record.checklist)
         saved = None
         for evaluation in arm.evaluations:
@@ -342,7 +348,7 @@ def task_id(seed: int, record_id: str, arm_id: str, repetition_index: int) -> st
 def build_review(
     arms: Sequence[ComparisonArm],
     *,
-    tasks: int = DEFAULT_TASKS,
+    tasks: int,
     seed: int = 0,
     dataset_path: str | Path | None = None,
 ) -> ReviewSet:
@@ -384,24 +390,24 @@ def build_review(
 
     available = sorted(checklists)
     picked = random.Random(_seed_int(f"{seed}|review_tasks")).sample(available, min(tasks, len(available)))
-    shown: list[_Answer] = []
+    answers: list[_Answer] = []
     not_shown: list[dict[str, Any]] = []
     for record_id in sorted(picked):
         for arm_id in arm_ids:
             for answer in by_arm[arm_id][record_id]:
                 if answer.valid:
-                    shown.append(answer)
+                    answers.append(answer)
                 else:
                     not_shown.append({**_identity(answer), "reason": "empty_or_invalid_answer"})
-    if not shown:
+    if not answers:
         raise ConfigurationError("Every answer to the tasks drawn is empty, so there is nothing to mark")
     # The order must depend on the answers alone, not on the order in which the runs were named.
-    shown.sort(key=lambda a: (a.record_id, a.arm_id, a.repetition_index))
-    random.Random(_seed_int(f"{seed}|review_order")).shuffle(shown)
+    answers.sort(key=lambda a: (a.record_id, a.arm_id, a.repetition_index))
+    random.Random(_seed_int(f"{seed}|review_order")).shuffle(answers)
 
     review = ReviewSet([], {})
     key_tasks = []
-    for answer in shown:
+    for answer in answers:
         points = checklists[answer.record_id]
         tid = task_id(seed, answer.record_id, answer.arm_id, answer.repetition_index)
         review.tasks.append(
@@ -434,7 +440,7 @@ def build_review(
         "warning": KEY_WARNING,
         "seed": seed,
         "sampling": {
-            "method": SAMPLING_METHOD,
+            "method": SIMPLE_RANDOM_TASKS,
             "tasks_available": len(available),
             "tasks_picked": len(picked),
             "record_ids": sorted(picked),
@@ -502,7 +508,9 @@ def _nothing_to_mark(left_out: Counter[str], finder: _Checklists) -> str:
         message += " The checklists are read from the dataset of the run."
         if finder.unread:
             message += f" It couldn't be read: {'; '.join(finder.unread.values())}."
-        message += " If it has moved, name it with --dataset."
+        if finder.changed:
+            message += f" {len(finder.changed)} task(s) have changed there since the run."
+        message += " Name the dataset as it was with --dataset."
     return message
 
 
@@ -620,7 +628,7 @@ def write_review(
     review: ReviewSet,
     output_dir: str | Path,
     *,
-    reviewers: Sequence[str] = DEFAULT_REVIEWERS,
+    reviewers: Sequence[str],
     key_path: str | Path | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
@@ -794,7 +802,7 @@ class MarksReport:
         }
 
 
-class _RepeatedName(ValueError):
+class _RepeatedNameError(ValueError):
     """A JSON object that uses one name twice. ``json`` would silently keep the last."""
 
 
@@ -802,7 +810,7 @@ def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     counts = Counter(name for name, _ in pairs)
     repeated = sorted(name for name, count in counts.items() if count > 1)
     if repeated:
-        raise _RepeatedName(f"{', '.join(map(_shown, repeated))} is there twice")
+        raise _RepeatedNameError(f"{', '.join(map(_shown, repeated))} is there twice")
     return dict(pairs)
 
 
@@ -835,7 +843,7 @@ def load_marks(paths: Sequence[str | Path], expected: Mapping[str, Sequence[str]
 
             try:
                 raw = json.loads(line, object_pairs_hook=_no_repeats)
-            except _RepeatedName as exc:
+            except _RepeatedNameError as exc:
                 problem("repeated_name", str(exc))
                 continue
             except json.JSONDecodeError as exc:
@@ -936,9 +944,13 @@ def _parse_mark(
         bad("invalid_note", f"note has {len(note)} characters; the limit is {MAX_NOTE_CHARS}")
     timestamp = raw.get("timestamp")
     if timestamp not in (None, ""):
+        # The pattern keeps the answer the same on every Python: 3.11 reads more forms than 3.10.
+        found = _TIMESTAMP.fullmatch(timestamp) if isinstance(timestamp, str) else None
         try:
-            _parse_timestamp(timestamp)
-        except (ValueError, AttributeError, TypeError):
+            if found is None:
+                raise ValueError("not a timestamp")
+            datetime.fromisoformat(found.group(1))
+        except ValueError:
             bad("invalid_timestamp", "timestamp must look like 2026-12-24T10:00:00Z")
 
     given = raw.get("points")
@@ -957,7 +969,7 @@ def _parse_mark(
             bad("invalid_mark", f"the mark for '{point_id}' must be \"yes\", \"no\" or \"unsure\", got {_shown(value)}")
             continue
         marks[point_id] = ANSWERS[word]
-    if problems or tid is None:
+    if problems or not isinstance(tid, str) or not isinstance(reviewer, str):
         return None
     return ReviewMark(
         task_id=tid,
@@ -969,3 +981,380 @@ def _parse_mark(
         file=file,
         line=line,
     )
+
+
+# ---------------------------------------------------------------------------
+# Report
+# ---------------------------------------------------------------------------
+
+#: How many rows the Markdown report shows. The JSON report has them all.
+MAX_ROWS = 10
+
+
+def _labels(key: Mapping[str, Any]) -> dict[str, str]:
+    """Return a readable name per arm: the model's name, with the run when two arms share it."""
+    names = Counter(model["model_name"] for model in key["models"])
+    return {
+        model["arm_id"]: model["model_name"]
+        if names[model["model_name"]] == 1
+        else f"{model['model_name']} ({model['arm_id']})"
+        for model in key["models"]
+    }
+
+
+def _named(result: dict[str, Any], labels: Mapping[str, str]) -> dict[str, Any]:
+    """Put model names in place of run IDs in the sentences and warnings of a result."""
+    ids = "|".join(re.escape(arm_id) for arm_id in sorted(labels, key=len, reverse=True))
+    pattern = re.compile(rf"(?<![\w-])(?:{ids})(?![\w-])")
+
+    def name(text: str) -> str:
+        return pattern.sub(lambda match: labels[match.group()], text)
+
+    out = {**result, "sentences": [name(text) for text in result["sentences"]]}
+    out["warnings"] = [{**warning, "message": name(warning["message"])} for warning in result["warnings"]]
+    return out
+
+
+def _people_solved(
+    key: Mapping[str, Any],
+    marks: Mapping[tuple[str, str], ReviewMark],
+    reviewers: Sequence[str],
+    pass_mark: float,
+) -> dict[str, dict[str, float | None]]:
+    """Return ``{arm_id: {record_id: share of people who found it solved}}`` for the drawn tasks.
+
+    A person counts for a task only with a result for every model's answer to it, so that all
+    models are marked by the same people. A task without such a person is ``None`` for all.
+    """
+    arms = [model["arm_id"] for model in key["models"]]
+    shown: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for entry in key["tasks"]:
+        shown.setdefault((entry["record_id"], entry["arm_id"]), []).append(entry)
+    empty = Counter((entry["record_id"], entry["arm_id"]) for entry in key["not_shown"])
+    points = {entry["task_id"]: parse_checklist(entry["checklist"]) for entry in key["tasks"]}
+
+    def result(reviewer: str, record_id: str, arm_id: str) -> bool | None:
+        results: list[bool | None] = [False] * empty[record_id, arm_id]
+        for entry in shown.get((record_id, arm_id), []):
+            mark = marks.get((entry["task_id"], reviewer))
+            if mark is None:
+                return None
+            scored = score_checklist(points[entry["task_id"]], mark.points, pass_mark=pass_mark)
+            results.append(scored["solved"])
+        return None if None in results else solved_in_most(results)
+
+    out: dict[str, dict[str, float | None]] = {arm: {} for arm in arms}
+    for record_id in key["sampling"]["record_ids"]:
+        rows = [{arm: result(reviewer, record_id, arm) for arm in arms} for reviewer in reviewers]
+        settled = [row for row in rows if None not in row.values()]
+        for arm in arms:
+            out[arm][record_id] = sum(bool(row[arm]) for row in settled) / len(settled) if settled else None
+    return out
+
+
+def _differences(
+    key: Mapping[str, Any], marks: Mapping[tuple[str, str], ReviewMark], reviewers: Sequence[str]
+) -> list[dict[str, Any]]:
+    """Return the points that were marked differently, those with the most differences first.
+
+    ``differences`` counts the marks that differ from the judge's and the pairs of people who
+    differ from each other, over all answers to the task. "Unsure" is no mark.
+    """
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in key["tasks"]:
+        for point in entry["checklist"]:
+            judge = (entry["judge_found"] or {}).get(point["id"])
+            people = {
+                name: marks[entry["task_id"], name].points[point["id"]]
+                for name in reviewers
+                if (entry["task_id"], name) in marks and point["id"] in marks[entry["task_id"], name].points
+            }
+            decided = [value for value in people.values() if value is not None]
+            with_judge = sum(value != judge for value in decided) if judge is not None else 0
+            with_people = sum(decided) * (len(decided) - sum(decided))
+            if not with_judge and not with_people:
+                continue
+            row = rows.setdefault(
+                (entry["record_id"], point["id"]),
+                {
+                    "record_id": entry["record_id"],
+                    "point_id": point["id"],
+                    "text": point["text"],
+                    "must_pass": point["must_pass"],
+                    "differences": 0,
+                    "from_the_judge": 0,
+                    "between_people": 0,
+                    "answers": [],
+                },
+            )
+            row["differences"] += with_judge + with_people
+            row["from_the_judge"] += with_judge
+            row["between_people"] += with_people
+            row["answers"].append(
+                {"task_id": entry["task_id"], "arm_id": entry["arm_id"], "judge": judge, "people": people}
+            )
+    order = {model["arm_id"]: position for position, model in enumerate(key["models"])}
+    for row in rows.values():
+        row["answers"].sort(key=lambda answer: order[answer["arm_id"]])
+    return sorted(rows.values(), key=lambda row: (-row["differences"], row["record_id"], row["point_id"]))
+
+
+def build_report(
+    key: Mapping[str, Any],
+    checked: MarksReport,
+    *,
+    analysis_seed: int = 0,
+    confidence_level: float = 0.95,
+    resamples: int = 10_000,
+    inputs: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """Join people's marks with the key and the judge's results.
+
+    ``judge_check`` compares the marks point by point. ``corrected_rates`` is ``None`` when no
+    judge marked these answers: the report then compares people with each other only.
+    """
+    from openbench.provenance import provenance_block
+
+    if checked.errors:
+        raise ConfigurationError("The marks have errors. Run 'openbench review validate' to list them.")
+    if not checked.marks:
+        raise ConfigurationError("Nothing has been marked yet")
+    labels = _labels(key)
+    marks = {(mark.task_id, mark.reviewer_id): mark for mark in checked.marks}
+    reviewers = sorted({mark.reviewer_id for mark in checked.marks})
+    settings: dict[str, Any] = {
+        "analysis_seed": analysis_seed, "confidence_level": confidence_level, "resamples": resamples,
+    }
+    rows = [
+        PointMark(
+            record_id=entry["record_id"],
+            answer_id=entry["task_id"],
+            arm_id=entry["arm_id"],
+            point_id=point["id"],
+            judge=(entry["judge_found"] or {}).get(point["id"]),
+            people={
+                name: marks[entry["task_id"], name].points[point["id"]]
+                for name in reviewers
+                if (entry["task_id"], name) in marks and point["id"] in marks[entry["task_id"], name].points
+            },
+            must_pass=point["must_pass"],
+        )
+        for entry in key["tasks"]
+        for point in entry["checklist"]
+    ]
+    judge = key["judge"]
+    pass_mark = judge["pass_mark"] if judge else DEFAULT_PASS_MARK
+    people = _people_solved(key, marks, reviewers, pass_mark)
+    corrected = None
+    try:
+        agreement = _named(judge_check(rows, **settings), labels)
+        if agreement["must_pass"] is not None:
+            agreement["must_pass"] = _named(agreement["must_pass"], labels)
+        if judge:
+            solved = {
+                arm: {rid: None if value is None else float(value) for rid, value in by_record.items()}
+                for arm, by_record in judge["solved"].items()
+            }
+            corrected = _named(
+                corrected_rates(solved, people, sampling=key["sampling"]["method"], **settings), labels
+            )
+    except (ValueError, TypeError) as exc:
+        raise ConfigurationError(str(exc)) from exc
+
+    settled = {arm: [value for value in by_record.values() if value is not None] for arm, by_record in people.items()}
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "analysis": "checklist_review",
+        "models": [{**model, "label": labels[model["arm_id"]]} for model in key["models"]],
+        "judges": judge["judges"] if judge else None,
+        "pass_mark": pass_mark,
+        "sampling": {name: key["sampling"][name] for name in ("method", "tasks_available", "tasks_picked")},
+        "answers_to_mark": len(key["tasks"]),
+        "empty_answers": len(key["not_shown"]),
+        "left_out": key["left_out"],
+        "reviewers": checked.reviewers(),
+        "people_rates": [
+            {"arm_id": arm, "tasks": len(values), "solved_rate": sum(values) / len(values) if values else None}
+            for arm, values in settled.items()
+        ],
+        "judge_check": agreement,
+        "corrected_rates": corrected,
+        "differences": _differences(key, marks, reviewers),
+        "notes": [
+            {
+                "record_id": entry["record_id"], "arm_id": entry["arm_id"], "task_id": entry["task_id"],
+                "reviewer_id": name, "note": marks[entry["task_id"], name].note,
+            }
+            for entry in key["tasks"]
+            for name in reviewers
+            if (entry["task_id"], name) in marks and marks[entry["task_id"], name].note
+        ],
+        "warnings": _report_warnings(key, checked, agreement, corrected),
+        "provenance": provenance_block(
+            parameters=settings,
+            inputs=[dict(item) for item in inputs],
+            analysis_seed=analysis_seed,
+            extra={"review_seed": key["seed"], "tasks_jsonl_sha256": key["tasks_jsonl_sha256"]},
+        ),
+    }
+
+
+def _report_warnings(
+    key: Mapping[str, Any],
+    checked: MarksReport,
+    agreement: Mapping[str, Any],
+    corrected: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    unfinished = [
+        f"{name} {row['answers_marked']} of {checked.answers}"
+        for name, row in checked.reviewers().items()
+        if row["answers_marked"] < checked.answers
+    ]
+    if unfinished:
+        out.append({"code": "unfinished_marks", "message": f"Not every answer is marked: {', '.join(unfinished)}."})
+    if key["judge"] is None:
+        out.append(
+            {
+                "code": "no_judge",
+                "message": "No judge marked these answers, so this report compares people with each other only.",
+            }
+        )
+    elif len(set(key["judge"]["judges"].values())) > 1:
+        out.append(
+            {"code": "different_judges", "message": "The models were marked by different judges. See 'judges' in the JSON."}
+        )
+    if key["leak_warnings"]:
+        lines = sorted({line for warning in key["leak_warnings"] for line in warning["lines"]})
+        out.append(
+            {
+                "code": "possible_identity_leak",
+                "message": f"{len(lines)} answer(s) name a model, provider or run in their text, so they weren't fully blind.",
+            }
+        )
+    if any(model["is_mock_provider"] for model in key["models"]):
+        out.append({"code": "mock_provider", "message": "A mock model is included. Its results don't describe a real model."})
+    seen = set()
+    for warning in [*agreement["warnings"], *(corrected["warnings"] if corrected else [])]:
+        if warning["message"] not in seen:
+            seen.add(warning["message"])
+            out.append(warning)
+    return out
+
+
+def _md(value: Any) -> str:
+    return escape_markdown_cell(value).replace("<", "&lt;")
+
+
+def _word(value: bool | None) -> str:
+    return "unsure" if value is None else "yes" if value else "no"
+
+
+def render_markdown(report: Mapping[str, Any]) -> str:
+    """Return the report as Markdown. The wording of the results comes from ``judge_check``."""
+    labels = {model["arm_id"]: model["label"] for model in report["models"]}
+    sampling, agreement, corrected = report["sampling"], report["judge_check"], report["corrected_rates"]
+    names = ", ".join(_md(label) for label in labels.values())
+    lines = [
+        "# People and the judge" if corrected else "# What people marked",
+        "",
+        f"{names}. {sampling['tasks_picked']} of {sampling['tasks_available']} tasks were drawn at random, "
+        f"with {report['answers_to_mark']} answers to mark. Marked by {', '.join(report['reviewers'])}.",
+        "",
+        "## Solved rates",
+        "",
+    ]
+    if corrected:
+        lines += [*(f"- {_md(text)}" for text in corrected["sentences"]), "", corrected["note"], ""]
+    else:
+        lines += ["| Model | Tasks with a result from people | Solved |", "| :--- | ---: | ---: |"]
+        for row in report["people_rates"]:
+            rate = "no result" if row["solved_rate"] is None else f"{100 * row['solved_rate']:.1f}%"
+            lines.append(f"| {_md(labels[row['arm_id']])} | {row['tasks']} | {rate} |")
+        lines += ["", "These are the marked tasks only, averaged over people.", ""]
+
+    lines += ["## Agreement", ""]
+    if corrected:
+        lines += [f"- {_md(text)}" for text in agreement["sentences"]]
+        if agreement["must_pass"]:
+            lines += ["", "On must-pass points alone:", ""]
+            lines += [f"- {_md(text)}" for text in agreement["must_pass"]["sentences"]]
+        lines += ["", agreement["note"], ""]
+    else:
+        pair = agreement["person_with_person"]
+        if pair["agreement"] is None:
+            lines += ["No point was marked by two people, so there is nothing to compare.", ""]
+        else:
+            lines += [
+                f"Two people gave the same mark {100 * pair['agreement']:.1f}% of the time "
+                f"({pair['points']} checklist points).",
+                "",
+            ]
+
+    differences = report["differences"]
+    lines += ["## Points marked differently", ""]
+    if differences:
+        shown = differences[:MAX_ROWS]
+        lines += [
+            f"{len(differences)} checklist point(s) got different marks. "
+            + (f"The {len(shown)} with the most differences are here; the JSON report has them all. " if len(shown) < len(differences) else "")
+            + "A point that people read differently needs clearer wording.",
+            "",
+            "| Task | Point | Marks |",
+            "| :--- | :--- | :--- |",
+        ]
+        for row in shown:
+            marks = "; ".join(
+                f"{_md(labels[answer['arm_id']])}: "
+                + ", ".join(
+                    ([f"judge {_word(answer['judge'])}"] if answer["judge"] is not None else [])
+                    + [f"{name} {_word(value)}" for name, value in answer["people"].items()]
+                )
+                for answer in row["answers"]
+            )
+            lines.append(f"| {_md(row['record_id'])} | {_md(row['text'])}{' (must-pass)' if row['must_pass'] else ''} | {marks} |")
+    else:
+        lines.append("None.")
+
+    lines += ["", "## Who marked", "", "| Person | Answers marked | Yes | No | Unsure | Points left empty |", "| :--- | ---: | ---: | ---: | ---: | ---: |"]
+    for name, row in report["reviewers"].items():
+        lines.append(
+            f"| {name} | {row['answers_marked']} of {report['answers_to_mark']} | {row['yes']} | {row['no']} "
+            f"| {row['unsure']} | {row['points_left_empty']} |"
+        )
+    if report["empty_answers"]:
+        lines += ["", f"{report['empty_answers']} empty or unusable answer(s) weren't shown to people. They count as not solved."]
+    if report["notes"]:
+        lines += ["", "## Notes", ""]
+        lines += [
+            f"- {_md(note['record_id'])}, {_md(labels[note['arm_id']])}, {note['reviewer_id']}: {_md(note['note'])}"
+            for note in report["notes"][:MAX_ROWS]
+        ]
+        if len(report["notes"]) > MAX_ROWS:
+            lines.append(f"- {len(report['notes']) - MAX_ROWS} more in the JSON report")
+    if report["warnings"]:
+        lines += ["", "## Warnings", "", *(f"- {_md(warning['message'])}" for warning in report["warnings"])]
+    provenance = report["provenance"]
+    lines += [
+        "",
+        "## How this was made",
+        "",
+        f"OpenBench {provenance['openbench_version']}, {provenance['generated_at']}. An answer is solved with "
+        f"{100 * report['pass_mark']:g}% of the marks and no must-pass point broken. Tasks drawn with seed "
+        f"{provenance['review_seed']}, intervals with seed {provenance['analysis_seed']}. This is about these "
+        "tasks. Other tasks can come out differently.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def write_report(report: Mapping[str, Any], output_dir: str | Path, *, overwrite: bool = False) -> list[str]:
+    """Write ``report.md`` and ``report.json`` and return their paths."""
+    folder = validate_safe_output_path(output_dir)
+    markdown, data = (folder / name for name in REPORT_FILES)
+    existing = [str(path) for path in (markdown, data) if path.exists()]
+    if existing and not overwrite:
+        raise ConfigurationError(f"These files already exist: {', '.join(existing)}. Use --overwrite to replace them.")
+    folder.mkdir(parents=True, exist_ok=True)
+    _write(markdown, render_markdown(report))
+    _write(data, json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    return [str(markdown), str(data)]

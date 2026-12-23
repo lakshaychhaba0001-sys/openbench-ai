@@ -13,7 +13,8 @@ you two things:
 The numbers describe the judge on **your** tasks, with **your** checklist. OpenBench never says that
 a judge is good or bad.
 
-> **v0.6.0:** this page describes the Python functions in `openbench.judge_check`.
+> **v0.6.0:** `openbench review` makes the files to mark, checks them and writes the report. The same
+> calculations are available in Python, in `openbench.judge_check`.
 
 ## How many answers to mark
 
@@ -39,6 +40,85 @@ Four rules matter more than the number:
 **Ask a second person to mark the same answers**, or at least part of them. If the judge agrees with
 you 85% of the time, that means one thing when two people agree 98% of the time and another when
 they agree 86% of the time. Without a second person you can still correct the rates.
+
+## Marking, step by step
+
+It works for tasks that have a [checklist](checklists.md). Nothing leaves your computer.
+
+**1. Create the files.** Name one stored run (or repeat group) per model, and a short name for each
+person. Don't use email addresses.
+
+```bash
+openbench review create --runs run_<a> run_<b> --output review/ --reviewers ana ben
+```
+
+This draws 50 tasks at random (`--tasks` changes that) and takes every model's answer to each. The
+same `--seed` draws the same tasks. The folder then holds:
+
+| File | What it is |
+| --- | --- |
+| `tasks.txt` | The answers to read, numbered and shuffled. It doesn't say which model wrote them. |
+| `marks-ana.jsonl`, `marks-ben.jsonl` | One file to fill in for each person |
+| `tasks.jsonl` | The same answers for programs, and for checking the marks. Leave it as it is. |
+| `tasks.key.json` | Which model wrote which answer, and what the judge said |
+
+**Keep `tasks.key.json` to yourself.** Someone else who marks gets the other files only. If you mark
+too, don't open it before you finish. `--key-output` puts it in another folder.
+
+OpenBench never changes an answer. If one names a model, for example "As model X, I can't ...", you
+get a warning, because that answer isn't blind.
+
+**2. Mark.** Open `tasks.txt` beside your marks file, in a plain text editor. ANSWER 1 belongs to
+line 1 of the marks file, ANSWER 2 to line 2, and so on. Each line lists the points, with empty
+quotes to fill in:
+
+```json
+{"schema_version": "0.6.0", "task_id": "9f2c41aa03be77d1", "reviewer_id": "ana", "points": {"refund": "yes", "time": "no", "no_promise": "unsure"}, "note": ""}
+```
+
+- Write `yes` if the reply does what the point says, `no` if it doesn't, and `unsure` if you can't
+  decide.
+- Some points describe something a good reply would **not** do. Mark them the same way: `yes` means
+  that the reply does it.
+- `note` is optional.
+
+**3. Check the files.** This finds typing mistakes and says how far each person got. It doesn't need
+the key, so everyone can check their own file.
+
+```bash
+openbench review validate review/
+```
+
+```text
+1 problem(s) to fix:
+  marks-ana.jsonl, line 7: the mark for 'time' must be "yes", "no" or "unsure", got 'yess'
+ana: 99 of 100 answers marked
+ben: 60 of 100 answers marked
+Note: marks-ben.jsonl, line 61: 40 answer(s) not marked yet, the first on this line
+```
+
+**4. Make the report.** Put everyone's marks file in the folder with the key.
+
+```bash
+openbench review report review/
+```
+
+It writes `report.md` to read and `report.json` with all the details: the corrected rates, the
+agreement, and the points that were marked differently. Those points often need clearer wording.
+
+Good to know:
+
+- **No judge yet?** You can still mark. The report then shows how often people agree with each other
+  and how many of the marked tasks each model solved.
+- **Several people:** a person counts towards a model's solved rate on a task only if they settled
+  every model's answer to it. So a half-finished file can't favour one model.
+- **An empty reply** isn't shown, because there is nothing to mark. It counts as not solved, for
+  people as for the judge.
+- **Repeated runs:** every repetition is shown. A task counts as solved when more than half of the
+  repetitions with a result solved it.
+- **Your marks are safe.** `create --overwrite` replaces blank files, but never one with marks in it.
+  To add a person later, run `create` again with the same runs, `--tasks` and `--seed`, the new name
+  only, and `--overwrite`.
 
 ## Reading the agreement
 
