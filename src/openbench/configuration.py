@@ -438,6 +438,7 @@ class ProfileLoader:
                 prompt_cost_per_1k_tokens=float(pr_raw["prompt_cost_per_1k_tokens"]),
                 completion_cost_per_1k_tokens=float(pr_raw["completion_cost_per_1k_tokens"]),
                 currency=str(pr_raw.get("currency", "USD")),
+                source="profile",
             )
 
         # 9. Privacy section (v0.3.0)

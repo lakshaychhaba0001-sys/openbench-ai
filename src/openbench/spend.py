@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
-from openbench.performance import compute_percentile
+from openbench.performance import compute_percentile, stored_price_source
 
 if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult
@@ -136,6 +136,7 @@ def arm_spend(
     seconds: list[float] = []
     amounts: list[float] = []
     currencies: set[str] = set()
+    price_sources: set[tuple[str | None, str | None]] = set()
     has_rows = False
     unpriced_run = False
 
@@ -185,6 +186,7 @@ def arm_spend(
             if rates is not None:
                 amounts.append(_money(rates, row_in, row_out))
                 currencies.add(rates[2])
+                price_sources.add(stored_price_source(performance.get("estimated_cost")))
 
     cost_note: str | None = None
     if not has_rows:
@@ -213,6 +215,12 @@ def arm_spend(
     else:
         token_source = "mixed_provider_and_estimated"
 
+    price_source, price_source_file = None, None
+    if len(price_sources) == 1:
+        price_source, price_source_file = next(iter(price_sources))
+    elif price_sources:
+        price_source = "mixed"
+
     seconds.sort()
     return {
         "arm_id": arm.arm_id,
@@ -229,8 +237,8 @@ def arm_spend(
         "cost_total": round(spent, _MONEY_DECIMALS) if whole else None,
         "cost_note": cost_note,
         "currency": next(iter(currencies)) if comparable else None,
-        # Filled in once runs record where their prices came from (#422).
-        "price_source": None,
+        "price_source": price_source,
+        **({"price_source_file": price_source_file} if price_source_file else {}),
         "tokens_in_per_task": math.fsum(tokens_in) / len(tokens_in) if tokens_in else None,
         "tokens_out_per_task": math.fsum(tokens_out) / len(tokens_out) if tokens_out else None,
         "token_source": token_source,
