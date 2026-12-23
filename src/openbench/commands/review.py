@@ -158,7 +158,9 @@ def handle(args: argparse.Namespace) -> int:
 
 
 def _create(args: argparse.Namespace) -> int:
+    from openbench.exceptions import ConfigurationError
     from openbench.experiments import ExperimentManager
+    from openbench.looks import stored_block
     from openbench.marking import CarriedMarks, carry_over, reviewers_of
     from openbench.paired import ComparisonArm
     from openbench.review import NO_ANSWER, build_review, check_reviewers, find_marks, write_review
@@ -177,6 +179,13 @@ def _create(args: argparse.Namespace) -> int:
         except KeyError as exc:
             print(f"Error: {exc.args[0]}", file=sys.stderr)
             return 1
+    for arm in arms:
+        if stored_block(arm) is not None:
+            raise ConfigurationError(
+                f"'{arm.arm_id}' is from a test with planned early looks. People's marks can't be combined with such a "
+                "test, because the marks of the metric decided when it stopped. For a review by people, compare the "
+                "models without --looks."
+            )
     review = build_review(arms, tasks=args.sample, seed=args.seed, dataset_path=args.dataset)
     carried = carry_over(earlier, review, reviewers) if earlier else CarriedMarks()
     if earlier:

@@ -896,7 +896,8 @@ difference is off by 14 percentage points in the first setting.
 
 A test can stop before its last task, as long as the looks are planned. `plan_looks` fixes them
 before the test starts, and `check_looks` says after each one whether the result is `better`,
-`tied`, or not settled yet. No command uses this yet.
+`tied`, or not settled yet. [`openbench pick --looks`](pick.md#stop-as-soon-as-it-is-settled) runs such a
+test.
 
 ```python
 from openbench.stats.sequential import check_looks, plan_looks
@@ -919,6 +920,13 @@ result.outcome, result.winner, result.tasks_used  # ("better", "b", 60)
 - **Assumptions.** Independent tasks in random order. The number of tasks, the looks and the gap
   are fixed before the first result is seen, and both models have finished the same tasks at
   each look. A file whose easy tasks come first must be shuffled.
+- **Missing results** (`openbench.looks`). `check_looks` needs a result for every task. If an answer or a mark is missing, `pick` and
+  `verdict` follow every way to fill the gaps through all looks so far, and stop only if each way has
+  stopped with the same result. What the missing results really are is one of these ways. So a wrong "better" or "tied"
+  can't be said more often than without gaps, whatever made them go missing. The price is that tests with gaps
+  stop later or stay open. With too many gaps to try every way, the test stays open.
+- **Stopping for another reason.** Ctrl+C, a cost limit or a crash are never a look. The test goes on in the stored order, and
+  the next look comes where it was planned.
 - **Several models.** Divide alpha by the number of pairs. The error rates then hold for all pairs
   together. The savings below were measured at 5% only.
 

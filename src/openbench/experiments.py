@@ -309,6 +309,14 @@ class ExperimentManager:
         # Before the run folder and the first request: nothing is stored or paid for if refused.
         evaluator.check_dataset(dataset)
 
+        judged_before = None
+        if run_lineage.looks is not None:
+            from openbench.missing_marks import add_up_judge_calls, keep_marks
+
+            with suppress(KeyError):
+                judged_before = self.load_evaluation(run_id) if run_id else None
+            keep_marks(evaluator, judged_before, active_dataset)
+
         resolved_run_id = run_id or self._new_run_id()
         if not resolved_run_id.startswith("run_"):
             resolved_run_id = f"run_{resolved_run_id}"
@@ -333,6 +341,8 @@ class ExperimentManager:
             )
             forwarded = int(getattr(provider, "seed_forward_count", 0)) - forwarded_before
             eval_result = evaluator.evaluate(active_dataset, outcome.response_set)
+            if run_lineage.looks is not None:
+                add_up_judge_calls(evaluator, judged_before, eval_result)
         except BaseException:
             if is_new:  # nothing was stored, and an empty folder looks like a broken run
                 with suppress(OSError):
@@ -371,6 +381,13 @@ class ExperimentManager:
             failure_info["rate_limited_retries"] = outcome.rate_limited_retries
         if exec_cfg.max_requests_per_minute:
             failure_info["rate_limit_wait_seconds"] = outcome.rate_limit_wait_seconds
+        logs = outcome.execution_logs
+        if run_lineage.looks is not None:
+            # A look may only count tasks that were really asked, so a stop in the middle is noted.
+            sent = {entry["record_id"] for entry in logs if not entry.get("key_refused")}
+            failure_info["not_sent"] = sum(task not in sent for task in outcome.failed_record_ids)
+            # Such a run grows with every look. Its log still says when each answer was given.
+            logs = self._logs_of_answers(run_dir, existing_responses or {}) + logs
 
         env_meta = self._environment_metadata()
         gen_cfg_dict = redact_sensitive_data(provider.reproducibility_metadata())
@@ -423,7 +440,7 @@ class ExperimentManager:
             response_set=outcome.response_set,
             eval_result=eval_result,
             perf_report=perf_report,
-            logs=outcome.execution_logs,
+            logs=logs,
         )
 
         if self.history_store is not None:
@@ -433,6 +450,16 @@ class ExperimentManager:
             self.rebuild_group_index(run_lineage.repeat_group_id)
 
         return record, eval_result, perf_report
+
+    @staticmethod
+    def _logs_of_answers(run_dir: Path, answers: dict[str, ResponseItem]) -> list[dict[str, Any]]:
+        """The log entries of a stored run that say when these answers were given."""
+        try:
+            lines = (run_dir / "logs.jsonl").read_text(encoding="utf-8").split("\n")
+            entries = [json.loads(line) for line in lines if line.strip()]
+        except (OSError, ValueError):
+            return []
+        return [e for e in entries if e.get("event") in ("completed", "cache_hit") and e.get("record_id") in answers]
 
     def _new_run_id(self) -> str:
         while True:
@@ -605,6 +632,15 @@ class ExperimentManager:
         perf_path = run_dir / "performance.json"
         repro_path = run_dir / "reproducibility.json"
         logs_path = run_dir / "logs.jsonl"
+
+        block = record.lineage.get("looks") if record.lineage else None
+        if block:
+            from openbench.looks import run_notes
+
+            # An evaluation file can be read on its own, so it says too that this isn't a full test.
+            eval_result.config = {**eval_result.config, "looks": block}
+            notes = run_notes(block, len(eval_result.individual_results))
+            eval_result.limitations = [*notes, *(text for text in eval_result.limitations if text not in notes)]
 
         config_payload = _stored_record(record, self.root)
         write_text(config_path, json.dumps(config_payload, indent=2) + "\n")
@@ -1339,6 +1375,7 @@ class ExperimentManager:
                     experiment_id=template.lineage.get("experiment_id"),
                     parent_experiment_id=template.lineage.get("parent_experiment_id"),
                     variant=template.variant,
+                    looks=template.lineage.get("looks"),
                 )
                 rec, ev, perf = self.execute_and_record(
                     dataset=DatasetLoader.load(template.dataset_path),

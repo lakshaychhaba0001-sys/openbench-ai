@@ -377,6 +377,8 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, a JSONL file or a folder of JSONL files. |
 | `--models` | yes |  |  | v0.6.0: Two or more models, or one with two --variant. A NAME alone uses --provider. Split at the first '='. |
 | `--variant` |  |  |  | v0.6.0: Ask every model with these settings, under a short name, for example --variant brief system-prompt-file=brief.txt. Repeat it for each variant. Settings: system-prompt-file, temperature, max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model. |
+| `--looks` |  |  |  | v0.6.0: Look at the results N times (3, 4 or 5) while the test runs, and stop as soon as a look settles it. For two models and 40 to 500 tasks. The tasks are asked in a random order. |
+| `--go-on` |  |  |  | v0.6.0: Finish a test with --looks that didn't say how it ended, for example because the computer went off. Make sure that it isn't still running in another window: both would then be paid for. |
 | `--provider` |  |  |  | v0.6.0: Provider of the models that name none. |
 | `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 percentage points. Needed, except with --dry-run; there is no default. |
 | `--metric` |  |  |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved when every task has a checklist, accuracy when none has). |
@@ -398,7 +400,7 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--max-requests-per-minute` |  |  |  | v0.6.0: Limit on the requests to each model. |
 | `--timeout` |  |  |  | v0.6.0: Seconds to wait for a reply (default: 30). |
 | `--generation-seed` |  |  |  | v0.6.0: Seed sent to models that accept one (repetition i uses seed + i). |
-| `--fresh, --no-cache` |  |  |  | v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, and answers in the cache aren't asked for again. |
+| `--fresh, --no-cache` |  |  |  | v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, and answers in the cache aren't asked for again. With --looks, it starts a new test. |
 | `--cache-dir` |  |  |  | v0.6.0: Directory of the answer cache (default: .openbench_cache). |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory for the stored runs (default: experiments). |
 | `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the verdict's tests (default: 0.05). |

@@ -86,6 +86,7 @@ from openbench.judging import (
     with_judge,
 )
 from openbench.lineage import validate_variant
+from openbench.looks import planned_tasks, run_notes, side_by_side_note
 from openbench.metrics import create_metric
 from openbench.metrics.base import JudgeCallPlan
 from openbench.performance import (
@@ -3002,6 +3003,9 @@ _RUNS_WIDE_FIELDS = ("RUN ID", "STATUS", "ORIGIN", "MODEL", "DATASET", "ITEMS")
 def _run_list_row(run: Any, *, wide: bool = False) -> tuple[str, ...]:
     model = f"{run.model_provider}:{run.model_name}"
     items = f"{run.completed_items}/{run.total_items}"
+    planned = planned_tasks(run)
+    if planned:
+        items += f" of {planned}"
     group = f"{run.repeat_group_id}#{run.repetition_index}" if run.repeat_group_id else "-"
     if wide:
         if run.is_mock_provider:
@@ -3033,6 +3037,8 @@ def _compact_runs_table(runs: list[Any]) -> list[str]:
     lines = ["  " + fmt.format(*header).rstrip()]
     lines.extend("  " + fmt.format(*row).rstrip() for row in rows)
     lines.append("  (SCORE shows the first metric alphabetically; use --wide or --format json for all scores.)")
+    if any(planned_tasks(run) for run in runs):
+        lines.append("  (ITEMS with \"of N\": from a test with planned early looks, which only asks as many of its N tasks as it needs.)")
     return lines
 
 
@@ -3213,6 +3219,10 @@ def _handle_runs(args: argparse.Namespace) -> int:
             print(f"  Effort        : {effort} (reasoning_effort)")
         print(f"  Dataset       : {exp['dataset_identifier']} (checksum={exp['dataset_checksum']})")
         print(f"  Items         : {exp['completed_items']} / {exp['total_items']} completed ({exp['failed_items']} failed)")
+        looks = (exp.get("lineage") or {}).get("looks")
+        if looks:
+            for title, sentence in zip(("Early looks   :", " " * 15), run_notes(looks, exp["total_items"]), strict=True):
+                print(f"  {title} {sentence}")
         tokens_line, cost_line = _performance_lines(details.get("performance"))
         print(f"  Tokens        : {tokens_line}")
         print(f"  Est. cost     : {cost_line}")
@@ -3503,6 +3513,8 @@ def _print_judge_key_notes(info: dict[str, Any], args: argparse.Namespace) -> No
 def _stored_use_cache(info: dict[str, Any]) -> bool:
     """v0.4.0 runs honour their recorded cache setting on resume; v0.3.x runs keep using the cache."""
     lineage = info.get("lineage") or {}
+    if lineage.get("looks"):
+        return False  # a test with early looks takes no answers from elsewhere
     if lineage and not lineage.get("legacy_run"):
         return bool((info.get("execution_configuration") or {}).get("use_cache", True))
     return True
@@ -3531,6 +3543,11 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         if group["members"] and group["members"][0].variant:
             print(f"  Variant       : {group['members'][0].variant}")
         print(f"  Base seed     : {idx.get('generation_base_seed')}")
+        looks = group["members"][0].lineage.get("looks") if group["members"] else None
+        if looks:
+            asked = max(member.total_items for member in group["members"])
+            for title, sentence in zip(("Early looks   :", " " * 15), run_notes(looks, asked), strict=True):
+                print(f"  {title} {sentence}")
         for m in group["members"]:
             print(
                 f"  - #{m.repetition_index} {m.run_id} [{m.status}] seed={m.lineage.get('repetition_seed')} "
@@ -3821,6 +3838,7 @@ def _handle_preferences(args: argparse.Namespace) -> int:
         return _preferences_mark.handle(args)
     if action == "create":
         sources = []
+        with_looks: list[str] = []
         if args.runs:
             manager = ExperimentManager(experiments_root=args.experiments_dir)
             for rid in args.runs:
@@ -3831,12 +3849,16 @@ def _handle_preferences(args: argparse.Namespace) -> int:
                     print(f"Error: {exc}", file=sys.stderr)
                     return 1
                 sources.append(prefs.PreferenceSource.from_evaluation(rec.run_id, ev))
+                if (ev.config or {}).get("looks"):
+                    with_looks.append(rid)
         else:
             from openbench.paired import ComparisonArm
 
             for path in args.results:
                 ev = ComparisonArm.from_evaluation_file(path).evaluations[0]
                 sources.append(prefs.PreferenceSource.from_evaluation(Path(path).stem, ev))
+                if (ev.config or {}).get("looks"):
+                    with_looks.append(Path(path).stem)
             if sources[0].source_id == sources[1].source_id:
                 sources[0].source_id += "#1"
                 sources[1].source_id += "#2"
@@ -3853,6 +3875,8 @@ def _handle_preferences(args: argparse.Namespace) -> int:
         print(f"Unblinded key (keep away from annotators): {written['key']}")
         print("Next, each person chooses the better answer of every pair, under a short name of their own:")
         print(f"  {_preferences_mark.command(args.output, 'me')}")
+        if with_looks:
+            print(f"Warning: {side_by_side_note(with_looks)}", file=sys.stderr)
         for w in task_set.leakage_warnings:
             print(f"Warning: possible identity leak in task text ({len(w['task_ids'])} task(s)): {', '.join(w['task_ids'][:10])}", file=sys.stderr)
         return 0
@@ -4312,6 +4336,11 @@ def _pilot_inputs(args: argparse.Namespace) -> dict[str, Any]:
     manager = ExperimentManager(experiments_root=args.experiments_dir)
     ev_a = manager.load_evaluation(args.pilot_runs[0])
     ev_b = manager.load_evaluation(args.pilot_runs[1])
+    if any((ev.config or {}).get("looks") for ev in (ev_a, ev_b)):
+        raise OpenBenchError(
+            "The pilot runs are from a test with planned early looks. When it stops early, it tends to show the lead "
+            "larger than it is, so a plan based on it would ask for too few tasks. Use runs with all their tasks."
+        )
     obs_a = collect_item_scores([ev_a], args.metric)
     obs_b = collect_item_scores([ev_b], args.metric)
     pairs = [(obs_a[i].mean, obs_b[i].mean) for i in sorted(set(obs_a) & set(obs_b))
@@ -4448,6 +4477,7 @@ def _handle_judge(args: argparse.Namespace) -> int:
     from openbench.security import redact_sensitive_data
 
     sources = []
+    with_looks: list[str] = []
     if args.runs:
         manager = ExperimentManager(experiments_root=args.experiments_dir)
         for rid in args.runs:
@@ -4458,12 +4488,16 @@ def _handle_judge(args: argparse.Namespace) -> int:
                 print(f"Error: {exc}", file=sys.stderr)
                 return 1
             sources.append(prefs.PreferenceSource.from_evaluation(rec.run_id, ev))
+            if (ev.config or {}).get("looks"):
+                with_looks.append(rid)
     else:
         from openbench.paired import ComparisonArm
 
         for path in args.results:
             ev = ComparisonArm.from_evaluation_file(path).evaluations[0]
             sources.append(prefs.PreferenceSource.from_evaluation(Path(path).stem, ev))
+            if (ev.config or {}).get("looks"):
+                with_looks.append(Path(path).stem)
         if sources[0].source_id == sources[1].source_id:
             sources[0].source_id += "#1"
             sources[1].source_id += "#2"
@@ -4497,6 +4531,8 @@ def _handle_judge(args: argparse.Namespace) -> int:
                           show_reference=args.show_reference, execution_config=exec_cfg,
                           cache=cache, analysis_seed=args.seed, resamples=args.resamples)
     result = judge.judge_sources(sources[0], sources[1], record_ids=selected).to_dict()
+    if with_looks:
+        result["warnings"].append({"code": "planned_early_looks", "message": side_by_side_note(with_looks)})
     if args.limit is not None:
         result["pairs_available"] = len(eligible)
     if args.key or args.annotations:

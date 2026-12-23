@@ -167,6 +167,8 @@ def compare_runs(
     picker = view.picker(
         "/compare", "metric", metric_name(metric), [(m, metric_name(m)) for m in metrics]
     )
+    if any((saved.config or {}).get("looks") for saved in (saved_a, saved_b)):
+        body += f'<p class="notice">{t("early_looks")}</p>'
     compatible = _compatible(saved_a, saved_b, metric)
     if not compatible:
         warning = t("incompatible_scoring")

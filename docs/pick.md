@@ -137,6 +137,48 @@ The limit goes by your prices and by the tokens that a provider reports, so it c
 [what a provider bills without saying so](performance_monitoring.md#the-limit-also-holds-during-the-run). For that,
 set a limit in your account at the provider too.
 
+## Stop as soon as it is settled
+
+If one model is clearly better, you often know that before the last task. With `--looks` the command
+checks 3, 4 or 5 times on the way, and stops at the first look that settles it:
+
+```bash
+openbench pick --tasks my_tasks/ --models openai_compatible=MODEL-A openai_compatible=MODEL-B \
+  --gap 0.2 --looks 3 --pricing-file prices.json
+```
+
+```text
+May stop early: 3 looks, after 34, 67 and 100 tasks, in a random order. The first look that settles it ends the test, and the rest isn't asked. The amounts below are for all tasks.
+...
+Look 1 of 3: this settles it, so the other 66 tasks aren't asked.
+```
+
+**What you get, and what it costs.** When one model is clearly better, a test asks a fifth to a third fewer tasks on
+average. All looks together share the usual 5% error rate, so each look needs a larger lead than a single look at
+the end. That makes a close case a little more likely to stay open, and a tie is rarely confirmed early with fewer
+than about 200 tasks.
+[How it works, and how it was checked](statistical_methodology.md#24-planned-early-looks-openbenchstatssequential-v060).
+
+- **It is for two models** (or one model with two variants) and 40 to 500 tasks, and it needs `--gap`. With more models,
+  compare two at a time, or leave `--looks` out.
+- **Everything is fixed before the first request:** the number of tasks and looks, the gap, and a random
+  order of the tasks. They can't be changed afterwards.
+- **A look comes only when both models have been asked the same tasks,** in every repetition. While the test runs, the
+  command says "not settled yet" and shows no scores.
+- **Ctrl+C, the cost limit or a failed request don't spoil it.** The same command goes on where the test stopped, and
+  pays for no answer twice. The cost limit then counts what was used so far. If the last run ended without a word,
+  for example because the computer went off, add `--go-on`.
+- **On a finished test, the same command shows the result again** and asks nothing. `--fresh` starts a new test. That gives luck
+  another chance, so the new result says how many such tests of these models came before it.
+- **Answers from other runs and from the cache aren't used.** You may already know their result. Nor are the answers of this
+  test used by a later `pick` or `suite`.
+- **Missing answers or marks** count as in [any verdict](verdict.md#when-marks-are-missing): a look settles the
+  test only if the result holds however they come out.
+
+`openbench verdict` on the two runs knows the plan and gives the same result. Every other comparison, such as `analyze`,
+`rank` and `review`, refuses them and says why, because the usual tests are for a single look. `runs show` and
+`runs list` say that these runs hold only a part of the tasks.
+
 ## When something fails
 
 - **A model that fails on some or all tasks doesn't stop the others.** It is named at the end, with
@@ -219,4 +261,5 @@ if not plan.blockers():
 
 `plan_pick` sends nothing. `plan.total` is the estimate for everything together, or `None` if a price
 is missing. `run_pick` refuses a plan that has `blockers()`. Give `plan_pick` your `ExperimentManager`
-as `reuse_from` to use stored answers; without it, every model is asked.
+as `reuse_from` to use stored answers; without it, every model is asked. For a test that may stop early,
+`openbench.pick_looks.plan_with_looks` makes the plan, and `run_pick` runs it.

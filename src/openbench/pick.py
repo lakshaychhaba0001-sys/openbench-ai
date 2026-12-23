@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from openbench.dataset import Dataset
     from openbench.experiments import ExperimentManager, ExperimentRecord
     from openbench.metrics import BaseMetric
+    from openbench.pick_looks import LookRun
 
 #: Providers that refuse to send a request without an API key.
 _KEY_NEEDED = ("anthropic", "gemini")
@@ -163,6 +164,8 @@ class PickPlan:
     stored_marks: tuple[StoredMarks, ...] = field(default_factory=tuple)
     #: Keys that go to an address only because a file names both. A real run asks about them first.
     keys_to_confirm: tuple[str, ...] = field(default_factory=tuple)
+    #: The plan and state of a test that may stop early. Made by :func:`openbench.pick_looks.plan_with_looks`.
+    looks: LookRun | None = None
 
     @property
     def requests(self) -> int:
@@ -292,6 +295,7 @@ class PickPlan:
             "cost_ceiling": self.total,
             "currency": self.currencies[0] if self.total is not None and self.currencies else None,
             "max_cost": self.max_cost,
+            **({"looks": self._looks_as_data()} if self.looks else {}),
             "system_prompt_files": [{"file": file, "characters": length} for file, length in self.prompt_files],
             "stored_judge_replies": [marks._asdict() for marks in self.stored_marks],
             "sent_to": [
@@ -300,6 +304,15 @@ class PickPlan:
             ],
             "warnings": list(self.warnings),
             "blockers": self.blockers(),
+        }
+
+    def _looks_as_data(self) -> dict[str, Any]:
+        assert self.looks is not None
+        test = self.looks.test
+        return {
+            "test_id": test.test_id if self.looks.stored else None, "state": self.looks.state if self.looks.stored else "new",
+            "looks": test.plan.looks, "after_tasks": list(test.plan.points), "looks_taken": self.looks.looks_taken,
+            "earlier_tests": test.earlier_tests,
         }
 
     def lines(self) -> list[str]:
@@ -314,6 +327,10 @@ class PickPlan:
             lines.append(f"Solved means: whatever the metric {self.metric} counts as solved")
         if self.gap is not None:
             lines.append(f"Smallest difference that matters to you: {_percentage_points(self.gap)}")
+        if self.looks is not None:
+            from openbench.pick_looks import plan_lines
+
+            lines += plan_lines(self.looks)
         rows = [
             (m.model.label, "nothing to ask" if m.requests == 0 else f"{m.requests} requests",
              _stored_in_words(m.stored) if m.stored else
@@ -815,6 +832,8 @@ def run_pick(
 
     Inside :func:`openbench.interrupt.finish_on_ctrl_c`, Ctrl+C ends it early, and what was answered
     is stored.
+
+    A plan with looks (:mod:`openbench.pick_looks`) asks both models part after part and may stop early.
     """
     from openbench.report_verdict import verdict_report
 
@@ -823,6 +842,10 @@ def run_pick(
     blockers = plan.blockers()
     if blockers:
         raise ConfigurationError(" ".join(blockers))
+    if plan.looks is not None:
+        from openbench.pick_looks import run_with_looks
+
+        return run_with_looks(plan, manager, on_progress=on_progress)
     experiment_id = experiment_id or f"pick_{uuid.uuid4().hex[:12]}"
     tell = on_progress or (lambda message: None)
 

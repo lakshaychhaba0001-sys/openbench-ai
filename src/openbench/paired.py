@@ -506,11 +506,21 @@ def check_compatibility(
     challenger: ComparisonArm,
     metrics: Sequence[str],
     analysed_ids: Sequence[str],
+    *,
+    with_looks: bool = False,
 ) -> CompatibilityReport:
-    """Classify the compatibility of one arm pair (plan section 5)."""
+    """Classify the compatibility of one arm pair (plan section 5).
+
+    ``with_looks`` (v0.6.0): the caller follows the plan of a test with early looks, so such runs fit.
+    """
+    from openbench.looks import not_the_usual_test
+
     report = CompatibilityReport()
     for arm in (baseline, challenger):
         _arm_internal_checks(arm, report, metrics)
+        problem = None if with_looks else not_the_usual_test(arm)
+        if problem:
+            report.add("hard", "planned_early_looks", problem, arm=arm.arm_id)
     ev_a, ev_b = baseline.evaluations[0], challenger.evaluations[0]
 
     hashes_a, hashes_b = _record_hashes(baseline), _record_hashes(challenger)

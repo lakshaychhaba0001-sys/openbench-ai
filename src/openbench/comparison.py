@@ -8,6 +8,7 @@ from typing import Any
 
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import ConfigurationError
+from openbench.looks import side_by_side_note
 from openbench.points import point_summary
 
 
@@ -186,6 +187,10 @@ class ModelComparator:
             warnings.append(
                 f"Models were evaluated on datasets with differing item counts: {sorted(dataset_counts)}."
             )
+
+        with_looks = [r.model_name for r in results if (r.config or {}).get("looks")]
+        if with_looks:
+            warnings.append(side_by_side_note(with_looks))
 
         metrics_compared: list[str] = []
         for res in results:

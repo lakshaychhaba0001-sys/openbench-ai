@@ -280,7 +280,11 @@ def mark_with_another_judge(
                 metric_configuration=redact_sensitive_data(config.to_dict()),
                 execution_configuration=execution,
                 aggregate_scores={name: round(a.score, 6) for name, a in evaluation.aggregate_results.items()},
-                lineage={**record.lineage, "repeat_group_id": group} if group else dict(record.lineage),
+                lineage={
+                    **record.lineage, **({"repeat_group_id": group} if group else {}),
+                    # Its marks didn't decide when a test with early looks stopped.
+                    **({"looks": {**record.lineage["looks"], "other_judge": True}} if record.lineage.get("looks") else {}),
+                },
             )
             folder = manager._run_dir(new.run_id)
             new = replace(new, run_dir=str(folder))
@@ -448,7 +452,7 @@ class _OpenRun:
         old = self.evaluation.aggregate_results[name].details
         if unscored:
             whole.details["unscored_items"] = unscored
-        self._add_up(metric, old, whole.details, unscored)
+        _add_up(metric, old, whole.details, unscored)
         self.evaluation.aggregate_results[name] = whole
         notes = []
         for breakdown, kind in (
@@ -471,16 +475,46 @@ class _OpenRun:
         kept = [w for w in self.evaluation.warnings if not w.startswith((f"Metric '{name}' returned", f"Metric '{name}' has no"))]
         self.evaluation.warnings = kept + notes
 
-    def _add_up(self, metric: BaseMetric, old: dict[str, Any], new: dict[str, Any], unscored: int) -> None:
-        """Count the judge's calls and cost over all times it was asked."""
-        for key in _SUMS:
-            if key in old or key in new:
-                new[key] = int(old.get(key) or 0) + int(new.get(key) or 0)
-        if "judge_failed_items" in old or "judge_failed_items" in new:
-            new["judge_failed_items"] = unscored
-        prices = _prices_of(metric)
-        if prices is not None and "judge_prompt_tokens" in new:
-            new["judge_estimated_cost"] = prices.estimate_cost(new["judge_prompt_tokens"], new["judge_completion_tokens"])
+
+def _add_up(metric: BaseMetric, old: dict[str, Any], new: dict[str, Any], unscored: int) -> None:
+    """Count the judge's calls and cost over all times it was asked."""
+    for key in _SUMS:
+        if key in old or key in new:
+            new[key] = int(old.get(key) or 0) + int(new.get(key) or 0)
+    if "judge_failed_items" in old or "judge_failed_items" in new:
+        new["judge_failed_items"] = unscored
+    prices = _prices_of(metric)
+    if prices is not None and "judge_prompt_tokens" in new:
+        new["judge_estimated_cost"] = prices.estimate_cost(new["judge_prompt_tokens"], new["judge_completion_tokens"])
+
+
+def keep_marks(evaluator: Evaluator, before: EvaluationResult | None, tasks: Dataset) -> None:
+    """Let a run that grows keep its marks: its judge is only asked about answers without one.
+
+    For a test with early looks (:mod:`openbench.looks`). A second opinion on an answer that a look has counted
+    would change what that look saw. A judge that fails on every answer is no error here, because
+    the answers are paid for and have to be stored.
+    """
+    items = [] if before is None else [i for i in before.individual_results if i.status == "evaluated" and i.is_valid_response]
+    for metric in evaluator.metrics:
+        if metric.name not in JUDGE_METRICS:
+            continue
+        stored = before.aggregate_results.get(metric.name) if before is not None else None
+        unscored = (stored.details.get("unscored_results") or {}) if stored is not None else {}
+        metric.earlier_marks = EarlierMarks(
+            open_ids=frozenset(task.id for task in tasks.records) - {i.id for i in items if metric.name in i.metrics},
+            details={i.id: i.metrics[metric.name].details if metric.name in i.metrics else unscored.get(i.id, {}) for i in items},
+        )
+
+
+def add_up_judge_calls(evaluator: Evaluator, before: EvaluationResult | None, after: EvaluationResult) -> None:
+    """Count what the judge was asked before into ``after``, once :func:`keep_marks` was used."""
+    for metric in evaluator.metrics:
+        if before is not None and metric.name in JUDGE_METRICS and metric.name in before.aggregate_results:
+            details = after.aggregate_results[metric.name].details
+            _add_up(
+                metric, before.aggregate_results[metric.name].details, details, int(details.get("unscored_items") or 0)
+            )
 
 
 def _guard(manager: ExperimentManager, runs: Sequence[_OpenRun], max_cost: float | None) -> SpendGuard | None:

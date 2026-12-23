@@ -228,6 +228,8 @@ def _what_differs(
     variant: str | None,
 ) -> list[str]:
     """Everything about the answers themselves that isn't as asked for now, in words."""
+    if any(member.lineage.get("looks") for member in members):
+        return ["they are from a test with early looks, and those answers only count in that test"]
     found: list[str] = []
     wanted = _plain(provider.reproducibility_metadata())
     settings: set[str] = set()

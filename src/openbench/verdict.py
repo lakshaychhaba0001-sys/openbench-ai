@@ -129,6 +129,7 @@ def outcomes_from_arms(
     *,
     not_asked: Collection[str] = (),
     by_people: Mapping[str, Mapping[str, str]] | None = None,
+    with_looks: bool = False,
 ) -> tuple[dict[str, dict[str, float | None]], OutcomeDetails]:
     """Turn stored runs into the input of :func:`decide`.
 
@@ -143,6 +144,8 @@ def outcomes_from_arms(
       repetition. It holds why a result is missing, as in :attr:`OutcomeDetails.reasons`.
       A model that isn't there for a task isn't named as the cause: people couldn't mark its answer,
       because another model had none.
+    * ``with_looks`` accepts runs of a test with planned early looks. Only for a caller that hands the
+      outcomes to :mod:`openbench.looks`, because :func:`decide` is for a test that looks once.
 
     Raises :class:`ConfigurationError` for a metric that isn't solved-or-not, and
     :class:`IncompatibleComparisonError` when the runs can't be compared fairly.
@@ -160,7 +163,9 @@ def outcomes_from_arms(
     problems: list[str] = []
     reports = []
     for a, b in combinations(arms, 2):
-        report = check_compatibility(a, b, [metric], sorted(task_ids[a.arm_id] & task_ids[b.arm_id]))
+        report = check_compatibility(
+            a, b, [metric], sorted(task_ids[a.arm_id] & task_ids[b.arm_id]), with_looks=with_looks
+        )
         reports.append(report)
         if not report.compatible:
             problems.append(f"{a.arm_id} vs {b.arm_id}:\n{report.describe()}")
@@ -923,6 +928,10 @@ def _warnings(
 
 def describe(payload: Mapping[str, Any]) -> list[str]:
     """The verdict as fixed sentences. Reports print these and add none about who won."""
+    if payload.get("looks"):
+        from openbench.looks import describe_looks
+
+        return describe_looks(payload)
     writer = {
         BETTER: _describe_better,
         TIED: _describe_tied,

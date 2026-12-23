@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 NAME = "pick"
 _MADE_BY = "openbench pick"
+#: How a stopped test with looks is finished. Its runs hold the answers, so it needs neither cache nor resume.
+_GO_ON_LOOKS = "To go on with this test without paying for its answers again, use the same command{}."
 _VARIANT_SETTINGS = ("system-prompt-file", "temperature", "max-tokens", "reasoning-effort")
 
 
@@ -52,6 +54,12 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: Ask every model with these settings, under a short name, for example --variant brief "
              "system-prompt-file=brief.txt. Repeat it for each variant. Settings: system-prompt-file, temperature, "
              "max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model.")
+    add("--looks", type=int, default=None, metavar="N",
+        help="v0.6.0: Look at the results N times (3, 4 or 5) while the test runs, and stop as soon as a look settles "
+             "it. For two models and 40 to 500 tasks. The tasks are asked in a random order.")
+    add("--go-on", action="store_true",
+        help="v0.6.0: Finish a test with --looks that didn't say how it ended, for example because the computer went "
+             "off. Make sure that it isn't still running in another window: both would then be paid for.")
     add("--provider", default=None, help="v0.6.0: Provider of the models that name none.")
     add("--gap", type=_gap, default=None,
         help="v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 percentage points. "
@@ -88,7 +96,7 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: Seed sent to models that accept one (repetition i uses seed + i).")
     add("--fresh", "--no-cache", dest="fresh", action="store_true",
         help="v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, "
-             "and answers in the cache aren't asked for again.")
+             "and answers in the cache aren't asked for again. With --looks, it starts a new test.")
     add("--cache-dir", default=None, help="v0.6.0: Directory of the answer cache (default: .openbench_cache).")
     add("--experiments-dir", default=None, help="v0.6.0: Directory for the stored runs (default: experiments).")
     add("--alpha", type=float, default=0.05, help="v0.6.0: Error rate of the verdict's tests (default: 0.05).")
@@ -253,6 +261,7 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
         with_judge,
     )
     from openbench.pick import choose_metric, plan_pick
+    from openbench.pick_looks import plan_with_looks
 
     dataset = DatasetLoader.load(args.tasks)
     metric, names = choose_metric(dataset, args.metric)
@@ -275,16 +284,26 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
             f"the judge options need tasks with a checklist, and the metric here is {metric}, which uses no judge."
         )
     models = _models(args)
-    plan = plan_pick(
-        dataset, models, evaluation, metric=metric, gap=args.gap, repetitions=args.repetitions,
-        execution=ExecutionConfig(
-            timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.fresh,
-            max_requests_per_minute=args.max_requests_per_minute,
-        ),
-        generation_base_seed=args.generation_seed, max_cost=args.max_cost, alpha=args.alpha,
-        resamples=args.resamples, analysis_seed=args.seed,
-        reuse_from=None if args.fresh else manager, cache=cache,
+    execution = ExecutionConfig(
+        timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.fresh and args.looks is None,
+        max_requests_per_minute=args.max_requests_per_minute,
     )
+    if args.looks is not None:
+        plan = plan_with_looks(
+            dataset, models, evaluation, metric=metric, looks=args.looks, manager=manager, fresh=args.fresh,
+            go_on=args.go_on, gap=args.gap, repetitions=args.repetitions, execution=execution,
+            generation_base_seed=args.generation_seed, max_cost=args.max_cost, alpha=args.alpha,
+            resamples=args.resamples, analysis_seed=args.seed,
+        )
+    elif args.go_on:
+        raise ConfigurationError("--go-on finishes a test with --looks. Without --looks, the same command goes on by itself.")
+    else:
+        plan = plan_pick(
+            dataset, models, evaluation, metric=metric, gap=args.gap, repetitions=args.repetitions,
+            execution=execution, generation_base_seed=args.generation_seed, max_cost=args.max_cost, alpha=args.alpha,
+            resamples=args.resamples, analysis_seed=args.seed,
+            reuse_from=None if args.fresh else manager, cache=cache,
+        )
     files = dict.fromkeys(
         settings.get("system-prompt-file", args.system_prompt_file) for _, settings in _variants(args.variant)
     )
@@ -344,6 +363,18 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
             f"{run.label} ({run.how_far})" for run in unfinished
         ))
     cut = next((run for run in result.runs if run.cut_short), None)
+    if plan.looks is not None:
+        report = result.report or {}
+        open_gaps = (report.get("missing") or {}).get("could_change_result")
+        if not (report.get("looks") or {}).get("finished") or open_gaps:
+            lines.append(_GO_ON_LOOKS.format(" without --fresh" if args.fresh else "")
+                         + (" Its limit also counts what was used so far." if cut else ""))
+        if result.report is not None:
+            lines.append("The whole report, without asking a model again:" if not args.output and not args.format else
+                         "To make this verdict again without asking a model:")
+            page = " --output verdict.html" if not args.output and not args.format else ""
+            lines.append(f"  {_verdict_command(args, plan, result, result.compared)}{page}")
+        return lines
     if not result.is_complete and not args.fresh:
         again = (
             "Answers are kept in the cache, so the same command asks only for those that are missing."
@@ -380,6 +411,8 @@ def _how_to_go_on(args: argparse.Namespace, plan: PickPlan, result: PickResult) 
     from openbench.shell import command_line
 
     lines = [f"Stopped. What is stored: {', '.join(f'{run.label} ({run.how_far})' for run in result.runs)}."]
+    if plan.looks is not None:
+        return [*lines, _GO_ON_LOOKS.format(" without --fresh" if args.fresh else "")]
     part = next((run for run in result.runs if run.identifier and run.answered and not run.is_complete), None)
     if part is not None and (args.fresh or plan.repetitions > 1):
         # The cache has no use for these answers, so the stopped run itself has to be finished.
@@ -398,11 +431,12 @@ def handle(args: argparse.Namespace) -> int:
     from openbench.cache import ResponseCache
     from openbench.cli import _format_from_output_extension
     from openbench.confirm import go_on
-    from openbench.exceptions import OpenBenchError
+    from openbench.exceptions import ConfigurationError, OpenBenchError
     from openbench.experiments import ExperimentManager
     from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
     from openbench.output_file import check_output, write_or_print
     from openbench.pick import refused_keys, run_pick
+    from openbench.pick_looks import LookTestStillOpenError
     from openbench.report_verdict import FORMATS, render_verdict
     from openbench.security import sanitize_error_message
 
@@ -418,6 +452,11 @@ def handle(args: argparse.Namespace) -> int:
         manager = ExperimentManager(experiments_root=args.experiments_dir)
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.fresh)
         plan = _plan(args, manager, cache)
+    except LookTestStillOpenError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print("Nothing was sent. If it isn't running any more, finish it with the same command and --go-on. To start "
+              "a new test instead, use --fresh.", file=sys.stderr)
+        return 2
     except (OpenBenchError, ValueError, OSError) as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 2
@@ -449,8 +488,15 @@ def handle(args: argparse.Namespace) -> int:
         print("No task was sent.", file=sys.stderr)
         return 2
 
-    with finish_on_ctrl_c():
-        result = run_pick(plan, manager, cache=cache, on_progress=_tell)
+    try:
+        with finish_on_ctrl_c():
+            result = run_pick(plan, manager, cache=cache, on_progress=_tell)
+    except ConfigurationError as exc:
+        if plan.looks is None:
+            raise
+        # Another window was faster.
+        print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
+        return 2
     if result.interrupted:
         for line in _how_to_go_on(args, plan, result):
             _tell(line)

@@ -27,6 +27,7 @@ from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.jsonread import read_json
 from openbench.judge_check import FEW_TASKS
+from openbench.looks import cut_to_look, decide_looks, look_lines, look_of, stored_test
 from openbench.missing_marks import what_to_fill_in
 from openbench.people_verdict import METRIC as PEOPLE
 from openbench.people_verdict import (
@@ -117,6 +118,12 @@ def verdict_report(
     ``prices``, by arm ID, take the place of the prices stored with the runs. They make runs from
     different days comparable, and they can be added when the runs had none.
     """
+    test = stored_test(arms, metric=metric, gap=gap, alpha=alpha)
+    if test and (people is not None or review is not None):
+        raise ConfigurationError(
+            "People's marks can't be combined with a test with planned early looks. The judge's marks decided when it "
+            "stopped, and people see only some of the tasks."
+        )
     by_hand: dict[str, Any] | None = None
     if people is not None:
         if review is not None:
@@ -132,8 +139,13 @@ def verdict_report(
     # What people are split on, or didn't get to, says nothing about a model. It is told in their own words.
     left_out = not_asked(by_hand) if by_hand else ()
     outcomes, details = outcomes_from_arms(
-        arms, metric, not_asked=left_out, by_people=why_missing(by_hand) if by_hand else None
+        arms, metric, not_asked=left_out, by_people=why_missing(by_hand) if by_hand else None, with_looks=test is not None
     )
+    look = look_of(test, outcomes) if test else None
+    if test:
+        # The report covers the tasks up to the look that decides, and nothing that came after it.
+        arms = cut_to_look(arms, test.test, look.look if look else 0)
+        outcomes, details = outcomes_from_arms(arms, metric, with_looks=True)
     arms = sorted(arms, key=lambda a: a.arm_id)
     judges = _judges(arms, metric)
     # Read first: a wrong file is told before the tests, which can take a while.
@@ -149,7 +161,7 @@ def verdict_report(
         for arm_id, row in spend.items()
         if row["cost_note"] is None and row["cost_per_task"] is not None and row["currency"]
     }
-    payload = decide(
+    payload = decide_looks(test, look, outcomes, details=details, costs=costs) if test else decide(
         outcomes, gap=gap, alpha=alpha, costs=costs, resamples=resamples,
         analysis_seed=analysis_seed, details=details,
     )
@@ -1011,6 +1023,10 @@ def _corrected_rows(corrected: Mapping[str, Any], names: Mapping[str, str]) -> l
 
 
 def _test_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
+    if p.get("looks"):
+        headers, rows, notes = look_lines(p)
+        return [("subheading", "The planned looks"), *([("table", headers, rows, set(range(1, 6)))] if rows else []),
+                *(("text", note) for note in notes)]
     if not p["pairs"]:
         return []
 

@@ -250,7 +250,8 @@ unless the models rarely disagree, and the verdict then says so instead of askin
 **Decide on the number of tasks once.** If you test, add tasks and test again until something
 comes out, luck gets several chances, and each kind of mistake can happen more than 5% of the time.
 Even one extra round of the suggested size was wrong up to about 7% of the time in invented tests,
-and more rounds add to that.
+and more rounds add to that. If you'd rather not ask more tasks than you need, plan the looks from the start with
+[`openbench pick --looks`](pick.md#stop-as-soon-as-it-is-settled).
 
 ## What is counted
 
@@ -372,6 +373,7 @@ fields:
 | `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
 | `recommended_because` | `solved_more`, `costs_less` or `null` |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
+| `looks` | Only for a test with [planned early looks](pick.md#stop-as-soon-as-it-is-settled): how many tasks were planned (`planned_tasks`), asked (`tasks_asked`) and left out (`tasks_not_asked`), after how many tasks each look was planned (`points`), how many were taken (`looks_taken`), whether it `stopped_early`, how many tests of these models came before it (`earlier_tests`), and what each look saw (`steps`). `interval`, `p_difference`, `p_tie`, `p_difference_worst` and `more_tasks` are then `null`, because the usual ones are for a test that looks once |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |
 
 The tests, their assumptions and how often they are wrong are described in
