@@ -58,6 +58,7 @@ nav:
       - Human preferences: human_preferences.md
       - LLM judge: llm_judge.md
       - Checking the judge: checking_the_judge.md
+      - Answers from other tools: import_answers.md
   - Running models:
       - Providers: providers.md
       - Ollama: ollama.md

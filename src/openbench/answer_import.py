@@ -663,7 +663,7 @@ def judge_calls(
 ) -> list[JudgeCallPlan]:
     """The judge calls that scoring these answers takes, one plan per judge, for all models."""
     from openbench.judging import judge_plans
-    from openbench.performance import estimate_local_tokens
+    from openbench.performance import ceiling_tokens
 
     plans: dict[str, JudgeCallPlan] = {}
     for response_set in response_sets:
@@ -673,7 +673,7 @@ def judge_calls(
             if not answer.strip():
                 continue  # an empty answer isn't sent to a judge
             for plan in judge_plans(
-                evaluator.metrics, [record], max_response_tokens=estimate_local_tokens(answer)
+                evaluator.metrics, [record], max_response_tokens=ceiling_tokens(answer)
             ):
                 known = plans.get(plan.metric)
                 plans[plan.metric] = plan if known is None else replace(
