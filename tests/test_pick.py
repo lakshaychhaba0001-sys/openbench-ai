@@ -126,7 +126,8 @@ def test_a_folder_of_tasks_gives_a_verdict(capsys):
     assert pick("--resamples", "200") == 0
     out, err = capsys.readouterr()
     assert "good solved more of these tasks: 8 of 8, against 0 for bad." in out
-    assert out.startswith("# Model verdict")
+    assert len(out.splitlines()) == 1  # the whole report has a command of its own
+    assert re.search(r"without asking a model again:\n  openbench verdict .* --output verdict.html\n", err)
     assert err.index("Plan: 2 models on 8 tasks") < err.index("Model 1 of 2: fake/good, 8 requests")
     assert "8 of 8 answered -> run_" in err
     runs = stored()
@@ -263,7 +264,7 @@ def test_the_judge_uses_the_same_limit(capsys):
     out, err = capsys.readouterr()
     assert "Stopped by the cost limit: the next request to fake/slow-judge" in err
     assert "answered but not scored: the cost limit stopped the judge." in err
-    assert "Not complete: fake/bad (8 of 8 answered)" in err and "Not asked: fake/other." in err
+    assert re.search(r"Not complete: fake/bad \(8 of 8 answered, [1-7] marked\)", err) and "Not asked: fake/other." in err
     assert "good" in out  # only good and bad have marks: what they share is compared
     assert max(spend["used_in_all"] for spend in used()) <= limit
 

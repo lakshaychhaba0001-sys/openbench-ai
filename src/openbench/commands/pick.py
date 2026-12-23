@@ -18,11 +18,15 @@ if TYPE_CHECKING:
     from openbench.pick import PickModel, PickPlan, PickResult
 
 NAME = "pick"
+_MADE_BY = "openbench pick"
+_OPENAI = "https://api.openai.com/v1"
 _VARIANT_SETTINGS = ("system-prompt-file", "temperature", "max-tokens", "reasoning-effort")
 
 
 def register(subparsers: Any) -> None:
     from openbench.cli import _add_judge_arguments, _positive_int
+    from openbench.confirm import YES_HELP
+    from openbench.output_file import OVERWRITE_HELP
 
     parser = subparsers.add_parser(
         NAME,
@@ -62,6 +66,7 @@ def register(subparsers: Any) -> None:
     add("--max-cost", type=float, default=None, metavar="AMOUNT",
         help="v0.6.0: Start nothing if all models and the judge together could cost more than this, and stop "
              "before they would spend more. Needs prices.")
+    add("--yes", action="store_true", help=YES_HELP)
     add("--dry-run", action="store_true",
         help="v0.6.0: Show the plan and stop. Nothing is sent and no file is written.")
     add("--repetitions", type=_positive_int, default=1,
@@ -72,7 +77,8 @@ def register(subparsers: Any) -> None:
     add("--system-prompt-file", default=None, metavar="FILE",
         help="v0.6.0: UTF-8 file with a system prompt for every model (openai_compatible, anthropic and gemini only).")
     add("--endpoint", default=None, metavar="URL",
-        help="v0.6.0: Endpoint of the models, if they all use one provider.")
+        help="v0.6.0: Endpoint of the models, if they all use one provider. openai=NAME goes to OpenAI itself "
+             "without it, and openai_compatible=NAME to a server on this computer.")
     add("--api-key-env", default=None, metavar="NAME",
         help="v0.6.0: Environment variable with the models' API key, if they all use one provider. The key itself is "
              "never stored.")
@@ -90,10 +96,11 @@ def register(subparsers: Any) -> None:
     add("--resamples", type=int, default=10_000,
         help="v0.6.0: Bootstrap resamples for the verdict's intervals (default: 10000).")
     add("--seed", type=int, default=0, help="v0.6.0: Seed for the resampling (default: 0).")
-    add("--output", default=None, help="v0.6.0: Write the verdict to this file instead of stdout.")
+    add("--output", default=None, help="v0.6.0: Write the whole report to this file. Without it, the result is printed in a few lines.")
+    add("--overwrite", action="store_true", help=OVERWRITE_HELP)
     add("--format", choices=["markdown", "json", "html"], default=None,
-        help="v0.6.0: Format of the verdict. Default: chosen from the --output extension, otherwise markdown. With "
-             "--dry-run, json gives the plan as data.")
+        help="v0.6.0: Format of the report. Default: chosen from the --output extension. Without --output, the whole "
+             "report is printed in this format. With --dry-run, json gives the plan as data.")
 
 
 def _variants(values: list[list[str]] | None) -> list[tuple[str | None, dict[str, Any]]]:
@@ -182,6 +189,9 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
     defaults = GenerationConfig()
     models = []
     for provider, name in named:
+        # In `run`, the name openai has always meant any server of that kind, one on this computer
+        # unless told otherwise. Here a name without an endpoint means what it says.
+        endpoint = args.endpoint or (_OPENAI if provider == "openai" else None)
         for variant, settings in variants:
             temperature = settings.get("temperature", args.temperature)
             generation = GenerationConfig(
@@ -193,7 +203,7 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
             if prompts[variant] is not None:
                 own["system_prompt"] = _read_system_prompt_file(prompts[variant])
             adapter = _instantiate_provider_from_args_or_profile(
-                provider_name=provider, model_name=name, model_version="1.0", endpoint=args.endpoint,
+                provider_name=provider, model_name=name, model_version="1.0", endpoint=endpoint,
                 gen_cfg=generation, timeout_seconds=_timeout(args), extra_prov_cfg=own,
             )
             pricing = load_pricing_file(args.pricing_file, name) if args.pricing_file is not None else None
@@ -218,14 +228,17 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
     evaluation = EvaluationConfig(metric_names=names)
     judge_given = [args.judge_model, args.judge_endpoint, args.judge_api_key_env, args.pass_mark]
     if judge_metrics(names):
+        to_openai = args.judge_model is not None and args.judge_model.strip().lower().startswith("openai=")
         evaluation = with_judge(
-            evaluation, model=args.judge_model, endpoint=args.judge_endpoint, api_key_env=args.judge_api_key_env,
+            evaluation, model=args.judge_model, endpoint=args.judge_endpoint or (_OPENAI if to_openai else None), api_key_env=args.judge_api_key_env,
             pass_mark=args.pass_mark, pricing_file=args.pricing_file,
         )
         if not judge_options(evaluation, names[0]).get("model"):
             raise ConfigurationError(
                 "a judge model has to mark the checklists. Name it with --judge-model NAME or "
                 "--judge-model PROVIDER=NAME, best a model that isn't one of those you compare."
+                + (" Or use --metric accuracy, which looks for the sample answers and needs no judge."
+                   if all(record.has_reference for record in dataset) else "")
             )
     elif any(value is not None for value in judge_given):
         raise ConfigurationError(
@@ -286,7 +299,7 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
     unfinished = [run for run in result.runs if not run.is_complete and run.error != "not asked"]
     if unfinished:
         lines.append("Not complete: " + ", ".join(
-            f"{run.label} ({run.answered} of {run.expected} answered)" for run in unfinished
+            f"{run.label} ({run.how_far})" for run in unfinished
         ))
     cut = next((run for run in result.runs if run.cut_short), None)
     if not result.is_complete and not args.fresh:
@@ -301,8 +314,10 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
         lines.append("  " + " ".join(map(shlex.quote, ["openbench", "runs", "resume", str(cut.identifier), *folder]))
                      + " --max-cost LIMIT")
     if len(result.compared) >= 2:
-        lines.append("To make this verdict again without asking a model:")
-        lines.append(f"  {_verdict_command(args, plan, result, result.compared)}")
+        lines.append("The whole report, without asking a model again:" if not args.output and not args.format else
+                     "To make this verdict again without asking a model:")
+        page = " --output verdict.html" if not args.output and not args.format else ""
+        lines.append(f"  {_verdict_command(args, plan, result, result.compared)}{page}")
         whole = [run.identifier for run in result.runs if run.is_complete and run.identifier is not None]
         if 2 <= len(whole) < len(result.compared):
             lines.append("To compare only the models that answered everything:")
@@ -312,18 +327,23 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
 
 def handle(args: argparse.Namespace) -> int:
     from openbench.cache import ResponseCache
-    from openbench.cli import _format_from_output_extension, _write_or_print
+    from openbench.cli import _format_from_output_extension
+    from openbench.confirm import go_on
     from openbench.exceptions import OpenBenchError
     from openbench.experiments import ExperimentManager
-    from openbench.pick import run_pick
+    from openbench.output_file import check_output, write_or_print
+    from openbench.pick import refused_keys, run_pick
     from openbench.report_verdict import FORMATS, render_verdict
     from openbench.security import sanitize_error_message
 
     if args.gap is None and not args.dry_run:
         print(f"Error: {_WHAT_A_GAP_IS}", file=sys.stderr)
         return 2
+    prompts = [settings for variant in args.variant or [] for settings in variant[1:]]
+    reads = [args.tasks, args.pricing_file, args.system_prompt_file,
+             *(text.partition("=")[2] for text in prompts if text.startswith("system-prompt-file="))]
     try:
-        _check_can_write(args.output, folder=False, option="--output")
+        check_output(args.output, _MADE_BY, overwrite=args.overwrite, protected=reads)
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
         manager = ExperimentManager(experiments_root=args.experiments_dir)
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.fresh)
@@ -350,13 +370,27 @@ def handle(args: argparse.Namespace) -> int:
             print(f"Error: {blocker}", file=sys.stderr)
         print("Nothing was sent.", file=sys.stderr)
         return 2
+    if not go_on(plan, yes=args.yes):
+        return 2
+    refused = refused_keys(plan)
+    if refused:
+        for sentence in refused:
+            print(f"Error: {sentence}", file=sys.stderr)
+        print("No task was sent.", file=sys.stderr)
+        return 2
 
     result = run_pick(plan, manager, cache=cache, on_progress=_tell)
     for line in _summary(args, plan, result):
         _tell(line)
     if result.report is not None:
-        report_format = args.format or _format_from_output_extension(args.output, FORMATS)
-        _write_or_print(render_verdict(result.report, report_format), args.output, f"Verdict ({report_format})")
-        if args.output:
+        if args.output or args.format:
+            report_format = args.format or _format_from_output_extension(args.output, FORMATS)
+            write_or_print(
+                render_verdict(result.report, report_format), args.output, _MADE_BY, label=f"Verdict ({report_format})",
+                overwrite=args.overwrite, protected=reads,
+            )
+        if args.output or not args.format:
             print(" ".join(result.report["sentences"]))
+            if any(run["is_mock_provider"] for run in result.report["runs"]):
+                print("This is test data: the mock provider isn't a real model, so the result means nothing.")
     return 0 if result.is_complete else 1

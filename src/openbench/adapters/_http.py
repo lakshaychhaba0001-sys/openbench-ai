@@ -98,9 +98,11 @@ def handle_json_response(
             if api_key_env
             else ""
         )
-        raise _refused(
+        error = _refused(
             connection_error_cls(f"Request to {url} was rejected (HTTP {status}): {extract_error_detail(body)}.{hint}")
         )
+        error.key_refused = status == 401  # a 403 can be about one request
+        raise error
     if status >= 400:
         error = connection_error_cls(f"Request to {url} failed with HTTP {status}: {extract_error_detail(body)}")
         raise _refused(error) if status in _REFUSED_STATUSES else error
