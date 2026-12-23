@@ -212,6 +212,8 @@ class ChecklistJudge:
         completion_cost_per_1k_tokens: float | None = None,
         currency: str = "USD",
         judge: Any = None,
+        price_source: str | None = None,
+        price_source_file: str | None = None,
         label: str = "checklist",
     ) -> None:
         from openbench.execution import ExecutionConfig
@@ -231,7 +233,11 @@ class ChecklistJudge:
             from openbench.performance import PricingConfig
 
             self.pricing = PricingConfig(
-                float(prompt_cost_per_1k_tokens), float(completion_cost_per_1k_tokens), currency
+                float(prompt_cost_per_1k_tokens),
+                float(completion_cost_per_1k_tokens),
+                currency,
+                source=price_source,
+                source_file=price_source_file,
             )
         # Built here, so that a bad value stops the run before the model under test is paid for.
         self._execution_config = ExecutionConfig(
@@ -495,6 +501,8 @@ class ChecklistMetric(BaseMetric):
         completion_cost_per_1k_tokens: float | None = None,
         currency: str = "USD",
         judge: Any = None,
+        price_source: str | None = None,
+        price_source_file: str | None = None,
     ) -> None:
         if isinstance(pass_mark, bool) or not isinstance(pass_mark, (int, float)) or not 0 <= pass_mark <= 1:
             raise ConfigurationError(f"{self.name}: pass_mark must be a number from 0 to 1")
@@ -515,6 +523,8 @@ class ChecklistMetric(BaseMetric):
             completion_cost_per_1k_tokens=completion_cost_per_1k_tokens,
             currency=currency,
             judge=judge,
+            price_source=price_source,
+            price_source_file=price_source_file,
             label=self.name,
         )
         #: Name of the metric whose judge this one uses, or ``None`` when it is its own.
