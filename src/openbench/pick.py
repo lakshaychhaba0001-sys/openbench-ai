@@ -515,6 +515,8 @@ def run_pick(
 
     runs: list[ModelRun] = []
     problems: list[str] = []
+    # So far, plan.max_cost is only compared with the estimate, above. A limit on what is really
+    # spent is made here, once, and given to every _ask: all models and the judge share it.
     for number, step in enumerate(plan.models, start=1):
         tell(f"Model {number} of {len(plan.models)}: {step.model.label}, {step.requests} requests")
         run, failure = _ask(step, plan, manager, cache, experiment_id, tell)
