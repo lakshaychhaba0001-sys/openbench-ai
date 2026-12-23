@@ -162,7 +162,7 @@ def models_of(*words: str) -> list[tuple[str, str, str]]:
 def test_openai_means_openai():
     assert models_of("openai=x", "openai_compatible=y") == [
         ("openai_compatible/x", "https://api.openai.com/v1", "OPENAI_API_KEY"),
-        ("openai_compatible/y", DEFAULT_OPENAI_COMPATIBLE_ENDPOINT, None),  # that key is for OpenAI
+        ("openai_compatible/y", DEFAULT_OPENAI_COMPATIBLE_ENDPOINT, "OPENAI_API_KEY"),  # a gateway here may ask for it
     ]
     assert [m[1] for m in models_of("openai=x", "openai=y", "--endpoint", "https://api.example.com/v1")] == [
         "https://api.example.com/v1"
@@ -198,13 +198,15 @@ def keys_of(*words: str) -> tuple[set[str | None], str | None]:
 
 
 @pytest.mark.parametrize(("words", "models", "judge"), [
-    # OpenAI's key goes to OpenAI, whoever is there.
-    (["--models", "openai=x", "openai=y", "--judge-model", "j"], "OPENAI_API_KEY", None),
+    # OpenAI's key goes to OpenAI and to servers on this computer, whoever is there.
+    (["--models", "openai=x", "openai=y", "--judge-model", "j"], "OPENAI_API_KEY", "OPENAI_API_KEY"),
     (["--models", "openai=x", "openai=y", "--judge-model", "openai=j"], "OPENAI_API_KEY", "OPENAI_API_KEY"),
-    (["--models", "openai_compatible=x", "openai_compatible=y", "--judge-model", "openai=j"], None, "OPENAI_API_KEY"),
+    (["--models", "openai_compatible=x", "openai_compatible=y", "--judge-model", "openai=j"], "OPENAI_API_KEY",
+     "OPENAI_API_KEY"),
+    (["--models", "openai=x", "openai=y", "--endpoint", ELSEWHERE, "--judge-model", "openai=j"], None, "OPENAI_API_KEY"),
     (["--models", "openai=x", "openai=y", "--judge-model", "j", "--judge-endpoint", ELSEWHERE], "OPENAI_API_KEY", None),
     # A key named for one of them stays there, unless both are in one place.
-    (["--models", "openai=x", "openai=y", "--api-key-env", "MINE", "--judge-model", "j"], "MINE", None),
+    (["--models", "openai=x", "openai=y", "--api-key-env", "MINE", "--judge-model", "j"], "MINE", "OPENAI_API_KEY"),
     (["--models", "openai=x", "openai=y", "--api-key-env", "MINE", "--judge-model", "openai=j"], "MINE", "MINE"),
     (["--models", "openai=x", "openai=y", "--endpoint", ELSEWHERE, "--api-key-env", "MINE", "--judge-model", "j",
       "--judge-endpoint", ELSEWHERE + "/v2"], "MINE", "MINE"),
@@ -226,12 +228,13 @@ def test_the_plan_says_who_gets_no_key(capsys):
     assert "Note: openai_compatible/j (judge) at api.example.com gets no API key." in out and "--judge-api-key-env" in out
     assert pick(*words, "--api-key-env", "MINE") == 0
     assert "gets no API key. If" not in capsys.readouterr().out
-    assert pick("--dry-run", "--judge-model", "j") == 0  # on this computer, no key is needed
+    assert pick("--dry-run", "--judge-model", "j") == 0  # on this computer
     assert "gets no API key" not in capsys.readouterr().out
 
 
 def test_a_service_that_asks_for_a_key_and_got_none(service, capsys, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "right")  # but nobody said that it is for this address
+    monkeypatch.setattr("openbench.judging._THIS_COMPUTER", frozenset())  # as if it were somewhere else
     assert pick("--endpoint", service) == 2
     err = capsys.readouterr().err
     assert "No key was sent, because none is named for this address. Name its variable with --api-key-env" in err
@@ -239,6 +242,15 @@ def test_a_service_that_asks_for_a_key_and_got_none(service, capsys, monkeypatch
     assert pick("--endpoint", service) == 1
     assert "Stopped, because openai_compatible/a asks for an API key. No key was sent" in capsys.readouterr().err
     assert asked() == ["a"]
+
+
+def test_a_server_on_this_computer_gets_the_usual_key(service, capsys, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert pick("--endpoint", service) == 2
+    assert "No key was sent, because the environment variable OPENAI_API_KEY isn't set." in capsys.readouterr().err
+    assert asked() == []
+    monkeypatch.setenv("OPENAI_API_KEY", "right")
+    assert pick("--endpoint", service) == 0
 
 
 def test_openai_without_a_key_stops_before_anything_is_sent(capsys):

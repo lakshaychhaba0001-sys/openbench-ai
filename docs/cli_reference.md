@@ -339,8 +339,8 @@ v0.6.0: Paste a model's answers from a chat window and store them as a run. Need
 | `--end-line` |  |  |  | v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line. |
 | `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: accuracy when every task has an expected answer; for tasks with a checklist, checklist_solved and checklist if you name a judge model, otherwise none, so that people can mark them). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
-| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own). |
-| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
+| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--pricing-file` |  |  |  | v0.6.0: Read the judge model's token prices from a JSON file keyed by model name. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |

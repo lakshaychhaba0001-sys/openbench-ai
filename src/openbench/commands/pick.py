@@ -193,7 +193,7 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
         raise ConfigurationError(
             "--api-key-env names one key, and these models are not all in one place: openai=NAME is at OpenAI, and "
             "openai_compatible=NAME is a server on this computer. A key must only go where it belongs. Leave the "
-            "option out: then OpenAI gets the key in OPENAI_API_KEY, and the server gets none. If each model needs "
+            "option out if both take the key in OPENAI_API_KEY, or if the server needs none. If each model needs "
             "its own key, list the models in a test file for `openbench suite run`, with an api_key_env for each."
         )
     models = []
