@@ -40,8 +40,14 @@ that compares the two:
 openbench verdict --runs run_<a> run_<b> --metric accuracy --gap 0.1
 ```
 
-[The verdict](verdict.md) explains the gap and the result. A handful of tasks can rarely settle
-anything, so plan for more than a few.
+[The verdict](verdict.md) explains the gap and the result.
+
+**How many tasks?** To show that one of two models is better, it takes at least 6 tasks, and usually
+many more. With fewer than 30, only a large difference can show. The command says so before the
+first task. With one task you can still look at the answers side by side. You can add tasks at any
+time: the answers you have pasted are kept, and only the new tasks are asked.
+
+Tasks from a folder are asked in the order people number them, so `q2` comes before `q10`.
 
 ## Stop and go on
 
@@ -62,7 +68,7 @@ The answers are in `pasted_answers/`, in one file per model. `--answers FILE` ch
 | Leave a saved answer as it is, after `/back` or `--redo` | Type `/keep` |
 
 These words count only before the answer starts. After that, only `/end` does, and everything else
-is part of the answer. If an answer has a line with `/end` in it, choose another word with
+is part of the answer. Capitals make no difference. If an answer has a line with `/end` in it, choose another word with
 `--end-line`.
 
 A pasted answer can easily land in the wrong place, so OpenBench asks before it saves a text that
@@ -74,6 +80,9 @@ A pasted answer can easily land in the wrong place, so OpenBench asks before it 
 It asks only when the text is long enough (40 characters) that this is unlikely to be chance. After
 each answer it shows the name of the task and the first and last line it saved.
 
+**If an answer file is damaged**, only that model is affected. The others go on, and the message names
+the file.
+
 **If you change the text of a task** after answering it, the task is asked again. Other answers are
 kept. All models have to be stored for the same version of the tasks, so run the command again for
 each model after any change to the folder, also to an answer or a checklist. OpenBench tells you when
@@ -84,7 +93,7 @@ their dataset checksums differ.
 
 | Your tasks have | What happens |
 | --- | --- |
-| An expected answer | `accuracy`: is the expected answer somewhere in the reply? Ask for short answers, or choose another metric with `--metrics`. |
+| A sample answer | `accuracy`: is the sample answer somewhere in the reply? Ask for short answers, or choose another metric with `--metrics`. |
 | A [checklist](checklists.md), and you name a judge | A judge model marks each point, with `checklist_solved` and `checklist`. |
 | A checklist, and no judge | The answers are stored without a score, for people to mark by hand. Their marks can give the verdict. |
 | Some one, some the other | Put them in two folders. No metric can score both kinds. |
@@ -96,13 +105,18 @@ needs no key either, for example with [Ollama](ollama.md):
 openbench paste --tasks my_tasks/ --model-name "Model A" --judge-model ollama=JUDGE
 ```
 
+Before the first task, the command says where the judge gets the tasks and answers, and whether the
+cost is known. With prices (`--pricing-file`), `--max-cost` stops before the first call if the judge
+could cost more. Your answers stay saved.
+
 You can add the judge later. Run the command again for each model with `--judge-model`: your answers
 are already there, so it only marks them. If the judge fails, nothing is lost. If only some of its
 requests failed, delete that run with `openbench runs delete` and run the command again. It then asks
 the judge only about the answers whose requests failed.
 
-**By hand.** [`openbench review`](checking_the_judge.md) shows you the answers without the names of
-the models and gives you a sheet to fill in. Then `openbench verdict --people` decides
+**By hand.** [`openbench review mark`](checking_the_judge.md) shows you one answer at a time without the
+name of the model, and asks about each point. If you add tasks later, `--marks-from` keeps the marks you
+already gave. Then `openbench verdict --people` decides
 [by your marks alone](verdict.md#let-peoples-marks-decide-without-a-judge). The command prints each step for
 you. You pasted the answers yourself, so you may recognise some. If you can, wait a day before you mark, or
 ask someone else.

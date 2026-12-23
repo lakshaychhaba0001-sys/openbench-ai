@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.evaluator import ModelResponseSet, ResponseItem, ResponseLoader
-from openbench.exceptions import ConfigurationError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.security import validate_safe_output_path
 
 if TYPE_CHECKING:
@@ -185,19 +186,39 @@ class AnswerFile:
         return _digest(json.dumps(content, sort_keys=True, ensure_ascii=True))
 
 
-def files_beside(file: AnswerFile) -> list[AnswerFile]:
-    """The answer files of other models in the same folder. Other files are passed over."""
-    found = []
+def files_beside(file: AnswerFile) -> tuple[list[AnswerFile], list[Path]]:
+    """The answer files of other models in the same folder, and those that can't be read.
+
+    A file that someone else put there is passed over. A damaged one must not stop this model.
+    """
+    found, damaged = [], []
     for path in sorted(file.path.parent.glob("*.json")):
         if path.name == file.path.name:
             continue
         try:
             other = AnswerFile.load(path)
-        except (OSError, ValueError, ConfigurationError):
+        except (OSError, ValueError, OpenBenchError):
+            if _may_be_ours(path):
+                damaged.append(path)
             continue
         if other.tasks_name == file.tasks_name:
             found.append(other)
-    return found
+    return found, damaged
+
+
+def _may_be_ours(path: Path) -> bool:
+    """Whether a file that can't be read could be an answer file: it is no JSON, or it says so."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return isinstance(payload, dict) and "paste" in payload
+
+
+def in_reading_order(records: Sequence[DatasetRecord]) -> list[DatasetRecord]:
+    """Sort tasks from a folder the way people number them: q2 before q10."""
+    return sorted(records, key=lambda r: [(not part.isdigit(), int(part) if part.isdigit() else 0, part)
+                                          for part in re.findall(r"[0-9]+|[^0-9]+", r.id)])
 
 
 # ---------------------------------------------------------------------------
@@ -318,12 +339,12 @@ class PasteSession:
         while True:
             line = self._line()
             word = line.strip()
-            if word == self.end_line:
+            if self._is_end(word):
                 break
             # Commands count only before the answer starts: after that, a line is part of it.
-            if not any(lines) and word in commands:
-                return word, None
-            if word.endswith(self.end_line):
+            if not any(lines) and word.lower() in commands:
+                return word.lower(), None
+            if self._ends_with_end(word):
                 self._write(f"(To finish the answer, type {self.end_line} on a line of its own.)")
             lines.append(line if word else "")
         while lines and not lines[0]:
@@ -332,9 +353,16 @@ class PasteSession:
             lines.pop()
         return "", "\n".join(lines) or None
 
+    def _is_end(self, word: str) -> bool:
+        """``/END`` ends an answer too: a phone or a habit writes capitals."""
+        return word.lower() == self.end_line.lower()
+
+    def _ends_with_end(self, text: str) -> bool:
+        return self._is_end(text[-len(self.end_line):])
+
     def _without_glued_end(self, answer: str) -> str | None:
         """Take off an end line that was typed right behind the last word, if the user says so."""
-        if not answer.endswith(self.end_line):
+        if not self._ends_with_end(answer):
             return answer
         last = _short(answer.rsplit("\n", 1)[-1][-40:])
         if self._yes(f"The answer ends with \"{last}\". Take {self.end_line} off the end?"):
