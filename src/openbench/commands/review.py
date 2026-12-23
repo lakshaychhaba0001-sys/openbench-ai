@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -237,6 +236,7 @@ def _report(args: argparse.Namespace) -> int:
         load_marks,
         write_report,
     )
+    from openbench.shell import command_line
 
     files = _marks_files(args)
     key_file = Path(args.key) if args.key else Path(args.folder) / KEY_FILE
@@ -271,7 +271,7 @@ def _report(args: argparse.Namespace) -> int:
     print(f"Report: {markdown} and {data}")
     print("It names the models. Don't show it to anyone who is still marking.")
     if key["judge"] is None and len(report["models"]) > 1 and any(row["people"] for row in report["people_results"]):
-        runs = " ".join(model["arm_id"] for model in report["models"])
+        runs = [model["arm_id"] for model in report["models"]]
         split = [row for row in report["people_results"] if row["reason"] == "split"]
         if split:
             print(
@@ -282,8 +282,9 @@ def _report(args: argparse.Namespace) -> int:
                 )
                 + " Do that before you look at the report or the verdict."
             )
+        command = ["openbench", "verdict", "--runs", *runs, "--gap", "0.1", "--people", str(data)]
         print(
             "For a verdict by these marks alone, choose the gap before you open the report. 0.1 is 10 points:\n"
-            f"  openbench verdict --runs {runs} --gap 0.1 --people {shlex.quote(str(data))}"
+            f"  {command_line(command)}"
         )
     return 0
