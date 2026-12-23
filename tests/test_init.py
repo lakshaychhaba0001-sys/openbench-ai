@@ -256,7 +256,7 @@ class _Server(BaseHTTPRequestHandler):
     @staticmethod
     def _reply(model: str, prompt: str) -> str:
         if model == "JUDGE-MODEL":
-            answer = re.search(r"=== ANSWER \w+ ===\n(.*?)\n=== END", prompt, re.DOTALL).group(1)
+            answer = prompt.partition("=== ANSWER ")[2].partition(" ===\n")[2].partition("\n=== END")[0]
             points = re.findall(r"^\d+\. (.*)$", prompt.partition("Points:\n")[2], re.MULTILINE)
             bad = "don't know" in answer
             return "\n".join(
