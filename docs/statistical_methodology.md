@@ -339,6 +339,7 @@ need a new, pre-specified calibration protocol and separate approval.
 - **Holm (1979), Scandinavian Journal of Statistics 6:65–70:** step-down familywise correction (sections 6, 18).
 - **Connor (1987), Biometrics 43:207–211:** sample size for paired binary comparisons (section 19).
 - **Maurer & Pontil (2009), COLT:** empirical Bernstein bounds (section 22).
+- **Angelopoulos, Bates, Fannjiang, Jordan & Zrnic (2023), Science 382:669–674:** prediction-powered inference (section 21).
 
 These citations still need to be checked against the original papers. None of the validity
 arguments above depends on them.
@@ -561,6 +562,88 @@ The same interpretation and small-sample caveats as section 3 apply.
   above 0.5). Self-preference is flagged when the judge model has the same name as a judged
   model.
 
+### Checking a judge point by point, and correcting its solved rate (v0.6.0)
+
+`openbench.judge_check` works on checklist marks: yes or no for each point of an answer. The
+guide for readers without statistics is [checking_the_judge.md](checking_the_judge.md).
+
+**Agreement (`judge_check`).**
+
+- **Single people, not the majority.** A majority vote is steadier than any one person, so a
+  judge compared with it looks better than a person could. For each point, the judge's value is
+  the share of its people who gave the judge's mark, and the people's value is the share of its
+  pairs of people who gave the same mark. Both are averaged over points.
+- **Their difference** uses only the points that have the judge's mark and at least two people's.
+  If the judge marks like one more person, exchangeable with the others, its expected value is 0,
+  also when some points have more people than others.
+- **Direction by model:** the judge's yes (1 or 0) minus the share of people who said yes,
+  averaged over the points of one model.
+- **Intervals** are percentile bootstrap intervals that resample whole tasks (the clustered
+  bootstrap of section 14), because points of one task are not independent. **Approximate**, and
+  too narrow with few tasks: below 20 there is a warning.
+- **Kappa** is Cohen's kappa for each pair of raters, averaged with the shared points as weight.
+  Pairs for which it isn't defined are left out. With more than 9 in 10 identical marks, percent
+  agreement is high by chance, and there is a warning.
+
+**Correction (`corrected_rates`).** For one model, with the judge's result J on all N tasks and
+people's result P (averaged over people) on n of them:
+
+`corrected rate = mean of J over all N + mean of (P - J) over the n marked tasks`
+
+- **Where it comes from.** This is the estimator of prediction-powered inference (Angelopoulos and
+  others 2023) for a mean, with the marked tasks counted among the N.
+- **Assumptions.** Tasks are independent draws from a population of similar tasks. The n marked
+  tasks are a simple random sample of the N, chosen without looking at any answer or mark. The
+  judge wasn't tuned on them. Then the estimate is right on average **whatever the judge does**.
+  A judge that is often wrong makes the interval wider, not the estimate biased. The function
+  refuses any other way of drawing tasks. People's marks are the yardstick: a mistake that people
+  share isn't corrected.
+- **Interval.** Percentile bootstrap, **approximate**. Marked and unmarked tasks are drawn with
+  replacement in two separate groups that keep their sizes. A marked task brings its J and its
+  P - J together, so their dependence is kept. All models share the drawn tasks, so the interval
+  for a difference between two models is a paired one. Intervals aren't adjusted for the number
+  of pairs.
+- **Missing results.** Only tasks with a judge result for every model count, so all rates are
+  about the same tasks. A drawn task that people couldn't settle for some model stays in the group
+  of unmarked tasks. Both are counted and give a warning, since tasks that go missing for a reason
+  can shift the result.
+- **No clipping.** Rates and interval ends are reported as they come, also below 0 or above 1.
+  Clipping would shift the average.
+- **When people and the judge never differ** on the marked tasks, resampling can't show that the
+  judge makes mistakes. The warning then gives the 95% upper limit for its share of mistakes,
+  `1 - 0.05^(1/n)`. With 1 to 4 differences, there is a warning that the interval may be too
+  narrow.
+
+**Calibration.** `tests/reference/test_judge_correction_calibration.py`: 2,000 simulated tests per
+row, two models, 95% intervals from 1,000 resamples. The rule, fixed in advance: an interval passes
+if it holds the true value in 93% to 97% of tries.
+
+| Invented test | All tasks | Marked | Interval holds the truth: A / B / difference | Passes |
+| --- | --- | --- | --- | --- |
+| Judge far too kind to B (both models solve 60%) | 200 | 30 | 94.5% / 93.3% / 93.9% | yes |
+| Judge far too kind to B (both models solve 60%) | 200 | 50 | 94.5% / 94.0% / 94.7% | yes |
+| Judge far too kind to B (both models solve 60%) | 200 | 100 | 95.6% / 95.2% / 95.3% | yes |
+| Judge somewhat too kind to B (70% and 60%) | 200 | 30 | 92.8% / 92.8% / 94.7% | **no** |
+| Judge somewhat too kind to B (70% and 60%) | 200 | 50 | 94.5% / 95.6% / 94.8% | yes |
+| Judge somewhat too kind to B (70% and 60%) | 200 | 100 | 95.7% / 95.2% / 95.4% | yes |
+| Careful judge, equally strict (70% and 60%) | 200 | 30 | 93.8% / 93.8% / 93.0% | yes |
+| Careful judge, equally strict (70% and 60%) | 200 | 50 | 95.1% / 95.1% / 95.3% | yes |
+| Careful judge, equally strict (70% and 60%) | 200 | 100 | 95.0% / 96.2% / 95.8% | yes |
+| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 30 | 91.7% / 89.0% / 92.2% | **no** |
+| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 50 | 94.6% / 94.5% / 94.5% | yes |
+| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 100 | 95.3% / 95.1% / 95.3% | yes |
+| The same, with many tasks | 1,000 | 50 | 89.2% / 92.3% / 92.8% | **no** |
+| The same, with many tasks | 1,000 | 100 | 93.7% / 93.5% / 93.7% | yes |
+
+In every row the average corrected difference is within 0.2 points of the true one; the judge's own
+difference is off by 14 points in the first setting. With n = 30 the interval falls short in two of
+four settings, down to 89.0%. n = 50 passes in all four with N = 200 and falls short with N = 1,000, down to
+89.2%. n = 100 passes everywhere. The cause is few differences between people and the judge: with an
+expected count below about 5, the bootstrap distribution is lumpy and skewed. The settings were
+chosen after smaller trial runs, so that they include cases that fall short. In one of those runs
+the interval for the model at 85% held the truth in 92.6% of tries with n = 50, so the advice for models
+that solve nearly everything is n = 100.
+
 ## 22. Bounded equivalence test for continuous metrics (v0.5.0, opt-in)
 
 - **When.** `openbench analyze --equivalence-margin M --continuous-equivalence
@@ -580,3 +663,54 @@ The same interpretation and small-sample caveats as section 3 apply.
   the unchanged v0.4.0 rule. The largest empirical size was 0.000: the test is very
   conservative, as its finite-sample guarantee implies.
 - **Default.** `--continuous-equivalence descriptive` keeps the v0.4.0 behaviour (section 10).
+
+## 23. The verdict: better, tied or not settled (`openbench.verdict`, v0.6.0)
+
+- **Input.** Tasks solved or not solved, on the tasks that every model has a result for. With
+  repetitions, a task counts as solved when more than half of the repetitions with a result solved
+  it, so each task is one binary outcome per model.
+- **Difference test.** The exact McNemar test (section 4) for each pair, Holm-adjusted over all
+  pairs. *Exact* when the two models are interchangeable on every task they disagree on.
+- **Tie test.** The exact unconditional score TOST (section 8) with the gap the user chose, in a
+  Holm family of its own. *Exact* (conservative) when tasks are independent draws from a larger set
+  of similar tasks and the gap was fixed beforehand. It covers up to 500 tasks. Above that it isn't
+  run, and no tie is reported.
+- **Order.** A pair is tied if the tie test passes, even when a real but smaller difference was
+  found; otherwise better if the difference test passes; otherwise not settled. The absence of a
+  significant difference is never reported as a tie.
+- **Several models.** A model is out when some model is better than it. One model left: better.
+  Several left, every pair tied: tied. Anything else: not settled.
+- **Interval.** A 95% percentile bootstrap interval per pair (section 3). *Approximate*, not adjusted
+  for the number of pairs, and not used for the decision.
+- **Large p-values of the tie test.** Certifying them to nine digits can take over a minute, so a
+  p-value more than 0.001 above `alpha` is reported as an upper bound at most 0.001 too high (before
+  the Holm adjustment). Decisions are the ones the full calculation makes.
+- **More tasks.** *Approximate.* With disagreement `psi = max((only_a + only_b + 1) / (n + 2), gap)`
+  and `alpha` divided by the number of pairs, take the larger of the exact McNemar sample size for a
+  difference of `gap` (section 19) and `(z_{1-alpha} + z_{0.9})^2 * psi / gap^2` for a tie between
+  models that do equally well, both at 80% power, minus the tasks done. The result is rounded up to
+  two significant digits. It plans one new look. With two models that do equally well (20 tasks,
+  gap 0.2, 1,500 tests), adding the suggested number once gave 0.039 wrong "better" in all and
+  settled 0.82 of the tests; adding 20 tasks up to four times gave 0.075.
+- **Error rates, two models.** Computed by adding up the probability of every outcome, with nominal
+  `alpha` 0.05. "Disagree" is the share of tasks that exactly one model solves.
+
+| Tasks | Gap | Disagree | "Better" when there is no difference | "Tied" when the difference is the gap |
+| --- | --- | --- | --- | --- |
+| 20 | 0.2 | 0.2 / 0.3 / 0.5 | 0.005 / 0.013 / 0.023 | 0.012 / 0.009 / 0.000 |
+| 40 | 0.2 | 0.2 / 0.3 / 0.5 | 0.019 / 0.024 / 0.030 | 0.029 / 0.038 / 0.022 |
+| 60 | 0.1 | 0.2 / 0.3 / 0.5 | 0.024 / 0.029 / 0.031 | 0.018 / 0.001 / 0.000 |
+
+- **Error rates in simulation.** 1,500 invented tests per row, half of the tasks easy (solved 90% of
+  the time) and half harder (60%). For three models, a mistake in any pair counts.
+
+| Tasks | Gap | Models | Wrong "better" | Wrong "tied" |
+| --- | --- | --- | --- | --- |
+| 40 | 0.2 | 2, no difference / one behind by the gap | 0.024 | 0.045 |
+| 100 | 0.1 | 2, no difference / one behind by the gap | 0.025 | 0.005 |
+| 200 | 0.1 | 2, no difference / one behind by the gap | 0.043 | 0.036 |
+| 40 | 0.2 | 3, no difference / one behind by the gap | 0.021 | 0.003 |
+| 100 | 0.1 | 3, no difference / one behind by the gap | 0.022 | 0.000 |
+
+- **Check.** `tests/reference/test_verdict_calibration.py` repeats these, apart from the rows with 200
+  tasks, with `OPENBENCH_RUN_SLOW=1`.

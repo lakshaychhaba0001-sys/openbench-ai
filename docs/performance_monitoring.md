@@ -218,4 +218,4 @@ How the numbers are counted:
 - **Different currencies are never added.** The three costs are then `None`.
 - **An evaluation file** has no run behind it, so its cost and time are `None`.
 
-These are estimates from your own prices, not a provider invoice. Compare the costs of two models only when both answered the same tasks.
+These are estimates from your own prices, not a provider invoice. Compare the costs of two models only when both answered the same tasks, or pass the IDs of the tasks they share as `task_ids`. `openbench verdict` does that for you.
