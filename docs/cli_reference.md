@@ -29,7 +29,12 @@ Evaluate one or more pre-generated model response files against a dataset or YAM
 | `--config` |  |  |  | Path to a YAML evaluation configuration profile. |
 | `--save-item-metadata` |  |  |  | Retain additional dataset metadata in per-item results for custom --cluster-by paths. |
 | `--responses` | yes |  |  | Path to a JSON file containing model responses. |
-| `--metrics` |  |  |  | Space-separated list of metrics to compute. |
+| `--metrics` |  |  |  | Space-separated list of metrics to compute (default: exact_match accuracy keyword_coverage, or checklist_solved checklist when every task has a checklist). |
+| `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
+| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
+| `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--pricing-file` |  |  |  | v0.6.0: read the judge model's token prices from a JSON file keyed by model name, for the estimate printed before the judge is called. |
 | `--category` |  |  |  | Optional category filter(s) to apply to the dataset. |
 | `--difficulty` |  |  |  | Optional difficulty filter(s) (easy, medium, hard). |
 | `--ids-file` |  |  |  | Optional path to a file listing dataset record IDs to evaluate (like-for-like subset evaluation). |
@@ -141,7 +146,11 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--temperature` |  |  |  | v0.6.0: generation temperature (>= 0); overrides generation.temperature. |
 | `--max-tokens` |  |  |  | v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens. |
 | `--endpoint` |  |  |  | Optional provider HTTP endpoint (e.g. http://localhost:11434 for Ollama). |
-| `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or profile setting). |
+| `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or checklist_solved checklist when every task has a checklist, or profile setting). |
+| `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
+| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
+| `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--concurrency` |  |  |  | Number of concurrent model requests (default: 1). |
 | `--max-requests-per-minute` |  |  |  | v0.5.0: limit provider requests per minute across all workers (for hosted APIs). |
 | `--api-key-env` |  |  |  | v0.5.0: environment variable holding the API key for hosted HTTP providers (default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic, GEMINI_API_KEY for gemini). The key itself is never stored. |
@@ -155,12 +164,12 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--prompt-cost-per-1k` |  |  |  | v0.6.0: prompt token price per 1,000 tokens (>= 0); overrides performance.pricing. |
 | `--completion-cost-per-1k` |  |  |  | v0.6.0: completion token price per 1,000 tokens (>= 0); overrides performance.pricing. |
 | `--currency` |  |  |  | v0.6.0: currency code for CLI token pricing (default: USD); requires both cost flags. |
-| `--pricing-file` |  |  |  | v0.6.0: read token prices for the model from a JSON file keyed by model name; the two cost flags override it, and it overrides performance.pricing. |
-| `--max-cost` |  |  |  | v0.6.0: refuse to start the run if the estimated cost ceiling exceeds this limit (in the run's pricing currency); requires pricing. |
+| `--pricing-file` |  |  |  | v0.6.0: read token prices for the model, and for a judge model, from a JSON file keyed by model name; the two cost flags override it for the model, and it overrides the profile's prices. |
+| `--max-cost` |  |  |  | v0.6.0: refuse to start the run if the estimated cost ceiling of the model and its judge together exceeds this limit (in the run's pricing currency); requires pricing. |
 | `--output` |  |  |  | Optional output directory to also write top-level .json/.md/.csv reports. |
 | `--repetitions` |  |  |  | *(v0.4.0)* number of independent repetitions (>= 2 creates a repeat group; overrides options.repeat_count). |
 | `--limit` |  |  |  | v0.6.0: run only the first N items (>= 1), in dataset order, after the profile's filters; all of them if fewer than N are left. |
-| `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned request count (and llm_judge calls) without calling the model or writing files. |
+| `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned requests, judge calls and cost ceiling without calling a model or writing files. |
 | `--seed` |  |  |  | *(v0.4.0)* generation base seed (repetition i uses seed + i); overrides generation.seed. |
 | `--experiment-id` |  |  |  | *(v0.4.0)* optional experiment ID recorded in run lineage. |
 | `--parent-experiment-id` |  |  |  | *(v0.4.0)* optional parent experiment ID recorded in run lineage. |
@@ -203,6 +212,7 @@ Inspect a specific experiment run.
 | `run_id` | yes |  |  | Run ID to inspect (run_... or grp_...). |
 | `--experiments-dir` |  |  |  | Directory holding the experiment runs (default: experiments). |
 | `--format` |  | `text` | `text`, `json` | Output format (default: text). |
+| `--item` |  |  |  | v0.6.0: show one task of the run: its prompt, answer and scores, and why each checklist point was kept or missed. |
 
 ## `openbench runs verify`
 
@@ -226,6 +236,7 @@ Resume an interrupted or partial provider-executed experiment run.
 | `--experiments-dir` |  |  |  | Directory holding the experiment runs (default: experiments). |
 | `--cache-dir` |  |  |  | Directory for the response cache (default: .openbench_cache). |
 | `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible or anthropic run. The name is not stored with a run, so it is required only when the stored endpoint is neither local nor the provider's own API host (default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the API key of the run's judge model. The name is not stored with a run, so it is required when the judge had a variable of its own and is not local. |
 
 ## `openbench runs compare`
 

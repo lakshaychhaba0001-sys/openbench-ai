@@ -56,8 +56,10 @@ still needs an `expected_answer`.
 A metric that compares with an expected answer can't score a task that has none. OpenBench stops
 with an error before the first request, so nothing is spent and no run is stored. That includes a
 dataset where only some of the tasks have no answer: the message says how many. The default
-metrics are `exact_match`, `accuracy` and `keyword_coverage`, so choose the metrics yourself for
-these tasks.
+metrics are `exact_match`, `accuracy` and `keyword_coverage`. When **every** selected task has a
+checklist and you name no metrics, `openbench run` and `openbench evaluate` use `checklist_solved`
+and `checklist` instead, and ask for a [judge model](#let-a-judge-model-mark-the-points). For a
+mixed dataset, choose the metrics yourself.
 
 Some metrics can also work from a field of their own in `metadata`, and then accept the task:
 
@@ -129,7 +131,21 @@ Two metrics ask another model, the judge, whether each answer does what each poi
 | `checklist_solved` | 1 when the answer is solved, else 0 | Choosing between models: how many tasks does each one solve? |
 | `checklist` | The share of the marks earned, 0 to 1 | Seeing how close each model came |
 
-Set them up in a [YAML profile](configuration.md):
+Name the judge on the command line. The two metrics are chosen for you when every task has a
+checklist:
+
+```bash
+openbench run --dataset my_tasks.jsonl --provider ollama --model llama3.2 \
+  --judge-model openai_compatible=my-judge-model --judge-endpoint https://api.example.com/v1 \
+  --judge-api-key-env JUDGE_API_KEY --pricing-file prices.json --dry-run
+```
+
+`--dry-run` shows the number of judge calls and, with prices, the most they can cost. Leave it out
+to run, and add `--max-cost` to set a [limit for the model and the judge
+together](performance_monitoring.md#the-judge-is-part-of-the-ceiling). `--pass-mark` changes the
+share of the marks an answer needs.
+
+Or set the judge up in a [YAML profile](configuration.md). The options above win over it:
 
 ```yaml
 metrics:
@@ -202,11 +218,37 @@ scores 0 and isn't sent.
 only a must-pass point with 0 marks is open, the share of marks is known, but whether the task is
 solved isn't. Such an answer counts as not passed in `checklist`.
 
+### See why an answer passed or failed
+
+`openbench runs show RUN_ID --item TASK_ID` prints one task of a stored run: the prompt, the
+answer, and every point with its marks.
+
+```text
+Points (checklist_solved, checklist, marked by my-judge-model):
+  Not solved: 1 must-pass point broken (6 of 6 marks, 5 needed).
+
+  kept        3 of 3      Says the extra payment will be returned
+                          In the answer: "We will return the second payment"
+  kept        2 of 2      Gives the time as 5 to 7 working days
+                          In the answer: "5 to 7 working days"
+  kept        1 of 1      Polite and easy to read
+  broken                  Must not: Promises something the policy doesn't allow
+                          In the answer: "today if you call us"
+```
+
+Only words that are really in the answer are shown as a quote. A point that couldn't be marked
+says why instead. Add `--format json` for the stored entry. The option also works for a run
+without checklists, and then shows the task, the answer and the scores.
+
+The Markdown report of an evaluation has a **Points** section with the points missed most often
+and one line for each answer. `openbench runs compare` shows the points missed most often side by
+side, in Markdown and HTML. Points of different tasks are counted together when their texts are
+the same, whatever their IDs.
+
 ### Limits
 
 - The marks are another model's opinion. Check a sample yourself before you rely on them.
 - Use a judge that isn't one of the models you compare. OpenBench warns when it is.
-- `openbench run --dry-run` and `--max-cost` don't count these judge calls yet.
 
 ## In Python
 

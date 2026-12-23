@@ -53,6 +53,7 @@ nav:
       - Clustered questions cookbook: cookbook_clustered.md
       - Reading a comparison report: reading_a_report.md
       - Ranking and planning: ranking_and_planning.md
+      - The verdict: verdict.md
       - Repeated runs: repeated_runs.md
       - Human preferences: human_preferences.md
       - LLM judge: llm_judge.md
@@ -64,6 +65,7 @@ nav:
       - Model execution: model_execution.md
       - Reliability and caching: reliability.md
       - Performance monitoring: performance_monitoring.md
+      - Estimating a big task (experiment): estimating_a_big_task.md
       - Custom providers: custom_provider.md
       - Plugins: plugins.md
   - Datasets and metrics:
