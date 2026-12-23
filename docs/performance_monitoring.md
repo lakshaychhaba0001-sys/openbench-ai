@@ -63,7 +63,8 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 ```
 
 - The run uses the entry whose key matches `--model` exactly. `currency` is optional and defaults to `USD`.
-- The two cost flags win over the file, and the file wins over `performance.pricing` in a profile. When both cost flags are given, the file is not read at all.
+- A [judge model](llm_judge.md#name-the-judge-on-the-command-line) takes its prices from the same file, by its own name. A judge named with `--judge-model` needs an entry; a profile's judge without one keeps the prices in its `metric_options`, if it has any.
+- The two cost flags win over the file, and the file wins over `performance.pricing` in a profile. When both cost flags are given, the file is read only for a judge's prices.
 - The file affects `--dry-run` too, so the cost ceiling uses the file's prices.
 - The run stops with exit code 2, before any request, when the file is missing, is not valid JSON, is not an object of objects, has no entry for the run's model (the message lists the keys the file does have), has a rate that is missing, not a number, negative, NaN or infinite, has an unknown key inside an entry (so a typo such as `currncy` fails instead of being ignored), repeats a model name or a field, or has an empty `currency`.
 - The currency comes from the file's entry. `--currency` works only with the two cost flags, so to use another currency, change the entry or pass both cost flags.
@@ -94,15 +95,47 @@ Dataset: datasets/reasoning/sample.jsonl
 Items: 20
 Repetitions: 1
 Total requests: 20
-Estimated cost ceiling: 8.0095 USD (prompt tokens estimated locally; completions counted at max_tokens)
+Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions counted at max_tokens)
 No model requests were made. Cached answers are not looked up, so the real number can be lower.
 ```
 
 The figure is a **ceiling**, not a forecast. Prompt tokens are estimated locally from the dataset text, and every completion is counted at `max_tokens` — the most the provider is allowed to return, not what it usually returns. A model that answers in twenty tokens costs a small fraction of this.
 
+Two things about the count:
+
+- **Failed tries aren't in it.** A request that fails is tried again, up to `--max-attempts` times. If your provider charges for failed tries, the bill can be higher than the ceiling. With `--max-cost` they are counted [while the run is going](#the-limit-also-holds-during-the-run).
+- **Prompt tokens are counted from above.** The dry run doesn't know your model's tokenizer, so it counts enough for all the common ones: a token for every three letters of a word, one for each digit and sign, one for each byte of anything outside ASCII, and 8 more for each prompt.
+
+| Text | A newer model needs about |
+| --- | --- |
+| English, code | half to two thirds of what the ceiling counts |
+| Long numbers | half to nine tenths |
+| Chinese, Japanese, Arabic, Russian | a seventh to two fifths |
+| Hindi, Tamil and other Indian scripts | a ninth to two thirds |
+
+If `--max-cost` stops a run and most of the text is in such a script, the message says that it is counted on the high side, so that you know you can raise the limit. The token counts stored with a run, and the reports, don't use this count.
+
+#### The judge is part of the ceiling
+
+When a metric uses a [judge model](llm_judge.md) that has prices, the judge's calls are counted too. This run asks for 2 repetitions of 2 items with at most 100 tokens per answer:
+
+```text
+Judge calls (llm_judge): up to 4 (openai_compatible/judge-x)
+Estimated model cost ceiling: 0.6 USD
+Estimated judge cost ceiling: 0.9 USD (llm_judge: up to 4 call(s) with openai_compatible/judge-x)
+Estimated cost ceiling: 1.5 USD (model and judge; prompt tokens estimated locally; completions counted at max_tokens)
+```
+
+The judge's prompts are counted as if every answer were as long as the run's `max_tokens` allows, and its replies at the judge's own `max_tokens`. An answer in Hindi, for example, can be more tokens for the judge than it was for the model that wrote it, when the judge is an older model. Leave some room in the limit for that. `--max-cost` checks the last line, the total. What the total can't include is said:
+
+- **A judge without prices:** the line says "judge calls not included".
+- **A judge with prices in another currency:** its ceiling has a line of its own and isn't added.
+
+`--max-cost` can't limit such a judge. So the run is refused with exit code 2 when the judge is named with `--judge-model` or used by the checklist metrics. A profile's `llm_judge` still runs, as it always could, and a note says that the limit doesn't cover it.
+
 ### 2. Run it
 
-Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way. Pass `--max-cost LIMIT` to refuse the run before any model request if that estimated cost ceiling exceeds `LIMIT` (in the run's pricing currency):
+Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way. A run with prices prints the same ceiling on standard error before its first request. Pass `--max-cost LIMIT` to refuse the run before any model request if that estimated cost ceiling, judge included, exceeds `LIMIT` (in the run's pricing currency):
 
 ```bash
 openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model m \
@@ -110,8 +143,37 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 ```
 
 ```text
+Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions counted at max_tokens)
 Run 'run_82741eeb833f' [completed]: 20/20 completed (provider=mock, model=m, scores={'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}) -> .../experiments/run_82741eeb833f
 ```
+
+#### The limit also holds during the run
+
+`--max-cost` is checked again before every request, for the model and the judge alike. Before a request is sent, the most it can cost is set aside. If that no longer fits under the limit, the request isn't sent and the run stops. After each answer, its real cost takes the place of what was set aside. This holds with parallel requests too, and for all repetitions together.
+
+Here a provider fails after two answers, and each failed try counts:
+
+```text
+Stopped by --max-cost: the next request to openai_compatible/m can cost up to 0.154 USD, which no longer fits.
+  Used: 1.353 of 1.5 USD. Of that, 1.253 is counted at the most it can be, for failed attempts and answers without token counts.
+  2 of 6 answers are kept. To go on: openbench runs resume run_ae2b60752f14 --max-cost LIMIT, with a limit that includes what was used.
+```
+
+- **Failed tries** count at the most they can cost, because an answer that came too late may still be on your bill. A request that the provider turned away counts nothing. Examples are a wrong key, an unknown model, or too many requests (HTTP 429).
+- **Answers without token counts** also count at the most.
+- **A provider that writes more than `max_tokens`** stops the run at once, and the message says so. The most that a request can cost isn't known any more.
+- **A stopped run** keeps its answers, is stored as `partial`, and the command ends with exit code 1.
+- **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, failed tries included, so a limit of 3 means 3 for the whole run. Without the option, the run keeps its old limit.
+
+`openbench runs show` prints the amount used as `Cost limit`, and `performance.json` has it under `cost_limit`. A run without `--max-cost` has neither.
+
+What the limit can't promise:
+
+- **A provider may bill something it doesn't report,** such as a fee for each request or hidden tokens. Only the tokens it reports are counted. Set a spending limit at the provider too if an amount must never be passed.
+- **The first answer that is too long** is already paid for when it is noticed, and so are the requests on their way at that moment. The run can go over by that much.
+- **The prices are yours.** If one is too low, the limit is too high by as much.
+- **A judge without prices** in the run's currency [isn't limited](#the-judge-is-part-of-the-ceiling).
+- **A run that is killed** before it is stored, for example by a power cut, leaves no record of what it used.
 
 ### 3. Read the cost after the run
 

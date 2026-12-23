@@ -16,12 +16,13 @@ import hashlib
 import re
 import string
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
-from openbench.metrics.base import AggregateMetricResult, BaseMetric, MetricResult
+from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
 
 JUDGE_PROMPT_VERSION = "rubric-v1"
 
@@ -168,7 +169,9 @@ class LLMJudgeMetric(BaseMetric):
         from openbench.adapters.base import GenerationConfig, create_provider
 
         if not model or not str(model).strip():
-            raise ConfigurationError("llm_judge: metric_options.model (the judge model) is required")
+            raise ConfigurationError(
+                "llm_judge: metric_options.model (the judge model) is required; name it there or with --judge-model"
+            )
         kwargs: dict[str, Any] = {
             "model_name": str(model),
             "model_version": model_version,
@@ -220,11 +223,34 @@ class LLMJudgeMetric(BaseMetric):
 
     # -- judging ---------------------------------------------------------------------------
 
+    def plan_judge_calls(
+        self,
+        records: Sequence[DatasetRecord],
+        *,
+        max_response_tokens: int,
+        repetitions: int = 1,
+    ) -> JudgeCallPlan:
+        """One call per response, as if every response is judged and is as long as allowed (v0.6.0)."""
+        from openbench.performance import ceiling_tokens
+
+        calls = len(records) * repetitions
+        prompt_tokens = sum(
+            ceiling_tokens(self.build_prompt(record, "")) + max_response_tokens for record in records
+        )
+        return JudgeCallPlan(
+            metric=self.name,
+            judge=f"{self.judge.provider_name}/{self.judge.model_name}",
+            calls=calls,
+            prompt_tokens=prompt_tokens * repetitions,
+            completion_tokens=calls * int(self.judge.generation_config.max_tokens),
+            pricing=self.pricing,
+        )
+
     def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
         from openbench.cache import ResponseCache
         from openbench.dataset import Dataset
         from openbench.execution import ExecutionConfig, ExecutionEngine
-        from openbench.performance import estimate_local_tokens, format_cost_amount
+        from openbench.performance import ceiling_tokens, format_cost_amount
 
         self._scores = {}
         self._judge_stats = {}
@@ -245,7 +271,7 @@ class LLMJudgeMetric(BaseMetric):
         planned = len(records)
         message = f"llm_judge: {planned} judge call(s) planned with {self.judge.provider_name}/{self.judge.model_name}"
         if self.pricing is not None:
-            prompt_tokens = sum(estimate_local_tokens(r.prompt) for r in records)
+            prompt_tokens = sum(ceiling_tokens(r.prompt) for r in records)
             completion_tokens = planned * int(self.judge.generation_config.max_tokens)
             est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
             amount = format_cost_amount(est["estimated_total_cost"])
@@ -265,7 +291,8 @@ class LLMJudgeMetric(BaseMetric):
             pricing=self.pricing,
         )
         cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True)
-        outcome = ExecutionEngine(self.judge, config, cache).execute_dataset(dataset)
+        guard = self.spend_guard if self.spend_guard is not None and self.spend_guard.covers(self.pricing) else None
+        outcome = ExecutionEngine(self.judge, config, cache, spend_guard=guard).execute_dataset(dataset)
 
         raw = {item.id: item for item in outcome.response_set.responses}
         parsed = 0
@@ -280,7 +307,8 @@ class LLMJudgeMetric(BaseMetric):
             usage = item.token_usage if item is not None and item.token_usage else {}
             prompt_tokens_total += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens_total += int(usage.get("completion_tokens", 0) or 0)
-        if parsed == 0:
+        # A run that its cost limit stopped keeps its answers. They can be judged after a resume.
+        if parsed == 0 and outcome.stopped_by_limit is None:
             raise ConfigurationError(
                 f"llm_judge: the judge failed on all {planned} response(s) sent (failed requests or "
                 "replies that were not a single integer within the scale); no scores to report"

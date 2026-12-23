@@ -446,10 +446,10 @@ def test_commands_that_read_a_dataset_work(tmp_path, capsys) -> None:
 
 def test_run_command_refuses_with_the_message_and_exit_code_1(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    path = str(_write(tmp_path / "t.jsonl", TASK))
+    path = str(_write(tmp_path / "t.jsonl", TASK, _plain("m1")))
     assert main(["run", "--provider", "mock", "--model", "m", "--dataset", path,
                  "--experiments-dir", str(tmp_path / "runs")]) == 1
-    assert "'exact_match' needs an expected answer, but 1 of 1 task(s)" in capsys.readouterr().err
+    assert "'exact_match' needs an expected answer, but 1 of 2 task(s)" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
 
 

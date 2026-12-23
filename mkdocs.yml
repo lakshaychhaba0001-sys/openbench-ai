@@ -53,6 +53,7 @@ nav:
       - Clustered questions cookbook: cookbook_clustered.md
       - Reading a comparison report: reading_a_report.md
       - Ranking and planning: ranking_and_planning.md
+      - The verdict: verdict.md
       - Repeated runs: repeated_runs.md
       - Human preferences: human_preferences.md
       - LLM judge: llm_judge.md
