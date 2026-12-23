@@ -711,8 +711,8 @@ difference is off by 14 points in the first setting.
 ## 23. The verdict: better, tied or not settled (`openbench.verdict`, v0.6.0)
 
 - **Input.** Tasks solved or not solved, on the tasks that every model has a result for. With
-  repetitions, a task counts as solved when more than half of the repetitions with a result solved
-  it, so each task is one binary outcome per model.
+  repetitions, a task counts as solved when more than half of them solved it, so each task is one
+  binary outcome per model. If repetitions without a result could change that, the task has none.
 - **Difference test.** The exact McNemar test (section 4) for each pair, Holm-adjusted over all
   pairs. *Exact* when the two models are interchangeable on every task they disagree on.
 - **Tie test.** The exact unconditional score TOST (section 8) with the gap the user chose, in a
@@ -724,6 +724,27 @@ difference is off by 14 points in the first setting.
   significant difference is never reported as a tie.
 - **Several models.** A model is out when some model is better than it. One model left: better.
   Several left, every pair tied: tied. Anything else: not settled.
+- **Missing results.** They are rarely missing at random: a judge can fail most on wrong answers. So
+  a pair is only better or tied if it stays so for every way to fill the gaps, over all tasks that
+  every model was asked. Three cases stand for all of them: every gap against one model, every gap
+  against the other, and the one that brings the two closest together. That is enough because the
+  paired p-value and each side of the tie test only move one way as the leader wins or loses a task.
+  With several pairs, Holm's method gets the worst p-value of every pair at once, which is safe and a
+  little strict. *Checked* against every filling in 27,000 invented tests with 2 to 4 models and 1 to 6
+  gaps: no result was said that some filling would change. With two models none was held back without
+  need, and with three or four fewer than 1% of those said or held back were. A result that is said
+  therefore keeps the error rates below, whatever the reason for the gaps.
+- **What that costs.** Share of the "better" results on full data that are still said when marks are
+  missing at random for every model alike (gap 0.1, 400 to 1,000 tests per number):
+
+| Tasks | Solved | 1% missing | 5% | 10% |
+| --- | --- | --- | --- | --- |
+| 60 | 85% and 55% | 0.98 | 0.79 | 0.46 |
+| 100 | 85% and 65% | 0.95 | 0.64 | 0.25 |
+| 100 | 85% and 55% | 1.00 | 0.95 | 0.74 |
+| 200 | 85% and 70% | 0.97 | 0.61 | 0.11 |
+| 200 | 85% and 65% | 1.00 | 0.88 | 0.38 |
+
 - **Interval.** A 95% percentile bootstrap interval per pair (section 3). *Approximate*, not adjusted
   for the number of pairs, and not used for the decision.
 - **Large p-values of the tie test.** Certifying them to nine digits can take over a minute, so a
@@ -760,3 +781,99 @@ difference is off by 14 points in the first setting.
 
 - **Check.** `tests/reference/test_verdict_calibration.py` repeats these, apart from the rows with 200
   tasks, with `OPENBENCH_RUN_SLOW=1`.
+- **People's marks alone (`--people`).** The same tests on a yes or no for each task and model: solved when
+  more than half of the people who count for the task found it solved, not solved when less than half did. A
+  person counts for a task only with a result for every model's answer. A task on which people are split evenly
+  for any model is left out for all models. If the marking is blind and people slip equally often for every
+  model, the difference test keeps its meaning for the tasks that count. 2,000 invented tests per row, with
+  equal models, 5% of marks missing and 5% "unsure":
+
+| Tasks | People, and how often they slip | Tasks that count | Wrong "better" |
+| --- | --- | --- | --- |
+| 40 | 1 (10%) | 81% | 0.026 |
+| 40 | 2 (10%, 25%) | 63% | 0.020 |
+| 100 | 1 (10%) | 81% | 0.028 |
+| 100 | 2 (10%, 25%) | 63% | 0.037 |
+| 100 | 2 (10%, 25%), a third (10%) for the split tasks | 97% | 0.031 |
+| 100 | 3 (10%, 25%, 10%) | 83% | 0.024 |
+
+  **No rule removes a lean in the marking.** If people miss 20% of one model's right answers and 5% of the
+  other's, two equal models (60% solved, 100 tasks, two people) get a wrong "better" in 17% of the tests, and in
+  14% after a third person who slips in the same way. Counting a split as not solved is much worse, because a
+  slip by either person is then enough. So the report counts the split answers of each model, and warns if one
+  has at least 5 and at least twice as many as another. In that simulation the warning was missing from a
+  wrong "better" in only 2% of the tests. With even slips it appeared in 2% to 15% of them. The report also
+  says so when 20% or more of the tasks are split. Both limits are rules of thumb.
+
+  The tie test is about the solved rates *as marked*. Random slips shrink the difference between two models, so a
+  tie as marked can hide a larger real difference. The report says so next to a tie. A smaller
+  simulation is in `tests/test_people_verdict.py`.
+
+## 24. Planned early looks (`openbench.stats.sequential`, v0.6.0)
+
+A test can stop before its last task, as long as the looks are planned. `plan_looks` fixes them
+before the test starts, and `check_looks` says after each one whether the result is `better`,
+`tied`, or not settled yet. No command uses this yet.
+
+```python
+from openbench.stats.sequential import check_looks, plan_looks
+
+plan = plan_looks(120, 4, gap=0.1)        # looks after 30, 60, 90 and 120 tasks
+result = check_looks(plan, [(7, 2), (15, 3)])  # (only B solved, only A solved), so far
+result.outcome, result.winner, result.tasks_used  # ("better", "b", 60)
+```
+
+- **Range.** 3 to 5 evenly spaced looks and 40 to 500 tasks. Anything else is refused.
+- **Better.** Given how many tasks the two models disagreed on by each look, every disagreement
+  of two equal models is a fair coin flip. The chance of having stopped by look j is computed
+  exactly from that walk and kept within j/K of alpha. Error that an early look can't use is
+  carried to the next.
+- **Tied.** The exact tie test of section 8, at levels that add up to alpha. The last look keeps
+  nine tenths. A look at which no result could be a tie passes its share on to the last one.
+- **Guarantee: exact.** Over all looks together, two equal models are called different at most
+  5% of the time, and models at least the gap apart are called tied at most 5% of the time. At
+  each look the tie is tested first.
+- **Assumptions.** Independent tasks in random order. The number of tasks, the looks and the gap
+  are fixed before the first result is seen, and both models have finished the same tasks at
+  each look. A file whose easy tasks come first must be shuffled.
+- **Several models.** Divide alpha by the number of pairs. The error rates then hold for all pairs
+  together. The savings below were measured at 5% only.
+
+**What it saves.** Early looks usually save a fifth to a third of the tasks when one model is
+clearly better. "Clearly better" means a true difference that one look at all tasks finds 90% of
+the time. The figures are the smallest savings over models whose weaker side alone solves 1% to
+25% of the tasks (exact for the smaller tests, 40,000 simulated tests per case for the larger):
+
+| Tasks | 3 looks | 4 looks | 5 looks |
+| --- | --- | --- | --- |
+| 40 | 20.9% | 22.3% | 24.1% |
+| 60 | 22.0% | 23.8% | 25.9% |
+| 90 | 23.1% | 25.1% | 27.8% |
+| 170 | 24.9% | 27.6% | 30.2% |
+| 450 | 28.1% | 31.3% | 32.9% |
+
+When the weaker model alone solves at least 1% of the tasks, the smallest value from 40 tasks up
+was 20.7%. When it solves nothing that the other one misses, which is common, the saving is lower:
+3 looks save about 19% up to about 85 tasks (18.8% at 41) and just under 20% up to about 110, and 4
+looks as little as 19.9% (42 tasks). Closer models save less.
+
+**What it costs.**
+
+- The chance to confirm a tie drops by up to 8 points against one look at all tasks (at most 6
+  points in the cases with 40 tasks or more). Below about 200 tasks, ties rarely end a test early.
+- The chance to find the clearly better model drops by up to 4 points.
+
+**How the range was chosen.** The target, set before the study, was to save at least a fifth
+with 2 to 5 looks and 20 to 500 tasks. **It was missed.** With 2 looks the smallest saving was 7%
+at 20 tasks and 15% at 50. On 20 or 30 tasks no valid method with 2 looks can reach a fifth. So
+the range was cut to 3 to 5 looks and at least 30 tasks, after seeing those results, and
+tested on new task counts, gaps and shares of disagreement. All of those held, but a further check
+of every small size found 19.9% at 30 and at 32 tasks with 3 looks. The smallest test was
+therefore set at 40. That was a second cut, which the plan had ruled out, so read the savings as a
+description and not as a target that was passed. The error rates held in every case, in and out of
+the range.
+
+**Adding tasks after "not settled".** Testing again at the full 5% gives luck a second chance: with
+one extra round, a wrong result came up to about 7% of the time in simulations, and with five
+evenly spaced tests a wrong "better" up to 12%. Planned looks are the safe way to do this. They
+have to be planned from the start: a test that was already looked at can't be turned into one.

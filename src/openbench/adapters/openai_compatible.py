@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 from openbench.adapters._http import (
     TransportFn,
@@ -42,6 +43,22 @@ __all__ = [
 ]
 
 
+#: Hosts whose OpenAI-compatible endpoint is documented to ignore ``reasoning_effort``.
+_IGNORES_REASONING_EFFORT = frozenset({"api.anthropic.com"})
+
+
+def check_reasoning_effort_endpoint(endpoint: str | None) -> None:
+    """Refuse an endpoint that would drop the reasoning effort without a word (v0.6.0).
+
+    Two efforts compared there would look like a tie between two settings, and be one setting.
+    """
+    host = (urlparse(str(endpoint)).hostname or "") if endpoint else ""
+    if host in _IGNORES_REASONING_EFFORT:
+        raise ConfigurationError(
+            f"the OpenAI-compatible endpoint at {host} ignores reasoning_effort, so the setting would change nothing"
+        )
+
+
 class OpenAICompatibleConnectionError(OpenBenchError):
     """Raised when an OpenAI-compatible server cannot be reached or returns an error."""
 
@@ -56,6 +73,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
     is_experimental = False
     is_mock = False
     supports_generation_seed = True
+    supports_reasoning_effort = True
 
     def __init__(
         self,
@@ -82,6 +100,8 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         )
         if api_key_env is not None and (not isinstance(api_key_env, str) or not api_key_env.strip()):
             raise ConfigurationError("api_key_env must be a non-empty environment variable name or None")
+        if self.generation_config.reasoning_effort is not None:
+            check_reasoning_effort_endpoint(validated)
         self.endpoint = validated
         # Only the variable *name* is kept; the value is read per request and never stored.
         self._api_key_env = api_key_env.strip() if api_key_env else None
@@ -100,6 +120,11 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
         url = f"{self.endpoint}{path}"
         headers = self._headers()
+        hosted = (
+            " Nothing told OpenBench to look anywhere else: for OpenAI or another hosted service, give its address "
+            "with --endpoint."
+            if self.endpoint == DEFAULT_OPENAI_COMPATIBLE_ENDPOINT else ""
+        )
         return request_json(
             method,
             url,
@@ -111,6 +136,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             unreachable_template=(
                 f"Could not connect to the OpenAI-compatible server at {self.endpoint} ({{reason}}). "
                 "Check that the server is running and that --endpoint includes the /v1 prefix if the server needs it."
+                + hosted
             ),
             api_key_env=self._api_key_env,
         )
@@ -163,6 +189,8 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         if cfg.stop_sequences:
             payload["stop"] = list(cfg.stop_sequences)
         payload.update(cfg.extra_options)
+        if cfg.reasoning_effort is not None:
+            payload["reasoning_effort"] = cfg.reasoning_effort
         return payload
 
     def generate_one(self, record: DatasetRecord) -> ResponseItem:

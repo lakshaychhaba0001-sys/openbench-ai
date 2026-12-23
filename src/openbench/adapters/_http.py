@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import email.utils
 import json
+import os
+import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from datetime import timezone
@@ -63,6 +66,16 @@ def extract_error_detail(body: str) -> str:
     return sanitize_error_message(str(body)[:300])
 
 
+#: The provider didn't accept the request: wrong key, wrong model, bad or too large a request.
+_REFUSED_STATUSES = frozenset({400, 401, 402, 403, 404, 405, 413, 415, 422})
+
+
+def _refused(error: OpenBenchError) -> OpenBenchError:
+    """Mark an error of a request that no answer was written for (v0.6.0)."""
+    error.request_refused = True
+    return error
+
+
 def handle_json_response(
     url: str,
     status: int,
@@ -74,6 +87,10 @@ def handle_json_response(
 ) -> Any:
     """Decode a JSON HTTP response or raise the appropriate OpenBench error."""
     lower = {str(k).lower(): v for k, v in headers.items()}
+    key = os.environ.get(api_key_env, "").strip() if api_key_env else ""
+    if status >= 400 and len(key) >= 4:
+        # Some servers repeat the key in their answer, and it isn't always one that looks like a key.
+        body = body.replace(key, "[REDACTED]")
     if status == 429:
         retry_after = parse_retry_after(lower.get("retry-after"))
         raise ProviderRateLimitError(
@@ -86,19 +103,43 @@ def handle_json_response(
             if api_key_env
             else ""
         )
-        raise connection_error_cls(
-            f"Request to {url} was rejected (HTTP {status}): {extract_error_detail(body)}.{hint}"
+        error = _refused(
+            connection_error_cls(f"Request to {url} was rejected (HTTP {status}): {extract_error_detail(body)}.{hint}")
         )
+        error.key_refused = status == 401  # a 403 can be about one request
+        raise error
     if status >= 400:
-        raise connection_error_cls(
-            f"Request to {url} failed with HTTP {status}: {extract_error_detail(body)}"
-        )
+        error = connection_error_cls(f"Request to {url} failed with HTTP {status}: {extract_error_detail(body)}")
+        raise _refused(error) if status in _REFUSED_STATUSES else error
     try:
         return json.loads(body)
     except json.JSONDecodeError as exc:
         raise connection_error_cls(
             f"Response from {url} was not valid JSON: {sanitize_error_message(str(body)[:200])}"
         ) from exc
+
+
+def _is_key_header(name: str) -> bool:
+    return name.lower() in {"authorization", "x-api-key", "x-goog-api-key"}
+
+
+def _open(method: str, url: str, headers: dict[str, str], data: bytes | None, timeout_seconds: float) -> Any:
+    """``urlopen``, without passing the API key on when the server redirects to another address.
+
+    By default, ``urllib`` repeats every header at the new address, whoever that is.
+    """
+    req = urllib.request.Request(
+        url, data=data, headers={k: v for k, v in headers.items() if not _is_key_header(k)}, method=method
+    )
+    for name, value in headers.items():
+        if _is_key_header(name):
+            req.add_unredirected_header(name, value)
+    return urllib.request.urlopen(req, timeout=timeout_seconds)
+
+
+def _same_server(first: str, second: str) -> bool:
+    one, other = (urllib.parse.urlparse(url) for url in (first, second))
+    return (one.scheme, one.netloc.lower()) == (other.scheme, other.netloc.lower())
 
 
 def request_json(
@@ -126,9 +167,17 @@ def request_json(
         )
 
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        try:
+            response = _open(method, url, headers, data, timeout_seconds)
+        except urllib.error.HTTPError as exc:
+            # Moved within the same server, which may have the key there too.
+            moved = exc.geturl()
+            if method != "GET" or exc.code not in (401, 403) or moved == url or not _same_server(moved, url):
+                raise
+            exc.close()
+            response = _open(method, moved, headers, data, timeout_seconds)
+        with response as resp:
             body = resp.read().decode("utf-8")
             return handle_json_response(
                 url,
@@ -157,4 +206,7 @@ def request_json(
         reason = sanitize_error_message(str(exc.reason))
         if "timed out" in reason.lower():
             raise TimeoutError(f"Request to {url} timed out after {timeout_seconds}s") from exc
-        raise connection_error_cls(unreachable_template.format(reason=reason)) from exc
+        error = connection_error_cls(unreachable_template.format(reason=reason))
+        if isinstance(exc.reason, (ConnectionRefusedError, socket.gaierror)):
+            _refused(error)  # nobody was there, so the request never arrived
+        raise error from exc

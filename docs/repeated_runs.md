@@ -78,6 +78,22 @@ v0.3.1 reused cached responses across repetitions, so "repeated" runs returned i
 
 The cache is a local file with in-process locking. It is not safe for several processes writing at once, and OpenBench does not provide distributed exactly-once execution.
 
+## Your own tasks, and a new model later
+
+Keep your tasks in one folder, and compare models on it with [`openbench pick`](pick.md):
+
+```bash
+openbench pick --tasks my_tasks/ --models ollama=model-a ollama=model-b --gap 0.2 --repetitions 3
+# weeks later
+openbench pick --tasks my_tasks/ --models ollama=model-a ollama=model-b ollama=model-c --gap 0.2 --repetitions 3
+```
+
+The second command asks only `model-c`. The response cache can't do that for repeat groups, because
+its entries belong to one group. So `pick` looks for a complete stored group of the same model with the
+same settings, tasks, seed, number of repetitions, metric and judge
+([the details](pick.md#add-a-model-later)). A task that you change in between is a new test: then every
+model is asked again.
+
 ## Resuming
 
 ```bash
@@ -89,7 +105,7 @@ openbench runs resume grp_<id>
 - Missing repetition indices are created under the same group with their own seed and cache context.
 - Duplicate repetition indices in lineage stop the resume with an error, so the runs can be inspected first.
 
-Resumption restores the original metric options, normalization, exact record IDs, seeds and cache setting.
+Resumption restores the original metric options, normalization, exact record IDs, seeds, cache setting and model settings, `extra_options` included (v0.6.0). A group whose settings include a possible secret, or whose members were made with different `extra_options` or reasoning efforts, is not continued (see [reliability.md](reliability.md#3-interrupted-run-recovery-openbench-runs-resume)). A cost limit (`--max-cost`) holds for the whole group, so a group that it stopped needs a higher one: `openbench runs resume grp_<id> --max-cost LIMIT`.
 
 ## Inspecting and verifying
 
@@ -98,6 +114,8 @@ openbench runs list --group grp_<id>
 openbench runs show grp_<id>
 openbench runs verify grp_<id> --quality-checks
 ```
+
+Before v0.6.0, `runs resume` stored the list of items as a filter in the repetitions that it filled in or finished, so `runs verify` called the group invalid. Such a group is now valid if its items and all other settings match, and a note names the repetitions that were filled in later.
 
 ## Variability analysis
 

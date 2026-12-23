@@ -22,6 +22,62 @@ when available.
 `openbench preferences analyze` with `--format html` or `--output prefs.html` creates an
 unblinded page, so wait until annotators finish rating before sharing it with them.
 
+## A results page to share
+
+`openbench results-page` turns your own stored runs into a small website: one table for each
+dataset and metric, and a page for each model.
+
+```bash
+openbench results-page --runs run_<a> run_<b> grp_<c> --output site/
+```
+
+Open `site/index.html` in a browser. The runs may come from several datasets. Runs share a table
+when they answered the same tasks and were scored in the same way; the others get a table of their
+own, with the reason. Every metric that the runs have is shown, unless you choose some with
+`--metric exact_match accuracy`.
+
+A table never shows one bare order, because that would claim more than the runs can support:
+
+| Column | Meaning |
+| --- | --- |
+| **Possible place** | Where a model may stand once luck is taken into account. "1st to 3rd" means that these runs can't tell whether it comes first, second or third. |
+| **Score**, **95% interval** | The mean score, and how far it could move with other tasks like these. |
+| **Not settled yet against** | Models it couldn't be told apart from. That doesn't make them equal: often there are too few tasks. To show a tie, use [`openbench verdict`](verdict.md). |
+
+Above each table, a sentence says which models did better than others by more than luck would
+explain, and whose order isn't settled yet.
+
+The numbers are those of `openbench rank`, and the command that gives them stands under each table.
+Each score leads to its run, with the run ID, date, settings, metric versions and the SHA-256 of the
+dataset. Tasks for which some model has no score are left out for all of them, and the page says how
+many and why. An empty reply is left out too; `openbench verdict` counts it as not solved.
+
+The page is about these runs on these tasks. It doesn't say which model is best in general.
+
+**Answers that people marked:** their marks aren't stored in the runs, so this page can't show them.
+If none of the runs has a score, the command stops and prints the line that makes a page from
+people's marks: `openbench verdict` with `--people`.
+
+### Publish it
+
+The folder holds plain HTML files. They have no scripts and load nothing from elsewhere, so any web
+host can serve them. Building them sends nothing: the page is public only once you upload it.
+
+For GitHub Pages, build into the folder that your repository publishes, for example `docs/`:
+
+```bash
+openbench results-page --runs run_<a> run_<b> --output docs/
+git add docs && git commit -m "Update results" && git push
+```
+
+Then choose that branch and folder under **Settings > Pages** in the repository. Building again
+replaces the earlier pages and removes those of models that are gone. Other files in the folder stay
+as they are, and a page that this command didn't make is never replaced.
+
+**Before you publish,** look at the names. The page shows names of models, providers and datasets,
+run IDs and dates. A dataset is named after its file and the folder it is in. Prompts, answers,
+system prompts, endpoints and full file paths are not shown.
+
 ## `openbench serve`: a read-only local dashboard
 
 Run evaluations in the terminal and use the browser to inspect their results. From the

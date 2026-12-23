@@ -18,7 +18,7 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
 
 ### Runtime Execution vs. Stored Artifacts
 - `redact_sensitive_data()` returns a new sanitized structure without mutating the caller's runtime dictionary in place, so live model providers continue to receive their valid runtime credentials during request execution.
-- `ResponseCache` hashes and stores only the redacted generation configuration, ensuring raw credentials are never written to `.openbench_cache/` and rotating a token does not invalidate cached responses.
+- `ResponseCache` hashes and stores only the redacted generation configuration, ensuring raw credentials are never written to `.openbench_cache/`. Since v0.6.0, settings from which something was redacted are not cached at all, because two that differ only there would look the same (see [reliability.md](reliability.md#4-configuration-aware-deterministic-response-cache-responsecache)). The built-in adapters keep API keys out of the settings, so changing a key still doesn't invalidate cached responses. A custom adapter that puts its key in `inference_config` is no longer cached; leave the key out of there.
 - **Limitation**: Pattern-based redaction covers common credential formats and key names, but cannot guarantee detection of arbitrary custom unformatted secret strings embedded in free-form text.
 
 
@@ -27,6 +27,9 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
 - **API keys for hosted models.** The `openai_compatible` adapter reads the key from an
   environment variable (`--api-key-env`, default `OPENAI_API_KEY`) for each request. The key and
   the variable's name are never written to configs, caches, run directories, logs or reports.
+  Since v0.6.0, a judge gets a provider's usual key only at that provider's own address or on
+  this computer, and no key follows a redirect to another address. See
+  [which key goes where](providers.md#which-key-goes-where-v060).
 - **Plugins are trusted code.** Installing an OpenBench plugin runs its code with your
   permissions. Set `OPENBENCH_DISABLE_PLUGINS=1` to turn plugin discovery off. See
   [plugins.md](plugins.md).

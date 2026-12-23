@@ -13,7 +13,12 @@ For every pair of models, on the tasks that every model has a result for:
 
 A pair is ``tied`` when the tie test passes, even if a real but smaller difference was found;
 otherwise ``better`` when the difference test passes; otherwise ``not_settled``. "No difference
-found" is never called a tie. The number of extra tasks is an approximation and is always
+found" is never called a tie.
+
+A mark can be missing because a request failed or because a judge gave no clear answer. Such gaps
+aren't random: they can be the very answers that a model got wrong. So every result is worked out
+again for the worst case, with each gap filled in the way that speaks most against it. A result
+that doesn't survive this is ``not_settled``. The number of extra tasks is an approximation and is always
 worded as "roughly". It is a plan for one fresh look: adding tasks and testing again and
 again finds a "better" model by luck more often than ``alpha``. Nothing here calls a model provider.
 """
@@ -22,9 +27,10 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import combinations
+from pathlib import Path
 from statistics import NormalDist
 from typing import Any
 
@@ -32,6 +38,7 @@ from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
 from openbench.itemscores import (
     ABSENT,
     INVALID,
+    METRIC_UNAVAILABLE,
     MISSING,
     VALID,
     ItemObservation,
@@ -40,6 +47,7 @@ from openbench.itemscores import (
     metric_score_kind,
 )
 from openbench.paired import ComparisonArm, check_compatibility
+from openbench.shell import command_line
 from openbench.stats import (
     BINARY_EXACT_MAX_N,
     EquivalenceResult,
@@ -63,6 +71,9 @@ NO_COMPARISON = "no_comparison"
 #: ``no_result`` and is also named in the ``tasks_not_in_every_run`` warning.
 NO_RESULT = "no_result"
 REQUEST_FAILED = "request_failed"
+#: Nobody was asked for a result, for example because people marked a random part of the tasks. Such
+#: a task is left out and says nothing about any model, so it isn't a gap.
+NOT_ASKED = "not_asked"
 
 #: Values of ``recommended_because``.
 SOLVED_MORE = "solved_more"
@@ -75,6 +86,8 @@ CostView = tuple[float, str]
 
 _LOW_TASKS = 30
 _ROUGH_TOLERANCE = 1e-3
+#: How many of the ways to bring models close together get the exact tie test.
+_WAYS_TRIED = 4
 _COST_TOLERANCE = 1e-9
 _PLAN_MAX_TASKS = 100_000_000
 
@@ -88,8 +101,12 @@ class OutcomeDetails:
     labels: Mapping[str, str] = field(default_factory=dict)
     #: ``{arm_id: {task_id: share of the marks earned, 0 to 1}}``.
     marks_share: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
-    #: ``{arm_id: {task_id: "no_result" | "request_failed"}}`` for tasks without an outcome.
+    #: ``{arm_id: {task_id: "no_result" | "request_failed" | "not_asked"}}`` for tasks without an
+    #: outcome.
     reasons: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    #: ``{arm_id: {"answers": ..., "no_mark": ..., "request_failed": ...}}``, where every repetition is
+    #: an answer. Without it, :func:`decide` counts each task as one answer.
+    answers: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     warnings: tuple[Mapping[str, str], ...] = ()
 
 
@@ -99,14 +116,17 @@ class OutcomeDetails:
 
 
 def outcomes_from_arms(
-    arms: Sequence[ComparisonArm], metric: str
+    arms: Sequence[ComparisonArm], metric: str, *, not_asked: Collection[str] = ()
 ) -> tuple[dict[str, dict[str, float | None]], OutcomeDetails]:
     """Turn stored runs into the input of :func:`decide`.
 
     * An empty reply, or one whose required structure is broken, counts as not solved.
     * A request that failed, or an answer the metric couldn't mark, has no result (``None``).
-    * With repetitions, a task counts as solved when it was solved in more than half of the
-      repetitions that have a result. Exactly half counts as not solved.
+    * With repetitions, a task counts as solved when it was solved in more than half of them.
+      Exactly half counts as not solved. If some repetitions have no result and could change that,
+      the task has none either.
+    * ``not_asked`` names tasks that are left out on purpose, such as tasks that weren't given to
+      people. They have no result, and that says nothing about a model.
 
     Raises :class:`ConfigurationError` for a metric that isn't solved-or-not, and
     :class:`IncompatibleComparisonError` when the runs can't be compared fairly.
@@ -143,18 +163,28 @@ def outcomes_from_arms(
     outcomes: dict[str, dict[str, float | None]] = {}
     reasons: dict[str, dict[str, str]] = {}
     marks: dict[str, dict[str, float]] = {}
+    answers: dict[str, dict[str, int]] = {}
+    left_alone = set(not_asked) | _never_answered(arms)
+    shared = set.intersection(*task_ids.values()) - left_alone
     show_marks = metric == "checklist_solved" and all(
         "checklist" in ev.aggregate_results for a in arms for ev in a.evaluations
     )
     for arm in arms:
         outcomes[arm.arm_id], reasons[arm.arm_id] = {}, {}
+        counts = answers[arm.arm_id] = {"answers": 0, "no_mark": 0, REQUEST_FAILED: 0}
         for task_id, seen in collect_item_scores(arm.evaluations, metric).items():
-            solved = _solved(seen, metric)
+            asked = [s for s in seen.statuses if s != ABSENT]
+            failed, unmarked = asked.count(MISSING), asked.count(METRIC_UNAVAILABLE)
+            if task_id in shared:
+                counts["answers"] += len(asked)
+                counts["no_mark"] += unmarked
+                counts[REQUEST_FAILED] += failed
+            solved = None if task_id in left_alone else _solved(seen, metric)
             outcomes[arm.arm_id][task_id] = solved
             if solved is None:
-                present = [s for s in seen.statuses if s != ABSENT]
-                failed = all(s == MISSING for s in present)
-                reasons[arm.arm_id][task_id] = REQUEST_FAILED if failed else NO_RESULT
+                reasons[arm.arm_id][task_id] = (
+                    NOT_ASKED if task_id in left_alone else NO_RESULT if unmarked else REQUEST_FAILED
+                )
         if show_marks:
             marks[arm.arm_id] = {}
             for task_id, seen in collect_item_scores(arm.evaluations, "checklist").items():
@@ -166,7 +196,7 @@ def outcomes_from_arms(
     if repetitions > 1:
         message = (
             f"Tasks were run up to {repetitions} times. A task counts as solved when more than half "
-            "of its repetitions with a result solved it; exactly half counts as not solved."
+            "of its repetitions solved it; exactly half counts as not solved."
         )
         if any(a.repetitions % 2 == 0 for a in arms):
             message += " An odd number of repetitions avoids halves."
@@ -176,11 +206,31 @@ def outcomes_from_arms(
         labels={a.arm_id: a.label for a in arms},
         marks_share=marks,
         reasons=reasons,
+        answers=answers,
         warnings=tuple(warnings),
     )
 
 
+def _never_answered(arms: Sequence[ComparisonArm]) -> set[str]:
+    """Tasks that no model has an answer for, when the answers were made elsewhere.
+
+    Such answers were pasted, imported or read from a file. A task that they leave out for every
+    model was most likely never asked. In a run by OpenBench, a missing answer is a failed request.
+    """
+    if any(run.get("execution_origin") == "provider_executed" for a in arms for run in a.run_records):
+        return set()
+    items = [i for a in arms for ev in a.evaluations for i in ev.individual_results]
+    return {i.id for i in items} - {i.id for i in items if i.status == "evaluated" and i.model_response is not None}
+
+
 def _check_metric(arms: Sequence[ComparisonArm], metric: str) -> None:
+    unmarked = [a for a in arms if not all(ev.aggregate_results for ev in a.evaluations)]
+    if unmarked:
+        which = "these answers" if len(unmarked) == len(arms) else f"the answers of {_join([a.label for a in unmarked])}"
+        raise ConfigurationError(
+            f"Nobody has marked {which} yet. To mark them yourself, without seeing which model wrote which "
+            f"answer:\n  {_review_command(arms)}"
+        )
     computed = set.intersection(*(set(ev.aggregate_results) for a in arms for ev in a.evaluations))
     usable = sorted(m for m in computed if _is_solved_or_not(m))
     hint = (
@@ -196,6 +246,15 @@ def _check_metric(arms: Sequence[ComparisonArm], metric: str) -> None:
         raise ConfigurationError(
             f"A verdict needs a metric that says solved or not solved, and '{metric}' doesn't. {hint}"
         )
+
+
+def _review_command(arms: Sequence[ComparisonArm]) -> str:
+    """How to let people mark the answers of these runs."""
+    words = ["openbench", "review", "create", "--runs", *(a.arm_id for a in arms), "--output", "review"]
+    folders = {Path(path).parent.parent for a in arms for path in a.source_paths}
+    if len(folders) == 1 and Path.cwd() / "experiments" not in {folder.absolute() for folder in folders}:
+        words += ["--experiments-dir", *map(str, folders)]
+    return command_line(words)
 
 
 def _is_solved_or_not(metric: str) -> bool:
@@ -220,9 +279,53 @@ def _solved(seen: ItemObservation, metric: str) -> float | None:
             f"Metric '{metric}' is declared as solved or not solved, but gave task '{seen.id}' "
             "a score other than 0 or 1"
         )
-    if not values:
-        return None
-    return 1.0 if 2 * sum(values) > len(values) else 0.0
+    # With every missing repetition counted as not solved, and then as solved.
+    asked = sum(s != ABSENT for s in seen.statuses)
+    least, most = (2 * (sum(values) + gaps) > asked for gaps in (0, asked - len(values)))
+    return float(least) if least == most else None
+
+
+# ---------------------------------------------------------------------------
+# Gaps: tasks without a result
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PairCounts:
+    """How often only one of two models solved a task, over every way to fill the gaps."""
+
+    #: Tasks that both models were asked.
+    tasks: int
+    #: Of these, tasks where at least one of the two has no result.
+    open_tasks: int
+    #: Tasks that only ``a`` solved: the fewest and the most.
+    only_a: tuple[int, int]
+    only_b: tuple[int, int]
+
+
+def pair_counts(
+    a: Mapping[str, float | None], b: Mapping[str, float | None], tasks: Collection[str] | None = None
+) -> PairCounts:
+    """Count for two models, from ``{task_id: 1.0 | 0.0 | None}``, where ``None`` is a gap.
+
+    The two worst cases are ``(only_a[1], only_b[0])`` for ``b`` and ``(only_a[0], only_b[1])`` for
+    ``a``. Both can really happen, each with ``tasks`` tasks. ``tasks`` limits the count to these
+    tasks; otherwise every task that both models have, with or without a result, counts.
+    """
+    shared = sorted((a.keys() & b.keys()) if tasks is None else tasks)
+    found = [(a[t], b[t]) for t in shared]
+
+    def possible(mine: float | None, other: float | None) -> bool:
+        return mine != 0.0 and other != 1.0
+
+    known_a = sum(x == 1.0 and y == 0.0 for x, y in found)
+    known_b = sum(x == 0.0 and y == 1.0 for x, y in found)
+    return PairCounts(
+        tasks=len(found),
+        open_tasks=sum(x is None or y is None for x, y in found),
+        only_a=(known_a, sum(possible(x, y) for x, y in found)),
+        only_b=(known_b, sum(possible(y, x) for x, y in found)),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -243,10 +346,15 @@ def decide(
     """Decide between models from ``{arm_id: {task_id: 1.0 | 0.0 | None}}``.
 
     ``gap`` is the smallest difference in the solved rate that matters to the user (0.1 is 10
-    points). It has no default: it has to be chosen before looking at the results. ``costs``
+    percentage points). It has no default: it has to be chosen before looking at the results. ``costs``
     only ever decides between tied models. ``p_difference`` and ``p_tie`` in the result are
     Holm-adjusted, so they are the numbers the decision used; ``interval`` is an unadjusted
     95% percentile bootstrap interval (approximate) and decides nothing.
+
+    ``None`` is a gap: the model was asked, and there is no result. The counts and p-values cover
+    the tasks that every model has a result for, but a pair is only ``better`` or ``tied`` if it stays
+    so however the gaps are filled. A task that is absent for some model, or whose reason is
+    ``not_asked``, is left out and isn't a gap.
     """
     details = details or OutcomeDetails()
     costs = costs or {}
@@ -263,33 +371,39 @@ def decide(
     n = len(tasks)
     solved = {a: {t for t in tasks if outcomes[a][t]} for a in arm_ids}
 
+    # Every model was asked these, with or without a result.
+    asked = sorted(
+        t for t in every_task
+        if all(t in outcomes[a] and details.reasons.get(a, {}).get(t) != NOT_ASKED for a in arm_ids)
+    )
     pairs: list[dict[str, Any]] = []
     if n >= 2:
         pairs = _compare_pairs(
             arm_ids, tasks, solved, gap=gap, alpha=alpha, resamples=resamples,
             analysis_seed=analysis_seed, metric=details.metric or "",
         )
-    out = {_loser(p) for p in pairs if p["result"] == BETTER}
-    candidates = [a for a in arm_ids if a not in out] if n >= 2 else []
-    open_pairs = [
-        p for p in pairs
-        if p["result"] == NOT_SETTLED and p["a"] in candidates and p["b"] in candidates
-    ]
+    seen = _conclude(arm_ids, pairs)
+    if pairs and len(asked) > n:
+        _hold_against_gaps(pairs, outcomes, asked, gap, alpha)
+    outcome, candidates, open_pairs = _conclude(arm_ids, pairs)
     recommended: str | None = None
     because: str | None = None
     more_tasks: dict[str, Any] | None = None
     tie_out_of_reach = False
-    if n < 2:
-        outcome = NO_COMPARISON
-    elif len(candidates) == 1:
-        outcome, recommended, because = BETTER, candidates[0], SOLVED_MORE
-    elif not open_pairs:
-        outcome = TIED
+    if outcome == BETTER:
+        recommended, because = candidates[0], SOLVED_MORE
+    elif outcome == TIED:
         recommended = _cheapest(candidates, costs)
         because = COSTS_LESS if recommended else None
-    else:
-        outcome = NOT_SETTLED
-        more_tasks, tie_out_of_reach = _more_tasks(open_pairs, n, gap, alpha / len(pairs))
+    # A result that was said holds however the gaps are filled. Without one, they may bring it.
+    could_change = (
+        outcome in (NOT_SETTLED, NO_COMPARISON) and len(asked) > n and _gaps_can_settle(outcomes, arm_ids, asked, gap, alpha)
+    )
+    # Results that are missing come before more tasks, which would leave the same gaps.
+    if outcome == NOT_SETTLED and seen[0] == NOT_SETTLED and not could_change:
+        plan = [p for p in open_pairs if not p["gaps_decide"]]
+        if plan:
+            more_tasks, tie_out_of_reach = _more_tasks(plan, n, gap, alpha / len(pairs))
 
     marked = [t for t in tasks if all(t in details.marks_share.get(a, {}) for a in arm_ids)]
     models: list[dict[str, Any]] = [
@@ -325,12 +439,162 @@ def decide(
         "recommended": recommended,
         "recommended_because": because,
         "more_tasks": more_tasks,
+        "missing": _missing(outcomes, arm_ids, asked, details, seen[0], could_change),
         "warnings": [dict(w) for w in details.warnings]
         + _warnings(outcomes, arm_ids, every_task, n, pairs, tie_out_of_reach, alpha),
     }
     payload["headline"] = _headline(payload)
     payload["sentences"] = describe(payload)
     return payload
+
+
+def _conclude(
+    arm_ids: Sequence[str], pairs: Sequence[Mapping[str, Any]]
+) -> tuple[str, list[str], list[Mapping[str, Any]]]:
+    """The outcome, the models still in the running and the pairs that keep it open."""
+    if not pairs:
+        return NO_COMPARISON, [], []
+    out = {_loser(p) for p in pairs if p["result"] == BETTER}
+    candidates = [a for a in arm_ids if a not in out]
+    open_pairs = [
+        p for p in pairs if p["result"] == NOT_SETTLED and p["a"] in candidates and p["b"] in candidates
+    ]
+    if len(candidates) == 1:
+        return BETTER, candidates, []
+    return (NOT_SETTLED if open_pairs else TIED), candidates, open_pairs
+
+
+def _hold_against_gaps(
+    pairs: Sequence[dict[str, Any]],
+    outcomes: Mapping[str, Mapping[str, float | None]],
+    asked: Sequence[str],
+    gap: float,
+    alpha: float,
+) -> None:
+    """Take back every result that some way of filling the gaps would change.
+
+    The paired p-value only grows when the leader wins fewer tasks alone or the other one more, and
+    each side of the tie test moves the same way. So three cases stand for all of them: all gaps
+    against one model, all against the other, and the one that brings the two closest together. Holm's
+    method keeps that order, so p-values that are the worst for every pair at once are safe, if a
+    little strict.
+    """
+    n = len(asked)
+    models = sorted({p["a"] for p in pairs} | {p["b"] for p in pairs})
+    counts = [pair_counts(outcomes[p["a"]], outcomes[p["b"]], asked) for p in pairs]
+
+    def tie(only_a: int, only_b: int) -> float:
+        if n > BINARY_EXACT_MAX_N or abs(only_a - only_b) >= gap * n:
+            return 1.0  # no tie can be confirmed there
+        p_value = _tie_test(only_b, only_a, n, gap, alpha).p_tost
+        return 1.0 if p_value is None else p_value
+
+    def closest(c: PairCounts) -> tuple[int, int]:
+        level = max(c.only_a[0], c.only_b[0])
+        return min(level, c.only_a[1]), min(level, c.only_b[1])
+
+    worst = []
+    for p, c in zip(pairs, counts, strict=True):
+        ahead, behind = (c.only_a[0], c.only_b[1]) if _loser(p) == p["b"] else (c.only_b[0], c.only_a[1])
+        worst.append(_mcnemar_p(ahead, behind) if ahead > behind else 1.0)
+    p_difference = adjust_p_values(worst, "holm").adjusted
+    p_tie: Sequence[float] = [1.0] * len(pairs)
+    if any(p["result"] == TIED for p in pairs):
+        p_tie = adjust_p_values(
+            [max(tie(c.only_a[0], c.only_b[1]), tie(c.only_a[1], c.only_b[0])) for c in counts], "holm"
+        ).adjusted
+    could_tie: Sequence[float] = [1.0] * len(pairs)
+    if any(p["result"] == BETTER and x <= alpha for p, x in zip(pairs, p_difference, strict=True)):
+        could_tie = adjust_p_values([tie(*closest(c)) for c in counts], "holm").adjusted
+    for i, (p, c) in enumerate(zip(pairs, counts, strict=True)):
+        p["open_tasks"], p["p_difference_worst"] = c.open_tasks, p_difference[i]
+        holds = {
+            BETTER: p_difference[i] <= alpha and could_tie[i] > alpha, TIED: p_tie[i] <= alpha, NOT_SETTLED: True,
+        }[p["result"]]
+        if not holds:
+            p["result"], p["gaps_decide"] = NOT_SETTLED, True
+    # Two tied leaders aren't safe if a model that is out could still beat one of them.
+    out = {_loser(p) for p in pairs if p["result"] == BETTER}
+    if len(models) - len(out) < 2:
+        return
+    for p, c in zip(pairs, counts, strict=True):
+        if p["result"] != NOT_SETTLED or len(out & {p["a"], p["b"]}) != 1 or not c.open_tasks:
+            continue
+        wins, losses = (c.only_a[1], c.only_b[0]) if p["a"] in out else (c.only_b[1], c.only_a[0])
+        if wins > losses and _mcnemar_p(wins, losses) <= alpha:
+            for q in pairs:
+                if q["result"] == TIED and {q["a"], q["b"]} & ({p["a"], p["b"]} - out):
+                    q["result"], q["gaps_decide"] = NOT_SETTLED, True
+
+
+def _gaps_can_settle(
+    outcomes: Mapping[str, Mapping[str, float | None]], arm_ids: Sequence[str], asked: Sequence[str], gap: float, alpha: float
+) -> bool:
+    """Whether some way of filling the gaps gives "better" or "tied".
+
+    ``True`` always rests on such a way. The ways tried are the best one for each model and those that
+    bring the models closest together. With two models that missed none in tests of every way. With
+    three it missed about 2 in 100, so ``False`` says that none was found, not that there is none.
+    """
+    n = len(asked)
+    if n < 2:
+        return False
+    couples = list(combinations(arm_ids, 2))
+    known = {a: {t for t in asked if outcomes[a][t] == 1.0} for a in arm_ids}
+    open_ = {a: [t for t in asked if outcomes[a][t] is None] for a in arm_ids}
+
+    def counts(filled: Mapping[str, set[str]]) -> list[tuple[int, int]]:
+        return [(len(filled[a] - filled[b]), len(filled[b] - filled[a])) for a, b in couples]
+
+    def settles(filled: Mapping[str, set[str]]) -> bool:
+        found = counts(filled)
+        differ = adjust_p_values([_mcnemar_p(only_b, only_a) for only_a, only_b in found], "holm").adjusted
+        ties = []
+        for only_a, only_b in found:
+            near = n <= BINARY_EXACT_MAX_N and abs(only_a - only_b) < gap * n
+            p_value = _tie_test(only_b, only_a, n, gap, alpha).p_tost if near else 1.0
+            ties.append(1.0 if p_value is None else p_value)
+        tied = adjust_p_values(ties, "holm").adjusted
+        pairs = [
+            {
+                "a": a, "b": b, "only_a": only_a, "only_b": only_b,
+                "result": TIED if tied[i] <= alpha else BETTER if differ[i] <= alpha else NOT_SETTLED,
+            }
+            for i, ((a, b), (only_a, only_b)) in enumerate(zip(couples, found, strict=True))
+        ]
+        return _conclude(arm_ids, pairs)[0] != NOT_SETTLED
+
+    for best in arm_ids:
+        if settles({a: known[a] | set(open_[a]) if a == best else known[a] for a in arm_ids}):
+            return True
+    if n > BINARY_EXACT_MAX_N:
+        return False
+
+    # Give each gap what the other models have there, then move the totals towards each other.
+    others = {t: sum(1 if outcomes[a][t] else -1 for a in arm_ids if outcomes[a][t] is not None) for t in asked}
+    ranked = {a: sorted(open_[a], key=lambda t: -others[t]) for a in arm_ids}
+    agreeing = {a: sum(others[t] > 0 for t in open_[a]) for a in arm_ids}
+    totals = {a: len(known[a]) + agreeing[a] for a in arm_ids}
+
+    def moved(goal: int, steps: int) -> dict[str, set[str]]:
+        filled = {}
+        for a in arm_ids:
+            by = max(-steps, min(steps, goal - totals[a]))
+            filled[a] = known[a] | set(ranked[a][:max(0, agreeing[a] + by)])
+        return filled
+
+    def closeness(filled: Mapping[str, set[str]]) -> float:
+        def of(only_a: int, only_b: int) -> float:
+            share = abs(only_a - only_b) / n
+            return (gap - share) / math.sqrt(((only_a + only_b) / n - share**2) / n + 1e-9)
+
+        return min(of(*c) for c in counts(filled))
+
+    goals = {min(totals.values()), max(totals.values()), round(sum(totals.values()) / len(totals))}
+    apart = max(totals.values()) - min(totals.values())
+    ways = [moved(goal, steps) for goal in goals for steps in range(min(apart, max(map(len, open_.values()))) + 1)]
+    different = {tuple(counts(way)): way for way in ways}.values()
+    return any(map(settles, sorted(different, key=closeness, reverse=True)[:_WAYS_TRIED]))
 
 
 def _check_number(name: str, value: object, below: float) -> None:
@@ -402,9 +666,20 @@ def _compare_pairs(
                 "p_difference": p_difference,
                 "p_tie": tie.adjusted_p_tost,
                 "result": result,
+                "open_tasks": 0,
+                "p_difference_worst": p_difference,
+                "gaps_decide": False,
             }
         )
     return pairs
+
+
+def fewest_tasks(models: int, alpha: float) -> int:
+    """The fewest tasks on which one of ``models`` models can be found better than another at all."""
+    tasks, pairs = 1, math.comb(models, 2)
+    while pairs * _mcnemar_p(tasks, 0) > alpha:
+        tasks += 1
+    return tasks
 
 
 def _mcnemar_p(only_b: int, only_a: int) -> float:
@@ -486,6 +761,41 @@ def _round_up(value: int) -> int:
     return -(-value // step) * step
 
 
+def _missing(
+    outcomes: Mapping[str, Mapping[str, float | None]],
+    arm_ids: Sequence[str],
+    asked: Sequence[str],
+    details: OutcomeDetails,
+    without_them: str,
+    could_change: bool,
+) -> dict[str, Any] | None:
+    """How many answers have no result, and whether that decides. ``None`` when there are none."""
+    by_model = {}
+    for a in arm_ids:
+        gaps = [t for t in asked if outcomes[a][t] is None]
+        failed = sum(details.reasons.get(a, {}).get(t) == REQUEST_FAILED for t in gaps)
+        count = details.answers.get(
+            a, {"answers": len(asked), "no_mark": len(gaps) - failed, REQUEST_FAILED: failed}
+        )
+        if count["no_mark"] or count[REQUEST_FAILED]:
+            by_model[a] = {**count, "tasks_open": len(gaps)}
+    if not by_model:
+        return None
+    return {
+        "by_model": by_model, "tasks_asked": len(asked),
+        "could_change_result": could_change, "result_without_them": without_them,
+    }
+
+
+def missing_results_help(payload: Mapping[str, Any]) -> bool:
+    """Whether to advise getting the missing results: there is no result, and they may help."""
+    missing = payload.get("missing")
+    if not missing or payload["outcome"] not in (NOT_SETTLED, NO_COMPARISON):
+        return False
+    # Above the limit of the tie test, similar models stay open with every result there.
+    return missing["could_change_result"] or missing["tasks_asked"] <= BINARY_EXACT_MAX_N
+
+
 def _left_out(
     outcomes: Mapping[str, Mapping[str, float | None]],
     arm_ids: Sequence[str],
@@ -520,7 +830,8 @@ def _warnings(
         found.append((
             "tasks_left_out",
             f"{left_out} of {len(every_task)} tasks were left out, because at least one model has no "
-            "result for them. If a model tends to fail on harder tasks, that flatters it.",
+            "result for them. The solved rates don't cover them. If those are the harder tasks, the "
+            "rates look too good.",
         ))
     absent = {a: sum(1 for t in every_task if t not in outcomes[a]) for a in arm_ids}
     if any(absent.values()):
@@ -530,10 +841,11 @@ def _warnings(
         return [{"code": code, "message": message} for code, message in found]
     if n < _LOW_TASKS:
         message = f"Only {n} tasks were compared, so only a large gap can show."
-        if len(pairs) * _mcnemar_p(n, 0) > alpha:
+        fewest = fewest_tasks(len(arm_ids), alpha)
+        if n < fewest:
             message = (
                 f"Only {n} tasks were compared. That is too few to find any model better, "
-                "even one that solved every task that another missed."
+                f"even one that solved every task that another missed. It takes at least {fewest}."
             )
         found.append(("few_tasks", message))
     if any(p["interval"][0] == p["interval"][1] for p in pairs):
@@ -571,7 +883,38 @@ def describe(payload: Mapping[str, Any]) -> list[str]:
         NOT_SETTLED: _describe_not_settled,
         NO_COMPARISON: _describe_no_comparison,
     }[payload["outcome"]]
-    return [*writer(payload), CLOSING_SENTENCE]
+    sentences = writer(payload)
+    if payload.get("missing") and payload["outcome"] in (BETTER, TIED):
+        sentences.append(f"{_describe_missing(payload)}. That can't change the result.")
+    return sentences if payload["outcome"] == NO_COMPARISON else [*sentences, CLOSING_SENTENCE]
+
+
+def _describe_missing(payload: Mapping[str, Any]) -> str:
+    """Which answers have no result, without the full stop."""
+    names = _names(payload)
+    parts = []
+    for a, count in payload["missing"]["by_model"].items():
+        if count["no_mark"]:
+            verb = "has" if count["no_mark"] == 1 else "have"
+            parts.append(f"{count['no_mark']:,} of {names[a]}'s {count['answers']:,} answers {verb} no mark")
+        if count[REQUEST_FAILED]:
+            verb = "is" if count[REQUEST_FAILED] == 1 else "are"
+            parts.append(f"{count[REQUEST_FAILED]:,} of {names[a]}'s {count['answers']:,} answers {verb} missing")
+    return _join(parts)
+
+
+def _describe_help(payload: Mapping[str, Any]) -> str:
+    """How to get the missing results."""
+    counts = payload["missing"]["by_model"].values()
+    marks, answers = any(c["no_mark"] for c in counts), any(c[REQUEST_FAILED] for c in counts)
+    send_again = "for example by sending failed requests again"
+    if marks and answers:
+        return (
+            f"What helps: get the missing answers, {send_again}, and the missing marks from another judge or from people."
+        )
+    if answers:
+        return f"What helps: get the missing answers, {send_again}."
+    return "What helps: get the missing marks from another judge or from people."
 
 
 def _headline(payload: Mapping[str, Any]) -> str:
@@ -582,7 +925,7 @@ def _headline(payload: Mapping[str, Any]) -> str:
         return f"{_join([names[m['arm_id']] for m in _candidates(payload)])} are tied on these tasks."
     if payload["outcome"] == NOT_SETTLED:
         return "Not settled yet."
-    return "These runs can't be compared."
+    return _describe_no_comparison(payload)[0]
 
 
 def _describe_better(payload: Mapping[str, Any]) -> list[str]:
@@ -611,7 +954,7 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
     ]
     in_tie = {m["arm_id"] for m in tied}
     for pair in payload["pairs"]:
-        if {pair["a"], pair["b"]} <= in_tie and pair["p_difference"] <= payload["alpha"]:
+        if {pair["a"], pair["b"]} <= in_tie and pair["p_difference_worst"] <= payload["alpha"]:
             behind = _loser(pair)
             ahead = pair["b"] if behind == pair["a"] else pair["a"]
             sentences.append(
@@ -626,6 +969,10 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
         sentences.append(
             f"{names[payload['recommended']]} costs {least}, so it is the sensible choice."
         )
+    elif any(c is None for c in costs) and any(
+        w["code"] in ("cost_not_measured", "cost_partly_known") for w in payload["warnings"]
+    ):
+        sentences.append(f"Not every cost is known, so this can't say which one costs {least}.")
     elif any(c is None for c in costs):
         sentences.append(f"Add prices to see which one costs {least}.")
     elif len({m["currency"] for m in tied}) > 1:
@@ -642,6 +989,18 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
     n = payload["tasks_compared"]
     listed = _join([names[m["arm_id"]] for m in models])
     counts = [m["solved"] for m in models]
+    missing = payload.get("missing")
+    gaps = []
+    if missing:
+        could = ", and that could change the result" if missing["could_change_result"] else ""
+        gaps = [f"{_describe_missing(payload)}{could}.", *([_describe_help(payload)] if missing_results_help(payload) else [])]
+        if missing["result_without_them"] != NOT_SETTLED:
+            if missing["tasks_asked"] > BINARY_EXACT_MAX_N and not could:
+                gaps.append(
+                    f"Even with them, a tie couldn't be confirmed: these runs have {missing['tasks_asked']} tasks, and "
+                    f"the tie test covers up to {BINARY_EXACT_MAX_N}."
+                )
+            return ["Not settled yet.", *gaps]
     sentences = ["Not settled yet."]
     if len(set(counts)) == 1:
         sentences.append(f"{listed} each solved {counts[0]} of {n} tasks, which isn't enough to call a tie.")
@@ -655,7 +1014,7 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
             f"{listed} solved {_join([str(c) for c in counts])} of {n} tasks, which isn't enough to "
             "separate them all or to call a tie."
         )
-    sentences += _describe_out(payload, names)
+    sentences += _describe_out(payload, names) + gaps
     more = payload["more_tasks"]
     points = _points(payload["gap"])
     above = n > BINARY_EXACT_MAX_N
@@ -681,7 +1040,29 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
 
 
 def _describe_no_comparison(payload: Mapping[str, Any]) -> list[str]:
-    return ["These runs can't be compared: they share fewer than two tasks."]
+    """With no shared task there is nothing to say, but one task has a result worth telling."""
+    missing = payload.get("missing")
+    gaps = [f"{_describe_missing(payload)}.", _describe_help(payload)] if missing else []
+    if not payload["tasks_compared"]:
+        return ["These runs can't be compared: there is no task that every model has a result for.", *gaps]
+    names = _names(payload)
+    solved = [names[m["arm_id"]] for m in payload["models"] if m["solved"]]
+    others = [names[m["arm_id"]] for m in payload["models"] if not m["solved"]]
+    two = len(names) == 2
+    if solved and others:
+        result = f"{_join(solved)} solved this task, and {_join(others)} didn't."
+    elif solved:
+        result = f"{'Both' if two else 'All'} models solved this task."
+    else:
+        result = f"{'Neither' if two else 'None'} of the models solved this task."
+    if gaps:
+        return ["Only one task has a result for every model, and one task can't show which model is better.", *gaps]
+    return [
+        result,
+        "One task can't show which model is better.",
+        "Add similar ones, such as last week's and next week's version of it: from "
+        f"{fewest_tasks(len(names), payload['alpha'])} tasks on, a large difference can show.",
+    ]
 
 
 def _describe_out(payload: Mapping[str, Any], names: Mapping[str, str]) -> list[str]:
@@ -720,7 +1101,7 @@ def _names(payload: Mapping[str, Any]) -> dict[str, str]:
 
 def _points(gap: float) -> str:
     points = f"{100 * gap:.6g}"
-    return f"{points} point" if points == "1" else f"{points} points"
+    return f"{points} percentage {'point' if points == '1' else 'points'}"
 
 
 def _join(parts: Sequence[str]) -> str:

@@ -98,6 +98,75 @@ def _csv(headers: list[str], rows: list[list[Any]]) -> str:
     return buf.getvalue()
 
 
+_SETTING_WORDS = {
+    "system_prompt": "system prompt", "temperature": "temperature", "max_tokens": "max tokens", "top_p": "top-p",
+    "reasoning_effort": "reasoning effort",
+}
+
+
+class _ArmNames(dict[str, str]):
+    """Names by arm ID. An arm that the payload doesn't list is called by its ID."""
+
+    def __missing__(self, arm_id: str) -> str:
+        return arm_id
+
+
+def arm_names(payload: dict[str, Any]) -> dict[str, str]:
+    """What a report calls each arm (v0.6.0): ``MODEL [NAME]`` for an arm with a variant name.
+
+    Other arms keep their arm ID. A label that fits more than one arm gets the arm ID behind it.
+    """
+    arms = payload.get("arms") or []
+    labels = [arm.get("label") for arm in arms]
+    names = _ArmNames()
+    for arm in arms:
+        if arm.get("variant"):
+            label = arm["label"]
+            names[arm["arm_id"]] = label if labels.count(label) == 1 else f"{label} ({arm['arm_id']})"
+    return names
+
+
+def name_with_id(names: dict[str, str], arm_id: str) -> str:
+    """An arm's name together with its ID, for the one table that links the two."""
+    name = names[arm_id]
+    return name if arm_id in name else f"{name} ({arm_id})"
+
+
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def settings_lines(payload: dict[str, Any]) -> list[str]:
+    """One plain-text line for each model that several arms share: which settings differ (v0.6.0)."""
+    names = arm_names(payload)
+    lines = []
+    for entry in payload.get("settings_differences") or []:
+        arms = [names[arm_id] for arm_id in entry["arms"]]
+        parts = []
+        for difference in entry["differences"]:
+            text = _SETTING_WORDS.get(difference["setting"], difference["setting"])
+            if "values" in difference:
+                values = ["not set" if value is None else value for value in difference["values"]]
+                text += f" ({', '.join(f'{v} for {a}' for a, v in zip(arms, values, strict=True))})"
+            parts.append(text)
+        line = f"{_and(arms)} use the same model ({entry['model_name']}). "
+        if parts:
+            line += f"Settings that differ: {'; '.join(parts)}."
+        elif entry["same"]:
+            line += f"Their {_and([_SETTING_WORDS.get(s, s) for s in entry['same']])} are the same."
+        else:
+            line += "Their settings can't be compared."
+        if entry["not_stored"]:
+            line += f" Not stored for every arm: {_and([_SETTING_WORDS.get(s, s) for s in entry['not_stored']])}."
+        if entry.get("hidden"):
+            line += (
+                f" Can't be compared, because a possible secret was cut from it: "
+                f"{_and([_SETTING_WORDS.get(s, s) for s in entry['hidden']])}."
+            )
+        lines.append(line)
+    return lines
+
+
 def _provenance_md(prov: dict[str, Any] | None) -> list[str]:
     if not prov:
         return []
@@ -164,6 +233,7 @@ def _cluster_cells(result: dict[str, Any]) -> list[Any]:
 
 def paired_rows(payload: dict[str, Any]) -> list[list[Any]]:
     rows = []
+    has_variants = any(arm.get("variant") for arm in payload.get("arms", []))
     params = payload.get("parameters", {})
     for c in payload["comparisons"]:
         ci = c.get("confidence_interval") or {}
@@ -183,6 +253,8 @@ def paired_rows(payload: dict[str, Any]) -> list[list[Any]]:
         ])
         if params.get("cluster_by"):
             rows[-1].extend([params["cluster_by"], ci.get("method"), *_cluster_cells(c)])
+        if has_variants:
+            rows[-1].extend([c["baseline_label"], c["challenger_label"]])
     return rows
 
 
@@ -190,6 +262,8 @@ def paired_csv(payload: dict[str, Any]) -> str:
     headers = PAIRED_CSV_HEADERS
     if payload.get("parameters", {}).get("cluster_by"):
         headers = [*headers, "cluster_by", "ci_method", "cluster_count", "missing_cluster_id_count", "warnings"]
+    if any(arm.get("variant") for arm in payload.get("arms", [])):
+        headers = [*headers, "baseline_label", "challenger_label"]
     return _csv(headers, paired_rows(payload))
 
 
@@ -202,7 +276,7 @@ def _arms_table(arms: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]
     rows = []
     for arm in arms:
         row = [
-            arm["arm_id"], arm["model_name"], arm["model_version"], arm["model_provider"],
+            arm["arm_id"], arm["label"] if arm.get("variant") else arm["model_name"], arm["model_version"], arm["model_provider"],
             arm["source"], arm["repetitions"], fmt(arm["is_mock_provider"]),
         ]
         if show_performance:
@@ -223,9 +297,11 @@ def paired_markdown(p: dict[str, Any]) -> str:
     params = p["parameters"]
     cluster_headers = ["Clusters", "Missing cluster IDs", "Warnings"] if params.get("cluster_by") else []
     level = f"{round(params['confidence_level'] * 100, 3):g}%"
+    names = arm_names(p)
     lines = ["# OpenBench AI paired comparison", ""]
     if p["analysis_mode"] == "exploratory":
         lines += [f"> **{p['banner']}**", ">", f"> Reason given: {escape_markdown_cell(p.get('exploratory_reason'))}", "> Only descriptive values are shown; every inferential field is unavailable.", ""]
+    lines += [f"- {escape_markdown_cell(line)}" for line in settings_lines(p)]
     lines += [
         f"- Analysis ID: `{p['analysis_id']}` (schema {p['schema_version']}, mode **{p['analysis_mode']}**)",
         f"- Missing-data policy: `{params['missing_policy']}`; multiplicity correction: `{params['correction']}`; alpha = {params['alpha']}",
@@ -240,7 +316,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
     lines += ["", "## Compatibility", ""]
     for pair in p["pairs"]:
         comp = pair["compatibility"]
-        lines.append(f"**{pair['baseline']} vs {pair['challenger']}**: {'compatible for inference' if comp['compatible_for_inference'] else 'NOT compatible for inference'}")
+        lines.append(f"**{_cell(names[pair['baseline']])} vs {_cell(names[pair['challenger']])}**: {'compatible for inference' if comp['compatible_for_inference'] else 'NOT compatible for inference'}")
         for level_name, key in (("Hard incompatibility", "hard_incompatibilities"), ("Warning", "warnings"), ("Info", "info")):
             for e in comp[key]:
                 lines.append(f"- {level_name} `{e['code']}`: {escape_markdown_cell(e['message'])}")
@@ -249,7 +325,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
     rows = []
     for c in p["comparisons"]:
         rows.append([
-            c["metric"]["name"], f"{c['baseline']} -> {c['challenger']}", c["sample_count"], c["excluded_count"],
+            c["metric"]["name"], f"{names[c['baseline']]} -> {names[c['challenger']]}", c["sample_count"], c["excluded_count"],
             fmt(c["arm_means"][c["baseline"]]), fmt(c["arm_means"][c["challenger"]]), fmt(c["point_estimate"]),
             fmt_ci(c.get("confidence_interval")), (c.get("test") or {}).get("test") or "n/a",
             fmt_p(c.get("p_value")), fmt_p(c.get("adjusted_p_value")),
@@ -257,7 +333,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
     lines += _table(["Metric", "Pair", "n", "Excluded", "Baseline mean", "Challenger mean", "Difference", f"{level} CI (not multiplicity-adjusted)", "Test", "p", "Adjusted p"], rows)
     lines.append("")
     for c in p["comparisons"]:
-        lines += [f"### {c['metric']['name']}: {c['baseline']} -> {c['challenger']}", ""]
+        lines += [f"### {c['metric']['name']}: {_cell(names[c['baseline']])} -> {_cell(names[c['challenger']])}", ""]
         lines.append(f"- {escape_markdown_cell(c.get('interpretation', ''))}")
         if params.get("cluster_by"):
             method = (c.get("confidence_interval") or {}).get("method")
@@ -314,7 +390,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
     lines += ["## Failure-rate comparisons", ""]
     lines += _table(
         ["Pair", "n", "Baseline failure rate", "Challenger failure rate", "Difference", "CI", "p", "Adjusted p (Holm)", *cluster_headers],
-        [[f"{f['baseline']} -> {f['challenger']}", f["sample_count"], fmt(f["failure_rate"][f["baseline"]]), fmt(f["failure_rate"][f["challenger"]]), fmt(f["difference"]), fmt_ci(f.get("confidence_interval")), fmt_p(f.get("p_value")), fmt_p(f.get("adjusted_p_value")), *_cluster_cells(f)] for f in p["failure_rate_comparisons"]],
+        [[f"{names[f['baseline']]} -> {names[f['challenger']]}", f["sample_count"], fmt(f["failure_rate"][f["baseline"]]), fmt(f["failure_rate"][f["challenger"]]), fmt(f["difference"]), fmt_ci(f.get("confidence_interval")), fmt_p(f.get("p_value")), fmt_p(f.get("adjusted_p_value")), *_cluster_cells(f)] for f in p["failure_rate_comparisons"]],
     )
     fam = p.get("families") or {}
     if fam.get("difference"):
@@ -326,7 +402,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
         lines.append(f"Equivalence family: {fam['equivalence']['size']} member(s), correction `holm` (separate from the difference family).")
     variability = p.get("variability") or {}
     for arm_id, var in variability.items():
-        lines += ["", f"## Repeated-run variability: {arm_id}", ""]
+        lines += ["", f"## Repeated-run variability: {_cell(names[arm_id])}", ""]
         lines += variability_markdown(var, heading=False).splitlines()
     lines += ["", "## Limitations", ""] + [f"- {item}" for item in p.get("limitations", [])]
     lines.append("")

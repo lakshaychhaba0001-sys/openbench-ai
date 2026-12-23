@@ -45,10 +45,45 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider openai_compat
 
 Behaviour:
 - **Seeds.** `generation.seed` (or `--seed`) is sent as `seed`, and lineage records `seed_status = passed_to_provider`. Servers may ignore it.
+- **Reasoning effort (v0.6.0).** `--reasoning-effort low|medium|high` sends `reasoning_effort` with every request, and the run stores it with its settings. Without the flag nothing is sent. See [below](#reasoning-effort-v060).
 - **Tokens.** `usage.prompt_tokens` and `usage.completion_tokens` are recorded when the server returns them, so `performance.pricing` cost estimates work.
 - **Rate limits.** HTTP 429 is classified as `rate_limit` and retried; a `Retry-After` header is honoured (capped by `execution.max_retry_after_seconds`). Use `--max-requests-per-minute` to stay under a provider's limit. See [reliability.md](reliability.md).
 - **Security.** The key is read from the environment for each request and is never written to configs, caches, run directories, logs or reports. Error messages are scrubbed of credentials. The name of the key variable is not stored with a run. `openbench runs resume` reads `OPENAI_API_KEY` for local endpoints and for `api.openai.com`; for any other remote endpoint it stops and asks for `--api-key-env NAME`, so a key is never sent to a provider it was not meant for.
 - `openbench providers check openai_compatible --endpoint ... --model ...` calls `GET {endpoint}/models` and reports whether the model is listed.
+
+### Which key goes where (v0.6.0)
+
+A key is sent only to the address it belongs to. This holds for every judge model, in every command, and for `checklist draft`:
+
+- A provider's usual variable is used by itself only at the provider's own address or on this computer (`localhost`, `127.0.0.1`), where a gateway may ask for it. The own addresses are `https://api.openai.com` for `OPENAI_API_KEY`, `https://api.anthropic.com` for `ANTHROPIC_API_KEY`, and `https://generativelanguage.googleapis.com` for `GEMINI_API_KEY`.
+- Any other address gets a key only when you name its variable, with `--judge-api-key-env NAME` or with `api_key_env` in the judge's `metric_options`. `openbench judge` and `checklist draft` call the option `--api-key-env`.
+- Without a named variable, no key is sent there, and a note says so before the first request:
+
+```text
+Note: the judge my-judge-model at api.example.com gets no API key. If it needs one, name its variable with --judge-api-key-env, or with api_key_env in its metric_options.
+```
+
+- `--judge-endpoint` with another address than the profile's leaves out the profile's `api_key_env`, because that key was meant for the old address.
+- When a server redirects to another address, the key doesn't go along. This holds for the models you test as well.
+
+The model you test with `run` still gets `OPENAI_API_KEY` by default wherever `--endpoint` points, as in v0.5. If you keep an OpenAI key in that variable and test a model somewhere else, name the right variable with `--api-key-env`.
+
+### Reasoning effort (v0.6.0)
+
+`--reasoning-effort` compares one model at two effort levels like any other setting. A [variant name](model_comparison.md#comparing-two-prompts-or-settings-of-one-model-v060) keeps the runs apart in the reports:
+
+```bash
+openbench run --dataset questions.jsonl --provider openai_compatible --endpoint http://localhost:11434/v1 \
+  --model gpt-oss:20b --max-tokens 4096 --reasoning-effort low --variant effort-low
+openbench run --dataset questions.jsonl --provider openai_compatible --endpoint http://localhost:11434/v1 \
+  --model gpt-oss:20b --max-tokens 4096 --reasoning-effort high --variant effort-high
+```
+
+- The flag wins over `reasoning_effort` in a profile's `generation.extra_options`. Use the profile for a level that the flag doesn't have, such as `none` or `xhigh`, if your server takes it.
+- Every other provider refuses the flag with exit code 2 before any request. So does `https://api.anthropic.com/v1`, because its OpenAI-compatible endpoint ignores the field.
+- **A server can ignore a level without saying so.** What a level does depends on the server and the model: see the documentation of [OpenAI](https://developers.openai.com/api/docs/guides/reasoning), [vLLM](https://docs.vllm.ai/en/latest/features/reasoning_outputs/), [Ollama](https://docs.ollama.com/api/openai-compatibility), [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) and [Gemini's OpenAI endpoint](https://ai.google.dev/gemini-api/docs/openai). Compare the completion tokens of the two runs in `runs show`: if they hardly differ, the setting probably did nothing.
+- Many servers count the thinking in `max_tokens`. With the default of 256 an answer can come back empty, so raise `--max-tokens`.
+- `openai_compatible` sends `max_tokens`, which [OpenAI's own o-series models don't accept](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/).
 
 ### Hosted APIs and routers
 

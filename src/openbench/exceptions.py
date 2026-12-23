@@ -8,6 +8,13 @@ from pathlib import Path
 class OpenBenchError(Exception):
     """Base exception for all OpenBench AI errors."""
 
+    #: True when a provider turned a request down, or it never arrived, so that no answer was
+    #: written and nothing can be billed for it (v0.6.0). Read by the cost limit.
+    request_refused: bool = False
+    #: True when a provider didn't accept the API key (HTTP 401), so no other request with this
+    #: key can work either (v0.6.0).
+    key_refused: bool = False
+
 
 class DatasetValidationError(OpenBenchError):
     """Raised when a dataset file or record fails validation."""

@@ -10,7 +10,10 @@ from typing import Any
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError
-from openbench.security import redact_sensitive_data
+from openbench.security import redact_request_options, redact_sensitive_data
+
+#: Levels that ``run --reasoning-effort`` accepts (v0.6.0). A server may take more of them.
+REASONING_EFFORTS = ("low", "medium", "high")
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,8 @@ class GenerationConfig:
     stop_sequences: list[str] = field(default_factory=list)
     stream: bool = False
     extra_options: dict[str, Any] = field(default_factory=dict)
+    #: v0.6.0: how much a reasoning model should think, in the provider's own word for it.
+    reasoning_effort: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -36,8 +41,11 @@ class GenerationConfig:
             payload["seed"] = self.seed
         if self.stop_sequences:
             payload["stop_sequences"] = list(self.stop_sequences)
+        # Written only when set, so other runs keep their stored settings and cached answers.
+        if self.reasoning_effort is not None:
+            payload["reasoning_effort"] = self.reasoning_effort
         if self.extra_options:
-            payload["extra_options"] = redact_sensitive_data(dict(self.extra_options))
+            payload["extra_options"] = redact_request_options(self.extra_options)
         return payload
 
 
@@ -77,6 +85,9 @@ class BaseModelAdapter(ABC):
     #: True only for adapters that place ``GenerationConfig.seed`` in the provider request
     #: (v0.4.0). A provider may still ignore the seed or be non-deterministic.
     supports_generation_seed: bool = False
+    #: True only for adapters that send ``GenerationConfig.reasoning_effort`` (v0.6.0). Any other
+    #: adapter refuses it, so a setting is never dropped without a word.
+    supports_reasoning_effort: bool = False
 
     def __init__(
         self,
@@ -93,6 +104,8 @@ class BaseModelAdapter(ABC):
         self.model_name = model_name.strip()
         self.model_version = model_version.strip() or "1.0"
         self.generation_config = generation_config or GenerationConfig()
+        if self.generation_config.reasoning_effort is not None and not self.supports_reasoning_effort:
+            raise ConfigurationError(no_reasoning_effort_message(self.provider_name))
         self.timeout_seconds = float(timeout_seconds)
         base_inf = self.generation_config.to_dict()
         if inference_config:
@@ -194,6 +207,33 @@ def format_registered_providers() -> str:
         aliases = _provider_aliases(cls)
         labels.append(f"{name} (aliases: {', '.join(aliases)})" if aliases else name)
     return ", ".join(labels)
+
+
+def takes_reasoning_effort(provider_name: str) -> bool:
+    """Whether a provider sends ``GenerationConfig.reasoning_effort`` (v0.6.0). False if unknown."""
+    key = provider_name.strip().lower()
+    if key not in PROVIDER_REGISTRY:
+        from openbench.plugins import load_plugins
+
+        load_plugins("providers")
+    return bool(getattr(PROVIDER_REGISTRY.get(key), "supports_reasoning_effort", False))
+
+
+def no_reasoning_effort_message(provider_name: str) -> str:
+    takers = sorted({cls.provider_name for cls in PROVIDER_REGISTRY.values() if cls.supports_reasoning_effort})
+    return f"provider '{provider_name}' does not take a reasoning effort. Providers that take it: {', '.join(takers)}"
+
+
+def reasoning_effort_of(provider_name: str, generation: dict[str, Any]) -> str | None:
+    """The reasoning effort in a generation configuration (v0.6.0), or ``None`` if none is sent.
+
+    Before the setting had its own place, a profile could only set it through ``extra_options``.
+    """
+    effort = generation.get("reasoning_effort")
+    extra = generation.get("extra_options")
+    if effort is None and isinstance(extra, dict) and takes_reasoning_effort(provider_name):
+        effort = extra.get("reasoning_effort")
+    return None if effort is None else str(effort)
 
 
 def create_provider(provider_name: str, **kwargs: Any) -> BaseModelAdapter:

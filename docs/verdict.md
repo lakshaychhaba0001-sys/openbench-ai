@@ -7,21 +7,126 @@ results support, in plain sentences, and never more than that:
 | --- | --- | --- |
 | **Better** | One model solved more tasks than the others, by more than luck would explain. | That model |
 | **Tied** | A test confirmed that the difference is smaller than the gap you chose. | The cheapest one, if every tied model has a price in one currency |
-| **Not settled yet** | Neither of the two could be shown. More tasks would be needed. | Nothing, even if one model is much cheaper |
-| **No comparison** | The runs share fewer than two tasks. | Nothing |
+| **Not settled yet** | Neither of the two could be shown. More tasks would be needed, or marks that are missing. | Nothing, even if one model is much cheaper |
+| **No comparison** | The runs share one task, or none. For one task, the report shows [what each model kept and missed](#one-task-or-a-few). | Nothing |
 
 "Not settled yet" is not a weak form of "tied". A tie has to be shown, just like a win.
 
-It is a Python function for now. It reads stored results and never calls a model.
+`openbench verdict` writes it as a report that anyone can read. It reads stored results and never
+calls a model.
 
 ## Choose the gap first
 
 The **gap** is the smallest difference that would matter to you. If you wouldn't switch models
-for 5 more solved tasks in 100, a gap of 10 points (`gap=0.1`) may fit. There is no default:
-only you know what a difference is worth. Choose it before you look at the results. A gap picked
+for 5 more solved tasks in 100, a gap of 10 percentage points (`gap=0.1`) may fit. There is no
+default: only you know what a difference is worth. Choose it before you look at the results. A gap picked
 afterwards can turn almost any result into a tie.
 
-## Use it
+## Get the report
+
+Give it the stored runs and your gap:
+
+```bash
+openbench verdict --runs run_a1 run_b1 --gap 0.1 --output verdict.html
+```
+
+Use a repeat group (`grp_...`) in place of a run if you repeated the tasks. The file name decides
+the format: a web page (`.html`), Markdown (`.md`) or data (`.json`). Without `--output` the report
+appears in the terminal as Markdown. The same command may replace the file that it made. It never
+replaces any other file unless you add `--overwrite`.
+
+A report names runs and files, but no folders on your computer, so you can pass it on. All three
+formats hold the same content, from top to bottom:
+
+1. **The verdict**, in the sentences shown on this page.
+2. **The models:** tasks solved, marks, cost per task, cost per solved task and typical time.
+   Costs and times cover the compared tasks only, so every model is priced for the same work.
+3. **What more tasks would settle**, if the result is open.
+4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed. If one
+   point is behind most of the tasks that a model didn't solve, it is named above the table.
+5. **How the judge was checked**, or "This judge hasn't been checked against people", with the
+   command that does it.
+6. **Warnings.**
+7. **Details for checking:** the tests, everything the judge check says, and which files the numbers
+   came from. On the web page this part is closed until you click it.
+
+The metric is `checklist_solved` unless you choose another one with `--metric`. It must say solved
+or not solved for each task (`score_kind = "binary"`, such as `exact_match` or `accuracy`). For a
+metric that gives part marks, you get an error that names a metric to use. If nobody has marked the
+answers yet, the error gives the command to mark them yourself.
+
+A price only decides between tied models, and only if the whole cost of each is known. If some
+answers have no price or no token counts, the table shows what is known and no model is called
+cheaper.
+
+If the runs were stored without prices, or with old ones, add `--pricing-file prices.json`. The report
+then uses these prices for every model and says so. If the answers are from different days, a warning
+names the days, because a hosted model can change behind the same name.
+
+### One task, or a few
+
+One task can't show which model is better, and neither can five. The report still shows what there
+is: for each task, a table with **what each model kept and missed**, point by point. It stands in
+place of "Where the models differed" while there are too few tasks to find any model better. That
+takes at least 6 tasks for two models and 7 for three. Usually it takes many more, so see
+[how many tasks you need](#how-many-tasks-do-i-need).
+
+If you have one task, such as a weekly summary, add last week's and next week's version of it.
+
+### Add people's marks
+
+If people marked some of the answers blind, as described in
+[Check the judge against people](checking_the_judge.md), add their report:
+
+```bash
+openbench verdict --runs run_a1 run_b1 --gap 0.1 --review review/report.json --output verdict.html
+```
+
+The report then shows the solved rates that people's marks correct beside the judge's own rates. The
+verdict itself still uses the judge's marks. If people's marks no longer support it, for example
+because the lead could be chance after the correction, a notice at the top says so
+(`review.in_doubt` in the JSON). The review report must be about the same runs.
+
+### Let people's marks decide, without a judge
+
+If no judge marked your tasks, or you don't want to use one, people's marks can decide alone. You need
+no API key for this. Mark the answers with [`openbench review`](checking_the_judge.md), then name the
+report with `--people`:
+
+```bash
+openbench review create --runs run_a1 run_b1 --output review/ --reviewers ana
+openbench review mark review/            # one answer at a time
+openbench review report review/
+openbench verdict --runs run_a1 run_b1 --gap 0.1 --people review/report.json
+```
+
+The tests and the wording are the same as for any other verdict. What is different:
+
+- **Only marked tasks count.** `review create` draws a number of tasks at random, and `--sample` changes
+  that number. A task counts if at least one person settled every model's answer to it. The report says how many
+  tasks were left out and why: nobody finished them, a point that decides was marked "unsure", or people were
+  split evenly.
+- **While marking isn't finished**, the report says so at the top, with the number of answers that are marked.
+- **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
+  evenly are left out and counted, because calling them not solved would count against a model whose answers are
+  harder to mark. The review report shows the average over people instead, so its rates can differ a little.
+- **Let a third person settle the split tasks.** With two people, a quarter of the tasks or more can be split.
+  `review report` prints the command for just those answers, `openbench review mark` with `--only`. Do this before
+  you look at the report or the verdict.
+- **Watch for splits on one model.** The report counts them for each model, and warns if people disagreed much more
+  often about one of them. Leaving these tasks out doesn't remove the lean completely.
+- **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
+  `--review` is the other way round: the judge decides, and people check it.
+- **Choose the gap before you open the review report**, because that report shows the solved rates.
+- **Mark with care.** Random slips make two models look more alike than they are, so a tie is only as good as the
+  marking. They rarely make a wrong "better" if people slip equally often for every model. If one model's
+  answers are harder to mark, they can.
+- **Mark once.** Decide how many tasks to mark before you start, as with any other test.
+
+In the JSON, `people` holds the number of people, the tasks that were left out, and what they found for each
+task. A result from one person rests on that person's reading of the checklist, and the report says so.
+
+## Use it from Python
 
 ```python
 from openbench.experiments import ExperimentManager
@@ -40,17 +145,18 @@ verdict = decide(
 print(" ".join(verdict["sentences"]))
 ```
 
-The metric must say solved or not solved for each task (`score_kind = "binary"`, such as
-`exact_match` or `accuracy`). For a metric that gives part marks, you get an error that names a
-metric to use. If you already know which tasks each model solved, skip the runs and pass
-`{"model-a": {"task-1": 1, "task-2": 0}, ...}` to `decide`.
+`openbench.report_verdict.verdict_report` returns the data of the whole report. If you already know
+which tasks each model solved, skip the runs and pass `{"model-a": {"task-1": 1, "task-2": 0}, ...}`
+to `decide`.
 
 If the better model's lead is smaller than your gap, the verdict adds "The lead seen here is
-smaller than the 10 points you chose." The model is better, but maybe not by enough to matter to you.
+smaller than the 10 percentage points you chose." The model is better, but maybe not by enough to
+matter to you.
 
 ## One invented example of each
 
-A shop tests two models, `model-a` and `model-b`, on answers to customers. The gap is 10 points.
+A shop tests two models, `model-a` and `model-b`, on answers to customers. The gap is 10 percentage
+points.
 
 **Better.** 60 tasks. Only `model-b` solved 19 of them, only `model-a` solved 4.
 
@@ -60,9 +166,9 @@ A shop tests two models, `model-a` and `model-b`, on answers to customers. The g
 **Tied.** 200 tasks. Only `model-b` solved 17, only `model-a` solved 14. `model-a` costs less per
 task.
 
-> model-b and model-a are tied on these tasks: the difference is smaller than the 10 points you
-> chose. model-a costs less, so it is the sensible choice. This is about these tasks. Other tasks
-> can come out differently.
+> model-b and model-a are tied on these tasks: the difference is smaller than the 10 percentage
+> points you chose. model-a costs less, so it is the sensible choice. This is about these tasks.
+> Other tasks can come out differently.
 
 Two models can also differ for real by less than your gap. With 300 tasks, 16 solved only by
 `model-b` and 3 only by `model-a`, the result is still a tie, with one more sentence: "model-b is
@@ -71,13 +177,28 @@ slightly ahead of model-a: it solved 13 more of 300 tasks, which is more than lu
 **Not settled yet.** 20 tasks. Only `model-b` solved 4, only `model-a` solved 1.
 
 > Not settled yet. model-b solved 3 more of 20 tasks, which could still be luck. Roughly 220 more
-> tasks would be needed to settle a gap of 10 points. This is about these tasks. Other tasks can
-> come out differently.
+> tasks would be needed to settle a gap of 10 percentage points. This is about these tasks. Other
+> tasks can come out differently.
+
+**One task.** Only `model-b` solved it.
+
+> model-b solved this task, and model-a didn't. One task can't show which model is better. Add
+> similar ones, such as last week's and next week's version of it: from 6 tasks on, a large
+> difference can show.
+
+**Not settled yet, because marks are missing.** 60 tasks. `model-a` got 8 wrong. `model-b` got 20
+others wrong, and the judge could mark none of those 20.
+
+> Not settled yet. 20 of model-b's 60 answers have no mark, and that could change the result. What
+> helps: get the missing marks from another judge or from people. This is about these tasks. Other
+> tasks can come out differently.
+
+On the 40 tasks with a mark, `model-b` solved all 40 and `model-a` 32. That looks like a clear win for
+the wrong model.
 
 **No comparison.** The two runs used different task files.
 
-> These runs can't be compared: they share fewer than two tasks. This is about these tasks. Other
-> tasks can come out differently.
+> These runs can't be compared: there is no task that every model has a result for.
 
 ## How many tasks do I need?
 
@@ -86,9 +207,9 @@ exactly one of the two solves. For two models, at the usual settings (5% error r
 
 | Gap | They disagree on 10% of tasks | 20% | 30% | 40% |
 | --- | --- | --- | --- | --- |
-| 20 points | - | 43 | 65 | 86 |
-| 10 points | 86 | 172 | 257 | 343 |
-| 5 points | 343 | 686 | 1,028 | 1,371 |
+| 20 percentage points | - | 43 | 65 | 86 |
+| 10 percentage points | 86 | 172 | 257 | 343 |
+| 5 percentage points | 343 | 686 | 1,028 | 1,371 |
 
 Read them as "roughly". Each number is the larger of two: the tasks needed to find a difference as
 large as the gap, and the tasks needed to confirm a tie between models that do equally well. If
@@ -96,7 +217,7 @@ the true difference lies between zero and the gap, it takes more. More than two 
 too, because every pair has to be settled.
 
 A tie can only be confirmed with up to 500 tasks, the limit of the exact tie test. Above that, a
-win can still be found, but "tied" is never said. So the 5-point row is out of reach for a tie
+win can still be found, but "tied" is never said. So the row with 5 percentage points is out of reach for a tie
 unless the models rarely disagree, and the verdict then says so instead of asking for more tasks.
 
 **Decide on the number of tasks once.** If you test, add tasks and test again until something
@@ -110,10 +231,45 @@ and more rounds add to that.
   under `left_out`, by model and reason.
 - **An empty reply counts as not solved.** So does a reply whose required structure is broken.
 - **A failed request, or an answer that couldn't be marked, has no result.** It isn't counted
-  against the model. If one model fails often, look at `left_out` before you trust the verdict.
-- **Repeated runs.** A task counts as solved when it was solved in more than half of the
-  repetitions that have a result. Exactly half counts as not solved, so use an odd number.
+  against the model, but the result has to hold without it. See
+  [When marks are missing](#when-marks-are-missing).
+- **Repeated runs.** A task counts as solved when more than half of its repetitions solved it.
+  Exactly half counts as not solved, so use an odd number. If a repetition has no result and could
+  change that, the task has no result either.
 - **Runs that differ in task content, metric version or metric options are refused.**
+
+## When marks are missing
+
+A judge may fail most often on the very answers that a model got wrong. If those were just left out,
+the weaker model would look better, and could even win. So the verdict is also worked out for the worst
+case: every missing result is filled in against each model in turn. "Better" and "tied" are only said
+if they hold however the missing results would have come out.
+
+- **They could change the result:** it is "not settled yet", and the verdict says how many answers of
+  which model have no mark. Nothing is recommended. That is also so when nothing is settled without
+  them. The verdict then names what helps, and no number of extra tasks: new tasks with the same judge
+  would leave the same gaps.
+- **They can't change it:** the result stands, with a note such as "3 of model-b's 60 answers have no
+  mark. That can't change the result." The solved rates still cover the other tasks only.
+
+What helps:
+
+- **Missing answers:** for failed requests, `openbench runs resume RUN` sends them again and keeps the
+  other answers. For answers from elsewhere, add the ones that are missing and import them again.
+- **Answers the judge couldn't mark:** use another judge, reword a point that it can't decide, or let
+  people mark them. Asking the same judge again gives the same reply, because clear replies and unclear
+  ones are both kept in its cache. Only a judge request that failed is sent again.
+
+One missing mark in a hundred rarely matters. More do, because the verdict can't know that they are
+missing by chance. In invented tests of 100 tasks, where one model solves 85% and the other 65%, a
+"better" that all marks would have shown was still said 95% of the time with 1% of the marks missing at
+random, 64% with 5% and 25% with 10%. With 85% against 55% it was 100%, 95% and 74%. So get missing
+marks before you add tasks.
+
+Some tasks aren't missing in this sense, because nobody asked for a result: tasks outside the random
+part that people marked, or tasks that imported answers leave out for every model. They say nothing
+about any model and are simply left out. Tasks on which people are split, or that they left open, are
+left out too, and the page counts them.
 
 ## Three or more models
 
@@ -124,13 +280,21 @@ every pair of them is tied, they are tied. In every other case the result is "no
 ## Fields
 
 `decide` returns plain data that can be stored as JSON. `describe(verdict)` gives the sentences
-again from that data. The less obvious fields:
+again from that data. The JSON report has the same fields, plus `runs`, `spend`
+([what each field means](performance_monitoring.md)), `differences`, `task_by_task` (empty unless
+there are only a few tasks), `judges`, `review` and `provenance`. If someone
+[pasted the answers in](paste_answers.md) and wrote a note, `user_notes` has it. The less obvious
+fields:
 
 | Field | Meaning |
 | --- | --- |
 | `pairs[].difference` | Solved rate of `b` minus solved rate of `a` |
 | `pairs[].interval` | 95% bootstrap [confidence interval](glossary.md#confidence-interval) for that difference. Approximate, for that pair alone, and not used for the decision |
 | `pairs[].p_difference`, `pairs[].p_tie` | p-values of the two tests after [Holm correction](glossary.md#holm-correction), so they can be compared with `alpha` directly. When `p_tie` is well above `alpha`, it can be up to 0.001 too high before the correction, never too low. It is `null` when the tie test wasn't run |
+| `pairs[].open_tasks` | Tasks where at least one of the two models has no result, though both were asked |
+| `pairs[].p_difference_worst` | `p_difference` with every missing result counted against the model that is ahead |
+| `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
+| `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
 | `recommended_because` | `solved_more`, `costs_less` or `null` |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |

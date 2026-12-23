@@ -173,6 +173,7 @@ class LLMJudgeMetric(BaseMetric):
         max_tokens: int,
     ) -> Any:
         from openbench.adapters.base import GenerationConfig, create_provider
+        from openbench.judging import key_variable_for, takes_key_variable
 
         if not model or not str(model).strip():
             raise ConfigurationError(
@@ -186,7 +187,10 @@ class LLMJudgeMetric(BaseMetric):
         }
         if endpoint is not None:
             kwargs["endpoint"] = endpoint
-        if api_key_env is not None:
+        if takes_key_variable(provider):
+            # Always passed on, because the adapter would send its usual key to any address.
+            kwargs["api_key_env"] = key_variable_for(provider, endpoint, api_key_env)
+        elif api_key_env is not None:
             kwargs["api_key_env"] = api_key_env
         return create_provider(provider, **kwargs)
 
@@ -297,7 +301,8 @@ class LLMJudgeMetric(BaseMetric):
             pricing=self.pricing,
         )
         cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True)
-        outcome = ExecutionEngine(self.judge, config, cache).execute_dataset(dataset)
+        guard = self.spend_guard if self.spend_guard is not None and self.spend_guard.covers(self.pricing) else None
+        outcome = ExecutionEngine(self.judge, config, cache, spend_guard=guard).execute_dataset(dataset)
 
         raw = {item.id: item for item in outcome.response_set.responses}
         parsed = 0
@@ -312,7 +317,8 @@ class LLMJudgeMetric(BaseMetric):
             usage = item.token_usage if item is not None and item.token_usage else {}
             prompt_tokens_total += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens_total += int(usage.get("completion_tokens", 0) or 0)
-        if parsed == 0:
+        # A run that its cost limit stopped keeps its answers. They can be judged after a resume.
+        if parsed == 0 and outcome.stopped_by_limit is None:
             raise ConfigurationError(
                 f"llm_judge: the judge failed on all {planned} response(s) sent (failed requests or "
                 "replies that were not a single integer within the scale); no scores to report"

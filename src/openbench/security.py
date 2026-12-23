@@ -161,6 +161,52 @@ def redact_sensitive_data(data: Any) -> Any:
     return data
 
 
+#: Where a name such as ``hfToken`` or ``myAPIKey`` would have an underscore.
+_CAMEL_CASE_BREAK_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+#: How a secret's name ends when it is written as one word, such as ``accesstoken``. Only the
+#: singular ``token``: ``max_tokens`` and its like are counts.
+_SECRET_ENDING_RE = re.compile(r"(?:token|secrets?|passwords?|apikeys?)$")
+
+
+def _is_secret_option_name(name: str) -> bool:
+    return (
+        _is_sensitive_key_name(_CAMEL_CASE_BREAK_RE.sub("_", name))
+        or _SECRET_ENDING_RE.search(re.sub(r"[^a-z0-9]", "", name.lower())) is not None
+    )
+
+
+def redact_request_options(options: dict[str, Any]) -> dict[str, Any]:
+    """Redact a provider's own request options before they are stored (v0.6.0).
+
+    As :func:`redact_sensitive_data`, and it also knows names such as ``hfToken`` and ``hftoken``. Only for
+    options: elsewhere, in a dataset's own fields, a name such as ``answerKey`` is no secret.
+    """
+
+    def hide(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: "[REDACTED]" if _is_secret_option_name(str(key)) else hide(item)
+                for key, item in value.items()
+            }
+        return [hide(item) for item in value] if isinstance(value, (list, tuple)) else value
+
+    return redact_sensitive_data(hide(options))
+
+
+def hidden_setting_names(value: Any, path: str = "") -> list[str]:
+    """Where a redacted value stands in stored settings, such as ``extra_options.user_token``.
+
+    Two settings that differ only there look the same once redacted, so equal redacted settings
+    prove nothing when this names one (v0.6.0).
+    """
+    if isinstance(value, dict):
+        return [n for key, item in value.items() for n in hidden_setting_names(item, f"{path}.{key}" if path else str(key))]
+    if isinstance(value, (list, tuple)):
+        return [n for i, item in enumerate(value) for n in hidden_setting_names(item, f"{path}[{i}]")]
+    # Also the marker for a token inside a longer text, "[REDACTED_TOKEN]".
+    return [path] if isinstance(value, str) and "[REDACTED" in value else []
+
+
 def redact_prompt_if_private(text: str, privacy_mode: bool = False) -> str:
     """Mask prompt or response text in logs when configurable `privacy_mode=True` is active.
 

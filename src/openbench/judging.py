@@ -1,11 +1,14 @@
 """The judge of a run: its options, and what every call can cost before the first request (v0.6.0).
 
-Two jobs that a command with a judge has to do before it sends anything:
+What a command with a judge has to do before it sends anything:
 
 * :func:`with_judge` puts a judge named on the command line into the options of the metrics that
   use one (``llm_judge``, ``checklist_solved`` and ``checklist``);
 * :func:`cost_ceiling` adds up the most that the model **and** its judges can cost. The dry run,
-  the line before a run and ``--max-cost`` all read this one number.
+  the line before a run and ``--max-cost`` all read this one number;
+* :func:`endpoint_for` and :func:`key_variable_for` say where a model is and which API key may go
+  there, so that a key never reaches an address it wasn't meant for. The commands with several
+  models use them too.
 
 The amounts are estimates at the prices the user gives. OpenBench has no prices built in.
 """
@@ -16,7 +19,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
+from openbench.adapters.anthropic import DEFAULT_ANTHROPIC_API_KEY_ENV, DEFAULT_ANTHROPIC_ENDPOINT
+from openbench.adapters.gemini import DEFAULT_GEMINI_API_KEY_ENV, DEFAULT_GEMINI_ENDPOINT
+from openbench.adapters.openai_compatible import (
+    DEFAULT_API_KEY_ENV,
+    DEFAULT_OPENAI_COMPATIBLE_ENDPOINT,
+)
 from openbench.evaluator import EvaluationConfig
 from openbench.exceptions import ConfigurationError
 from openbench.metrics import METRIC_REGISTRY, BaseMetric
@@ -32,6 +42,17 @@ CHECKLIST_METRICS = ("checklist_solved", "checklist")
 #: The built-in metrics that take a judge model through ``metric_options``.
 JUDGE_METRICS = ("llm_judge", *CHECKLIST_METRICS)
 DEFAULT_JUDGE_PROVIDER = "openai_compatible"
+OPENAI_ENDPOINT = "https://api.openai.com/v1"
+
+#: For each provider that takes a key: its usual variable, the address that this variable's key
+#: belongs to, and the address used when none is given.
+_KEY_OWNERS = {
+    "openai_compatible": (DEFAULT_API_KEY_ENV, OPENAI_ENDPOINT, DEFAULT_OPENAI_COMPATIBLE_ENDPOINT),
+    "anthropic": (DEFAULT_ANTHROPIC_API_KEY_ENV, DEFAULT_ANTHROPIC_ENDPOINT, DEFAULT_ANTHROPIC_ENDPOINT),
+    "gemini": (DEFAULT_GEMINI_API_KEY_ENV, DEFAULT_GEMINI_ENDPOINT, DEFAULT_GEMINI_ENDPOINT),
+}
+_KEY_OWNERS["openai"] = _KEY_OWNERS["openai-compatible"] = _KEY_OWNERS["openai_compatible"]
+_THIS_COMPUTER = frozenset({"localhost", "127.0.0.1", "::1"})
 
 _PRICE_OPTIONS = (
     "prompt_cost_per_1k_tokens",
@@ -58,18 +79,113 @@ def judge_metrics(names: Sequence[str]) -> list[str]:
     return [name for name in names if _key(name) in JUDGE_METRICS]
 
 
-def parse_judge_model(value: str) -> tuple[str | None, str]:
-    """Read ``NAME`` or ``PROVIDER=NAME``, split at the first ``=``, as ``(provider, model)``."""
+def parse_judge_model(value: str, *, option: str = "--judge-model") -> tuple[str | None, str]:
+    """Read ``NAME`` or ``PROVIDER=NAME``, split at the first ``=``, as ``(provider, model)``.
+
+    ``option`` is where the value came from, for the error.
+    """
     provider, separator, model = value.partition("=")
     if not separator:
         provider, model = "", value
     provider, model = provider.strip(), model.strip()
     if not model or (separator and not provider):
         raise JudgeOptionError(
-            f"--judge-model must be NAME or PROVIDER=NAME, got {value!r}. Write a model name that "
+            f"{option} must be NAME or PROVIDER=NAME, got {value!r}. Write a model name that "
             f"has '=' in it as PROVIDER=NAME, for example {DEFAULT_JUDGE_PROVIDER}=NAME."
         )
     return provider or None, model
+
+
+def endpoint_for(provider: str, endpoint: str | None = None) -> str | None:
+    """Return the address of a model whose provider was written as ``provider``.
+
+    ``openai`` without an address is OpenAI itself in ``pick``, ``init`` and suite files. In ``run``
+    it stays what it was in 0.5.1, another word for ``openai_compatible``: any server of that kind,
+    one on this computer unless told otherwise. ``None`` leaves the address to the provider.
+    """
+    return endpoint or (OPENAI_ENDPOINT if _key(provider) == "openai" else None)
+
+
+# -- which key goes where ---------------------------------------------------------------------
+
+
+def _address(endpoint: str | None) -> tuple[str, str, int | None] | None:
+    """Scheme, host and port of an endpoint, or ``None`` if it can't be read."""
+    try:
+        parts = urlparse(str(endpoint or "").strip())
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if not host:
+        return None
+    return parts.scheme, host, port or {"https": 443, "http": 80}.get(parts.scheme)
+
+
+def same_address(first: str | None, second: str | None) -> bool:
+    """Whether two endpoints are the same server: the same scheme, host and port."""
+    address = _address(first)
+    return address is not None and address == _address(second)
+
+
+def key_variable_for(provider: str, endpoint: str | None = None, given: str | None = None) -> str | None:
+    """Return the environment variable whose API key may be sent to ``endpoint``, or ``None``.
+
+    ``given`` is the variable that the user named **for this address**, and it always counts.
+    Without one, a provider's usual variable is used at the provider's own address and on this
+    computer, where a gateway may ask for it: ``OPENAI_API_KEY`` at ``https://api.openai.com`` and
+    at ``localhost``, and nowhere else. ``None`` means that no key is sent, so hand it to the
+    adapter as ``api_key_env=None``. Leaving the argument out there would bring the usual variable
+    back. ``[REDACTED]``, which stands for the name in a stored run, counts as not given.
+
+    A variable named once for several models may be given only for those at the
+    :func:`same_address`. The same goes for the models' variable and the judge.
+    """
+    if given is not None and given.strip() not in ("", "[REDACTED]"):
+        return given.strip()
+    if _key(provider) not in _KEY_OWNERS:
+        return None
+    variable, owner, usual = _KEY_OWNERS[_key(provider)]
+    address = _address(endpoint or usual)
+    on_this_computer = address is not None and address[1] in _THIS_COMPUTER
+    return variable if on_this_computer or same_address(endpoint or usual, owner) else None
+
+
+def no_key_note(
+    who: str, provider: str, endpoint: str | None = None, given: str | None = None, *, option: str
+) -> str | None:
+    """Return a line that says ``who`` gets no API key, or ``None`` if there is nothing to say.
+
+    ``option`` is how to name the variable.
+    """
+    if _key(provider) not in _KEY_OWNERS or key_variable_for(provider, endpoint, given) is not None:
+        return None
+    address = _address(endpoint or _KEY_OWNERS[_key(provider)][2])
+    if address is None:
+        return None
+    return f"{who} at {address[1]} gets no API key. If it needs one, name its variable with {option}."
+
+
+def takes_key_variable(provider: str) -> bool:
+    """Whether the adapter of ``provider`` is one of ours that reads an API key."""
+    return _key(provider) in _KEY_OWNERS
+
+
+def judge_key_notes(config: EvaluationConfig) -> list[str]:
+    """One line for each judge that is on another computer and gets no API key."""
+    notes = []
+    for name in judge_metrics(config.metric_names):
+        options = judge_options(config, name)
+        if options.get("model"):
+            notes.append(
+                no_key_note(
+                    f"the judge {options['model']}",
+                    str(options.get("provider") or DEFAULT_JUDGE_PROVIDER),
+                    options.get("endpoint"),
+                    options.get("api_key_env"),
+                    option="--judge-api-key-env, or with api_key_env in its metric_options",
+                )
+            )
+    return list(dict.fromkeys(note for note in notes if note))
 
 
 def judge_options(config: EvaluationConfig, name: str) -> dict[str, Any]:
@@ -115,8 +231,10 @@ def with_judge(
 
     ``model`` is ``NAME`` or ``PROVIDER=NAME``. Every setting given here wins over the profile's.
     Naming another judge drops what the profile says about its own: the prices and the version,
-    and for another provider also the endpoint and the key variable, so that a key is never sent
-    to a provider it doesn't belong to. Prices come from ``pricing_file`` when it has the judge.
+    and for another provider also the endpoint and the key variable. Naming another address drops
+    the profile's key variable as well, so that a key is never sent where it doesn't belong.
+    ``openai=NAME`` without an address is OpenAI itself. Prices come from ``pricing_file`` when it
+    has the judge.
     """
     given = [value for value in (model, endpoint, api_key_env, pass_mark) if value is not None]
     if not given and pricing_file is None:
@@ -155,8 +273,13 @@ def with_judge(
                     options.pop(key, None)
             if provider is not None:
                 options["provider"] = provider
+                address = endpoint_for(provider, options.get("endpoint"))
+                if address is not None and endpoint is None:
+                    options["endpoint"] = address
             options["model"] = judge_model
         if endpoint is not None:
+            if not same_address(endpoint, options.get("endpoint")):
+                options.pop("api_key_env", None)
             options["endpoint"] = endpoint.strip()
         if api_key_env is not None:
             options["api_key_env"] = api_key_env.strip()
@@ -285,6 +408,11 @@ class CostCeiling:
         elif priced:
             lines.append("The model has no prices, so its own cost is not in this estimate.")
         return lines
+
+
+def why_not_limited(plan: JudgeCallPlan) -> str:
+    """Why a cost limit can't count these judge calls, as half a sentence."""
+    return "it has no prices" if plan.pricing is None else f"its prices are in {plan.pricing.currency}"
 
 
 def judge_cost(plan: JudgeCallPlan) -> float:

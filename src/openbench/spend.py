@@ -10,11 +10,13 @@ Assumptions:
 * A failed request has no answer and no token counts. It is counted, but adds no cost and isn't
   part of any average.
 * An unknown amount stays unknown (``None``). It is never counted as zero.
+* An imported answer has a cost only if token counts came with it. Prices alone can't give it one.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 from openbench.performance import compute_percentile, stored_price_source
@@ -23,6 +25,10 @@ if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult
     from openbench.experiments import ExperimentManager
     from openbench.paired import ComparisonArm
+    from openbench.performance import PricingConfig
+
+#: ``cost_note`` of answers that were pasted or imported without any token counts.
+NOT_MEASURED = "not measured"
 
 #: Metrics that can share one judge. The same calls must not be counted twice.
 _SHARED_JUDGE_METRICS = ("checklist_solved", "checklist")
@@ -65,10 +71,21 @@ def _money(rates: tuple[float, float, str], tokens_in: float, tokens_out: float)
     return tokens_in / 1000.0 * rates[0] + tokens_out / 1000.0 * rates[1]
 
 
-def _count_solved(evaluation: EvaluationResult, metric: str) -> tuple[int, int]:
+def stored_rates(performance: dict[str, Any], config: Any) -> tuple[float, float, str] | None:
+    """The prices stored with a run, or ``None``."""
+    return _rates(performance.get("estimated_cost")) or _rates(
+        config.get("pricing") if isinstance(config, dict) else None
+    )
+
+
+def _count_solved(
+    evaluation: EvaluationResult, metric: str, task_ids: Collection[str] | None
+) -> tuple[int, int]:
     """``(solved, scored)`` answers of one repetition. Solved is the metric's own ``passed``."""
     solved = scored = 0
     for item in evaluation.individual_results:
+        if task_ids is not None and item.id not in task_ids:
+            continue
         result = item.metrics.get(metric)
         if item.status != "evaluated" or item.model_response is None or result is None:
             continue
@@ -116,9 +133,21 @@ def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
 
 
 def arm_spend(
-    arm: ComparisonArm, manager: ExperimentManager | None, *, metric: str = "checklist_solved"
+    arm: ComparisonArm,
+    manager: ExperimentManager | None,
+    *,
+    metric: str = "checklist_solved",
+    task_ids: Collection[str] | None = None,
+    pricing: PricingConfig | None = None,
 ) -> dict[str, Any]:
     """Return the cost and time of one arm (a stored run, or a repeat group as a whole).
+
+    ``task_ids`` limits everything but the judge's part to these tasks. Pass the tasks that
+    several models share, so that their costs and times are about the same work. The judge's
+    calls and cost are stored for a run as a whole, so they always cover all of its tasks.
+
+    ``pricing`` takes the place of the prices stored with the runs, for the model's own cost. Give
+    it to price runs from different days alike. The judge's part always has the stored prices.
 
     ``metric`` decides which answers are solved: those that passed it. In a repeat group every
     repetition of a task is one answer, for the costs and for the solved count, so repeating a
@@ -141,7 +170,7 @@ def arm_spend(
     unpriced_run = False
 
     for index, evaluation in enumerate(arm.evaluations):
-        run_solved, run_scored = _count_solved(evaluation, metric)
+        run_solved, run_scored = _count_solved(evaluation, metric, task_ids)
         solved += run_solved
         scored += run_scored
 
@@ -154,18 +183,21 @@ def arm_spend(
         rows = performance.get("per_request_telemetry")
         rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
         if not rows:
-            answers += evaluation.evaluated_items_count
+            answers += sum(
+                item.status == "evaluated" and (task_ids is None or item.id in task_ids)
+                for item in evaluation.individual_results
+            )
             continue
         has_rows = True
 
         # A run without any token counts stores no cost block, so its prices are read from its
         # configuration. That keeps "no prices" and "no token counts" apart.
-        rates = _rates(performance.get("estimated_cost")) or _rates(
-            config.get("pricing") if isinstance(config, dict) else None
-        )
+        rates = _rates(pricing.to_dict() if pricing is not None else None) or stored_rates(performance, config)
         unpriced_run = unpriced_run or rates is None
 
         for row in rows:
+            if task_ids is not None and row.get("record_id") not in task_ids:
+                continue
             if row.get("status") not in {"completed", "cached"}:
                 failed += 1
                 continue
@@ -195,6 +227,11 @@ def arm_spend(
         cost_note = "different currencies"
     elif not amounts:
         cost_note = "no prices" if tokens_in or unpriced_run else "no token counts"
+        # OpenBench didn't request these answers, so asking for prices would lead nowhere.
+        if not tokens_in and arm.run_records and all(
+            record.get("execution_origin") == "manually_imported" for record in arm.run_records
+        ):
+            cost_note = NOT_MEASURED
     elif len(amounts) < answers:
         cost_note = "some answers have no price or no token counts"
 

@@ -147,13 +147,14 @@ def test_blind_tasks_never_contain_key_material(tmp_path):
         assert t["record_id"] not in blind
 
 
-def test_cache_entries_store_redacted_generation_config(tmp_path):
+def test_cache_never_stores_a_secret_from_the_generation_config(tmp_path):
     cache = ResponseCache(tmp_path / "c")
     from openbench.evaluator import ResponseItem
 
     cache.put("p", "m", "1", "d", "1", "r1", "prompt", ResponseItem(id="r1", response="x"),
               generation_config={"api_key": SECRETS[0]}, repetition_context=("grp_abc", 0))
-    assert SECRETS[0] not in (tmp_path / "c" / "cache_entries.jsonl").read_text()
+    # v0.6.0: such an entry isn't stored at all, so there is no file.
+    assert not (tmp_path / "c").exists()
 
 
 def test_every_module_imports_standalone_without_cycles():
