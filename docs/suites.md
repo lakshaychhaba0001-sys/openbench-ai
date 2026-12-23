@@ -7,6 +7,8 @@ times.
 `openbench suite run` asks every model all of the tasks and says which one did better.
 `openbench suite report` writes the full report on the last run. It calls no model.
 
+To compare models just once, [`openbench pick`](pick.md) does the same without a file.
+
 ## Write the file
 
 Put the suite file next to your tasks:
@@ -115,8 +117,8 @@ A provider can change a hosted model without changing its name. The fingerprint 
 It is a reason to run the suite again.
 
 **Running the same tasks again is not more evidence.** The report looks at the last run only. If you
-repeat a run until the result pleases you, luck decides. To settle an open result, add tasks, as many as the report
-suggests, and run it once.
+repeat a run until the result pleases you, luck decides. To settle an open result, add tasks, as
+many as the report suggests, and run it once.
 
 ## Use it from Python
 

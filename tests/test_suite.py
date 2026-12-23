@@ -14,6 +14,7 @@ import pytest
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.cli import main
 from openbench.evaluator import ResponseItem
+from openbench.exceptions import ConfigurationError
 from openbench.experiments import ExperimentManager
 from openbench.lineage import validate_experiment_id
 from openbench.suite import (
@@ -177,9 +178,15 @@ def test_a_limit_that_is_too_low_or_cant_be_checked_stops_before_any_request(sho
     assert "Error: " in capsys.readouterr().err
     assert shop.asked == [] and stored() == []
     test = open_suite(suite)
-    with pytest.raises(SuiteError):
+    with pytest.raises(ConfigurationError):
         run_suite(test, plan_suite(test), ExperimentManager())
     assert shop.asked == []
+
+
+def test_a_folder_that_cant_hold_the_runs_stops_before_any_request(shop, tmp_path, capsys):
+    (tmp_path / "taken").write_text("", encoding="utf-8")
+    assert main(["suite", "run", str(write_suite(tmp_path)), "--experiments-dir", "taken"]) == 2
+    assert "--experiments-dir taken is a file" in capsys.readouterr().err and shop.asked == []
 
 
 def test_repetitions_make_one_group_for_each_model(shop, tmp_path, capsys):
@@ -216,7 +223,7 @@ def test_a_model_that_is_down_doesnt_stop_the_others(shop, tmp_path, capsys):
     shop.down = {"down"}
     assert main(["suite", "run", str(suite)]) == 1
     out = capsys.readouterr()
-    assert "Error: m0 is incomplete: 30 of 30 requests failed" in out.err
+    assert "Not complete: m0 (0 of 30 answered)" in out.err and "the shop is closed" in out.err
     assert "m1 (good) solved more" in out.out
     payload = report_json(suite, capsys)
     assert payload["suite"]["models"][0] == {

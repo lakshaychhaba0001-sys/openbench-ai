@@ -7,7 +7,6 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from openbench.experiments import ExperimentRecord
     from openbench.suite import SuiteTest
 
 NAME = "suite"
@@ -77,14 +76,20 @@ def _stop(problem: object) -> int:
     return 2
 
 
+def _tell(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
 def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.cache import ResponseCache
+    from openbench.commands.pick import _check_can_write
     from openbench.exceptions import ConfigurationError, OpenBenchError
     from openbench.experiments import ExperimentManager
     from openbench.security import sanitize_error_message
     from openbench.suite import plan_suite, run_suite, suite_report
 
     try:
+        _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
         plan = plan_suite(
             test, concurrency=args.concurrency, timeout_seconds=args.timeout,
             max_requests_per_minute=args.max_requests_per_minute, use_cache=args.use_cache,
@@ -106,18 +111,18 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
         for blocker in blockers:
             _stop(blocker)
         return 2
-    sys.stderr.flush()
     manager = ExperimentManager(experiments_root=args.experiments_dir)
-
-    def stored(record: ExperimentRecord) -> None:
-        print(f"{record.run_id}: {record.model_provider}/{record.model_name}, "
-              f"{record.completed_items} of {record.total_items} answers")
-
-    outcome = run_suite(
-        test, plan, manager, cache=ResponseCache(cache_dir=args.cache_dir, enabled=args.use_cache), on_run=stored
+    result = run_suite(
+        test, plan, manager, cache=ResponseCache(cache_dir=args.cache_dir, enabled=args.use_cache), on_progress=_tell
     )
-    for model_id, why in outcome.incomplete.items():
-        print(f"Error: {model_id} is incomplete: {why}.", file=sys.stderr)
+    unfinished = [
+        f"{model.id} ({run.answered} of {run.expected} answered)"
+        for model, run in zip(test.models, result.runs, strict=True) if not run.is_complete
+    ]
+    for problem in result.problems:
+        _tell(problem)
+    if unfinished:
+        _tell(f"Not complete: {', '.join(unfinished)}")
     try:
         sentences = suite_report(test, manager)["sentences"]
     except ConfigurationError as exc:
@@ -126,7 +131,7 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     print(" ".join(sentences))
     place = f" --experiments-dir {args.experiments_dir}" if args.experiments_dir else ""
     print(f"Full report: openbench suite report {args.suite_file}{place} --output report.html")
-    return 1 if outcome.incomplete else 0
+    return 0 if result.is_complete else 1
 
 
 def _report(args: argparse.Namespace, test: SuiteTest) -> int:

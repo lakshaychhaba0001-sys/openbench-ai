@@ -28,10 +28,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.exceptions import ConfigurationError
 from openbench.judging import CHECKLIST_METRICS, DEFAULT_JUDGE_PROVIDER, judge_metrics, with_judge
 from openbench.lineage import record_content_hashes
-from openbench.security import sanitize_error_message
 
 if TYPE_CHECKING:
     from openbench.adapters.base import BaseModelAdapter
@@ -39,7 +38,7 @@ if TYPE_CHECKING:
     from openbench.dataset import Dataset
     from openbench.experiments import ExperimentManager, ExperimentRecord
     from openbench.paired import ComparisonArm
-    from openbench.pick import PickPlan
+    from openbench.pick import PickPlan, PickResult
 
 SUITE_VERSION = 1
 
@@ -532,47 +531,16 @@ def run_suite(
     manager: ExperimentManager,
     *,
     cache: ResponseCache | None = None,
-    on_run: Callable[[ExperimentRecord], None] | None = None,
-) -> SuiteOutcome:
-    """Ask one model after another, as planned, and store the runs under one ``experiment_id``.
+    on_progress: Callable[[str], None] | None = None,
+) -> PickResult:
+    """Run the plan with :func:`openbench.pick.run_pick`, and link the runs to the suite.
 
-    One model that fails doesn't stop the others. Raises :class:`SuiteError`, before the first
-    request, when :meth:`openbench.pick.PickPlan.blockers` says that the plan can't start.
+    Raises :class:`ConfigurationError` before the first request when the plan can't start. For the
+    comparison with the suite's own names, see :func:`suite_report`.
     """
-    blockers = plan.blockers()
-    if blockers:
-        raise SuiteError(" ".join(blockers))
-    experiment_id = new_experiment_id(test)
-    incomplete: dict[str, str] = {}
-    for model, planned in zip(test.models, plan.models, strict=True):
-        try:
-            group = manager.execute_repeated(
-                dataset=plan.dataset,
-                provider=planned.model.provider,
-                repetitions=plan.repetitions,
-                generation_base_seed=plan.generation_base_seed,
-                evaluation_config=plan.evaluation,
-                execution_config=replace(plan.execution, pricing=planned.model.pricing),
-                cache=cache,
-                experiment_id=experiment_id,
-                on_repetition=on_run,
-            )
-        except OpenBenchError as exc:
-            incomplete[model.id] = sanitize_error_message(str(exc))
-            continue
-        failed = sum(record.failed_items for record in group.records)
-        if not group.is_complete:
-            incomplete[model.id] = f"{failed} of {planned.requests} requests failed"
-    return SuiteOutcome(experiment_id, incomplete)
+    from openbench.pick import run_pick
 
-
-@dataclass(frozen=True)
-class SuiteOutcome:
-    """What :func:`run_suite` left behind."""
-
-    experiment_id: str
-    #: Models whose answers aren't complete, by ID, with the reason.
-    incomplete: Mapping[str, str]
+    return run_pick(plan, manager, cache=cache, experiment_id=new_experiment_id(test), on_progress=on_progress)
 
 
 # ---------------------------------------------------------------------------
