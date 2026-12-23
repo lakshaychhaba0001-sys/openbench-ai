@@ -173,6 +173,9 @@ its answer and checklist, the number of repetitions, the metric, the judge and t
 answer may be missing, and the files must be unchanged. Otherwise the plan says what differs and asks
 again. If several stored runs fit, the newest is used.
 
+Text in a setting that looks like a password or key, for example in a system prompt, isn't stored. Then two
+settings can't be compared, so stored runs of that model aren't used, and the plan says why.
+
 With one repetition, the answer cache helps where a stored run doesn't fit. If you change one task,
 only that task is asked again. If you change a checklist or the judge, the models aren't asked, and
 the judge marks the answers they gave. The plan says how many answers come from the cache. With more
