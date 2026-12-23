@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from openbench.cost_difference import cost_block
 from openbench.exceptions import ConfigurationError
 from openbench.performance import format_cost_amount
 from openbench.places import without_folder
@@ -315,6 +316,11 @@ def paired_markdown(p: dict[str, Any]) -> str:
         "",
     ]
     lines += _table(*_arms_table(p["arms"]))
+    notes, costs = cost_block(p.get("cost_differences") or [], names)
+    if notes:
+        lines += ["", "## Difference in cost per task", ""]
+        lines += [*_table(*costs), ""] if costs else []
+        lines += [f"- {escape_markdown_cell(note)}" for note in notes]
     lines += ["", "## Compatibility", ""]
     for pair in p["pairs"]:
         comp = pair["compatibility"]

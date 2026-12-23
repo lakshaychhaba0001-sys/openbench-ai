@@ -293,3 +293,41 @@ How the numbers are counted:
 - **An evaluation file** has no run behind it, so its cost and time are `None`.
 
 These are estimates from your own prices, not a provider invoice. Compare the costs of two models only when both answered the same tasks, or pass the IDs of the tasks they share as `task_ids`. `openbench verdict` does that for you.
+
+## 7. The Difference in Cost Between Two Models
+
+`openbench verdict` and `openbench analyze --runs` say how much more one model costs per task than the other (v0.6.0). So do the reports of `pick` and `suite`, which use the verdict page:
+
+```text
+model-c costs 0.00264 USD more per task than model-a. The 95% range is 0.00144 to 0.0041 USD more.
+```
+
+The range shows how much the difference could move with other tasks of the same kind. If it goes from "less" to "more", either model could turn out cheaper on other tasks.
+
+- **It says nothing about quality.** It never decides which model did better, and there is no "quality per dollar". Two models can also be called tied, with the cheaper one recommended, while the range still goes both ways: that advice is about the tasks you tested.
+- **Only the answers are in it.** A judge's cost isn't, because it is stored for a whole run and not for a task. The verdict page gives it on a line of its own.
+- **Both costs must be known.** A task counts only if every answer to it has a price and token counts, for both models. The report says how many tasks were left out. An unknown cost is never counted as 0.
+- **Different currencies are never compared.**
+- **Repetitions:** a task has the average cost of its answers. The range comes from the number of tasks, so asking the same tasks more often doesn't replace more tasks.
+- **Estimated token counts** are named in the report, because the range doesn't cover that error.
+- **No range below 50 tasks.** Most answers are short and a few are long, and with few tasks the long ones may be missing. The report then gives the difference alone.
+- **Rare, very long answers** stay a risk with more tasks too. If 1 answer in 50 is 30 times as long, a range from 50 tasks misses the real difference 2 times in 10. See [how often the range is right](statistical_methodology.md#26-the-difference-in-cost-per-task-openbenchcost_difference-v060).
+
+The same files and the same `--seed` give the same range. With `--exploratory` or `--cluster-by`, `analyze` shows the difference without a range. Its CSV format doesn't have the costs.
+
+In JSON, `cost_differences` has one entry for each pair of models:
+
+| Field | Meaning |
+| --- | --- |
+| `a`, `b` | The two runs or repeat groups. In `analyze`, `a` is the baseline |
+| `difference` | Average cost per task of `b` minus that of `a`, or `null` if it isn't known |
+| `interval`, `confidence_level` | The range of `difference`, or `null`, and its level |
+| `unavailable_reason` | Why `difference` or `interval` is `null`: `cost_unknown`, `different_currencies`, `few_tasks`, `same_on_every_task`, `costs_differ_on_too_few_tasks`, `exploratory_report` or `tasks_in_groups` |
+| `cost_a`, `cost_b`, `currency` | Average cost per task of each model, on the tasks that count |
+| `covers` | `answers`: the judge isn't in it |
+| `tasks`, `tasks_left_out` | Tasks that count, and tasks without a known cost for both |
+| `estimated_tokens_for` | The runs whose token counts were estimated, at least in part |
+| `most_spread_from` | A task that makes up more than half of the spread, if there is one |
+| `method`, `resamples`, `analysis_seed` | How the range was made |
+
+If repetitions are missing for some tasks, `cost_a` can differ a little from `cost_per_task` in [section 6](#6-cost-and-time-per-model-and-per-solved-task): here every task counts the same, there every answer does.

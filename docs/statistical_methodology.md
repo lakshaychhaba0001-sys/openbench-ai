@@ -1020,3 +1020,41 @@ have to be planned from the start: a test that was already looked at can't be tu
 - **Repeated checks.** These rates are for one check. A check at every push gives luck a new chance
   each time.
 - **Check.** `tests/reference/test_gate_calibration.py` repeats these with `OPENBENCH_RUN_SLOW=1`.
+
+## 26. The difference in cost per task (`openbench.cost_difference`, v0.6.0)
+
+- **Input.** For each task, the cost of model `b` minus the cost of model `a`. With repetitions, the
+  cost of a task is the average over its answers. Tasks without a known cost for both models are left out.
+- **Assumption.** The tasks are independent draws from a larger set of similar tasks. If the cost is
+  unknown more often for long answers, leaving those tasks out shifts the difference.
+- **Range.** *Approximate.* Whole tasks are drawn with replacement, 10,000 times by default. Above
+  1,000 tasks there are fewer draws, but never fewer than 1,000 unless you ask for fewer. Each draw gives `t = (its mean - the mean) / its standard error`. The range is the wider end, on
+  each side, of two bootstrap-t intervals from the same draws: one with the 2.5% and 97.5% points of
+  `t`, and one with the 95% point of its absolute value. A few long answers skew the costs, and a
+  plain percentile interval is then too narrow: with a few very long answers and 50 tasks it holds
+  the true difference 84% of the time.
+- **No range** below 50 tasks, if the difference is the same on every task, or if so few tasks differ
+  that a draw often misses all of them.
+- **Seed.** The draws come from the stream `bootstrap`, `cost_per_task` and the two run IDs in
+  alphabetical order. So swapping the models only changes the sign.
+- **Several pairs.** Each range is for its pair alone, without an adjustment.
+- **Not a test.** Nothing is decided from it, so it has no p-value and no effect on sections 23 to 25.
+- **How often a 95% range holds the true difference.** 2,000 invented tests for each number, with
+  1,000 draws. In all rows but the third, model `b` costs three times as much per token.
+
+| Length of the answers | 50 tasks | 100 tasks | 200 tasks |
+| --- | --- | --- | --- |
+| Short answers | 95% | 96% | 96% |
+| Short and long answers | 95% | 95% | 95% |
+| Short and long answers, same cost | 98% | 97% | 96% |
+| A few very long answers | 88% | 91% | 92% |
+| 1 answer in 20 is 20 times longer | 87% | 90% | 94% |
+| 1 answer in 50 is 30 times longer | 79% | 84% | 88% |
+
+- **Why 50.** From there on the range is right about 9 times in 10 or more, as long as no rare answer
+  is very much longer than the others. The last two rows show what such answers do. A range can't
+  know about a long answer that the test never saw, and that takes several hundred tasks.
+- **After planned early looks** (section 24) the range is computed as if the number of tasks had been
+  fixed. It can then be slightly off if cost and quality go together.
+- **Check.** `tests/reference/test_cost_difference_calibration.py` repeats the table with
+  `OPENBENCH_RUN_CALIBRATION=1`.

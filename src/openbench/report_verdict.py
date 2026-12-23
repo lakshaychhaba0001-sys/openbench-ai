@@ -23,6 +23,7 @@ from itertools import combinations, zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from openbench.cost_difference import cost_block, cost_difference, money
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.jsonread import read_json
@@ -43,10 +44,9 @@ from openbench.people_verdict import (
     unfinished_sentence,
     why_missing,
 )
-from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reuse import AnswerDays, answer_days
-from openbench.spend import NOT_MEASURED, arm_spend, stored_rates
+from openbench.spend import NOT_MEASURED, arm_spend, stored_rates, task_costs
 from openbench.stats import BINARY_EXACT_MAX_N
 from openbench.verdict import (
     BETTER,
@@ -70,6 +70,8 @@ if TYPE_CHECKING:
 FORMATS = ("markdown", "json", "html")
 #: How many tasks "Where the models differed" shows.
 SHOWN_TASKS = 10
+#: With more models than this, the many pairs of costs stand in the details.
+_COSTS_ON_PAGE = 3
 JUDGE_NOT_CHECKED = "This judge hasn't been checked against people."
 
 #: A longer question is shown by its start and its end, where the actual question often is.
@@ -213,6 +215,7 @@ def verdict_report(
             for a in order
         ],
         "spend": [spend[a] for a in order],
+        "cost_differences": _cost_differences(arms, manager, tasks, prices, resamples, analysis_seed),
         "differences": _differences([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None),
         "task_by_task": (
             _task_by_task([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None)
@@ -222,6 +225,20 @@ def verdict_report(
         "review": checked,
         "provenance": provenance_block(parameters=parameters, inputs=_inputs(arms), analysis_seed=analysis_seed),
     }
+
+
+def _cost_differences(
+    arms: Sequence[ComparisonArm], manager: ExperimentManager | None, tasks: Collection[str],
+    prices: Mapping[str, PricingConfig], resamples: int, analysis_seed: int,
+) -> list[dict[str, Any]]:
+    """For every pair of models, how much more ``b`` costs per task than ``a``, on the compared tasks."""
+    costs = {a.arm_id: task_costs(a, manager, pricing=prices.get(a.arm_id)) for a in arms} if tasks else {}
+    return [
+        cost_difference(
+            costs[a], costs[b], arm_a=a, arm_b=b, task_ids=tasks, resamples=resamples, analysis_seed=analysis_seed,
+        )
+        for a, b in combinations(sorted(costs), 2)
+    ]
 
 
 def _splits_lean_to(
@@ -643,13 +660,8 @@ def _signed_points(value: float) -> str:
 
 
 def _money(amount: float | None, currency: str | None, missing: str | None = None) -> str:
-    """An amount with three significant digits, or two decimals from 1 upwards."""
-    if amount is None:
-        return _NO_COST.get(missing or "", "not known")
-    text = f"{amount:.2f}" if amount >= 1 or amount == 0 else format_cost_amount(float(f"{amount:.3g}"))
-    if amount and float(text) == 0:
-        text = f"{amount:.12f}".rstrip("0")
-    return f"{text} {currency}".strip() if currency else text
+    """An amount, or why there is none."""
+    return _NO_COST.get(missing or "", "not known") if amount is None else money(amount, currency)
 
 
 def _seconds(value: float | None) -> str:
@@ -716,7 +728,8 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if warnings:
         out += [("heading", "Warnings"), ("list", warnings)]
     out.append(("details", "Details for checking", [
-        *_test_blocks(p, names), *_judge_details(p, names), *_provenance_blocks(p),
+        *_test_blocks(p, names), *(_cost_blocks(p, names) if len(p["models"]) > _COSTS_ON_PAGE else []),
+        *_judge_details(p, names), *_provenance_blocks(p),
     ]))
     return out
 
@@ -780,7 +793,8 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
     headers = ["Model", "Solved", *(["Marks"] if marks else []), "Cost per task",
                *([] if one_task else ["Cost per solved task"]), "Typical time"]
     out.append(("table", headers, rows, set(range(1, len(headers)))))
-    return out + _left_out_blocks(p, names) + _spend_notes(p, names)
+    out += _left_out_blocks(p, names) + _spend_notes(p, names)
+    return out + (_cost_blocks(p, names) if len(p["models"]) <= _COSTS_ON_PAGE else [])
 
 
 def _left_out_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
@@ -834,6 +848,17 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
         )
     notes.append("Costs come from the prices you gave, not from an invoice. Typical time is the median per answer.")
     return [("list", notes)]
+
+
+def _cost_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
+    """The difference in cost per task. One task has none: its costs already stand side by side."""
+    if p["tasks_compared"] < 2:
+        return []
+    lines, table = cost_block(p.get("cost_differences", []), names)
+    if not lines:
+        return []
+    out: list[Block] = [("subheading", "Difference in cost per task")]
+    return [*out, *([("table", *table, {2, 3, 4})] if table else []), ("list", lines)]
 
 
 def _more_blocks(p: Mapping[str, Any]) -> list[Block]:

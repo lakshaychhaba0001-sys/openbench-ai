@@ -14,6 +14,11 @@
 - The judge cost 0.01 USD for all answers of model-b, 0.01 USD for all answers of model-a. That comes on top of the costs above.
 - Costs come from the prices you gave, not from an invoice. Typical time is the median per answer.
 
+### Difference in cost per task
+
+- model-b costs 0.0018 USD more per task than model-a, on every task.
+- This is the cost of the answers alone, without any judge.
+
 ## What more tasks would settle
 
 - Tasks so far: 20. More tasks needed: roughly 220.

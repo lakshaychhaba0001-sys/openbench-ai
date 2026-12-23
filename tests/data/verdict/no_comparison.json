@@ -173,6 +173,7 @@
       "judge_currency": "USD"
     }
   ],
+  "cost_differences": [],
   "differences": {
     "tasks": 0,
     "kinds": [],

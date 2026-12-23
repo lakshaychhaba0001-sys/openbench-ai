@@ -8,7 +8,7 @@ standard-library statistics in `openbench.stats`. Every module here calls
 | --- | --- |
 | (none) | Fast reference cross-checks |
 | `OPENBENCH_RUN_SLOW=1` | Exact binary calibration (production and reference), n = 200 cases |
-| `OPENBENCH_RUN_CALIBRATION=1` | Re-run of the frozen continuous calibration grid (about 15 minutes) |
+| `OPENBENCH_RUN_CALIBRATION=1` | Re-run of the frozen continuous calibration grid (about 15 minutes), and of the table for the cost difference (about 10 minutes of computing) |
 
 ```bash
 python -m pip install -e ".[dev,config,metrics]" numpy scipy statsmodels

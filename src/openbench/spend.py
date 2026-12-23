@@ -1,7 +1,7 @@
 """Cost and time of one model, per task and per solved task (v0.6.0).
 
-:func:`arm_spend` reads stored runs only. It never calls a provider, and every amount is an
-estimate from the user's own prices, not a provider invoice.
+:func:`arm_spend` and :func:`task_costs` read stored runs only. They never call a provider, and every
+amount is an estimate from the user's own prices, not a provider invoice.
 
 Assumptions:
 
@@ -16,7 +16,8 @@ Assumptions:
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -77,6 +78,72 @@ def stored_rates(performance: dict[str, Any], config: Any) -> tuple[float, float
     return _rates(performance.get("estimated_cost")) or _rates(
         config.get("pricing") if isinstance(config, dict) else None
     )
+
+
+def _stored_answers(
+    arm: ComparisonArm, manager: ExperimentManager | None, pricing: PricingConfig | None
+) -> Iterator[tuple[EvaluationResult, dict[str, Any], list[dict[str, Any]], tuple[float, float, str] | None]]:
+    """``(evaluation, performance, one row per request, prices)`` of every repetition of an arm."""
+    given = _rates(pricing.to_dict() if pricing is not None else None)
+    for index, evaluation in enumerate(arm.evaluations):
+        performance: dict[str, Any] = {}
+        config: Any = None
+        if manager is not None and index < len(arm.run_records):
+            record = arm.run_records[index]
+            performance = manager.load_performance(str(record["run_id"]))
+            config = record.get("execution_configuration")
+        rows = performance.get("per_request_telemetry")
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        # A run without any token counts stores no cost block, so its prices are read from its
+        # configuration. That keeps "no prices" and "no token counts" apart.
+        yield evaluation, performance, rows, given or stored_rates(performance, config)
+
+
+@dataclass(frozen=True)
+class TaskCost:
+    """What one task cost with one model: the average over its answers, if there are several."""
+
+    #: ``None`` when there is no answer, or when some answer has no price or no token counts.
+    amount: float | None
+    currencies: frozenset[str]
+    #: Whether the token counts of some answer were estimated, not reported by the provider.
+    estimated: bool
+
+
+def task_costs(
+    arm: ComparisonArm, manager: ExperimentManager | None, *, pricing: PricingConfig | None = None
+) -> dict[str, TaskCost]:
+    """Return the cost of each task that this arm was asked, by task ID.
+
+    ``pricing`` is as for :func:`arm_spend`. A failed request has no answer and no cost, so a task
+    has the average of its other repetitions. Only the answers are in it, never a judge's calls.
+    """
+    amounts: dict[str, list[float | None]] = {}
+    currencies: dict[str, set[str]] = {}
+    estimated: set[str] = set()
+    for _, _, rows, rates in _stored_answers(arm, manager, pricing):
+        for row in rows:
+            task = str(row.get("record_id"))
+            found = amounts.setdefault(task, [])
+            if row.get("status") not in {"completed", "cached"}:
+                continue
+            row_in, row_out = _amount(row.get("prompt_tokens")), _amount(row.get("completion_tokens"))
+            if rates is None or row_in is None or row_out is None:
+                found.append(None)
+                continue
+            found.append(_money(rates, row_in, row_out))
+            currencies.setdefault(task, set()).add(rates[2])
+            if row.get("token_source") == "locally_estimated":
+                estimated.add(task)
+    out = {}
+    for task, found in amounts.items():
+        known = [amount for amount in found if amount is not None]
+        out[task] = TaskCost(
+            math.fsum(known) / len(known) if known and len(known) == len(found) else None,
+            frozenset(currencies.get(task, ())),
+            task in estimated,
+        )
+    return out
 
 
 def _count_solved(
@@ -189,19 +256,11 @@ def arm_spend(
     has_rows = False
     unpriced_run = False
 
-    for index, evaluation in enumerate(arm.evaluations):
+    for evaluation, performance, rows, rates in _stored_answers(arm, manager, pricing):
         run_solved, run_scored = _count_solved(evaluation, metric, task_ids)
         solved += run_solved
         scored += run_scored
 
-        performance: dict[str, Any] = {}
-        config: Any = None
-        if manager is not None and index < len(arm.run_records):
-            record = arm.run_records[index]
-            performance = manager.load_performance(str(record["run_id"]))
-            config = record.get("execution_configuration")
-        rows = performance.get("per_request_telemetry")
-        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
         if not rows:
             answers += sum(
                 item.status == "evaluated" and (task_ids is None or item.id in task_ids)
@@ -209,10 +268,6 @@ def arm_spend(
             )
             continue
         has_rows = True
-
-        # A run without any token counts stores no cost block, so its prices are read from its
-        # configuration. That keeps "no prices" and "no token counts" apart.
-        rates = _rates(pricing.to_dict() if pricing is not None else None) or stored_rates(performance, config)
         unpriced_run = unpriced_run or rates is None
 
         for row in rows:

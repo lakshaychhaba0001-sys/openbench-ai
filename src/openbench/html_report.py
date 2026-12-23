@@ -15,6 +15,7 @@ import math
 from typing import Any
 
 from openbench.comparison import ComparisonResult
+from openbench.cost_difference import cost_block
 from openbench.points import compare_missed_points
 from openbench.reporting_v040 import (
     MD_DISPLAY_LIMIT,
@@ -176,6 +177,10 @@ def paired_html_body(p: dict[str, Any]) -> str:
         "A difference that is not significant is not evidence that the models are equivalent.</p>"
     )
     out.append("<h2>Arms</h2>" + _table(*_arms_table(p["arms"]), numeric={5, 7, 8}))
+    notes, costs = cost_block(p.get("cost_differences") or [], names)
+    if notes:
+        out.append("<h2>Difference in cost per task</h2>" + (_table(*costs, numeric={2, 3, 4}) if costs else ""))
+        out.append("<ul>" + "".join(f"<li>{esc(note)}</li>" for note in notes) + "</ul>")
     out.append("<h2>Results</h2>")
     chart = _ci_chart(
         [
