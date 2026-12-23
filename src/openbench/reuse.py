@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import OpenBenchError
+from openbench.experiments import _hidden_setting_names
 from openbench.judging import comparable_options
 from openbench.lineage import record_content_hashes
 from openbench.security import redact_sensitive_data
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 #: Settings that don't change an answer. The seed is compared through the run's lineage, because
 #: each repetition stores its own.
 _NOT_AN_ANSWER_SETTING = ("timeout_seconds", "seed")
+_CANT_COMPARE = "part of a setting looks like a password or key and isn't stored, so it can't be compared ({})"
 _MONTHS = (
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
     "November", "December",
@@ -189,6 +191,16 @@ def _plain(value: Any) -> Any:
     return json.loads(json.dumps(redact_sensitive_data(value)))
 
 
+def _masked(settings: Any) -> list[str]:
+    """The settings that can't be compared, because part of them isn't stored.
+
+    What looks like a password or key is masked before a run is stored. Two system prompts that
+    differ only there look the same afterwards. The name of a key's variable is masked too, but it
+    changes no answer.
+    """
+    return [name for name in _hidden_setting_names(settings) if name.rpartition(".")[2] != "api_key_env"]
+
+
 def _what_differs(
     members: Sequence[ExperimentRecord],
     provider: BaseModelAdapter,
@@ -212,6 +224,9 @@ def _what_differs(
         settings.add("model_version")
     if settings:
         found.append(f"other settings ({', '.join(sorted(settings))})")
+    masked = _masked(wanted)
+    if masked:
+        found.append(_CANT_COMPARE.format(", ".join(masked)))
     if members[0].variant != variant:
         # The verdict calls a stored run by its own name.
         found.append(f"its variant is named {members[0].variant}" if members[0].variant else "its variant has no name")
@@ -248,6 +263,9 @@ def _what_is_marked_differently(
             if _plain(metric.config_summary()) != _plain(used[metric.name]) or options_now != options_then:
                 return ["it was scored in another way (the metric, its options or the judge)"]
             unscored = evaluation.aggregate_results[name].details.get("unscored_results") or {}
+            masked = _masked(options_now) + _masked(_plain(metric.config_summary()))
+            if masked:
+                return ["for the judge or metric, " + _CANT_COMPARE.format(", ".join(dict.fromkeys(masked)))]
             if any(point.get("reason") == "call_failed" for row in unscored.values() for point in row.get("points", ())):
                 return ["the judge couldn't be reached for some of its answers"]
         if _plain(now["normalization"]) != then.get("normalization"):

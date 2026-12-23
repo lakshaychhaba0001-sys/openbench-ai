@@ -12,10 +12,11 @@ import pytest
 
 import test_pick as base
 from openbench import DatasetLoader, EvaluationConfig, ExperimentManager
+from openbench.adapters.base import BaseModelAdapter
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.performance import ceiling_tokens
-from openbench.pick import PickModel, plan_pick
+from openbench.pick import PickModel, plan_pick, run_pick
 from openbench.reuse import AnswerDays, answer_days, days_of
 from test_pick import Fake, folder, models_asked, pick, prices, stored
 
@@ -137,6 +138,52 @@ def test_a_changed_setting_or_judge_is_never_reused(what, capsys):
         assert because in model["stored_not_used_because"]
     assert pick("--repetitions", "3", *judge, *words, "--dry-run") == 0
     assert "stored answers aren't used, because" in capsys.readouterr().out
+
+
+def with_prompt(prompt: str) -> PickModel:
+    return PickModel(Fake(model_name="good", model_version="1", inference_config={"system_prompt": prompt}))
+
+
+@pytest.mark.parametrize(("then", "now"), [
+    ("The guest wifi password: sunflower", "The guest wifi password: marigold"),
+    ("The guest wifi password: sunflower", "The guest wifi password: [REDACTED]"),
+    ("The guest wifi password: sunflower", "The guest wifi password: sunflower"),
+])
+def test_a_prompt_that_isnt_stored_in_full_is_never_taken_for_the_same(then, now):
+    manager = ExperimentManager()
+    tasks = DatasetLoader.load(folder(2))
+    other = PickModel(Fake(model_name="bad", model_version="1"))
+
+    def plan(prompt: str):
+        return plan_pick(tasks, [with_prompt(prompt), other], EvaluationConfig(metric_names=["accuracy"]),
+                         metric="accuracy", gap=0.2, resamples=100, reuse_from=manager)
+
+    run_pick(plan(then), manager)
+    first, second = plan(now).models
+    assert second.stored and not first.stored and first.requests == 2
+    assert first.not_stored_because == (
+        "part of a setting looks like a password or key and isn't stored, so it can't be compared (system_prompt)"
+    )
+    for file in Path("experiments").rglob("*"):
+        assert file.is_dir() or "sunflower" not in file.read_text(encoding="utf-8")
+
+
+def test_a_judge_that_isnt_stored_in_full_is_never_taken_for_the_same(capsys):
+    folder(2, checklists=2)
+    assert pick(*FAST, "--repetitions", "2", "--judge-model", "fake=sk-aaaaaaaa-judge") == 0
+    for judge in ("fake=sk-bbbbbbbb-judge", "fake=sk-aaaaaaaa-judge"):
+        plan = plan_of(capsys, "--repetitions", "2", "--judge-model", judge)
+        for model in plan["models"]:
+            assert model["stored"] is None
+            assert model["stored_not_used_because"].startswith("for the judge or metric, part of a setting looks like")
+
+
+def test_the_name_of_a_judges_key_variable_doesnt_matter(capsys, monkeypatch):
+    folder(2, checklists=2)
+    monkeypatch.setattr(Fake, "__init__", lambda self, *a, api_key_env=None, **k: BaseModelAdapter.__init__(self, *a, **k))
+    words = ("--judge-model", "fake=judge", "--judge-api-key-env", "MY_KEY")
+    assert pick(*FAST, *words) == 0
+    assert all(model["stored"] for model in plan_of(capsys, *words)["models"])
 
 
 @pytest.mark.parametrize("change, because, asked", [
