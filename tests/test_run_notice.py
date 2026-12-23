@@ -173,3 +173,55 @@ def test_nobody_is_asked_about_what_they_typed(words, sent, terminal, capsys):
     terminal("n\n")
     assert main([*profile(endpoint=ELSEWHERE, api_key_env="MY_KEY"), *words]) == 0
     assert "Go on?" not in capsys.readouterr().err
+
+
+# --- evaluate -------------------------------------------------------------------------------------
+
+
+def evaluate(*more: str, **judge) -> list[str]:
+    """Mark stored answers with the judge of a profile."""
+    profile(judge=judge or {"provider": "mock"})
+    answers = [{"id": f"t{i}", "response": "yes"} for i in range(2)]
+    Path("a.json").write_text(
+        json.dumps({"model_name": "m", "model_version": "1", "responses": answers}), encoding="utf-8"
+    )
+    return ["evaluate", "--config", "p.json", "--responses", "a.json", "--output", "out", *more]
+
+
+def test_evaluate_says_who_gets_the_answers(sent, capsys):
+    assert main(evaluate(endpoint=ELSEWHERE, api_key_env="MY_KEY", cache_dir="marks")) == 0
+    err = capsys.readouterr().err
+    assert (
+        "What is sent:\n  the tasks in d.jsonl\n  the answers in a.json\nWho gets your tasks:\n"
+        f"  openai_compatible/j (judge): the tasks and every answer, at {ELSEWHERE}, with the key in MY_KEY\n"
+    ) in err and "value of" not in err
+    assert set(sent) == {("models.example.com", "value of MY_KEY")}  # a script goes on
+    main(evaluate(endpoint=ELSEWHERE, api_key_env="MY_KEY", cache_dir="marks"))
+    assert "openai_compatible/j (judge): 2 of its replies are stored in marks." in capsys.readouterr().err
+
+
+def test_evaluate_sends_no_usual_key_to_a_profiles_address(sent, capsys):
+    assert main(evaluate(endpoint=ELSEWHERE)) == 0
+    assert set(sent) == {("models.example.com", None)}
+    assert "gets no API key" in (err := capsys.readouterr().err) and f"at {ELSEWHERE}, without a key\n" in err
+
+
+def test_evaluate_asks_a_person_before_a_profiles_key_goes_somewhere(sent, terminal, capsys):
+    judge = {"endpoint": ELSEWHERE, "api_key_env": "MY_KEY"}
+    terminal("n\n")
+    assert main(evaluate(**judge)) == 2
+    err = capsys.readouterr().err
+    assert f"gets the key in MY_KEY, at {ELSEWHERE}" in err and "Nothing was sent." in err
+    assert sent == [] and not Path("out").exists()
+    assert main(evaluate("--yes", **judge)) == 0
+    terminal("n\n")
+    assert main(evaluate("--judge-api-key-env", "MY_KEY", **judge)) == 0  # typed
+    assert "Go on?" not in capsys.readouterr().err
+    terminal("y\n")
+    assert main(evaluate(**judge)) == 0
+
+
+def test_evaluate_without_a_judge_or_with_one_on_this_computer_says_nothing_new(sent, capsys):
+    assert main(evaluate(endpoint="http://localhost:9/v1", api_key_env="MY_KEY")) == 0
+    assert main(evaluate("--metrics", "exact_match")) == 0
+    assert "Who gets" not in capsys.readouterr().err

@@ -95,7 +95,7 @@ from openbench.performance import (
     summarize_arm_performance,
 )
 from openbench.reporting import ReportGenerator, escape_markdown_cell
-from openbench.run_notice import notice_of
+from openbench.run_notice import RunNotice, judges_of, notice_of
 from openbench.security import sanitize_error_message
 from openbench.shell import command_line
 from openbench.spend_guard import PAST_MAX_TOKENS, SpendGuard
@@ -292,6 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
         "or checklist_solved checklist when every task has a checklist).",
     )
     _add_judge_arguments(eval_parser)
+    eval_parser.add_argument("--yes", action="store_true", help=RUN_YES_HELP)
     eval_parser.add_argument(
         "--pricing-file",
         type=str,
@@ -1828,6 +1829,14 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
     return report.exit_code
 
 
+def _may_start(notice: RunNotice, *, yes: bool) -> bool:
+    """Say on standard error who gets what. ``False`` when someone doesn't want a profile's key to go there."""
+    for line in notice.lines() if notice.leaves_this_computer else notice.stored:
+        print(line, file=sys.stderr, flush=True)
+    # A script goes on, because profiles like this worked in one before.
+    return keys_may_go(notice.keys_to_confirm, "profile", yes=yes, scripts_too=False)
+
+
 def _handle_evaluate(args: argparse.Namespace) -> int:
     profile = None
     output_formats = ["json", "markdown"]
@@ -1874,6 +1883,12 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     response_sets = ResponseLoader.load_all(args.responses)
+    notice = judges_of(
+        config, from_profile=args.judge_endpoint is None and args.judge_api_key_env is None,
+        tasks=str(dataset_path), answers=str(args.responses),
+    )
+    if not _may_start(notice, yes=args.yes):
+        return 2
     evaluator = Evaluator(config=config)
     results = evaluator.evaluate_multiple(dataset, response_sets)
 
@@ -2828,10 +2843,9 @@ def _handle_run(args: argparse.Namespace) -> int:
             print(high_side_note, file=sys.stderr)
         return 2
     # On standard error and before the first request, so nothing is spent or sent before it was shown.
-    for line in [*ceiling.lines(), *(notice.lines() if notice.leaves_this_computer else notice.stored)]:
+    for line in ceiling.lines():
         print(line, file=sys.stderr, flush=True)
-    # A script goes on, because profiles like this worked in one before.
-    if not keys_may_go(notice.keys_to_confirm, "profile", yes=args.yes, scripts_too=False):
+    if not _may_start(notice, yes=args.yes):
         return 2
 
     if max_cost is not None:

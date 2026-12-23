@@ -1,6 +1,6 @@
-"""What `openbench run` says about where the tasks and the keys go, before its first request (v0.6.0).
+"""What `run` and `evaluate` say about where the tasks and the keys go, before the first request (v0.6.0).
 
-``pick`` and ``suite run`` have a plan for this. A run has only its options and its profile, so this
+``pick`` and ``suite run`` have a plan for this. These two have only their options and a profile, so this
 reads them. It makes no model and sends nothing, so a dry run can say it before anything is set up.
 """
 
@@ -30,7 +30,7 @@ from openbench.security import sanitize_error_message
 
 @dataclass(frozen=True)
 class RunNotice:
-    """Who gets the tasks of a run, with which key, and which stored answers and marks can be used."""
+    """Who gets the tasks, with which key, and which stored answers and marks can be used."""
 
     tasks: str
     prompt: str | None
@@ -38,6 +38,8 @@ class RunNotice:
     stored: tuple[str, ...]
     #: Keys that go to an address only because the profile names both.
     keys_to_confirm: tuple[str, ...]
+    #: A file with answers for the judge, when they weren't asked for now.
+    answers: str | None = None
 
     @property
     def leaves_this_computer(self) -> bool:
@@ -47,6 +49,8 @@ class RunNotice:
         found = [*self.stored, "What is sent:", f"  the tasks in {self.tasks}"]
         if self.prompt:
             found.append(f"  the system prompt {self.prompt}")
+        if self.answers:
+            found.append(f"  the answers in {self.answers}")
         found += ["Who gets your tasks:", *(f"  {service}" for service in self.destinations)]
         return [sanitize_error_message(line) for line in found]
 
@@ -90,6 +94,21 @@ def notice_of(
                 f"{name}: {replies} of its answers are stored in {answers_from}, which the profile names. Where one "
                 "fits, it is used, and the model isn't asked."
             )
+    judges = judges_of(evaluation, from_profile=judge_from_profile)
+    return RunNotice(
+        tasks, f"{prompt_from} ({len(str(prompt))} characters)" if prompt else None,
+        (*services, *judges.destinations), (*stored, *judges.stored), (*to_confirm, *judges.keys_to_confirm),
+    )
+
+
+def judges_of(
+    evaluation: EvaluationConfig, *, from_profile: bool, tasks: str = "", answers: str | None = None
+) -> RunNotice:
+    """Work out the judges' part of a notice, which is all there is when stored answers are marked.
+
+    ``from_profile`` says whether a judge's address and key can both come from the profile.
+    """
+    services, stored, to_confirm = [], [], []
     for metric in judge_metrics(evaluation.metric_names):
         options = judge_options(evaluation, metric)
         if not options.get("model"):
@@ -102,15 +121,15 @@ def notice_of(
             f"{name} (judge)", place_of(judge, judge_endpoint or _default_address(judge)), "the tasks and every answer",
             judge, key,
         ))
-        if judge_from_profile and given and sends_key_elsewhere(judge, judge_endpoint, key):
+        if from_profile and given and sends_key_elsewhere(judge, judge_endpoint, key):
             to_confirm.append(f"{name} (judge) gets the key in {key}, at {judge_endpoint}")
         folder = str(options.get("cache_dir") or JUDGE_CACHE_DIR)
         replies = count_stored_replies(ResponseCache(cache_dir=folder), f"{_own_name(judge)}/{options['model']}")
         if replies:
             stored.append(str(StoredMarks(name, replies, folder)))
     return RunNotice(
-        tasks, f"{prompt_from} ({len(str(prompt))} characters)" if prompt else None,
-        tuple(dict.fromkeys(services)), tuple(dict.fromkeys(stored)), tuple(dict.fromkeys(to_confirm)),
+        tasks, None, tuple(dict.fromkeys(services)), tuple(dict.fromkeys(stored)), tuple(dict.fromkeys(to_confirm)),
+        answers,
     )
 
 

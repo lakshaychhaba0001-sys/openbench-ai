@@ -70,7 +70,8 @@ The model you test with `run` still gets `OPENAI_API_KEY` by default wherever `-
 
 An address in a profile (`run --config`) follows the rule above, because the profile may come from someone else. **This is new:** up to v0.5.1, a profile with its own `endpoint` and no `api_key_env` sent the key in `OPENAI_API_KEY` there. Now name the variable in the profile, or with `--api-key-env`. Without it no key is sent, and a note says so.
 
-`run` says before its first request who gets the tasks and which variable holds the key, and `run --dry-run` says the same without sending anything. If a profile names both an address that isn't the provider's own and a key for it, `run` asks "Go on? (y/n)" at a terminal. `--yes` skips the question. A script is never asked.
+`run` says before its first request who gets the tasks and which variable holds the key, and `run --dry-run` says the same without sending anything. If a profile names both an address that isn't the provider's own and a key for it, `run` asks "Go on? (y/n)" at a terminal. `--yes` skips the question. A script is never asked. `evaluate` does the same for a judge, which gets the tasks and your
+stored answers.
 
 ### Reasoning effort (v0.6.0)
 
