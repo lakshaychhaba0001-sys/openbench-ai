@@ -339,6 +339,7 @@ need a new, pre-specified calibration protocol and separate approval.
 - **Holm (1979), Scandinavian Journal of Statistics 6:65–70:** step-down familywise correction (sections 6, 18).
 - **Connor (1987), Biometrics 43:207–211:** sample size for paired binary comparisons (section 19).
 - **Maurer & Pontil (2009), COLT:** empirical Bernstein bounds (section 22).
+- **Angelopoulos, Bates, Fannjiang, Jordan & Zrnic (2023), Science 382:669–674:** prediction-powered inference (section 21).
 
 These citations still need to be checked against the original papers. None of the validity
 arguments above depends on them.
@@ -560,6 +561,132 @@ The same interpretation and small-sample caveats as section 3 apply.
   the share of consistent decisive verdicts won by the longer response (flagged when the CI is
   above 0.5). Self-preference is flagged when the judge model has the same name as a judged
   model.
+
+### Checking a judge point by point, and correcting its solved rate (v0.6.0)
+
+`openbench.judge_check` works on checklist marks: yes or no for each point of an answer. The
+guide for readers without statistics is [checking_the_judge.md](checking_the_judge.md).
+
+**Agreement (`judge_check`).**
+
+- **Single people, not the majority.** A majority vote is steadier than any one person, so a
+  judge compared with it looks better than a person could. For each point, the judge's value is
+  the share of its people who gave the judge's mark, and the people's value is the share of its
+  pairs of people who gave the same mark. Both are averaged over points.
+- **Their difference** uses only the points that have the judge's mark and at least two people's.
+  If the judge marks like one more person, exchangeable with the others, its expected value is 0,
+  also when some points have more people than others.
+- **Direction by model:** the judge's yes (1 or 0) minus the share of people who said yes,
+  averaged over the points of one model.
+- **Intervals** are percentile bootstrap intervals that resample whole tasks (the clustered
+  bootstrap of section 14), because points of one task are not independent. **Approximate**, and
+  too narrow with few tasks: below 20 there is a warning.
+- **Kappa** is Cohen's kappa for each pair of raters, averaged with the shared points as weight.
+  Pairs for which it isn't defined are left out. With more than 9 in 10 identical marks, percent
+  agreement is high by chance, and there is a warning.
+
+**Correction (`corrected_rates`).** For one model, with the judge's result J on all N tasks and
+people's result P (averaged over people) on n of them:
+
+`corrected rate = mean of J over all N + mean of (P - J) over the n marked tasks`
+
+- **Where it comes from.** This is the estimator of prediction-powered inference (Angelopoulos and
+  others 2023) for a mean, with the marked tasks counted among the N.
+- **Assumptions.** Tasks are independent draws from a population of similar tasks. The n marked
+  tasks are a simple random sample of the N, chosen without looking at any answer or mark. The
+  judge wasn't tuned on them. Then the estimate is right on average **whatever the judge does**.
+  A judge that is often wrong makes the interval wider, not the estimate biased. The function
+  refuses any other way of drawing tasks. People's marks are the yardstick: a mistake that people
+  share isn't corrected.
+- **Interval.** Percentile bootstrap, **approximate**. Marked and unmarked tasks are drawn with
+  replacement in two separate groups that keep their sizes. A marked task brings its J and its
+  P - J together, so their dependence is kept. All models share the drawn tasks, so the interval
+  for a difference between two models is a paired one. Intervals aren't adjusted for the number
+  of pairs.
+- **Missing results.** Only tasks with a judge result for every model count, so all rates are
+  about the same tasks. A drawn task that people couldn't settle for some model stays in the group
+  of unmarked tasks. Both are counted and give a warning, since tasks that go missing for a reason
+  can shift the result.
+- **No clipping.** Rates and interval ends are reported as they come, also below 0 or above 1.
+  Clipping would shift the average.
+- **When people and the judge never differ** on the marked tasks, resampling can't show that the
+  judge makes mistakes. The warning then gives the 95% upper limit for its share of mistakes,
+  `1 - 0.05^(1/n)`. With 1 to 4 differences, there is a warning that the interval may be too
+  narrow.
+
+**Few marked tasks.** Below 20, the texts of both functions make no claim about how sure a direction
+is. With two equally good models, a judge kind to one and 200 tasks, "more than chance" would have
+been wrong in 67% of tests with 2 marked tasks, 37% with 5, 16% with 10 and 8% with 20, instead of 5%.
+A judge that marks like one more person would have been called different in 14.5% of tests with
+5 tasks and 10% with 10. The interval and `order_changed` are still in the result, with a warning.
+
+**How many to mark.** `recommended_marked_tasks(total)`: 50 for up to 200 tasks, 100 for up to 500,
+150 for up to 1,000 and 300 above that. Each group gets the number that held up at its largest size.
+A check at 17 sizes from 20 to 10,000 tasks (255 set-ups, with the separate implementation below) gave:
+
+- from 120 to 2,000 tasks, 148 of 150 set-ups pass, and the other two reach 92.4%;
+- at 3,500 and 10,000 tasks, one model's rate goes down to 91.6%, and the difference stays at 93% or more;
+- below 100 tasks, the interval for one model's rate can be far too narrow when that model solves nearly
+  everything or nearly nothing. This is the usual weakness of a percentile interval when nearly all
+  results are alike, and marking more can't cure it. The difference holds up much better. With at
+  least 20 marked tasks, there is a warning when fewer than 5 of a model's marked tasks were solved
+  by people's marks, or fewer than 5 weren't. The worst set-ups:
+
+| All tasks | Marked | Lowest, one model | Lowest, difference |
+| --- | --- | --- | --- |
+| 20 | all | 62.5% | 94.2% |
+| 30 | all | 77.0% | 94.6% |
+| 50 | all | 91.0% | 94.2% |
+| 60 | 50 | 89.0% | 91.1% |
+| 75 | 50 | 90.0% | 93.4% |
+
+**Calibration.** The rule, fixed in advance: a 95% interval passes if it holds the true value in 93% to
+97% of 2,000 simulated tests, for each of two models and for their difference. A separate
+implementation tried 375 set-ups: five kinds of judge (careful, very careful, somewhat or far too kind
+to one model, too strict with one), solved rates from 10% to 95%, 100 to 5,000 tasks and 30 to 300 marked.
+The main sizes:
+
+| All tasks | Marked | Passes (93% to 97%) | Lowest, one model | Lowest, difference |
+| --- | --- | --- | --- | --- |
+| 100 | 50 | 15 of 15 | 94.2% | 93.7% |
+| 200 | 30 | 16 of 40 | 87.0% | 91.3% |
+| 200 | **50** | **40 of 40** | 93.4% | 93.4% |
+| 200 | 100 | 40 of 40 | 93.8% | 93.8% |
+| 500 | 50 | 4 of 15 | 85.0% | 92.0% |
+| 500 | **100** | **15 of 15** | 93.1% | 93.8% |
+| 1,000 | 50 | 2 of 40 | 77.0% | 90.7% |
+| 1,000 | 100 | 35 of 40 | 90.6% | 93.2% |
+| 1,000 | **150** | **15 of 15** | 93.3% | 93.2% |
+| 5,000 | 100 | 2 of 15 | 72.2% | 90.5% |
+| 5,000 | **300** | 14 of 15 | 91.5% | 93.0% |
+
+The cause of the shortfalls is few differences between people and the judge, while the unmarked tasks
+add almost no uncertainty of their own: the bootstrap distribution is then lumpy and skewed. The
+corrected difference was right on average everywhere, within 0.6 points, which is simulation noise.
+
+A smaller grid is part of the test suite, `tests/reference/test_judge_correction_calibration.py`, and
+runs the library's own function with 1,000 resamples. Its settings were chosen after trial runs, so that
+they include cases that fall short:
+
+| Invented test | All tasks | Marked | Interval holds the truth: A / B / difference | Passes |
+| --- | --- | --- | --- | --- |
+| Judge far too kind to B (both models solve 60%) | 200 | 30 | 94.5% / 93.3% / 93.9% | yes |
+| Judge far too kind to B (both models solve 60%) | 200 | 50 | 94.5% / 94.0% / 94.7% | yes |
+| Judge far too kind to B (both models solve 60%) | 200 | 100 | 95.6% / 95.2% / 95.3% | yes |
+| Judge somewhat too kind to B (70% and 60%) | 200 | 30 | 92.8% / 92.8% / 94.7% | **no** |
+| Judge somewhat too kind to B (70% and 60%) | 200 | 50 | 94.5% / 95.6% / 94.8% | yes |
+| Judge somewhat too kind to B (70% and 60%) | 200 | 100 | 95.7% / 95.2% / 95.4% | yes |
+| Careful judge, equally strict (70% and 60%) | 200 | 30 | 93.8% / 93.8% / 93.0% | yes |
+| Careful judge, equally strict (70% and 60%) | 200 | 50 | 95.1% / 95.1% / 95.3% | yes |
+| Careful judge, equally strict (70% and 60%) | 200 | 100 | 95.0% / 96.2% / 95.8% | yes |
+| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 30 | 91.7% / 89.0% / 92.2% | **no** |
+| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 50 | 94.6% / 94.5% / 94.5% | yes |
+| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 100 | 95.3% / 95.1% / 95.3% | yes |
+| The same, with many tasks | 1,000 | 50 | 89.2% / 92.3% / 92.8% | **no** |
+| The same, with many tasks | 1,000 | 100 | 93.7% / 93.5% / 93.7% | yes |
+
+In every row the average corrected difference is within 0.2 points of the true one. The judge's own
+difference is off by 14 points in the first setting.
 
 ## 22. Bounded equivalence test for continuous metrics (v0.5.0, opt-in)
 
