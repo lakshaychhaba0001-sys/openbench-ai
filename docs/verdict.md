@@ -38,9 +38,12 @@ appears in the terminal as Markdown. All three hold the same content, from top t
 2. **The models:** tasks solved, marks, cost per task, cost per solved task and typical time.
    Costs and times cover the compared tasks only, so every model is priced for the same work.
 3. **What more tasks would settle**, if the result is open.
-4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed.
+4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed. If one
+   point is behind most of the tasks that a model didn't solve, it is named above the table.
 5. **How the judge was checked**, or "This judge hasn't been checked against people."
-6. **Warnings**, the tests behind the verdict, and which files it came from.
+6. **Warnings.**
+7. **Details for checking:** the tests, everything the judge check says, and which files the numbers
+   came from. On the web page this part is closed until you click it.
 
 The metric is `checklist_solved` unless you choose another one with `--metric`. It must say solved
 or not solved for each task (`score_kind = "binary"`, such as `exact_match` or `accuracy`). For a
@@ -83,33 +86,38 @@ verdict = decide(
 print(" ".join(verdict["sentences"]))
 ```
 
-`openbench.report_verdict.verdict_report` returns the data of the whole report. If you already know which tasks each model solved, skip the runs and pass
-`{"model-a": {"task-1": 1, "task-2": 0}, ...}` to `decide`.
+`openbench.report_verdict.verdict_report` returns the data of the whole report. If you already know
+which tasks each model solved, skip the runs and pass `{"model-a": {"task-1": 1, "task-2": 0}, ...}`
+to `decide`.
+
+If the better model's lead is smaller than your gap, the verdict adds "The lead seen here is
+smaller than the 10 points you chose." The model is better, but maybe not by enough to matter to you.
 
 ## One invented example of each
 
-A shop tests two models, A and B, on answers to customers. The gap is 10 points.
+A shop tests two models, `model-a` and `model-b`, on answers to customers. The gap is 10 points.
 
-**Better.** 60 tasks. Only B solved 19 of them, only A solved 4.
+**Better.** 60 tasks. Only `model-b` solved 19 of them, only `model-a` solved 4.
 
-> Model B solved more of these tasks: 48 of 60, against 33 for model A. That is more than luck
+> model-b solved more of these tasks: 48 of 60, against 33 for model-a. That is more than luck
 > would explain. This is about these tasks. Other tasks can come out differently.
 
-**Tied.** 200 tasks. Only B solved 17, only A solved 14. A costs less per task.
+**Tied.** 200 tasks. Only `model-b` solved 17, only `model-a` solved 14. `model-a` costs less per
+task.
 
-> Models B and A are tied on these tasks: the difference is smaller than the 10 points you chose.
-> Model A costs less, so it is the sensible choice. This is about these tasks. Other tasks can come
-> out differently.
+> model-b and model-a are tied on these tasks: the difference is smaller than the 10 points you
+> chose. model-a costs less, so it is the sensible choice. This is about these tasks. Other tasks
+> can come out differently.
 
-Two models can also differ for real by less than your gap. With 300 tasks, 16 solved only by B
-and 3 only by A, the result is still a tie, with one more sentence: "Model B is slightly ahead of
-model A: it solved 13 more of 300 tasks, which is more than luck would explain."
+Two models can also differ for real by less than your gap. With 300 tasks, 16 solved only by
+`model-b` and 3 only by `model-a`, the result is still a tie, with one more sentence: "model-b is
+slightly ahead of model-a: it solved 13 more of 300 tasks, which is more than luck would explain."
 
-**Not settled yet.** 20 tasks. Only B solved 4, only A solved 1.
+**Not settled yet.** 20 tasks. Only `model-b` solved 4, only `model-a` solved 1.
 
-> Not settled yet. Model B solved 3 more of 20 tasks, which could still be luck. Roughly 220 more
-> tasks would be needed to settle a gap of 10 points. This is about these tasks. Other tasks can come
-> out differently.
+> Not settled yet. model-b solved 3 more of 20 tasks, which could still be luck. Roughly 220 more
+> tasks would be needed to settle a gap of 10 points. This is about these tasks. Other tasks can
+> come out differently.
 
 **No comparison.** The two runs used different task files.
 
@@ -134,12 +142,12 @@ too, because every pair has to be settled.
 
 A tie can only be confirmed with up to 500 tasks, the limit of the exact tie test. Above that, a
 win can still be found, but "tied" is never said. So the 5-point row is out of reach for a tie
-unless the models rarely disagree.
+unless the models rarely disagree, and the verdict then says so instead of asking for more tasks.
 
 **Decide on the number of tasks once.** If you test, add tasks and test again until something
-comes out, luck gets several chances. In 1,500 invented tests of two models that do equally well,
-starting with 20 tasks and adding 20 up to four times called one of them better 7.5% of the time.
-Adding the suggested number once did so 3.9% of the time, and 82% of the tests were settled.
+comes out, luck gets several chances, and each kind of mistake can happen more than 5% of the time.
+Even one extra round of the suggested size was wrong up to about 7% of the time in invented tests,
+and more rounds add to that.
 
 ## What is counted
 

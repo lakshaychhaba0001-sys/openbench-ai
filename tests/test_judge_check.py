@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from openbench.judge_check import PointMark, corrected_rates, judge_check
+from openbench.judge_check import PointMark, corrected_rates, judge_check, recommended_marked_tasks
 
 FAST = {"resamples": 1_000}
 RANDOM = {"sampling": "simple_random_tasks", "resamples": 1_000}
@@ -171,7 +171,7 @@ def test_nobody_shares_a_point():
     assert codes(result) == ["no_shared_points"]
     assert result["person_with_person"]["agreement"] is None
     assert result["difference"] == {"judge_with_person": None, "person_with_person": None, "estimate": None,
-                                    "interval": None, "points": 0}
+                                    "interval": None, "points": 0, "tasks": 0}
     assert result["left_out"]["one_person_only"] == 24
 
 
@@ -188,7 +188,7 @@ def test_one_task_has_no_interval():
     result = judge_check([mark("t1", "p1", True, {"ana": True, "ben": False}), mark("t1", "p2", True, {"ana": True, "ben": True})], **FAST)
     assert result["judge_with_person"]["agreement"] == 0.75
     assert result["judge_with_person"]["interval"] is None
-    assert "too few tasks to say how sure" in " ".join(result["sentences"])
+    assert "Too few marked tasks to say how sure" in " ".join(result["sentences"])
 
 
 @pytest.mark.parametrize(("marks", "message"), [
@@ -235,7 +235,8 @@ def test_correction_worked_out_by_hand():
     assert pair["corrected_difference"] == pytest.approx(0.3 - 0.85)
     assert (pair["ahead_by_judge"], pair["ahead_corrected"]) == ("b", "a")
     assert pair["order_changed"] is True and result["order_changed"] is True
-    assert "The correction changes who is ahead: by the judge's marks alone, b was ahead." in result["sentences"]
+    assert ("By the judge's marks alone, b was ahead. With so few marked tasks, that change could be chance."
+            in result["sentences"])
     assert (result["tasks"], result["tasks_drawn"], result["tasks_marked"]) == (10, 4, 4)
     assert "few_marked_tasks" in codes(result)
     json.dumps(result, allow_nan=False)
@@ -388,4 +389,106 @@ def test_example_in_the_docs_runs(capsys):
     text = (Path(__file__).resolve().parents[1] / "docs" / "checking_the_judge.md").read_text(encoding="utf-8")
     code = text.split("```python\n")[1].split("```")[0]
     exec(compile(code, "checking_the_judge.md", "exec"), {})
-    assert "The correction changes who is ahead" in capsys.readouterr().out
+    assert "After the correction, model-a is" in capsys.readouterr().out
+
+
+# --- how sure the text may sound -----------------------------------------------------------------
+
+SURE = ("more than chance", "isn't settled", "interval")
+
+
+def one_sided_check(tasks: int):
+    """The judge says yes every time, both people say no every time but one."""
+    return judge_check([mark(f"t{i:02d}", "p", True, {"ana": i == 0, "ben": i == 0}) for i in range(tasks)], **FAST)
+
+
+def one_sided_correction(marked: int, total: int = 200):
+    """The judge puts b far ahead; people solve b on one marked task only."""
+    judge = {"a": {f"t{i:04d}": float(i % 2) for i in range(total)}, "b": {f"t{i:04d}": 1.0 for i in range(total)}}
+    people = {"a": {t: v for t, v in list(judge["a"].items())[:marked]},
+              "b": {t: float(k == 0) for k, t in enumerate(list(judge["b"])[:marked])}}
+    return corrected_rates(judge, people, **RANDOM)
+
+
+def test_judge_check_claims_nothing_about_sureness_below_20_tasks():
+    few, enough = one_sided_check(19), one_sided_check(20)
+    text = " ".join(few["sentences"])
+    assert not any(phrase in text for phrase in SURE)
+    assert text.count("Too few marked tasks to say how sure that is.") == 2  # the difference and the one model
+    assert "far too narrow" in few["warnings"][0]["message"]
+    assert "more than chance would easily explain" in " ".join(enough["sentences"])
+    assert "few_tasks" not in codes(enough)
+
+
+def test_judge_check_counts_the_tasks_behind_each_sentence():
+    """Forty tasks are marked, but two people share only five of them."""
+    marks = [mark(f"t{i:02d}", "p", i % 2 > 0, {"ana": i % 3 > 0, **({"ben": True} if i < 5 else {})}) for i in range(40)]
+    result = judge_check(marks, **FAST)
+    assert (result["tasks"], result["difference"]["tasks"], result["by_model"]["model-a"]["tasks"]) == (40, 5, 40)
+    shared, model = result["sentences"][2:]
+    assert shared.endswith("Too few marked tasks to say how sure that is.")
+    assert "95% interval" in model
+
+
+def test_correction_claims_nothing_about_sureness_below_20_marked_tasks():
+    few, enough = one_sided_correction(19), one_sided_correction(20)
+    text = " ".join(few["sentences"])
+    assert not any(phrase in text for phrase in SURE)
+    assert text.count("Too few marked tasks to say how sure that is.") == 3  # both models and their difference
+    assert few["order_changed"] is True
+    assert "The correction changes who is ahead" not in text
+    assert few["sentences"][-1] == ("By the judge's marks alone, b was ahead. With so few marked tasks, "
+                                    "that change could be chance.")
+    warning = few["warnings"][0]
+    assert warning["code"] == "few_marked_tasks"
+    assert "far too narrow" in warning["message"] and "For 200 tasks, mark 50." in warning["message"]
+    text = " ".join(enough["sentences"])
+    assert "more than chance would easily explain" in text
+    assert "The correction changes who is ahead: by the judge's marks alone, b was ahead." in text
+
+
+@pytest.mark.parametrize(("total", "marked"), [
+    (0, 0), (15, 15), (50, 50), (200, 50), (201, 100), (500, 100), (501, 150), (1_000, 150),
+    (1_001, 300), (5_000, 300), (100_000, 300),
+])
+def test_number_to_mark_follows_the_number_of_tasks(total, marked):
+    assert recommended_marked_tasks(total) == marked
+
+
+@pytest.mark.parametrize("total", [-1, 2.5, True])
+def test_number_to_mark_needs_a_whole_number(total):
+    with pytest.raises((TypeError, ValueError)):
+        recommended_marked_tasks(total)
+
+
+def test_warning_follows_the_number_of_tasks():
+    assert "few_marked_tasks" not in codes(one_sided_correction(50, total=200))
+    for marked, total, advised in ((49, 200, 50), (50, 1_000, 150)):
+        result = one_sided_correction(marked, total=total)
+        assert result["warnings"][0]["code"] == "few_marked_tasks"
+        assert f"For {total} tasks, {advised} are advised" in result["warnings"][0]["message"]
+    # Marking every task of a small test is all that anyone can do, but fewer than 20 stay too few.
+    assert "few_marked_tasks" not in codes(one_sided_correction(30, total=30))
+    assert "few_marked_tasks" in codes(one_sided_correction(15, total=15))
+
+
+@pytest.mark.parametrize(("solved", "kind"), [(4, "solved"), (0, "solved"), (26, "not solved"), (30, "not solved"), (5, None), (25, None)])
+def test_nearly_all_results_alike_gives_a_warning(solved, kind):
+    """Thirty tasks, all marked, as in a small test where one model solves nearly everything."""
+    row = {f"t{i:02d}": float(i < solved) for i in range(30)}
+    even = {f"t{i:02d}": float(i % 2) for i in range(30)}
+    result = corrected_rates({"a": even, "b": row}, {"a": dict(even), "b": dict(row)}, **RANDOM)
+    messages = [w["message"] for w in result["warnings"] if w["code"] == "nearly_all_alike"]
+    if kind is None:
+        assert messages == []
+    else:
+        assert len(messages) == 1
+        assert f"fewer than 5 marked tasks were {kind} for b" in messages[0]
+        assert "own rate can be too narrow" in messages[0]
+
+
+def test_nearly_all_alike_counts_people_not_the_judge():
+    judge = {"a": {f"t{i:02d}": 1.0 for i in range(40)}}
+    people = {"a": {f"t{i:02d}": float(i % 2) for i in range(40)}}
+    assert "nearly_all_alike" not in codes(corrected_rates(judge, people, **RANDOM))
+    assert "nearly_all_alike" in codes(corrected_rates(people, judge, **RANDOM))

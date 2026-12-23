@@ -203,6 +203,7 @@ Inspect a specific experiment run.
 | `run_id` | yes |  |  | Run ID to inspect (run_... or grp_...). |
 | `--experiments-dir` |  |  |  | Directory holding the experiment runs (default: experiments). |
 | `--format` |  | `text` | `text`, `json` | Output format (default: text). |
+| `--item` |  |  |  | v0.6.0: show one task of the run: its prompt, answer and scores, and why each checklist point was kept or missed. |
 
 ## `openbench runs verify`
 
@@ -567,8 +568,8 @@ v0.6.0: draw tasks at random from stored runs and write blind marking files.
 | :--- | :---: | :--- | :--- | :--- |
 | `--runs` | yes |  |  | v0.6.0: stored runs or repeat groups, one per model. |
 | `--experiments-dir` |  |  |  | v0.6.0: directory holding the runs (default: experiments). |
-| `--tasks` |  | `50` |  | v0.6.0: how many tasks to draw; people mark every model's answer to each (default: 50). |
-| `--seed` |  | `0` |  | v0.6.0: seed for the draw and the order (default: 0). |
+| `--tasks` |  |  |  | v0.6.0: how many tasks to draw; people mark every model's answer to each (default: the number advised for the size of the test, from 50 to 300, or all if there are fewer). |
+| `--seed` |  |  |  | v0.6.0: seed for the draw and the order, to make the same files again (default: a secret random one, stored in the key). |
 | `--output` | yes |  |  | v0.6.0: folder for the files. |
 | `--reviewers` |  | `['reviewer_1', 'reviewer_2']` |  | v0.6.0: a short name for each person, not an email address. Each gets a marks-NAME.jsonl to fill in. |
 | `--dataset` |  |  |  | v0.6.0: the dataset with the checklists, if it isn't where the run found it. |

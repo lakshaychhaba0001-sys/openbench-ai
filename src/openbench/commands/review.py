@@ -9,8 +9,6 @@ from pathlib import Path
 from typing import Any
 
 NAME = "review"
-#: With 30, some intervals came out too narrow (docs/checking_the_judge.md).
-DEFAULT_TASKS = 50
 #: Two, because one person's marks can't show how far people agree with each other.
 DEFAULT_REVIEWERS = ("reviewer_1", "reviewer_2")
 
@@ -38,11 +36,15 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: directory holding the runs (default: experiments).",
     )
     create.add_argument(
-        "--tasks", type=int, default=DEFAULT_TASKS,
+        "--tasks", type=int, default=None,
         help="v0.6.0: how many tasks to draw; people mark every model's answer to each "
-        f"(default: {DEFAULT_TASKS}).",
+        "(default: the number advised for the size of the test, from 50 to 300, or all if there are fewer).",
     )
-    create.add_argument("--seed", type=int, default=0, help="v0.6.0: seed for the draw and the order (default: 0).")
+    create.add_argument(
+        "--seed", type=int, default=None,
+        help="v0.6.0: seed for the draw and the order, to make the same files again "
+        "(default: a secret random one, stored in the key).",
+    )
     create.add_argument("--output", required=True, help="v0.6.0: folder for the files.")
     create.add_argument(
         "--reviewers", nargs="+", default=list(DEFAULT_REVIEWERS), metavar="NAME",
@@ -138,14 +140,15 @@ def _create(args: argparse.Namespace) -> int:
         f"Drew {sampling['tasks_picked']} of {sampling['tasks_available']} tasks at random: "
         f"{len(review.tasks)} answers to mark."
     )
-    if sampling["tasks_picked"] < args.tasks:
-        print(f"Only {sampling['tasks_available']} task(s) could be drawn, so all of them are in.")
+    print(_why(args.tasks, sampling["tasks_picked"], sampling["tasks_available"]))
     print(f"Read the answers in: {written['reading']}")
     print('Fill in one file per person, with "yes", "no" or "unsure" for each point:')
     for path in written["marks"]:
         print(f"  {path}")
     print(f"Then check them with: openbench review validate {args.output}")
     print(f"The key names the models. Keep it away from the people who mark: {written['key']}")
+    if args.seed is not None:
+        print("Don't tell them the --seed either: it could help someone to work out the order.")
     if review.key["not_shown"]:
         print(f"{len(review.key['not_shown'])} empty or unusable answer(s) count as not solved and aren't shown.")
     for reason, count in review.key["left_out"].items():
@@ -158,6 +161,25 @@ def _create(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     return 0
+
+
+def _why(asked: int | None, picked: int, available: int) -> str:
+    from openbench.judge_check import recommended_marked_tasks
+
+    advised = recommended_marked_tasks(available)
+    if picked < advised:
+        return (
+            f"You asked for {picked}. For {available} tasks, {advised} are advised. With fewer, the ranges in the "
+            "report can be too narrow."
+        )
+    if picked == available:
+        return "That is every task that could be drawn."
+    if asked is None:
+        return (
+            f"With {available} tasks to draw from, {picked} are advised, so that the ranges in the report can be "
+            "relied on. --tasks changes the number."
+        )
+    return f"You asked for {picked}. For {available} tasks, {advised} are advised."
 
 
 def _marks_files(args: argparse.Namespace) -> list[Path]:

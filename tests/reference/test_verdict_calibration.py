@@ -59,7 +59,7 @@ def quick(monkeypatch):
         verdict, "_tie_test",
         lambda only_b, only_a, n, gap, alpha: replace(TEMPLATE, p_tost=step_p_tie(only_b, only_a, n, gap, alpha)),
     )
-    monkeypatch.setattr(verdict, "_more_tasks", lambda *args: None)
+    monkeypatch.setattr(verdict, "_more_tasks", lambda *args: (None, False))
 
 
 def decide_counts(n: int, only_a: int, only_b: int, gap: float) -> str:
