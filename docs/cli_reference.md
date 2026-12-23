@@ -652,6 +652,7 @@ v0.6.0: Say which model did better on your tasks, which are tied, or that it isn
 | `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. Needed; there is no default. |
 | `--metric` |  | `checklist_solved` |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved). |
 | `--review` |  |  |  | v0.6.0: The report.json that `openbench review report` wrote for these runs, to show how people checked the judge and the corrected rates. |
+| `--people` |  |  |  | v0.6.0: The same report.json, to decide by people's marks alone, without a judge. A judge's marks on these runs aren't used then. |
 | `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the tests (default: 0.05). |
 | `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the intervals (default: 10000). |
 | `--seed` |  | `0` |  | v0.6.0: Seed for the resampling (default: 0). |
