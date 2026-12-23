@@ -118,7 +118,7 @@ def test_a_folder_of_tasks_gives_a_verdict(capsys):
     folder()
     assert pick("--resamples", "200") == 0
     out, err = capsys.readouterr()
-    assert "Model good solved more of these tasks: 8 of 8, against 0 for model bad." in out
+    assert "good solved more of these tasks: 8 of 8, against 0 for bad." in out
     assert out.startswith("# Model verdict")
     assert err.index("Plan: 2 models on 8 tasks") < err.index("Model 1 of 2: fake/good, 8 requests")
     assert "8 of 8 answered -> run_" in err
@@ -147,7 +147,7 @@ def test_checklists_are_marked_by_the_judge(capsys):
     folder(answers=False, checklists=TASKS)
     assert pick("--judge-model", "fake=judge", "--output", "out/verdict.html", "--resamples", "200") == 0
     out, err = capsys.readouterr()
-    assert "Model good solved more of these tasks: 8 of 8" in out
+    assert "good solved more of these tasks: 8 of 8" in out
     assert "<html" in Path("out/verdict.html").read_text(encoding="utf-8")
     assert "fake/judge (judge)" in err and "the tasks and every answer" in err
     assert Fake.asked.count(("judge", "t0")) == 2  # once for each model, not once for each metric
@@ -383,7 +383,7 @@ def test_one_failing_model_doesnt_stop_the_others(capsys):
     assert pick("--resamples", "200", models=["fake=good", "fake=down", "fake=bad"]) == 1
     out, err = capsys.readouterr()
     assert models_asked() == ["good", "down", "bad"]
-    assert "Model good solved more" in out and "down" not in out
+    assert "good solved more" in out and "down" not in out
     assert "Not complete: fake/down (0 of 8 answered)" in err
     assert "down is not reachable" in err
 
