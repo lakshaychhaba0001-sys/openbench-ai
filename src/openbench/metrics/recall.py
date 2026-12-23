@@ -7,7 +7,7 @@ from typing import Any
 from openbench.dataset import DatasetRecord
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, MetricResult
 from openbench.metrics.normalization import NormalizationConfig
-from openbench.metrics.precision import extract_decision_elements
+from openbench.metrics.precision import extract_decision_elements, has_expected_elements
 
 
 class RecallMetric(BaseMetric):
@@ -38,6 +38,9 @@ class RecallMetric(BaseMetric):
     ) -> None:
         self.normalization = normalization or NormalizationConfig()
         self.pass_threshold = pass_threshold
+
+    def has_own_reference(self, record: DatasetRecord) -> bool:
+        return has_expected_elements(record)
 
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         mode, tp, fp, fn, tn, extra = extract_decision_elements(

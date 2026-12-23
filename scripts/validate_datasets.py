@@ -49,6 +49,8 @@ def check_dataset_self_consistency(dataset: Dataset) -> tuple[list[str], list[st
     v2_synonym_reports: list[str] = []
 
     for rec in dataset.records:
+        if not rec.has_reference:
+            continue  # A task with a checklist and no sample answer has nothing to score itself with.
         for m in deterministic_metrics:
             res = m.compute_item(rec, rec.expected_answer)
             if res.score < 0.999999:
