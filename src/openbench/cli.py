@@ -64,6 +64,7 @@ from openbench.experiments import (
     ResumeSettingsError,
 )
 from openbench.history import ResultHistoryStore
+from openbench.interrupt import end_program
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
     CHECKLIST_METRICS,
@@ -848,6 +849,8 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench runs resume run_<id>",
             "openbench runs resume run_<id> --experiments-dir experiments",
             "openbench runs resume run_<id> --api-key-env MY_PROVIDER_KEY",
+            "openbench runs resume run_<id> --missing-marks",
+            "openbench runs resume run_<id> --judge-model PROVIDER=NAME",
         ),
     )
     runs_resume_p.add_argument("run_id", type=str, help="Run ID (run_...) or repeat group ID (grp_...) to resume.")
@@ -881,6 +884,25 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it "
         "was started with, if any).",
+    )
+    runs_resume_p.add_argument(
+        "--missing-marks",
+        action="store_true",
+        help="v0.6.0: ask the run's judge again, but only about answers without a mark. The model isn't asked, and "
+        "marks that are there stay. Also works for imported and pasted answers.",
+    )
+    runs_resume_p.add_argument(
+        "--judge-model",
+        default=None,
+        metavar="NAME",
+        help="v0.6.0: let another judge (NAME or PROVIDER=NAME) mark all answers of the run, and store that as a new "
+        "run. The model isn't asked, and the first run stays. With --max-cost, the limit is for this judge.",
+    )
+    runs_resume_p.add_argument(
+        "--judge-endpoint", default=None, help="v0.6.0: with --judge-model, the endpoint of that judge."
+    )
+    runs_resume_p.add_argument(
+        "--pricing-file", default=None, help="v0.6.0: with --judge-model, read that judge's token prices from this JSON file."
     )
 
     runs_compare_p = runs_subparsers.add_parser(
@@ -3030,6 +3052,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
         print("Error: --max-cost must be a finite number of 0 or more.", file=sys.stderr)
         return 2
 
+    if args.runs_action == "resume" and (args.missing_marks or args.judge_model or args.judge_endpoint or args.pricing_file):
+        from openbench.commands._missing_marks import handle
+
+        return handle(args, manager)
+
     if args.runs_action == "show" and args.item is not None:
         from openbench.commands._run_item import show_item
 
@@ -4670,6 +4697,13 @@ def _exit_quietly_after_closed_stdout() -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Main entry point for the `openbench` CLI."""
+    code = _main(argv)
+    if argv is None:  # the program itself, not a call from Python
+        end_program(code)
+    return code
+
+
+def _main(argv: Sequence[str] | None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
