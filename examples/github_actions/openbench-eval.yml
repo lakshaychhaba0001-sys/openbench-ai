@@ -44,9 +44,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: openbench suite report evals/suite.json --output reports/report.html
 
-      # Exit code 1: the candidate is worse. 2: something is wrong, or answers are missing. Both
-      # fail the job. "Not settled yet" passes here, so that one unlucky task doesn't stop your
-      # work. Leave out "--not-settled ok" if a change has to show that it is no worse.
+      # Exit code 1: the candidate is worse. 2: something is wrong, or answers or marks are missing.
+      # Both fail the job. "Not settled yet" passes here, so that one unlucky task doesn't stop your
+      # work. The price: with 30 tasks this stops only a large drop. A model that is worse by 10
+      # points still gets through about 8 times in 10. For smaller drops, use 100 tasks or more, and
+      # leave out "--not-settled ok".
       - name: Is the candidate worse?
         run: openbench suite check evals/suite.json --not-settled ok
 

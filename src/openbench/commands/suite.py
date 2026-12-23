@@ -63,16 +63,16 @@ def register(subparsers: Any) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "exit codes:\n"
-            "  0  every candidate is better than the baseline, or no worse\n"
+            "  0  every candidate is better than the baseline, or not worse by the gap or more\n"
             "  1  a candidate is worse\n"
-            "  2  it can't be checked: a wrong file, no matching run, or answers are missing\n"
+            "  2  it can't be checked: a wrong file, no matching run, or answers or marks are missing\n"
             "  3  not settled yet (see --not-settled)"
         ),
     )
     check.add_argument("suite_file", metavar="FILE", help="v0.6.0: The suite file. It has to name a baseline.")
     check.add_argument("--not-settled", choices=["ok", "fail"], default=None,
                        help="v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. "
-                            "Default: exit code 3. Missing answers never count as ok.")
+                            "Default: exit code 3. Missing answers or marks never count as ok.")
     check.add_argument("--experiments-dir", default=None,
                        help="v0.6.0: Directory of the stored runs (default: experiments).")
     check.add_argument("--format", choices=["text", "json"], default="text", help="v0.6.0: Output format.")
@@ -188,7 +188,7 @@ def _check(args: argparse.Namespace, test: SuiteTest) -> int:
         print(json.dumps(payload, indent=2))
         return code
     result = {
-        PASS: "passed", WORSE: "failed, a model is worse", INCOMPLETE: "failed, answers are missing",
+        PASS: "passed", WORSE: "failed, a model is worse", INCOMPLETE: "failed, it can't be checked",
         NOT_SETTLED: "not settled yet" + {"ok": ", accepted by --not-settled ok", "fail": ", failed by --not-settled fail",
                                           None: ""}[args.not_settled],
     }[payload["outcome"]]

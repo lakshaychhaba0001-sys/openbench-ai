@@ -769,7 +769,7 @@ difference is off by 14 points in the first setting.
 - **Worse.** One-sided exact McNemar test: with `m` tasks that exactly one of the two solved, the
   p-value is `P(X >= only_baseline)` for `X ~ Binomial(m, 1/2)`. *Exact* when the two models are
   interchangeable on every task they disagree on.
-- **No worse.** The lower half of the exact unconditional score TOST (section 8): the null hypothesis
+- **Not worse by the gap or more** (`no_worse`). The lower half of the exact unconditional score TOST (section 8): the null hypothesis
   is that the candidate's solved rate is lower by the gap or more. *Exact* (conservative) when tasks
   are independent draws from a larger set of similar tasks and the gap was fixed beforehand. It
   covers up to 500 tasks. Above that it isn't run, and a candidate passes only when the one-sided
@@ -777,10 +777,11 @@ difference is off by 14 points in the first setting.
 - **Several candidates.** Each question is one Holm family over all candidates of the suite, also
   those without answers. The questions are not adjusted for each other: the limit of `alpha` holds
   for wrongly failing and for wrongly passing separately.
-- **Order.** Better or no worse passes, even when a real loss smaller than the gap was found;
+- **Order.** Better, or not worse by the gap, passes, even when a real loss smaller than the gap was found;
   otherwise worse; otherwise not settled. The absence of a significant loss never passes.
 - **Tasks without a result.** Left out of the first question. In the second, and in "better", they
-  count as solved by the baseline only.
+  count as solved by the baseline only. `suite check` never passes when there are any. With
+  repetitions, a task has no result when a missing mark could change its majority.
 - **Agreement with the verdict.** For two models, a tie or a win in section 23 also passes here, and
   a win of the baseline there is "worse" here. The one-sided questions settle more often, so a
   result that is open there can be settled here.

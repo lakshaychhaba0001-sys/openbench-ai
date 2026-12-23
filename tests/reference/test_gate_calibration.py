@@ -42,7 +42,7 @@ def step_p(won: int, lost: int, n: int, gap: float) -> float:
 @pytest.fixture
 def quick(monkeypatch):
     monkeypatch.setattr(
-        gate, "_p_no_worse", lambda row, gap, alpha: step_p(row["only_candidate"], row["only_baseline"], row["tasks"], gap)
+        gate, "_p_no_worse", lambda row, gap, alpha, candidates: step_p(row["only_candidate"], row["only_baseline"], row["tasks"], gap)
     )
 
 
@@ -59,7 +59,7 @@ def test_the_quick_question_gives_the_same_result(monkeypatch, gap):
     cases = [(n, lost, won) for n in (14, 30, 45) for lost in range(0, 14, 3) for won in (0, 2, 6) if lost + won <= n]
     real = [result(*case, gap) for case in cases]
     monkeypatch.setattr(
-        gate, "_p_no_worse", lambda row, gap, alpha: step_p(row["only_candidate"], row["only_baseline"], row["tasks"], gap)
+        gate, "_p_no_worse", lambda row, gap, alpha, candidates: step_p(row["only_candidate"], row["only_baseline"], row["tasks"], gap)
     )
     assert [result(*case, gap) for case in cases] == real
     assert len(set(real)) >= 3
@@ -111,6 +111,24 @@ COMPUTED = {
     (100, 0.1, 0.2): (0.032, 0.047, 0.694, 0.675),
     (100, 0.1, 0.3): (0.035, 0.047, 0.555, 0.515),
 }
+
+
+def test_what_the_example_with_30_tasks_lets_through(quick):
+    """The README of examples/github_actions says about 8 times in 10, and 3 to 6 times in 10.
+
+    Its job fails only for a candidate that is worse. One that is behind by ``loss`` gets through in
+    every other case. The two disagree on ``loss`` of the tasks, or on up to 20 points more.
+    """
+    for loss, low, high in ((0.1, 0.82, 0.85), (0.2, 0.25, 0.57)):
+        for extra in (0.0, 0.1, 0.2):
+            p_lost, p_won = loss + extra / 2, extra / 2
+            stopped = sum(
+                math.comb(30, lost) * math.comb(30 - lost, won) * p_lost**lost * p_won**won
+                * (1 - p_lost - p_won) ** (30 - lost - won)
+                for lost in range(31) for won in range(31 - lost)
+                if (won == 0 or p_won) and result(30, lost, won, 0.1) == gate.WORSE
+            )
+            assert low <= 1 - stopped <= high, (loss, extra, 1 - stopped)
 
 
 @slow

@@ -460,6 +460,40 @@ def new_experiment_id(test: SuiteTest) -> str:
     return f"suite:{suite_slug(test.suite.name)}:{test.fingerprint}:{now}-{uuid.uuid4().hex[:4]}"
 
 
+#: Folder in the experiments root with one small file for every start of a suite.
+_STARTS = "suite_starts"
+
+
+def _store_start(manager: ExperimentManager, experiment_id: str) -> None:
+    """Note that a suite run begins, before its first request.
+
+    If it stops before any answer is stored, this note is all that is left of it. Without it, the run
+    before would look like the last one.
+    """
+    path = manager.root / _STARTS / f"{experiment_id.rpartition(':')[2]}.json"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema_version": "0.6.0", "experiment_id": experiment_id}, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError as exc:
+        raise ConfigurationError(f"cannot write to {path.parent}: {exc}") from None
+
+
+def _starts(test: SuiteTest, manager: ExperimentManager) -> dict[str, str]:
+    """``experiment_id`` of every noted start of this test, by its last part (time and number)."""
+    found = {}
+    for path in (manager.root / _STARTS).glob("*.json"):
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        link = _EXPERIMENT_ID.fullmatch(str(stored.get("experiment_id"))) if isinstance(stored, dict) else None
+        if link and (link["name"], link["fingerprint"]) == (suite_slug(test.suite.name), test.fingerprint):
+            found[link["batch"]] = link[0]
+    return found
+
+
 # ---------------------------------------------------------------------------
 # Plan and run
 # ---------------------------------------------------------------------------
@@ -570,7 +604,10 @@ def run_suite(
     """
     from openbench.pick import run_pick
 
-    return run_pick(plan, manager, cache=cache, experiment_id=new_experiment_id(test), on_progress=on_progress)
+    experiment_id = new_experiment_id(test)
+    if not plan.blockers():  # otherwise run_pick refuses it, and nothing began
+        _store_start(manager, experiment_id)
+    return run_pick(plan, manager, cache=cache, experiment_id=experiment_id, on_progress=on_progress)
 
 
 # ---------------------------------------------------------------------------
@@ -609,8 +646,9 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
     """Find the runs of the last ``suite run`` that match the suite as it is now.
 
     Runs with the suite's name and another fingerprint are listed in ``not_matching``. So is a run
-    that was resumed after its tasks had changed. Raises :class:`ConfigurationError` when no run
-    matches.
+    that was resumed after its tasks had changed. If the last ``suite run`` stopped before it stored
+    an answer, no model has a run: an earlier one never takes its place. Raises
+    :class:`ConfigurationError` when no run matches.
     """
     slug = suite_slug(test.suite.name)
     batches: dict[str, list[ExperimentRecord]] = {}
@@ -623,19 +661,21 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
             not_matching.append((record.run_id, _CHANGED))
         else:
             batches.setdefault(link["batch"], []).append(record)
-    if not batches:
+    starts = _starts(test, manager)
+    if not batches and not starts:
         raise ConfigurationError(
             f"No stored run in {manager.root} matches the suite '{test.suite.name}' as it is now."
             + (f" {_runs(len(not_matching))} left out: {_CHANGED}." if not_matching else "")
             + f" Run it with: openbench suite run {test.suite.path}"
         )
-    last = max(batches)
+    last = max({**batches, **starts})
+    stored = batches.get(last, [])
     arms: dict[str, str] = {}
     missing: dict[str, str] = {}
     short: dict[str, int] = {}
     for model in test.models:
         runs = [
-            record for record in batches[last]
+            record for record in stored
             if (record.model_provider, record.model_name, record.model_version) == _identity(model)
         ]
         # A repeat group is read as a whole, so one such run rules out all of it.
@@ -643,7 +683,7 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
             not_matching += [(record.run_id, _OTHER_TASKS) for record in runs]
             runs = []
         if not runs:
-            missing[model.id] = "it has no matching run"
+            missing[model.id] = "it has no matching run" if stored else "the last run stopped before it stored any answers"
         elif not any(record.completed_items for record in runs):
             missing[model.id] = "every request failed"
         else:
@@ -651,7 +691,7 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
             if len(runs) < test.suite.repetitions:
                 short[model.id] = len(runs)
     return SuiteRuns(
-        experiment_id=str(batches[last][0].lineage["experiment_id"]),
+        experiment_id=str(stored[0].lineage["experiment_id"]) if stored else starts[last],
         started_at=datetime.strptime(last.partition("-")[0], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc),
         arms=arms, missing=missing, short=short, not_matching=tuple(sorted(not_matching)),
         earlier=tuple(str(batches[b][0].lineage["experiment_id"]) for b in sorted(batches) if b != last),
@@ -759,14 +799,14 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     See :func:`openbench.gate.compare_with_baseline` for the two tests. ``outcome`` is:
 
     * ``worse`` when a candidate is worse, also if something else is missing;
-    * ``incomplete`` when a run, a repetition or an answer is missing. It never passes, because the
-      missing answers could be the ones that a model gets wrong;
+    * ``incomplete`` when a run, a repetition, an answer or a mark is missing. It never passes,
+      because what is missing could be what a model gets wrong. So is a baseline that solved nothing;
     * ``not_settled`` when the tasks don't settle it for some candidate;
     * ``pass`` when every candidate is better than the baseline or no worse.
 
     Raises :class:`ConfigurationError` when the suite names no baseline or no run matches.
     """
-    from openbench.gate import PASSING, compare_with_baseline
+    from openbench.gate import BETTER, PASSING, compare_with_baseline
     from openbench.gate import WORSE as CANDIDATE_WORSE
     from openbench.verdict import outcomes_from_arms
 
@@ -792,11 +832,20 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     warnings: list[dict[str, str]] = _suite_warnings(test, runs)
     by_arm: Mapping[str, Mapping[str, float | None]] = {}
     if len(arms) >= 2:
-        by_arm, details = outcomes_from_arms(list(arms.values()), test.metric)
+        found, details = outcomes_from_arms(list(arms.values()), test.metric)
         warnings = [dict(w) for w in details.warnings] + warnings
+        by_arm = found
+        for model_id, arm in arms.items():
+            open_tasks = _tasks_with_open_marks(arm, test.metric)
+            if open_tasks:
+                found[arm.arm_id].update(dict.fromkeys(open_tasks))
+                tasks = "1 task" if len(open_tasks) == 1 else f"{len(open_tasks)} tasks"
+                problems.append(f"{model_id} has {tasks} with answers that {test.metric} couldn't mark")
     # Every model of the suite is in the family, also one without answers.
     outcomes = {m.id: by_arm.get(runs.arms.get(m.id, ""), {}) for m in test.models}
     rows = compare_with_baseline(outcomes, baseline=baseline, gap=test.suite.gap, alpha=alpha)
+    if any(row["tasks"] and not row["baseline_solved"] and row["result"] != BETTER for row in rows):
+        problems.append(f"the baseline {baseline} solved no task, so nothing could be worse")
     if any(row["result"] == CANDIDATE_WORSE for row in rows):
         outcome = WORSE
     elif problems:
@@ -823,6 +872,24 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
         "problems": problems,
         "warnings": warnings,
     }
+
+
+def _tasks_with_open_marks(arm: ComparisonArm, metric: str) -> list[str]:
+    """Tasks with an answer that has no mark, if that mark could change whether the task is solved.
+
+    With repetitions, a task is solved when more than half of them solved it.
+    """
+    from openbench.itemscores import MISSING, collect_item_scores
+    from openbench.verdict import _values
+
+    found = []
+    for task_id, seen in collect_item_scores(arm.evaluations, metric).items():
+        solved, marked = sum(_values(seen)), len(_values(seen))
+        without = len(seen.statuses) - marked - seen.statuses.count(MISSING)  # failed requests are told apart
+        settled = 2 * solved > marked + without or 2 * (solved + without) <= marked + without
+        if without and not settled:
+            found.append(task_id)
+    return found
 
 
 def describe_check(payload: Mapping[str, Any]) -> list[str]:

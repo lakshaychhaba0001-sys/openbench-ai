@@ -5,6 +5,7 @@ The models are fake ones from the provider registry. Nothing uses the network.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
@@ -70,15 +71,9 @@ def test_the_p_value_of_worse_is_the_upper_binomial_tail(lost, won):
 
 def test_the_p_value_of_no_worse_is_one_side_of_the_tie_test():
     found = row(60, 2, 3, gap=0.2)
-    assert found["p_no_worse"] == binary_exact_p_lower(3, 2, 60, -0.2).p_value
+    assert found["p_no_worse"] == pytest.approx(binary_exact_p_lower(3, 2, 60, -0.2).p_value, abs=1e-3)
     # With nothing lost and nothing won, it is the chance to see no loss in n tasks at a loss of the gap.
-    assert row(30, 0, 0)["p_no_worse"] == pytest.approx(0.9**30, abs=1e-6)
-
-
-def test_a_real_loss_below_the_gap_passes_and_is_told():
-    found = row(300, 20, 8)
-    assert found["result"] == NO_WORSE and found["p_worse"] <= 0.05
-    assert "slightly behind" in describe_row(found, name="new", baseline="base", gap=0.1, alpha=0.05)
+    assert row(30, 0, 0)["p_no_worse"] == pytest.approx(0.9**30, abs=1e-3)
 
 
 def test_a_loss_smaller_than_the_gap_that_isnt_ruled_out_is_worse_and_says_so():
@@ -111,6 +106,29 @@ def test_both_questions_are_adjusted_for_the_number_of_candidates():
     assert alone["result"] == WORSE and three[0]["result"] == NOT_SETTLED
     assert three[1]["p_no_worse"] == pytest.approx(3 * row(60, 0, 0)["p_no_worse"])
     assert [r["model"] for r in three] == ["new", "same", "also"]
+
+
+def test_a_small_loss_that_is_more_than_luck_is_told():
+    found = row(300, 16, 3)
+    assert found["result"] == NO_WORSE and found["p_worse"] < 0.01
+    text = describe_row(found, name="new", baseline="base", gap=0.1, alpha=0.05)
+    assert text.startswith("new isn't worse than base by 10 points or more.")
+    assert text.endswith("It is behind by a smaller amount, and that is more than luck would explain.")
+
+
+@pytest.mark.parametrize("candidates", [1, 2, 5])
+def test_the_short_way_to_a_p_value_gives_the_same_decision(candidates):
+    """The first, rough p-value is kept only where the exact one is on the same side of every level."""
+    levels = [0.05 / k for k in range(1, candidates + 1)]
+    kept = 0
+    for lost, won in itertools.product(range(0, 9, 2), range(0, 5, 2)):
+        counted = {"tasks": 40, "without_result": 0, "only_baseline": lost, "only_candidate": won}
+        exact = binary_exact_p_lower(won, lost, 40, -0.1).p_value
+        found = gate._p_no_worse(counted, 0.1, 0.05, candidates)
+        assert exact - 1e-9 <= found <= exact + 1e-3 + 1e-9
+        assert [found <= level for level in levels] == [exact <= level for level in levels]
+        kept += found != exact
+    assert kept > 5
 
 
 def test_a_candidate_without_answers_still_counts_in_the_adjustment():
@@ -231,6 +249,7 @@ def test_the_output_says_what_worse_rests_on(down, tmp_path, capsys):
     for line in what_it_rests_on([{}], gap=0.1, alpha=0.05):
         assert line in out
     assert '"Worse" means' in out and "one-sided exact paired test" in out and "at most 5% of the time" in out
+    assert "Isn't worse by 10 points or more" in out
     assert "Holm" not in out  # one candidate
     assert "(Holm)" in what_it_rests_on([{}, {}], gap=0.1, alpha=0.05)[1]
 
@@ -289,6 +308,119 @@ def test_an_answer_that_failed_in_one_repetition_never_passes(down, tmp_path):
     payload = suite_check(test, ExperimentManager())
     assert payload["outcome"] == "incomplete" and payload["problems"] == [
         "new1 is missing 1 answer, because the request failed"]
+
+
+# A check with missing marks must never exit 0 either.
+
+
+@pytest.fixture
+def judge(monkeypatch, down) -> dict:
+    """Provider ``shop_judge``: ``judge["fails"](number, wrong)`` says which answers it can't mark."""
+    rules: dict = {"fails": lambda number, wrong: False}
+
+    class Judge(BaseModelAdapter):
+        provider_name = "shop_judge"
+
+        def generate_one(self, record) -> ResponseItem:
+            wrong, number = "no idea" in record.prompt, int(re.search(r"task (\d+)", record.prompt)[1])
+            if rules["fails"](number, wrong):
+                raise RuntimeError("the judge is away")
+            return ResponseItem(record.id, "1 | NO |" if wrong else "1 | YES | right", 1.0)
+
+    class Flaky(PROVIDER_REGISTRY["shop"]):
+        """``flaky`` solves the first 20 tasks in one repetition only."""
+
+        seen: dict = {}
+
+        def generate_one(self, record) -> ResponseItem:
+            number = int(record.id[1:])
+            self.seen[number] = self.seen.get(number, 0) + 1
+            wrong = number < int(self.model_name.partition("-")[2] or 0)
+            if self.model_name == "flaky":
+                wrong = number < 20 and self.seen[number] % 3 != 1
+            return ResponseItem(record.id, f"{'no idea' if wrong else 'right'} {self.seen[number]}", 1.0)
+
+    Flaky.seen = {}
+    monkeypatch.setitem(PROVIDER_REGISTRY, "shop", Flaky)
+    monkeypatch.setitem(PROVIDER_REGISTRY, "shop_judge", Judge)
+    return rules
+
+
+def judged_suite(folder: Path, *models: str, tasks: int = 60, **changes) -> str:
+    path = suite_file(folder, *models, tasks=tasks, run=False, judge={"provider": "shop_judge", "model": "j"}, **changes)
+    (folder / "tasks.jsonl").write_text("".join(
+        json.dumps({"id": f"t{i:02d}", "category": "math", "prompt": f"This is task {i}",
+                    "metadata": {"checklist": [{"id": "p1", "text": "It is right", "marks": 1}]}}) + "\n"
+        for i in range(tasks)), encoding="utf-8")
+    main(["suite", "run", path])
+    return path
+
+
+@pytest.mark.parametrize(("models", "fails"), [
+    (("good", "bad-20"), lambda number, wrong: wrong),
+    (("good", "same"), lambda number, wrong: number % 2 == 0),
+    (("good", "same"), lambda number, wrong: number == 3),
+], ids=["only the wrong answers", "half of the tasks", "one task"])
+def test_missing_marks_never_pass(judge, tmp_path, capsys, models, fails):
+    judge["fails"] = fails
+    suite = judged_suite(tmp_path, *models)
+    capsys.readouterr()
+    for option in ([], ["--not-settled", "ok"], ["--not-settled", "fail"]):
+        assert check(suite, *option) == 2
+        assert "with answers that checklist_solved couldn't mark" in capsys.readouterr().out
+
+
+def test_missing_marks_in_some_repetitions_cant_hide_wrong_answers(judge, tmp_path, capsys):
+    suite = judged_suite(tmp_path, "good", "flaky", repetitions=3)
+    assert check(suite) == 1
+    judge["fails"] = lambda number, wrong: wrong
+    suite = judged_suite(tmp_path, "good", "flaky", repetitions=3)
+    capsys.readouterr()
+    assert check(suite, "--not-settled", "ok") == 2
+    assert "new1 has 20 tasks with answers that checklist_solved couldn't mark" in capsys.readouterr().out
+
+
+def test_a_missing_mark_that_cant_change_the_majority_is_accepted(judge, tmp_path, capsys):
+    calls = []
+
+    def third_time(number, wrong):  # the third mark of one task is missing for good
+        calls.append(number)
+        return number == 5 and calls.count(5) >= 3
+
+    judge["fails"] = third_time
+    suite = judged_suite(tmp_path, "good", "same", repetitions=3)
+    capsys.readouterr()
+    code = check(suite)
+    out = capsys.readouterr().out
+    # The first model has two marks of three for task 5, which is a majority. The second has none.
+    assert code == 2 and "new1 has 1 task" in out and "now has" not in out
+
+
+def test_an_older_run_never_stands_in_for_one_that_stopped(judge, tmp_path, capsys):
+    suite = judged_suite(tmp_path, "good", "same")
+    assert check(suite) == 0
+    judge["fails"] = lambda number, wrong: True  # the judge is away, so nothing can be stored
+    assert main(["suite", "run", suite]) == 1
+    capsys.readouterr()
+    assert check(suite, "--not-settled", "ok") == 2
+    assert "the last run stopped before it stored any answers" in capsys.readouterr().out
+    judge["fails"] = lambda number, wrong: False
+    assert main(["suite", "run", suite]) == 0 and check(suite) == 0
+
+
+def test_a_broken_note_of_a_start_is_ignored(down, tmp_path):
+    suite = suite_file(tmp_path, "good", "same")
+    for name, text in (("a.json", "{"), ("b.json", "[]"), ("c.json", '{"experiment_id": 3}')):
+        (tmp_path / "experiments" / "suite_starts" / name).write_text(text, encoding="utf-8")
+    assert check(suite) == 0
+
+
+def test_a_baseline_that_solves_nothing_cant_be_checked(down, tmp_path, capsys):
+    suite = suite_file(tmp_path, "bad-40", "bad-41")
+    capsys.readouterr()
+    assert check(suite, "--not-settled", "ok") == 2
+    assert "the baseline now solved no task, so nothing could be worse" in capsys.readouterr().out
+    assert check(suite_file(tmp_path, "bad-40", "good")) == 0  # better is still better
 
 
 def test_errors_are_2_and_never_1(down, tmp_path, capsys):

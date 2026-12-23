@@ -112,30 +112,35 @@ what it found. It calls no model.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Every candidate is better than the baseline, or no worse |
+| 0 | Every candidate is better than the baseline, or not worse by your gap or more |
 | 1 | A candidate is worse |
-| 2 | It can't be checked: a wrong file, no run that matches, or missing answers |
+| 2 | It can't be checked: a wrong file, no run that matches, or missing answers or marks |
 | 3 | Not settled yet: too few tasks to say either |
 
-`--not-settled ok` turns 3 into 0, and `--not-settled fail` turns it into 1. Missing answers never
-count as ok, because they could be the ones that a model gets wrong. A run is complete only if
-every model answered every task in every repetition.
+`--not-settled ok` turns 3 into 0, and `--not-settled fail` turns it into 1. Whatever is missing never
+counts as ok, because it could be what a model gets wrong. So every one of these gives 2:
+
+- a model didn't answer every task in every repetition
+- an answer has no mark, for example because the judge failed. With repetitions, a missing mark is
+  accepted only if it can't change whether the task counts as solved
+- the last `suite run` stopped before it stored anything. The check never falls back to an older run
+- the baseline solved no task, so that nothing could be worse
+
+A candidate that is clearly worse gives 1, also when something is missing.
 
 **What "worse" rests on.** Two questions are asked about each candidate:
 
 1. **Worse?** Look only at the tasks that exactly one of the two models solved. Did the baseline win
    more of them than luck would explain? A model that does equally well is called worse at most 5%
    of the time.
-2. **No worse?** Can a loss as large as your gap be ruled out? A model that really is worse by the
-   gap passes at most 5% of the time.
+2. **Not worse by the gap or more?** Can a loss that large be ruled out? A model that really is worse
+   by the gap passes at most 5% of the time.
 
-A candidate passes on the second question, even if a smaller loss was found. If it doesn't pass and
+A candidate passes on the second question, even if a smaller loss was found. The text then says that
+it is behind. If it doesn't pass and
 the first answer is yes, it is worse. If neither is answered, it isn't settled. Seeing no loss is
 not enough to pass: with ten tasks, even a much worse model can look the same. With several
 candidates, both questions are made stricter, so that these limits hold for all of them together.
-
-A task that the judge couldn't mark never helps a candidate to pass. It is counted there as a task
-that only the baseline solved.
 
 **How many tasks?** With 30 tasks and a gap of 10 points, a single lost task already leaves the result
 open, unless the candidate wins two others. This is how often the check gives the right answer:
@@ -147,11 +152,15 @@ open, unless the candidate wins two others. This is how often the check gives th
 | 100 | 10 points | 10% | 89% | 98% |
 | 100 | 10 points | 20% | 69% | 68% |
 
-In the other cases the result is mostly "not settled yet". Above 500 tasks, only a candidate that is
+In the other cases the result is mostly "not settled yet". With `--not-settled ok` those get through
+too: with 30 tasks and a gap of 10 points, a model that is worse by 10 points gets through about 8
+times in 10. Above 500 tasks, only a candidate that is
 better than the baseline can pass, because the second question can't be answered there.
 
 If you check at every push, each check is a new chance for luck. Up to one in 20 checks can fail
 although nothing got worse. Run it again on more tasks before you act on it, not on the same ones.
+Adding tasks until the result pleases you gives luck new chances too: see
+[`openbench verdict`](verdict.md).
 
 ### In GitHub Actions
 

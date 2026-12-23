@@ -671,7 +671,7 @@ v0.6.0: Fail if a model of the last run is worse than the baseline. Calls no mod
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `suite_file` | yes |  |  | v0.6.0: The suite file. It has to name a baseline. |
-| `--not-settled` |  |  | `ok`, `fail` | v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. Default: exit code 3. Missing answers never count as ok. |
+| `--not-settled` |  |  | `ok`, `fail` | v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. Default: exit code 3. Missing answers or marks never count as ok. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--format` |  | `text` | `text`, `json` | v0.6.0: Output format. |
 
