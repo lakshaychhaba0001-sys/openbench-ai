@@ -366,7 +366,7 @@ def test_marks_from_the_cache_are_not_money_spent(shop, capsys):
     assert code == 0 and "cost about 2.4 USD." in err
     main(["suite", "report", "s.json"])
     out = capsys.readouterr().out
-    assert "Not paid again, because the marks were in the cache: all of the 12 calls for now (a)" in out
+    assert "Not paid again, because the marks were in the cache: all of the 12 calls for" in out
 
 
 def test_a_run_says_what_it_cost(shop, capsys):

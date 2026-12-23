@@ -297,7 +297,7 @@ def test_runs_from_before_a_change_are_named_and_not_compared(shop, tmp_path, ca
     assert main(["suite", "report", str(suite)]) == 0
     text = capsys.readouterr().out.replace("\\", "")
     assert f"2 stored runs were left out ({old[0]}, {old[1]}): the test file or its tasks have changed since." in text
-    assert "Test: the suite support bot, last run on 20" in text
+    assert "Test: support bot, last run on 20" in text
     payload = report_json(suite, capsys)
     assert [r["run_id"] for r in payload["suite"]["not_matching"]] == old
 
