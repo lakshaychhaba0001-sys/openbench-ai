@@ -596,6 +596,36 @@ v0.6.0: compare people with the judge and with each other, and correct the judge
 | `--resamples` |  | `10000` |  | v0.6.0: number of bootstrap resamples (default: 10000). |
 | `--overwrite` |  |  |  | v0.6.0: replace an existing report. |
 
+## `openbench suite`
+
+v0.6.0: Keep a test in a file, run it the same way every time and compare its models.
+
+## `openbench suite run`
+
+v0.6.0: Ask every model of the suite all of its tasks, and say which did better.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `suite_file` | yes |  |  | v0.6.0: The suite file (JSON, or YAML with the config extra). |
+| `--dry-run` |  |  |  | v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then stop. Nothing is sent. |
+| `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
+| `--timeout` |  | `30.0` |  | v0.6.0: Seconds to wait for one answer (default: 30). |
+| `--max-requests-per-minute` |  |  |  | v0.6.0: Upper limit on requests per minute, for each model. |
+| `--use-cache` |  |  |  | v0.6.0: Take stored answers where there are any. By default the models are asked again, because a stored answer can't show that a model changed. |
+| `--cache-dir` |  |  |  | v0.6.0: Directory of the stored answers, for --use-cache. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory for the stored runs (default: experiments). |
+
+## `openbench suite report`
+
+v0.6.0: Compare the models of the suite's last run. Calls no model.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `suite_file` | yes |  |  | v0.6.0: The suite file. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+| `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
+| `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |
+
 ## `openbench verdict`
 
 v0.6.0: Say which model did better on your tasks, which are tied, or that it isn't settled yet.

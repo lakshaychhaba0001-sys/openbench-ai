@@ -374,12 +374,12 @@ def open_suite(suite: Suite | str | Path) -> SuiteTest:
 
     if not isinstance(suite, Suite):
         suite = load_suite(suite)
-    try:
-        dataset = DatasetLoader.load(suite.tasks)
-    except FileNotFoundError:
+    # Checked here, because the loader would go on to look for a built-in dataset of that name.
+    if not suite.tasks.startswith("plugin:") and not Path(suite.tasks).exists():
         raise SuiteError(
             f"{suite.path}: tasks not found at {suite.tasks}. Paths are read from the suite file's folder."
-        ) from None
+        )
+    dataset = DatasetLoader.load(suite.tasks)
     if suite.metrics is None:
         metric, metrics = choose_metric(dataset)
     else:
