@@ -22,7 +22,7 @@ from typing import Any
 from openbench.exceptions import ConfigurationError
 from openbench.performance import format_cost_amount
 from openbench.places import without_folder
-from openbench.reporting import escape_markdown_cell
+from openbench.reporting import escape_markdown_cell, markdown_code
 from openbench.security import csv_safe
 
 MD_DISPLAY_LIMIT = 50
@@ -340,7 +340,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
         if params.get("cluster_by"):
             method = (c.get("confidence_interval") or {}).get("method")
             lines.append(
-                f"- Clusters: {c['cluster_count']} by `{_cell(params['cluster_by'])}` "
+                f"- Clusters: {c['cluster_count']} by {markdown_code(params['cluster_by'])} "
                 f"({c['sample_count']} paired items). Missing cluster IDs: {c.get('missing_cluster_id_count', 0)}. "
                 f"CI method: {fmt(method)}."
             )

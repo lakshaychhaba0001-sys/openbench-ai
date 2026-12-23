@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
-from openbench.reporting import escape_markdown_cell
+from openbench.reporting import escape_markdown_cell, markdown_code
 from openbench.reporting_v040 import (
     REPORT_DOC_MARKDOWN,
     _csv,
@@ -102,7 +102,7 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
     lines += ["", payload["interpretation"], ""]
     if baseline_comparisons:
         ci_label = f"{int(round(payload['confidence_level'] * 100))}% CI (unadjusted)"
-        lines += [f"## Comparisons against baseline `{escape_markdown_cell(names[payload['baseline']])}`", ""]
+        lines += [f"## Comparisons against baseline {markdown_code(names[payload['baseline']])}", ""]
         lines += [payload["baseline_interpretation"], ""]
         lines += _table(
             [

@@ -27,18 +27,45 @@ from openbench.points import (
 )
 from openbench.security import csv_safe, redact_sensitive_data
 
+#: Where an HTML tag or a link in angle brackets begins.
+_TAG_START = re.compile(r"<(?=[A-Za-z/!?])")
+
+
+def _one_line(value: Any) -> str:
+    text = str(value) if value is not None else ""
+    return text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+
+
+def _markdown_line(value: Any) -> str:
+    """A value for a line of text: links, pictures and HTML tags in it show as they are written."""
+    return _TAG_START.sub("&lt;", _one_line(value)).replace("](", r"]\(")
+
 
 def escape_markdown_cell(value: Any) -> str:
-    """Escape pipe characters (`|`) and newlines so Markdown table cells remain valid."""
-    text = str(value) if value is not None else ""
-    text = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    return text.replace("|", r"\|")
+    """Keep a table cell valid: escape pipe characters (`|`) and newlines.
+
+    Since v0.6.0, links, pictures and HTML tags in the value show as they are written, because a
+    viewer would load a picture as soon as the report is opened. For a value in backticks, use
+    :func:`markdown_code`.
+    """
+    return _markdown_line(value).replace("|", r"\|")
+
+
+def markdown_code(value: Any, *, in_table: bool = True) -> str:
+    """Return a value as a code span on one line. Nothing in it can end the span (v0.6.0)."""
+    text = _one_line(value)
+    if in_table:
+        text = text.replace("|", r"\|")
+    if "`" not in text:
+        return f"`{text}`"
+    fence = "`" * (1 + max(map(len, re.findall("`+", text))))
+    return f"{fence} {text} {fence}"
 
 
 def _plain_cell(value: Any) -> str:
     """Escape a table cell so that text from a task or a model shows as written, with no formatting."""
     text = re.sub(r"([\\`*_\[\]<>~])", r"\\\1", str(redact_sensitive_data(value)))
-    return escape_markdown_cell(text)
+    return _one_line(text).replace("|", r"\|")  # links and tags are taken care of above
 
 
 class _SafeCsvWriter:
@@ -251,7 +278,7 @@ class ReportGenerator:
         """Render the Benchmark Reproducibility Card as a self-contained Markdown section."""
         card = ReportGenerator.build_reproducibility_card(result)
         metrics_str = ", ".join(
-            f"`{escape_markdown_cell(m['name'])}` (v{escape_markdown_cell(m['version'])})"
+            f"{markdown_code(m['name'])} (v{escape_markdown_cell(m['version'])})"
             for m in card["metrics"]
         )
         results_str = ", ".join(
@@ -266,24 +293,24 @@ class ReportGenerator:
             f"strip_punctuation={norm_cfg.get('strip_punctuation', False)}"
         )
 
-        esc_model = escape_markdown_cell(card["model_name"])
-        esc_mver = escape_markdown_cell(card["model_version"])
-        esc_prov = escape_markdown_cell(card["model_provider"])
-        esc_ds = escape_markdown_cell(card["dataset_name"])
-        esc_dver = escape_markdown_cell(card["dataset_version"])
-        esc_dsrc = escape_markdown_cell(card["dataset_source"])
+        esc_model = markdown_code(card["model_name"])
+        esc_mver = markdown_code(card["model_version"])
+        esc_prov = markdown_code(card["model_provider"])
+        esc_ds = markdown_code(card["dataset_name"])
+        esc_dver = markdown_code(card["dataset_version"])
+        esc_dsrc = markdown_code(card["dataset_source"])
 
         lines = [
             "## Benchmark Reproducibility Card",
             "",
             "| Field | Value |",
             "| :--- | :--- |",
-            f"| **Evaluation ID** | `{escape_markdown_cell(card['evaluation_id'])}` |",
-            f"| **Model Name & Version** | `{esc_model}` (v`{esc_mver}`) |",
-            f"| **Model Provider** | `{esc_prov}` |",
-            f"| **Dataset Name & Version** | `{esc_ds}` (v`{esc_dver}`) |",
-            f"| **Dataset Source Path** | `{esc_dsrc}` |",
-            f"| **Dataset SHA-256 Checksum** | `{escape_markdown_cell(card['dataset_checksum'])}` |",
+            f"| **Evaluation ID** | {markdown_code(card['evaluation_id'])} |",
+            f"| **Model Name & Version** | {esc_model} (v{esc_mver}) |",
+            f"| **Model Provider** | {esc_prov} |",
+            f"| **Dataset Name & Version** | {esc_ds} (v{esc_dver}) |",
+            f"| **Dataset Source Path** | {esc_dsrc} |",
+            f"| **Dataset SHA-256 Checksum** | {markdown_code(card['dataset_checksum'])} |",
         ]
         if "selected_ids_checksum" in card:
             lines.append(
@@ -293,10 +320,10 @@ class ReportGenerator:
         lines.extend(
             [
                 f"| **Metrics & Versions** | {metrics_str} |",
-                f"| **Evaluation Timestamp (UTC)** | `{escape_markdown_cell(card['evaluation_timestamp'])}` |",
-                f"| **Python Environment** | Python `{escape_markdown_cell(card['python_version'])}` on `{escape_markdown_cell(card['operating_system'])}` |",
+                f"| **Evaluation Timestamp (UTC)** | {markdown_code(card['evaluation_timestamp'])} |",
+                f"| **Python Environment** | Python {markdown_code(card['python_version'])} on {markdown_code(card['operating_system'])} |",
                 f"| **OpenBench AI Version** | `v{escape_markdown_cell(card['openbench_version'])}` |",
-                f"| **Normalization Config** | `{escape_markdown_cell(norm_summary)}` |",
+                f"| **Normalization Config** | {markdown_code(norm_summary)} |",
                 f"| **Number of Test Cases** | {card['number_of_test_cases']} total ({card['evaluated_test_cases']} evaluated, {card['missing_responses']} missing) |",
                 f"| **Aggregate Results** | {results_str} |",
                 "",
@@ -310,15 +337,18 @@ class ReportGenerator:
     @staticmethod
     def to_markdown(result: EvaluationResult) -> str:
         """Generate a comprehensive human-readable Markdown report for an EvaluationResult."""
+        def code(value: Any) -> str:
+            return markdown_code(value, in_table=False)
+
         ds = result.dataset_summary
         lines: list[str] = [
-            f"# OpenBench AI Evaluation Report: {result.model_name} (v{result.model_version})",
+            f"# OpenBench AI Evaluation Report: {_markdown_line(result.model_name)} (v{_markdown_line(result.model_version)})",
             "",
             "## Evaluation Summary",
             "",
-            f"- **Evaluation ID**: `{result.evaluation_id}`",
-            f"- **Model**: `{result.model_name}` (version `{result.model_version}`, provider `{result.model_provider}`)",
-            f"- **Dataset**: `{ds.get('name', 'unknown')}` (version `{ds.get('version', '0.1.0')}`)",
+            f"- **Evaluation ID**: {code(result.evaluation_id)}",
+            f"- **Model**: {code(result.model_name)} (version {code(result.model_version)}, provider {code(result.model_provider)})",
+            f"- **Dataset**: {code(ds.get('name', 'unknown'))} (version {code(ds.get('version', '0.1.0'))})",
             f"- **Evaluation Timestamp**: `{result.evaluation_timestamp}`",
             f"- **OpenBench AI Version**: `v{result.project_version}`",
             f"- **Test Cases Evaluated**: {result.evaluated_items_count} / {result.total_dataset_items} "
@@ -337,17 +367,17 @@ class ReportGenerator:
                 "",
                 "## Dataset Details",
                 "",
-                f"- **Source Path**: `{file_name(ds.get('source_path', 'unknown'))}`",
-                f"- **SHA-256 Checksum**: `{ds.get('checksum', 'unknown')}`",
+                f"- **Source Path**: {code(file_name(ds.get('source_path', 'unknown')))}",
+                f"- **SHA-256 Checksum**: {code(ds.get('checksum', 'unknown'))}",
                 f"- **Total Records**: {ds.get('total_records', 0)}",
-                f"- **Categories**: {', '.join(f'`{k}` ({v})' for k, v in ds.get('categories', {}).items()) or 'N/A'}",
-                f"- **Difficulty Breakdown**: {', '.join(f'`{k}` ({v})' for k, v in ds.get('difficulties', {}).items()) or 'N/A'}",
+                f"- **Categories**: {', '.join(f'{code(k)} ({v})' for k, v in ds.get('categories', {}).items()) or 'N/A'}",
+                f"- **Difficulty Breakdown**: {', '.join(f'{code(k)} ({v})' for k, v in ds.get('difficulties', {}).items()) or 'N/A'}",
                 "",
                 "## Model Details",
                 "",
-                f"- **Model Name**: `{result.model_name}`",
-                f"- **Model Version**: `{result.model_version}`",
-                f"- **Model Provider**: `{result.model_provider}`",
+                f"- **Model Name**: {code(result.model_name)}",
+                f"- **Model Version**: {code(result.model_version)}",
+                f"- **Model Provider**: {code(result.model_provider)}",
                 f"- **Evaluated Items**: {result.evaluated_items_count}",
                 f"- **Missing Responses**: {result.missing_responses_count}",
                 f"- **Unknown Response IDs Ignored**: {len(result.unknown_response_ids)}",
@@ -362,7 +392,7 @@ class ReportGenerator:
         for m_name, agg in result.aggregate_results.items():
             pct = agg.score * 100.0
             lines.append(
-                f"| `{escape_markdown_cell(m_name)}` | `{escape_markdown_cell(agg.metric_version)}` | "
+                f"| {markdown_code(m_name)} | {markdown_code(agg.metric_version)} | "
                 f"{agg.score:.4f} | {pct:.2f}% | "
                 f"{agg.passed_items} | {agg.evaluated_items} | {agg.total_items} |"
             )
@@ -371,7 +401,7 @@ class ReportGenerator:
         if result.category_breakdown:
             lines.extend(["", "## Category-Wise Breakdown", ""])
             header = "| Category | Evaluated / Total | Missing | " + " | ".join(
-                f"`{escape_markdown_cell(m)}`" for m in metric_cols
+                markdown_code(m) for m in metric_cols
             ) + " |"
             sep = "| :--- | ---: | ---: | " + " | ".join("---:" for _ in metric_cols) + " |"
             lines.extend([header, sep])
@@ -383,14 +413,14 @@ class ReportGenerator:
                     for m in metric_cols
                 ]
                 lines.append(
-                    f"| `{escape_markdown_cell(cat_name)}` | {c_info['evaluated_items']} / {c_info['total_items']} | "
+                    f"| {markdown_code(cat_name)} | {c_info['evaluated_items']} / {c_info['total_items']} | "
                     f"{c_info['missing_items']} | " + " | ".join(m_cells) + " |"
                 )
 
         if result.difficulty_breakdown:
             lines.extend(["", "## Difficulty-Wise Breakdown", ""])
             header = "| Difficulty | Evaluated / Total | Missing | " + " | ".join(
-                f"`{escape_markdown_cell(m)}`" for m in metric_cols
+                markdown_code(m) for m in metric_cols
             ) + " |"
             sep = "| :--- | ---: | ---: | " + " | ".join("---:" for _ in metric_cols) + " |"
             lines.extend([header, sep])
@@ -402,7 +432,7 @@ class ReportGenerator:
                     for m in metric_cols
                 ]
                 lines.append(
-                    f"| `{escape_markdown_cell(diff_name)}` | {d_info['evaluated_items']} / {d_info['total_items']} | "
+                    f"| {markdown_code(diff_name)} | {d_info['evaluated_items']} / {d_info['total_items']} | "
                     f"{d_info['missing_items']} | " + " | ".join(m_cells) + " |"
                 )
 
@@ -411,7 +441,7 @@ class ReportGenerator:
         if result.warnings:
             lines.extend(["", "## Warnings", ""])
             for warn in result.warnings:
-                lines.append(f"- **Warning**: {redact_sensitive_data(warn)}")
+                lines.append(f"- **Warning**: {_markdown_line(redact_sensitive_data(warn))}")
 
         if result.statistics:
             lines.extend(ReportGenerator._statistics_markdown(result.statistics))
@@ -436,7 +466,7 @@ class ReportGenerator:
         from openbench.reporting_v040 import MD_DISPLAY_LIMIT
 
         answers = marks_by_metric(result)[summary["metric"]]
-        judge = f" by `{escape_markdown_cell(summary['judge'])}`" if summary["judge"] else ""
+        judge = f" by {markdown_code(summary['judge'], in_table=False)}" if summary["judge"] else ""
         counts = [f"{summary['solved']} solved", f"{summary['not_solved']} not solved"]
         if summary["no_result"]:
             counts.append(f"{summary['no_result']} with no result, because a point that decides it couldn't be marked")
@@ -472,7 +502,7 @@ class ReportGenerator:
         for task_id, marks in ranked[:MD_DISPLAY_LIMIT]:
             solved = {True: "Solved", False: "Not solved", None: "No result"}[marks["solved"]]
             lines.append(
-                f"| `{escape_markdown_cell(task_id)}` | {solved} | {marks['marks_earned']} of {marks['marks_available']} | "
+                f"| {markdown_code(task_id)} | {solved} | {marks['marks_earned']} of {marks['marks_available']} | "
                 f"{'; '.join(ReportGenerator._reasons(marks))} |"
             )
         if len(ranked) > MD_DISPLAY_LIMIT:
@@ -521,7 +551,7 @@ class ReportGenerator:
         for name, block in stats.get("metrics", {}).items():
             h, e = block.get("headline", {}), block.get("evaluated_only", {})
             lines.append(
-                f"| `{escape_markdown_cell(name)}` | {_f(h.get('estimate'))} | [{_f(h.get('lower'))}, {_f(h.get('upper'))}] | "
+                f"| {markdown_code(name)} | {_f(h.get('estimate'))} | [{_f(h.get('lower'))}, {_f(h.get('upper'))}] | "
                 f"{h.get('sample_count')} | {_f(e.get('estimate'))} | [{_f(e.get('lower'))}, {_f(e.get('upper'))}] | {e.get('sample_count')} |"
             )
         lines.extend(["", f"_{stats.get('interpretation', '')}_"])
@@ -535,7 +565,7 @@ class ReportGenerator:
             "",
             "## Comparison Summary",
             "",
-            f"- **Dataset**: `{comparison.dataset_name}` ({comparison.total_dataset_items} test cases)",
+            f"- **Dataset**: {markdown_code(comparison.dataset_name, in_table=False)} ({comparison.total_dataset_items} test cases)",
             f"- **Models Compared**: {len(comparison.models)}",
             f"- **Metrics Evaluated**: {', '.join(f'`{m}`' for m in comparison.metrics_compared)}",
             f"- **Comparison Timestamp**: `{comparison.comparison_timestamp}`",
@@ -556,7 +586,7 @@ class ReportGenerator:
             "Exact Match",
             "Accuracy",
             "Keyword Coverage",
-            *[f"`{escape_markdown_cell(m)}`" for m in extra_metrics],
+            *[markdown_code(m) for m in extra_metrics],
         ]
         if comparison.weights_used is not None:
             headers.append("User-Weighted Score")
@@ -585,8 +615,8 @@ class ReportGenerator:
                 else "N/A"
             )
             row_cells = [
-                f"`{escape_markdown_cell(entry.model_name)}`",
-                f"`{escape_markdown_cell(entry.model_version)}`",
+                markdown_code(entry.model_name),
+                markdown_code(entry.model_version),
                 f"{entry.evaluated_items} / {entry.total_dataset_items}",
                 str(entry.missing_responses_count),
                 em,
@@ -614,10 +644,10 @@ class ReportGenerator:
 
         for m_name, leader in comparison.highest_by_metric.items():
             pct = leader.highest_score * 100.0
-            models_str = ", ".join(f"`{escape_markdown_cell(m)}`" for m in leader.leading_models)
+            models_str = ", ".join(markdown_code(m) for m in leader.leading_models)
             margin_str = f"+{leader.score_margin:.4f}" if not (len(leader.leading_models) > 1) else "Tie (0.0000)"
             lines.append(
-                f"| `{escape_markdown_cell(m_name)}` | {leader.highest_score:.4f} | {pct:.2f}% | {margin_str} | {models_str} |"
+                f"| {markdown_code(m_name)} | {leader.highest_score:.4f} | {pct:.2f}% | {margin_str} | {models_str} |"
             )
 
         missed = compare_missed_points([(entry.model_name, entry.checklist_points) for entry in comparison.models])
@@ -632,12 +662,12 @@ class ReportGenerator:
         if comparison.relative_performance:
             lines.extend(["", "## Relative Performance Summary", ""])
             for summary_line in comparison.relative_performance:
-                lines.append(f"- {summary_line}")
+                lines.append(f"- {_markdown_line(summary_line)}")
 
         if comparison.warnings:
             lines.extend(["", "## Warnings", ""])
             for warn in comparison.warnings:
-                lines.append(f"- **Warning**: {redact_sensitive_data(warn)}")
+                lines.append(f"- **Warning**: {_markdown_line(redact_sensitive_data(warn))}")
 
         lines.extend(
             [

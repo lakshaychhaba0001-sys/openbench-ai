@@ -294,17 +294,19 @@ def resolve_env_credential(env_var_name: str | None) -> str | None:
     return os.environ.get(clean_name)
 
 
-_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+#: Some versions of spreadsheet programs also read the wide signs as a formula.
+_CSV_FORMULA_START = re.compile("[\t\r]|\n*[=+\\-@\uff1d\uff0b\uff0d\uff20]")
 
 
 def csv_safe(value: Any) -> Any:
     """Neutralise spreadsheet formula injection in one CSV cell (v0.4.0).
 
-    Text that starts with ``=``, ``+``, ``-``, ``@``, a tab or a carriage return is prefixed
+    Text that starts with ``=``, ``+``, ``-``, ``@``, a tab or a carriage return is prefixed (since
+    v0.6.0 also with the wide forms of these signs, and with line feeds in front of a sign)
     with ``'`` so spreadsheet applications treat it as text. Numbers (including text that is
     a plain finite number such as ``-273.15``) and non-string values are returned unchanged.
     """
-    if not isinstance(value, str) or not value or not value.startswith(_CSV_FORMULA_PREFIXES):
+    if not isinstance(value, str) or not value or not _CSV_FORMULA_START.match(value):
         return value
     try:
         number = float(value)
