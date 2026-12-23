@@ -994,7 +994,7 @@ def suite_report(
     payload["warnings"] += _suite_warnings(test, runs)
     payload["suite"] = {
         "name": test.suite.name,
-        "file": str(test.suite.path),
+        "file": test.suite.path.name,
         "fingerprint": test.fingerprint,
         "experiment_id": runs.experiment_id,
         "started_at": runs.started_at.isoformat(timespec="seconds"),
