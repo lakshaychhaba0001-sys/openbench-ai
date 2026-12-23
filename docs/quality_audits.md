@@ -51,6 +51,19 @@ This is **not semantic duplicate detection**, and a high score is not proof of d
 - A note can only attach a classification to a DQ007 finding, or add a DQ010 or DQ011 finding.
 - Notes never suppress or alter heuristic findings; a test checks this.
 
+### Checklists
+
+*New in v0.6.0.* `validate-dataset` refuses a broken [checklist](checklists.md). These two checks point out
+one that loads but is probably a mistake:
+
+| Check | Severity | Rule |
+| --- | --- | --- |
+| DQ016 | warning | Two or more points of one checklist have the same text, after the normalisation of DQ002. The same thing then counts more than once. If one of them is an `avoid` point and another isn't, no answer can keep both. |
+| DQ017 | info | A checklist has only one point, so it can't show partial marks. |
+
+Tasks that have the same checklist get one finding together, for example when they share
+`ALL.checklist.md` in a [task folder](task_folders.md). It lists all their record IDs.
+
 ### Semantic near-duplicates (v0.5.0)
 
 `--near-duplicate-method semantic` adds an embedding pass (needs the `semantic` extra and a
