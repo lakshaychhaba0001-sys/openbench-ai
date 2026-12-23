@@ -24,8 +24,8 @@ A real run costs money. It needs prices for all three models and ``--max-cost``:
         --output trial
 
 Every answer is saved as soon as it arrives. If a run stops, the same command carries on where it
-stopped and never pays for an answer twice. The report is ``report.md``, and the raw numbers are in
-``results.json``.
+stopped and never asks for a saved answer again. The report is ``report.md``, and the raw numbers are
+in ``results.json``. The README beside the briefs says what ``--max-cost`` can't promise.
 
 Exit codes: 0 the trial is complete, whatever it found; 1 it isn't complete; 2 wrong options.
 """
@@ -33,6 +33,7 @@ Exit codes: 0 the trial is complete, whatever it found; 1 it isn't complete; 2 w
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -40,7 +41,8 @@ import random
 import re
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import median
@@ -68,7 +70,7 @@ from openbench.estimate import (  # noqa: E402
 )
 from openbench.evaluator import Evaluator, ModelResponseSet, ResponseItem  # noqa: E402
 from openbench.exceptions import OpenBenchError  # noqa: E402
-from openbench.execution import ExecutionConfig, ExecutionEngine  # noqa: E402
+from openbench.execution import ExecutionConfig, ExecutionEngine, RetryPolicy  # noqa: E402
 from openbench.metrics.checklist_judge import ChecklistMetric  # noqa: E402
 from openbench.performance import (  # noqa: E402
     PricingConfig,
@@ -431,11 +433,21 @@ class Model:
         return f"{self.adapter.provider_name}/{self.adapter.model_name}"
 
 
-def read_answers(path: Path) -> dict[str, dict[str, ResponseItem]]:
-    """Read the saved answers, by role and then by task."""
-    answers: dict[str, dict[str, ResponseItem]] = {}
+@dataclass(frozen=True)
+class Saved:
+    """What ``answers.jsonl`` holds. It has a line for every request, also for those that failed."""
+
+    #: By role and then by task.
+    answers: dict[str, dict[str, ResponseItem]]
+    #: The role and the task of each request without a usable answer. It may still be billed.
+    failed: list[tuple[str, str]]
+
+
+def read_answers(path: Path) -> Saved:
+    """Read every saved request."""
+    saved = Saved({}, [])
     if not path.exists():
-        return answers
+        return saved
     text = path.read_text(encoding="utf-8")
     whole, _, torn = text.rpartition("\n")
     if torn:  # the last line was cut off when the program stopped
@@ -443,11 +455,14 @@ def read_answers(path: Path) -> dict[str, dict[str, ResponseItem]]:
     for number, line in enumerate(whole.split("\n") if whole else [], start=1):
         try:
             row = json.loads(line)
+            if row["answer"] is None:
+                saved.failed.append((row["role"], row["id"]))
+                continue
             item = ResponseItem(row["id"], row["answer"], 1000.0 * row["seconds"], row["tokens"])
-            answers.setdefault(row["role"], {})[item.id] = item
+            saved.answers.setdefault(row["role"], {})[item.id] = item
         except (ValueError, KeyError, TypeError) as exc:
             raise TrialStoppedError(f"{path.name}, line {number} can't be read: {exc!r}") from None
-    return answers
+    return saved
 
 
 def usable_tokens(item: ResponseItem) -> bool:
@@ -455,10 +470,57 @@ def usable_tokens(item: ResponseItem) -> bool:
     return all(isinstance(usage.get(name), int) for name in ("prompt_tokens", "completion_tokens"))
 
 
+def saving_every_request(model: Model, path: Path) -> BaseModelAdapter:
+    """A copy of the model's adapter that writes a line for each request as soon as it ends.
+
+    A failed or timed-out request is saved too, because the provider may bill it. This is done here
+    and not in the engine's callback, which only hears of a section once, after its last attempt.
+    """
+    adapter = copy.copy(model.adapter)
+    lock = threading.Lock()
+
+    def save(record: DatasetRecord, **result: Any) -> None:
+        with lock, path.open("a", encoding="utf-8", newline="\n") as file:
+            file.write(json.dumps({"role": model.role, "id": record.id, **result}, ensure_ascii=False) + "\n")
+
+    def generate_one(record: DatasetRecord) -> ResponseItem:
+        start = time.perf_counter()
+        try:
+            item = model.adapter.generate_one(record)
+        except BaseException as exc:  # also Ctrl+C: the request was sent
+            save(record, answer=None, problem=sanitize_error_message(str(exc)) or type(exc).__name__)
+            raise
+        if not usable_tokens(item):
+            save(record, answer=None, problem="no token counts")
+            return item
+        milliseconds = item.latency_ms
+        if milliseconds is None:
+            milliseconds = round((time.perf_counter() - start) * 1000.0, 3)
+        save(record, answer=item.response, seconds=milliseconds / 1000.0, tokens=item.token_usage)
+        return item
+
+    adapter.generate_one = generate_one  # type: ignore[method-assign]
+    return adapter
+
+
+def check_length(model: Model, answers: Mapping[str, ResponseItem]) -> None:
+    """Stop when an answer is longer than allowed: then no cost can be worked out beforehand."""
+    limit = model.adapter.generation_config.max_tokens
+    for item in answers.values():
+        used = (item.token_usage or {})["completion_tokens"]
+        if used > limit:
+            raise TrialStoppedError(
+                f"{model.name} used {used:,} output tokens for {item.id}, and --max-tokens is {limit:,}. This "
+                "provider doesn't keep to the limit, so what the trial costs can't be limited either. Some "
+                "providers don't count thinking. Choose another model or provider."
+            )
+
+
 def write_sections(
     model: Model, dataset: Dataset, saved: Mapping[str, ResponseItem], path: Path, config: ExecutionConfig
 ) -> dict[str, ResponseItem]:
-    """Get every answer that isn't saved yet, saving each one as it arrives."""
+    """Get every answer that isn't saved yet."""
+    check_length(model, saved)
     stop = threading.Event()
     problems: list[str] = []
     failures = 0
@@ -466,31 +528,28 @@ def write_sections(
     if todo:
         print(f"{model.name}: writing {todo} section(s)", file=sys.stderr)
 
-    def keep(item: ResponseItem | None, telemetry: Any) -> None:
+    def look(item: ResponseItem | None, telemetry: Any) -> None:
         nonlocal failures
         if item is None:
             failures += 1
             problems.append(f"{telemetry.record_id}: {telemetry.error_message}")
             if failures >= STOP_AFTER_FAILURES:
                 stop.set()
-            return
-        if not usable_tokens(item):
+        elif not usable_tokens(item):
             problems.append(f"{item.id}: the provider doesn't say how many tokens it used, so there is no cost")
             stop.set()
-            return
-        row = {"role": model.role, "id": item.id, "seconds": item.latency_ms / 1000.0,
-               "tokens": item.token_usage, "answer": item.response}
-        with path.open("a", encoding="utf-8", newline="\n") as file:
-            file.write(json.dumps(row, ensure_ascii=False) + "\n")
+        elif (item.token_usage or {})["completion_tokens"] > model.adapter.generation_config.max_tokens:
+            stop.set()  # check_length says why
 
     # No response cache: a cached answer has a time of 0, and time is measured here.
-    engine = ExecutionEngine(model.adapter, config, ResponseCache(enabled=False))
+    engine = ExecutionEngine(saving_every_request(model, path), config, ResponseCache(enabled=False))
     try:
-        engine.execute_dataset(dataset, dict(saved), stop, keep)
+        engine.execute_dataset(dataset, dict(saved), stop, look)
     except RuntimeError:
         if not stop.is_set():  # the engine raises this for the requests it had to cancel
             raise
-    answers = read_answers(path).get(model.role, {})
+    answers = read_answers(path).answers.get(model.role, {})
+    check_length(model, answers)
     missing = [record.id for record in dataset.records if record.id not in answers]
     if missing:
         raise TrialStoppedError(
@@ -529,20 +588,27 @@ def mark_sections(
 
 def run_trial(
     jobs: Sequence[Job], models: Sequence[Model], judge: Model, folder: Path, config: ExecutionConfig,
-    judge_config: ExecutionConfig,
+    check_limit: Callable[[Saved], None],
 ) -> dict[str, Any]:
-    """Run whatever isn't done yet, apply the test and return everything that was measured."""
+    """Run whatever isn't done yet, apply the test and return everything that was measured.
+
+    ``check_limit`` is called before each model and before the judge, with everything used so far.
+    """
     dataset = dataset_of(jobs)
     path = folder / "answers.jsonl"
     # Both models write first. The judge only starts when there is something to compare.
-    answers = {model.role: write_sections(model, dataset, read_answers(path).get(model.role, {}), path, config)
-               for model in models}
+    answers = {}
+    for model in models:
+        saved = read_answers(path)
+        check_limit(saved)
+        answers[model.role] = write_sections(model, dataset, saved.answers.get(model.role, {}), path, config)
+    check_limit(read_answers(path))
     rows: list[dict[str, Any]] = []
     replays: dict[str, list[Replay]] = {}
     marking, cut_off = {}, {}
     for model in models:
         shares, marking[model.name] = mark_sections(
-            judge, model, dataset, answers[model.role], folder, judge_config
+            judge, model, dataset, answers[model.role], folder, config
         )
         measured: dict[str, list[Measured]] = {}
         cut_off[model.name] = 0
@@ -731,19 +797,32 @@ def trial_cost(model: Need, judge: Need, models: Sequence[Model], *, most: bool)
             + 2 * judge.cost(marker.pricing, most=most))
 
 
-def most_left(jobs: Sequence[Job], models: Sequence[Model], judge: Need,
-              saved: Mapping[str, Mapping[str, ResponseItem]]) -> float:
-    """The most the whole trial can cost: what the saved answers cost, and the ceiling for the rest."""
+def most_left(jobs: Sequence[Job], models: Sequence[Model], judge: Need, saved: Saved) -> float:
+    """The most the whole trial can cost.
+
+    Saved answers count as they were, and everything else at the most it can cost. That includes
+    requests that failed, because a provider may bill an answer that came too late.
+    """
+    records = {record.id: record for job in jobs for record in job.records}
     total = 2 * judge.cost(models[2].pricing, most=True)
     for model in models[:2]:
-        done = saved.get(model.role, {})
-        for record in (record for job in jobs for record in job.records):
-            usage = (done[record.id].token_usage or {}) if record.id in done else {
-                "prompt_tokens": estimate_local_tokens(record.prompt),
-                "completion_tokens": model.adapter.generation_config.max_tokens,
-            }
-            total += (usage["prompt_tokens"] * model.pricing.prompt_cost_per_1k_tokens
-                      + usage["completion_tokens"] * model.pricing.completion_cost_per_1k_tokens) / 1000.0
+        prices, limit = model.pricing, model.adapter.generation_config.max_tokens
+
+        def cost(tokens_in: int, tokens_out: int, prices: PricingConfig = prices) -> float:
+            return (tokens_in * prices.prompt_cost_per_1k_tokens
+                    + tokens_out * prices.completion_cost_per_1k_tokens) / 1000.0
+
+        most = {name: cost(estimate_local_tokens(record.prompt), limit) for name, record in records.items()}
+        total += sum(most[name] for role, name in saved.failed if role == model.role)
+        done = saved.answers.get(model.role, {})
+        for name in records:
+            if name not in done:
+                total += most[name]
+                continue
+            usage = done[name].token_usage or {}
+            total += cost(usage["prompt_tokens"], usage["completion_tokens"])
+            # The judge's part above assumes that it reads an answer as long as allowed.
+            total -= (limit - usage["completion_tokens"]) * models[2].pricing.prompt_cost_per_1k_tokens / 1000.0
     return total
 
 
@@ -962,19 +1041,29 @@ def run(args: argparse.Namespace) -> int:
     if paid and args.max_cost is None:
         raise TrialError(f"--max-cost is needed, because {paid[0]} can cost money. Look at --dry-run first.")
     settings = settings_of(args, jobs, models)
-    if args.max_cost is not None:
-        saved = read_answers(args.output / "answers.jsonl")
+
+    def over_the_limit(saved: Saved) -> str | None:
+        if args.max_cost is None:
+            return None
         ceiling = most_left(jobs, models, judge_need, saved)
-        if ceiling > args.max_cost:
-            raise TrialError(
-                f"The trial could cost up to {ceiling:.2f} {models[0].pricing.currency}, which is more than "
-                f"--max-cost {args.max_cost:g}. No request was made. This counts every answer at --max-tokens; "
-                "--dry-run shows what to expect."
-            )
+        if ceiling <= args.max_cost:
+            return None
+        failed = f" {len(saved.failed)} failed request(s) are in it, because they may be billed." if saved.failed else ""
+        return (f"The trial could cost up to {ceiling:.2f} {models[0].pricing.currency}, which is more than "
+                f"--max-cost {args.max_cost:g}. This counts every missing answer at --max-tokens.{failed}")
+
+    def check_limit(saved: Saved) -> None:
+        if problem := over_the_limit(saved):
+            raise TrialStoppedError(f"{problem} The answers so far are saved. To carry on, use a higher --max-cost.")
+
+    if problem := over_the_limit(read_answers(args.output / "answers.jsonl")):
+        raise TrialError(f"{problem} No request was made now. --dry-run shows what to expect.")
     open_folder(args.output, settings)
     config = ExecutionConfig(timeout_seconds=args.timeout, concurrency=args.concurrency,
-                             max_requests_per_minute=args.max_requests_per_minute)
-    results = run_trial(jobs, models[:2], models[2], args.output, config, config)
+                             max_requests_per_minute=args.max_requests_per_minute,
+                             # An answer that came too late may be billed, and would be late again.
+                             retry_policy=RetryPolicy(retry_on_timeouts=False))
+    results = run_trial(jobs, models[:2], models[2], args.output, config, check_limit)
     report = render(results)
     write_text(args.output / "results.json", json.dumps(results, indent=2, ensure_ascii=False) + "\n")
     write_text(args.output / "report.md", report)

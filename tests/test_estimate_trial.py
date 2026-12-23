@@ -277,6 +277,14 @@ class Fake(BaseModelAdapter):
     broken: set[str] = set()
     no_tokens = False
     judge_skips: set[str] = set()
+    #: Output tokens of every answer, if not those of the invented one.
+    tokens_out: int | None = None
+    #: How many times each section comes after the timeout, although it is billed.
+    late = 0
+    #: Sections that fail once for each model.
+    flaky: set[str] = set()
+    #: What the two models billed, in thousandths.
+    bill: list[float] = []
 
     def generate_one(self, record):
         Fake.asked.append((self.model_name, record.id))
@@ -288,13 +296,23 @@ class Fake(BaseModelAdapter):
         if record.id in Fake.broken:
             raise ValueError("no such model")
         answer = trial.InventedModel("pass", self.model_name == "m2").generate_one(record)
-        return ResponseItem(record.id, answer.response, answer.latency_ms, None if Fake.no_tokens else answer.token_usage)
+        usage = dict(answer.token_usage)
+        limit = self.generation_config.max_tokens
+        usage["completion_tokens"] = Fake.tokens_out or min(limit, usage["completion_tokens"])
+        tries = Fake.asked.count((self.model_name, record.id))
+        if tries == 1 and record.id in Fake.flaky:
+            raise RuntimeError("broken line")
+        Fake.bill.append(usage["prompt_tokens"] * 0.002 + usage["completion_tokens"] * 0.01)
+        if tries <= Fake.late:
+            raise TimeoutError("timed out")
+        return ResponseItem(record.id, answer.response, answer.latency_ms, None if Fake.no_tokens else usage)
 
 
 @pytest.fixture
 def paid(tmp_path, monkeypatch):
     monkeypatch.setattr(trial, "create_provider", lambda provider, **options: Fake(**options))
-    for name, value in (("asked", []), ("broken", set()), ("no_tokens", False), ("judge_skips", set())):
+    for name, value in (("asked", []), ("broken", set()), ("no_tokens", False), ("judge_skips", set()),
+                        ("tokens_out", None), ("late", 0), ("flaky", set()), ("bill", [])):
         monkeypatch.setattr(Fake, name, value)
     prices = tmp_path / "prices.json"
     rate = {"prompt_cost_per_1k_tokens": 0.002, "completion_cost_per_1k_tokens": 0.01}
@@ -366,12 +384,75 @@ def test_saved_answers_count_towards_the_limit(paid, tmp_path):
     models = [trial.Model(role, Fake(name, generation_config=GenerationConfig(max_tokens=4096)), PRICES)
               for role, name in (("a", "m1"), ("b", "m2"), ("judge", "judge"))]
     judge_need = trial.needs(JOBS, 4096, 1024)[1]
-    nothing = trial.most_left(JOBS, models, judge_need, {})
+    nothing = trial.most_left(JOBS, models, judge_need, trial.Saved({}, []))
     everything = trial.most_left(JOBS, models, judge_need, trial.read_answers(tmp_path / "out/answers.jsonl"))
-    spent = sum(row["input_tokens"] * 0.002 + row["output_tokens"] * 0.01 for row in json.loads(
-        (tmp_path / "out/results.json").read_text(encoding="utf-8"))["sections"]) / 1000
-    assert everything == pytest.approx(spent + 2 * judge_need.cost(PRICES, most=True))
+    rows = json.loads((tmp_path / "out/results.json").read_text(encoding="utf-8"))["sections"]
+    out = sum(row["output_tokens"] for row in rows)
+    spent = (sum(row["input_tokens"] for row in rows) * 0.002 + out * 0.01) / 1000
+    prompts = 2 * (judge_need.most_input - 120 * 4096)
+    judging = ((prompts + out) * 0.002 + 240 * 1024 * 0.01) / 1000
+    assert everything == pytest.approx(spent + judging)
     assert everything < nothing
+
+    # A failed request counts at the most it can cost.
+    failed = [("a", JOBS[0].records[0].id)] * 3
+    more = trial.most_left(JOBS, models, judge_need, trial.Saved({}, failed))
+    prompt = trial.estimate_local_tokens(JOBS[0].records[0].prompt)
+    assert more - nothing == pytest.approx(3 * (prompt * 0.002 + 4096 * 0.01) / 1000)
+
+
+def _billed() -> float:
+    return sum(Fake.bill) / 1000
+
+
+def test_a_provider_that_ignores_max_tokens_is_stopped_after_one_answer(paid, capsys):
+    """It doesn't count thinking: 12,000 tokens for each answer would cost twice the limit."""
+    Fake.tokens_out = 12_000
+    for _ in range(2):  # the second run sees the saved answer and asks nothing
+        assert trial.main([*paid, "--max-cost", "15"]) == 1
+        assert "doesn't keep to the limit" in capsys.readouterr().err
+        assert len(Fake.asked) == 1
+    assert _billed() < 0.13
+
+
+def test_answers_that_come_too_late_never_add_up_to_more_than_the_limit(paid, tmp_path, capsys):
+    """Each section is written and billed twice after the timeout, before it arrives in time."""
+    Fake.tokens_out = 4096
+    Fake.late = 2
+    codes = []
+    while not codes or codes[-1] == 1:
+        before = len(Fake.asked)
+        codes.append(trial.main([*paid, "--max-cost", "17"]))
+        asked = Fake.asked[before:]
+        assert len(set(asked)) == len(asked)  # one attempt after a timeout, not three
+        assert len(codes) < 100
+    assert codes[0] == 1 and codes[-1] == 2
+    assert "could cost up to" in capsys.readouterr().err
+    assert _billed() <= 17
+    saved = trial.read_answers(tmp_path / "out/answers.jsonl")
+    assert len(saved.failed) + sum(map(len, saved.answers.values())) == len(Fake.asked)
+
+
+def test_the_limit_is_checked_again_before_the_judge(paid, capsys):
+    model, judge = trial.needs(JOBS, 4096, 1024)
+    rates = [trial.Model("x", Fake("x"), PRICES)] * 3
+    Fake.tokens_out = 4096  # as long as allowed, so nothing is saved up for the failures
+    Fake.flaky = {JOBS[0].records[0].id}
+    limit = trial.trial_cost(model, judge, rates, most=True) + 0.01
+    assert trial.main([*paid, "--max-cost", str(limit)]) == 1
+    error = capsys.readouterr().err
+    assert "1 failed request(s) are in it" in error and "higher --max-cost" in error
+    assert {name for name, _ in Fake.asked} == {"m1"}
+    assert trial.main([*paid, "--max-cost", str(limit + 0.05)]) == 1  # m2 fails once as well
+    assert "2 failed request(s) are in it" in capsys.readouterr().err
+    assert "judge" not in {name for name, _ in Fake.asked}
+
+
+def test_paid_answers_are_kept_when_several_requests_run_and_one_stops_the_rest(paid, tmp_path):
+    Fake.broken = {record.id for job in JOBS[1:] for record in job.records}
+    assert trial.main([*paid, "--max-cost", "50", "--concurrency", "4"]) == 1
+    saved = trial.read_answers(tmp_path / "out/answers.jsonl")
+    assert len(saved.answers["a"]) + len(saved.failed) == len(Fake.asked)
 
 
 def test_a_provider_without_token_counts_is_stopped_after_one_request(paid, capsys):
