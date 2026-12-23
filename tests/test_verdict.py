@@ -683,8 +683,9 @@ def test_failed_requests_follow_the_same_rule():
     details = OutcomeDetails(reasons={"b": {f"t{t:04d}": "request_failed" for t in range(8, 28)}})
     payload = decide(outcomes, gap=0.1, details=details, **FAST)
     assert payload["sentences"][1:3] == [
-        "1 of a's 60 answers has no mark and 20 of b's 60 requests failed, and that could change the result.",
-        "What helps: have those answers marked by another judge or by people and send the failed requests again.",
+        "1 of a's 60 answers has no mark and 20 of b's 60 answers are missing, and that could change the result.",
+        "What helps: have those answers marked by another judge or by people and get the missing answers, for "
+        "example by sending failed requests again.",
     ]
 
 
@@ -793,6 +794,23 @@ def test_repetitions_without_a_mark_are_never_dropped_silently(make_arm):
     payload = decide(outcomes, gap=0.4, details=details, **FAST)
     assert "1 of b's 24 answers has no mark" in text(payload)
     assert payload["missing"]["by_model"]["b"]["tasks_open"] == 0
+
+
+def test_answers_made_elsewhere_that_leave_out_a_task_for_every_model(make_arm):
+    """A file with answers to some of the tasks only: nobody asked the others."""
+    arms = [make_arm("a", correct_answers(8, missing=(1, 2))), make_arm("b", correct_answers(8, missing=(1, 2, 3)))]
+    outcomes, details = outcomes_from_arms(arms, "exact_match")
+    assert details.reasons == {
+        "a": {"item_001": "not_asked", "item_002": "not_asked"},
+        "b": {"item_001": "not_asked", "item_002": "not_asked", "item_003": "request_failed"},
+    }
+    assert decide(outcomes, gap=0.4, details=details, **FAST)["missing"]["by_model"] == {
+        "b": {"answers": 6, "no_mark": 0, "request_failed": 1, "tasks_open": 1},
+    }
+    # In runs that OpenBench made, the same gaps are failed requests.
+    for arm in arms:
+        arm.run_records = [{"execution_origin": "provider_executed"}]
+    assert outcomes_from_arms(arms, "exact_match")[1].reasons["a"]["item_001"] == "request_failed"
 
 
 def test_not_asked_tasks_from_stored_runs(make_arm):

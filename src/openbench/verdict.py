@@ -162,7 +162,7 @@ def outcomes_from_arms(
     reasons: dict[str, dict[str, str]] = {}
     marks: dict[str, dict[str, float]] = {}
     answers: dict[str, dict[str, int]] = {}
-    left_alone = set(not_asked)
+    left_alone = set(not_asked) | _never_answered(arms)
     shared = set.intersection(*task_ids.values()) - left_alone
     show_marks = metric == "checklist_solved" and all(
         "checklist" in ev.aggregate_results for a in arms for ev in a.evaluations
@@ -207,6 +207,18 @@ def outcomes_from_arms(
         answers=answers,
         warnings=tuple(warnings),
     )
+
+
+def _never_answered(arms: Sequence[ComparisonArm]) -> set[str]:
+    """Tasks that no model has an answer for, when the answers were made elsewhere.
+
+    Such answers were pasted, imported or read from a file. A task that they leave out for every
+    model was most likely never asked. In a run by OpenBench, a missing answer is a failed request.
+    """
+    if any(run.get("execution_origin") == "provider_executed" for a in arms for run in a.run_records):
+        return set()
+    items = [i for a in arms for ev in a.evaluations for i in ev.individual_results]
+    return {i.id for i in items} - {i.id for i in items if i.status == "evaluated" and i.model_response is not None}
 
 
 def _check_metric(arms: Sequence[ComparisonArm], metric: str) -> None:
@@ -799,7 +811,8 @@ def _describe_missing(payload: Mapping[str, Any]) -> str:
             verb = "has" if count["no_mark"] == 1 else "have"
             parts.append(f"{count['no_mark']:,} of {names[a]}'s {count['answers']:,} answers {verb} no mark")
         if count[REQUEST_FAILED]:
-            parts.append(f"{count[REQUEST_FAILED]:,} of {names[a]}'s {count['answers']:,} requests failed")
+            verb = "is" if count[REQUEST_FAILED] == 1 else "are"
+            parts.append(f"{count[REQUEST_FAILED]:,} of {names[a]}'s {count['answers']:,} answers {verb} missing")
     return _join(parts)
 
 
@@ -810,7 +823,7 @@ def _describe_help(payload: Mapping[str, Any]) -> str:
     if any(c["no_mark"] for c in counts):
         steps.append("have those answers marked by another judge or by people")
     if any(c[REQUEST_FAILED] for c in counts):
-        steps.append("send the failed requests again")
+        steps.append("get the missing answers, for example by sending failed requests again")
     return f"What helps: {_join(steps)}."
 
 

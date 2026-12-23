@@ -247,7 +247,8 @@ if they hold however the missing results would have come out.
 
 What helps:
 
-- **Failed requests:** `openbench runs resume RUN` sends them again and keeps the other answers.
+- **Missing answers:** for failed requests, `openbench runs resume RUN` sends them again and keeps the
+  other answers. For answers from elsewhere, add the ones that are missing and import them again.
 - **Answers the judge couldn't mark:** use another judge, reword a point that it can't decide, or let
   people mark them. Asking the same judge again gives the same reply, because clear replies and unclear
   ones are both kept in its cache. Only a judge request that failed is sent again.
@@ -258,8 +259,10 @@ missing by chance. In invented tests of 100 tasks, where one model solves 85% an
 random, 64% with 5% and 25% with 10%. With 85% against 55% it was 100%, 95% and 74%. So get missing
 marks before you add tasks.
 
-Tasks that nobody was asked to mark, for example because people marked a random part, aren't missing
-in this sense. They say nothing about any model and are simply left out.
+Some tasks aren't missing in this sense, because nobody asked for a result: tasks outside the random
+part that people marked, or tasks that imported answers leave out for every model. They say nothing
+about any model and are simply left out. Tasks on which people are split, or that they left open, are
+left out too, and the page counts them.
 
 ## Three or more models
 
