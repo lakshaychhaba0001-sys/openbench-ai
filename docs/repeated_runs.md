@@ -115,6 +115,8 @@ openbench runs show grp_<id>
 openbench runs verify grp_<id> --quality-checks
 ```
 
+Before v0.6.0, `runs resume` stored the list of items as a filter in the repetitions that it filled in or finished, so `runs verify` called the group invalid. Such a group is now valid if its items and all other settings match, and a note names the repetitions that were filled in later.
+
 ## Variability analysis
 
 ```bash

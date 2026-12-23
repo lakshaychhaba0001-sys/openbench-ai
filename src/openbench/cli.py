@@ -3493,6 +3493,9 @@ def _verify_with_audit(args: argparse.Namespace, manager: ExperimentManager, che
         print(json.dumps({"integrity": check, "quality_audit": payload}, indent=2))
     else:
         print(f"Integrity [{args.run_id}]: {'VALID' if valid else 'INVALID'}")
+        if group:
+            for note in check["warnings"]:
+                print(f"  Note: {note}")
         _print_audit_summary(payload, args.run_id)
     if args.audit_output:
         audit_format = _format_from_output_extension(
