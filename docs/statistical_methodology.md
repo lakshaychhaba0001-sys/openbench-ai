@@ -622,7 +622,23 @@ A judge that marks like one more person would have been called different in 14.5
 
 **How many to mark.** `recommended_marked_tasks(total)`: 50 for up to 200 tasks, 100 for up to 500,
 150 for up to 1,000 and 300 above that. Each group gets the number that held up at its largest size.
-Above 5,000 tasks nothing was simulated.
+A check at 17 sizes from 20 to 10,000 tasks (255 set-ups, with the separate implementation below) gave:
+
+- from 120 to 2,000 tasks, 148 of 150 set-ups pass, and the other two reach 92.4%;
+- at 3,500 and 10,000 tasks, one model's rate goes down to 91.6%, and the difference stays at 93% or more;
+- below 100 tasks, the interval for one model's rate can be far too narrow when that model solves nearly
+  everything or nearly nothing. This is the usual weakness of a percentile interval when nearly all
+  results are alike, and marking more can't cure it. The difference holds up much better. With at
+  least 20 marked tasks, there is a warning when fewer than 5 of a model's marked tasks were solved
+  by people's marks, or fewer than 5 weren't. The worst set-ups:
+
+| All tasks | Marked | Lowest, one model | Lowest, difference |
+| --- | --- | --- | --- |
+| 20 | all | 62.5% | 94.2% |
+| 30 | all | 77.0% | 94.6% |
+| 50 | all | 91.0% | 94.2% |
+| 60 | 50 | 89.0% | 91.1% |
+| 75 | 50 | 90.0% | 93.4% |
 
 **Calibration.** The rule, fixed in advance: a 95% interval passes if it holds the true value in 93% to
 97% of 2,000 simulated tests, for each of two models and for their difference. A separate
