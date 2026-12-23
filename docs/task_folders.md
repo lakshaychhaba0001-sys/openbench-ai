@@ -97,8 +97,9 @@ that has no answer. The default metrics can't.
 - The task's ID is its file name without the ending. Spaces and every other character outside
   `a` to `z`, `A` to `Z`, digits, `.`, `_`, `-` and `:` become `-`. If two files end up with the same
   ID, the error names both.
-- A name with none of those letters or digits, such as one in Hindi, gets an ID like
-  `task-3f9a1c20`, made from the name. The same name always gives the same ID.
+- A name with other letters, such as `é` or Hindi ones, keeps its readable part and gets a short code
+  made from the whole name, as in `caf-850f7dc4` for `café`. With no readable part, the ID looks like
+  `task-3f9a1c20`. The same name always gives the same ID.
 - Tasks are read in the order of their IDs, so `10` comes before `2`. Write `02` if the order
   matters to you.
 - The category of every task is `tasks`.

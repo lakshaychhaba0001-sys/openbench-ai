@@ -174,11 +174,15 @@ def _classify(name: str) -> tuple[str, str] | None:
 
 
 def _record_id(task_name: str) -> str:
+    """Return the task's ID. A name that loses a letter gets a hash, so two of them stay apart."""
     record_id = _NOT_IN_ID.sub("-", task_name)
-    if record_id != task_name and not re.search(r"[A-Za-z0-9]", record_id):
-        # Nothing of a name in Hindi, for example, is left, so every such task would be '-'.
-        return f"task-{hashlib.sha256(task_name.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}"
-    return record_id
+    lost = (char for part in _NOT_IN_ID.findall(task_name) for char in part)
+    readable = re.search(r"[A-Za-z0-9]", record_id) is not None
+    # Letters, the marks that belong to them (as in Hindi) and digits of other scripts.
+    if record_id == task_name or (readable and not any(unicodedata.category(c)[0] in "LMN" for c in lost)):
+        return record_id
+    digest = hashlib.sha256(task_name.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+    return f"{record_id.strip('-') if readable else 'task'}-{digest}"
 
 
 def _decode(data: bytes) -> str:

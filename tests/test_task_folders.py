@@ -113,13 +113,15 @@ def test_ids_come_from_file_names(tmp_path) -> None:
         "10", "2", "My-refund-v2-", "a_b-c", "v1.2"]
 
 
-def test_names_without_usable_letters_get_their_own_stable_id(tmp_path) -> None:
+def test_names_that_lose_a_letter_get_their_own_stable_id(tmp_path) -> None:
     folder = _folder(tmp_path / "t", {
         "प्रश्न.md": "Q1", "प्रश्न.answer.md": "A", "उत्तर.md": "Q2", "उत्तर.answer.md": "A",
-        "प्रश्न 2.md": "Q3", "प्रश्न 2.answer.md": "A", "_.md": "Q4", "_.answer.md": "A"})
-    # Pinned: stored runs find their tasks by these IDs. The last two worked before and stay as they are.
+        "प्रश्न 2.md": "Q3", "प्रश्न 2.answer.md": "A", "उत्तर 2.md": "Q4", "उत्तर 2.answer.md": "A",
+        "_.md": "Q5", "_.answer.md": "A", "🙂.md": "Q6", "🙂.answer.md": "A", "१.md": "Q7", "१.answer.md": "A"})
+    # Pinned: stored runs find their tasks by these IDs.
     assert {r.prompt: r.id for r in DatasetLoader.load(folder)} == {
-        "Q1": "task-e973ff27", "Q2": "task-2f1c8a0d", "Q3": "-2", "Q4": "_"}
+        "Q1": "task-e973ff27", "Q2": "task-2f1c8a0d", "Q3": "2-5022c870", "Q4": "2-e12e11fd",
+        "Q5": "_", "Q6": "task-d06f1525", "Q7": "task-850240c0"}
     with pytest.raises(DatasetValidationError, match="already exists in प्रश्न"):
         write_task(folder, "task-e973ff27", "Q", answer="A")
     (folder / "उत्तर.answer.md").unlink()
@@ -137,7 +139,7 @@ def test_a_hash_id_does_not_depend_on_how_the_disk_stores_the_name(tmp_path, for
 def test_an_accented_name_gives_one_id_however_the_disk_stores_it(tmp_path, form) -> None:
     prompt, answer = (unicodedata.normalize(form, n) for n in ("café au lait.md", "café au lait.answer.md"))
     dataset = DatasetLoader.load(_folder(tmp_path / "t", {prompt: "Q", answer: "A"}))
-    assert [r.id for r in dataset] == ["caf-au-lait"]
+    assert [r.id for r in dataset] == ["caf-au-lait-7c413039"]
 
 
 def test_files_that_are_not_tasks_are_left_out(tmp_path) -> None:
