@@ -85,7 +85,7 @@ def test_each_outcome_matches_its_stored_example(tmp_path, outcome):
     manager, runs = build(tmp_path)
     review = ex.reviewed(manager, runs, tmp_path / "review") if people else None
     payload = ex.freeze(report(manager, runs, resamples=2000, review=review))
-    assert payload["outcome"] == outcome
+    assert payload["outcome"] == ("no_comparison" if outcome == "one_task" else outcome)
     if os.environ.get("OPENBENCH_WRITE_EXAMPLES"):
         for name, suffix in SUFFIX.items():
             (STORED / f"{outcome}.{suffix}").write_text(render_verdict(payload, name), encoding="utf-8", newline="\n")
@@ -101,7 +101,7 @@ def _words_of_html(page: str) -> str:
 
 
 def _words_of_markdown(text: str) -> str:
-    text = re.sub(r"^\|(---\|)+$", "", text.rpartition("\n\n[")[0], flags=re.M)
+    text = re.sub(r"^(\|(---\|)+|```(bash)?)$", "", text.rpartition("\n\n[")[0], flags=re.M)
     text = re.sub(r"^(#+|>|-) ", "", text, flags=re.M).replace("**", "")
     text = re.sub(r"(?<!\\)\|", " ", text)
     return " ".join(re.sub(r"\\([\\`*\[\]<|#>+=~-])", r"\1", text).split())
@@ -221,7 +221,7 @@ def test_tied_without_prices(tmp_path):
     assert payload["outcome"] == "tied" and payload["recommended"] is None
     page = render_verdict(payload, "markdown")
     assert "Add prices to see which one costs less." in page
-    assert "Cost of model-b: no prices." in page
+    assert "Cost of model-b: no price given." in page
 
 
 def test_a_partly_known_cost_never_picks_a_model(tmp_path):
@@ -247,7 +247,7 @@ def test_nothing_solved_and_everything_from_the_cache(tmp_path):
     ex.store_run(manager, tasks, "run_b1", ex.Invented("model-b", ex.replies(20, {1})))
     page = render_verdict(report(manager, ["run_a1", "run_b1"]), "markdown")
     row = next(line for line in page.splitlines() if line.startswith("| model-a"))
-    assert "0 of 20 (0%)" in row and "none solved" in row and row.endswith("| n/a |")
+    assert "0 of 20 (0%)" in row and "none solved" in row and row.endswith("| not known |")
     assert "Time of model-a: not known, because every answer came from the cache." in page
 
 
@@ -302,13 +302,84 @@ def test_mock_runs_are_labelled_everywhere(tmp_path):
     assert all(run["is_mock_provider"] for run in json.loads(render_verdict(payload, "json"))["runs"])
 
 
+# --- one task or a few ------------------------------------------------------------------------
+
+
+def test_one_task_shows_what_each_model_kept_and_missed(tmp_path):
+    payload = report(*ex.one_task(tmp_path))
+    page = render_verdict(payload, "markdown")
+    assert page.splitlines()[2].startswith("**model-b solved this task, and model-a didn't.** One task can't show")
+    assert "can't be compared" not in page and "gap" not in page and "100%)" not in page
+    for row in (
+        "| Point of the checklist | model-b | model-a |",
+        "| Gives the time as 5 to 7 working days | kept | missed |",
+        "| Must not: Promises something the policy doesn't allow | kept | kept |",
+        "| Task solved | yes, 6 of 6 marks | no, 3 of 6 marks |",
+    ):
+        assert row in page
+    assert page.index("What each model kept and missed") < page.index("## The models")
+
+
+@pytest.mark.parametrize(("count", "shown"), [(5, 5), (6, 0)])
+def test_every_task_is_shown_while_there_are_too_few_to_find_a_better_model(tmp_path, count, shown):
+    payload = report(*ex.pair_of_runs(tmp_path, count, count, 0, 0))
+    assert len(payload["task_by_task"]) == shown
+    page = render_verdict(payload, "markdown")
+    assert ("What each model kept and missed" in page) == bool(shown)
+    assert ("Where the models differed" in page) == (not shown)
+    assert payload["outcome"] == ("not_settled" if shown else "better")
+
+
+def test_a_few_tasks_with_every_kind_of_reply(tmp_path):
+    a = {"support_000": "no_promise", "support_001": "  ", "support_002": ex.SOLVED}
+    payload = report(*two_runs(tmp_path, 3, ex.Invented("model-a", a), ex.Invented("model-b", ex.replies(3, {2}))))
+    page = render_verdict(payload, "markdown")
+    assert "| Must not: Promises something the policy doesn't allow | kept | did it |" in page
+    assert "| Says what the shop will do next | kept | no usable reply |" in page
+    assert "| Task solved | yes, 6 of 6 marks | no |" in page
+    assert "| Task solved | yes, 6 of 6 marks | no, 6 of 6 marks, but broke a must |" in page
+
+
+def test_a_few_tasks_that_were_repeated(tmp_path):
+    class Wavering(ex.Invented):
+        def generate_one(self, record):
+            self.response_map[record.id] = "time" if self.call_counts.get(record.id, 0) else ex.SOLVED
+            return super().generate_one(record)
+
+        def with_generation_seed(self, seed):
+            return self
+
+    group = "grp_" + "a" * 12
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 1)
+    ex.store_run(manager, tasks, group, Wavering("model-a", ex.replies(1, ())), repetitions=3)
+    ex.store_run(manager, tasks, "run_b1", ex.Invented("model-b", ex.replies(1, ())))
+    page = render_verdict(report(manager, [group, "run_b1"]), "markdown")
+    assert "| Gives the time as 5 to 7 working days | kept | kept 1 of 3 times |" in page
+    assert "| Task solved | yes, 6 of 6 marks | no, 1 of 3 times |" in page
+
+
+def test_one_task_scored_without_a_checklist(tmp_path):
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 1)
+    for run, failed in (("run_a1", {0}), ("run_b1", ())):
+        ex.store_run(manager, tasks, run, ex.Invented(run, ex.replies(1, failed)), metrics=("exact_match",))
+    page = render_verdict(report(manager, ["run_a1", "run_b1"], metric="exact_match"), "markdown")
+    assert "| Task solved | yes | no |" in page and "Point of the checklist" not in page
+
+
 # --- the judge and people's marks -------------------------------------------------------------
 
 
-def test_a_judge_that_nobody_checked(few):
+def test_a_judge_that_nobody_checked(few, tmp_path):
     payload = report(*few)
     assert payload["judges"] == ["example/judge-1"] and payload["review"] is None
-    assert JUDGE_NOT_CHECKED in render_verdict(payload, "markdown")
+    page = render_verdict(payload, "markdown")
+    command = "openbench review create --runs run_b1 run_a1 --output review"
+    assert JUDGE_NOT_CHECKED in page and f"\n{command}\n" in page
+    # The command on the page is one that works.
+    options = ["--output", str(tmp_path / "review"), "--experiments-dir", str(few[0].root)]
+    assert main([*command.split()[1:-2], *options]) == 0
 
 
 def test_a_metric_without_a_judge(tmp_path):
@@ -505,6 +576,61 @@ def test_command_prints_to_the_screen(few, capsys):
     assert captured.out.startswith("# Model verdict") and captured.err == ""
 
 
+def test_no_format_shows_the_folders_of_whoever_made_it(tmp_path, monkeypatch):
+    """The folder can hold the name of a person, and a report is made to be passed on."""
+    home = tmp_path / "home" / "jane-doe"
+    home.mkdir(parents=True)
+    monkeypatch.chdir(home)
+    manager, runs = ex.better(home)
+    review = ex.reviewed(manager, runs, home / "review")
+    for suffix in ("md", "json", "html"):
+        for source in ([], ["--review", str(review)]):
+            assert run_cli(manager, runs, "--gap", "0.1", "--output", f"verdict.{suffix}", *source) == 0
+            text = (home / f"verdict.{suffix}").read_text(encoding="utf-8")
+            assert "jane-doe" not in text and str(tmp_path) not in text
+    assert "run_a1/evaluation.json" in text and "report.json" in text
+
+
+def test_command_replaces_only_its_own_page(few, tmp_path, capsys):
+    mine, page = tmp_path / "my.txt", tmp_path / "verdict.html"
+    mine.write_text("my notes", encoding="utf-8")
+    assert run_cli(*few, "--gap", "0.1", "--output", str(mine)) == 2
+    assert "add --overwrite" in capsys.readouterr().err
+    assert mine.read_text(encoding="utf-8") == "my notes"
+    assert run_cli(*few, "--gap", "0.1", "--output", str(mine), "--overwrite") == 0
+    for _ in range(2):
+        assert run_cli(*few, "--gap", "0.1", "--output", str(page)) == 0
+
+
+def test_command_never_replaces_the_review_that_it_reads(few, tmp_path, capsys):
+    review = tmp_path / "report.json"
+    review.write_text("{}", encoding="utf-8")
+    assert run_cli(*few, "--gap", "0.1", "--review", str(review), "--output", str(review), "--overwrite") == 2
+    assert "never replaced" in capsys.readouterr().err and review.read_text(encoding="utf-8") == "{}"
+
+
+@pytest.mark.parametrize(("both", "which"), [(True, "these answers"), (False, "the answers of model-b")])
+def test_answers_that_nobody_marked_get_the_right_advice(few, tmp_path, monkeypatch, capsys, both, which):
+    for run in ("run_a1", "run_b1") if both else ("run_b1",):
+        path = few[0].root / run / "evaluation.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.update(aggregate_results={}, metrics_used=[])
+        for item in data["individual_results"]:
+            item["metrics"] = {}
+        path.write_text(json.dumps(data), encoding="utf-8")
+    assert run_cli(*few, "--gap", "0.1") == 1
+    err = capsys.readouterr().err
+    assert f"Nobody has marked {which} yet" in err and "accuracy" not in err
+    command = f"openbench review create --runs run_a1 run_b1 --output review --experiments-dir {few[0].root}"
+    assert command in err
+    monkeypatch.chdir(tmp_path)
+    assert main(command.split()[1:]) == 0
+    # The usual folder of the runs needs no option.
+    few[0].root.rename(tmp_path / "experiments")
+    assert main(["verdict", "--runs", "run_a1", "run_b1", "--gap", "0.1"]) == 1
+    assert "--experiments-dir" not in capsys.readouterr().err
+
+
 def test_no_gap_is_explained_in_one_line(few, capsys):
     assert run_cli(*few) == 2
     captured = capsys.readouterr()
@@ -517,7 +643,7 @@ def test_a_gap_out_of_range(few, capsys, gap):
     with pytest.raises(SystemExit) as stop:
         run_cli(*few, f"--gap={gap}")
     assert stop.value.code == 2
-    assert "write 10 points as 0.1" in capsys.readouterr().err
+    assert "write 10 percentage points as 0.1" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("runs", "message"), [(["run_a1"], "at least two"), (["run_a1", "run_a1"], "same run twice")])

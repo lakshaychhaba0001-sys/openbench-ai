@@ -1,8 +1,8 @@
 # Model verdict
 
-**Not settled yet.** model-b solved 3 more of 20 tasks, which could still be luck. Roughly 220 more tasks would be needed to settle a gap of 10 points. This is about these tasks. Other tasks can come out differently.
+**Not settled yet.** model-b solved 3 more of 20 tasks, which could still be luck. Roughly 220 more tasks would be needed to settle a gap of 10 percentage points. This is about these tasks. Other tasks can come out differently.
 
-20 tasks compared, scored by checklist_solved. The gap that matters was set to 10 points.
+20 tasks compared, scored by checklist_solved. The gap that matters was set to 10 percentage points.
 
 ## The models
 
@@ -17,13 +17,13 @@
 ## What more tasks would settle
 
 - Tasks so far: 20. More tasks needed: roughly 220.
-- What needs that many: confirming a tie between models that do equally well, with a gap of 10 points.
+- What needs that many: confirming a tie between models that do equally well, with a gap of 10 percentage points.
 - This assumes that the models keep disagreeing on about 27.3% of tasks. Such a test then gives an answer about 4 times out of 5.
 - Add them in one go. Testing again after every few tasks finds a better model by luck too often.
 
 ## Where the models differed
 
-Some models solved 5 tasks that others didn't.
+The models differed on 5 tasks.
 
 - Solved only by model-b: 4 tasks
 - Solved only by model-a: 1 task
@@ -40,7 +40,11 @@ model-a most often missed: Gives the time as 5 to 7 working days (4 of the 6 tas
 
 ## How the judge was checked
 
-Judge: example/judge-1. This judge hasn't been checked against people.
+Judge: example/judge-1. This judge hasn't been checked against people. To check it, mark some of the answers yourself:
+
+```bash
+openbench review create --runs run_b1 run_a1 --output review
+```
 
 ## Warnings
 
@@ -50,11 +54,11 @@ Judge: example/judge-1. This judge hasn't been checked against people.
 
 ### The tests
 
-| A | B | Only A solved | Only B solved | B minus A, in points | 95% interval (approximate, not used for the result) | p, difference | p, tie | Result |
+| A | B | Only A solved | Only B solved | B minus A, in percentage points | 95% interval (approximate, not used for the result) | p, difference | p, tie | Result |
 |---|---|---|---|---|---|---|---|---|
 | model-a | model-b | 1 | 4 | +15 | -5 to +35 | 0.375 | 0.749 | not settled |
 
-Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is for one pair alone, so it can point another way than the result.
+Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 percentage points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is for one pair alone, so it can point another way than the result.
 
 ### Where the numbers come from
 
@@ -70,8 +74,8 @@ Difference: exact paired (McNemar) test. Tie: exact equivalence test with the ga
 
 | Run | File | SHA-256 |
 |---|---|---|
-| run_a1 | experiments/run_a1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
-| run_b1 | experiments/run_b1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
+| run_a1 | run_a1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
+| run_b1 | run_b1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
 
 SHA-256 checksums show that files match recorded checksums. They do not prove that results are factually correct, that a model produced them, or who produced them.
 

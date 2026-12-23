@@ -5,8 +5,9 @@ someone needs to act on it: cost and time, the tasks on which the models differe
 was checked, warnings and provenance. :func:`render_verdict` writes the result.
 
 * The JSON is the source of truth. It has every field of the verdict, plus ``runs``, ``spend``,
-  ``differences``, ``judges``, ``review`` and ``provenance``.
+  ``differences``, ``task_by_task``, ``judges``, ``review`` and ``provenance``.
 * Markdown and HTML are made from one list of blocks, so they always say the same.
+* No format holds the folder of a file, because that can show the name of whoever made the report.
 * Every sentence about which model did better comes from ``verdict.describe`` or, for corrected
   rates, from the judge check. This module writes none.
 """
@@ -30,7 +31,16 @@ from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.spend import arm_spend
 from openbench.stats import BINARY_EXACT_MAX_N
-from openbench.verdict import CostView, _names, _points, decide, describe, outcomes_from_arms
+from openbench.verdict import (
+    BETTER,
+    CostView,
+    _names,
+    _points,
+    decide,
+    describe,
+    fewest_tasks,
+    outcomes_from_arms,
+)
 
 if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager
@@ -48,6 +58,10 @@ _RESULT_WORDS = {"better": "better", "tied": "tied", "not_settled": "not settled
 _REVIEW_BLOCKS = ("judge_check", "corrected_rates")
 #: Warnings of a review report that are about the fine print. All others stand in the judge section.
 _FINE_PRINT = {"few_differences", "no_difference_seen", "outside_0_to_1", "few_resamples", "no_judge", "mock_provider"}
+#: What to say for an amount that isn't there, by the reason that :func:`arm_spend` gives.
+_NO_COST = {"no prices": "no price given", "no run data": "not measured"}
+#: How a point of a checklist starts in a table, by whether it is a must and whether it is to be avoided.
+_LABELS = {(True, False): "Must: ", (True, True): "Must not: ", (False, True): "Should not: ", (False, False): ""}
 #: From this many tasks on, a point that a model failed again and again is named.
 _OFTEN = 3
 
@@ -103,17 +117,39 @@ def verdict_report(
     return {
         **payload,
         "runs": [
-            {**by_id[a].summary(), "tasks_with_result": sum(v is not None for v in outcomes[a].values())}
+            {
+                **by_id[a].summary(), "source_paths": _without_folders(by_id[a]),
+                "tasks_with_result": sum(v is not None for v in outcomes[a].values()),
+            }
             for a in order
         ],
         "spend": [spend[a] for a in order],
         "differences": _differences([by_id[a] for a in order], outcomes, tasks, metric),
+        "task_by_task": (
+            _task_by_task([by_id[a] for a in order], outcomes, tasks, metric)
+            if len(tasks) < fewest_tasks(len(arms), payload["alpha"]) else []
+        ),
         "judges": judges,
         "review": checked,
-        "provenance": provenance_block(
-            parameters=parameters, inputs=arm_inputs(arms), analysis_seed=analysis_seed
-        ),
+        "provenance": provenance_block(parameters=parameters, inputs=_inputs(arms), analysis_seed=analysis_seed),
     }
+
+
+def _without_folders(arm: ComparisonArm) -> list[str]:
+    """Which files the numbers came from, by run ID and file name only."""
+    runs = {str(record.get("run_id")) for record in arm.run_records}
+    paths = map(Path, arm.source_paths)
+    return [f"{path.parent.name}/{path.name}" if path.parent.name in runs else path.name for path in paths]
+
+
+def _inputs(arms: Sequence[ComparisonArm]) -> list[dict[str, Any]]:
+    """:func:`arm_inputs` without folders. A dataset can be named after the folder that it is in."""
+    out = arm_inputs(list(arms))
+    for arm, row in zip(arms, out, strict=True):
+        for file, name in zip(row["files"], _without_folders(arm), strict=True):
+            file["path"] = name
+        row["datasets"] = [(name.rsplit("/", 1)[-1], *rest) for name, *rest in row["datasets"]]
+    return out
 
 
 def _warning(code: str, message: str) -> dict[str, str]:
@@ -162,25 +198,20 @@ def _differences(
     # One task from each kind in turn, so that no direction fills the table on its own.
     turns = zip_longest(*(kinds[k] for k in sorted(kinds, reverse=True)))
     shown = sorted([t for turn in turns for t in turn if t is not None][:SHOWN_TASKS])
-    seen = {a.arm_id: collect_item_scores(a.evaluations, metric) for a in arms}
     prompts = {i.id: " ".join(i.prompt.split()) for i in arms[0].evaluations[0].individual_results}
     shared = os.path.commonprefix(list(prompts.values())) if len(prompts) > 1 else ""
+    categories = {i.id: i.category for i in arms[0].evaluations[0].individual_results}
+    results = _results(arms, outcomes, shown, metric)
     rows = []
     for task in shown:
-        results = {}
         for arm in arms:
-            statuses, values = seen[arm.arm_id][task].statuses, seen[arm.arm_id][task].values
-            solved = bool(outcomes[arm.arm_id][task])
-            results[arm.arm_id] = {
-                "solved": solved,
-                "solved_repetitions": sum(v == 1.0 for v in values),
-                "repetitions": sum(v is not None or s == INVALID for v, s in zip(values, statuses, strict=True)),
-                "unusable_reply": INVALID in statuses,
-                **(_failed_points(arm, task, metric) if not solved else {"missed": [], "did_but_must_not": []}),
-            }
+            solved = results[task][arm.arm_id]["solved"]
+            results[task][arm.arm_id].update(
+                _failed_points(arm, task, metric) if not solved else {"missed": [], "did_but_must_not": []}
+            )
         rows.append({
-            "task_id": task, "category": seen[arms[0].arm_id][task].category,
-            "prompt": _excerpt(prompts.get(task, ""), shared), "results": results,
+            "task_id": task, "category": categories.get(task, ""),
+            "prompt": _excerpt(prompts.get(task, ""), shared), "results": results[task],
         })
     return {
         "tasks": sum(map(len, kinds.values())),
@@ -191,6 +222,70 @@ def _differences(
         "often_failed": [row for a in arms if (row := _often_failed(a, outcomes[a.arm_id], tasks, metric))],
         "shown": rows,
     }
+
+
+def _task_by_task(
+    arms: Sequence[ComparisonArm],
+    outcomes: Mapping[str, Mapping[str, float | None]],
+    tasks: Sequence[str],
+    metric: str,
+) -> list[dict[str, Any]]:
+    """What each model kept and missed on every compared task, for a page about a few tasks.
+
+    ``kept`` counts the answers that kept a point, and ``decided`` those with a mark for it. They
+    differ from the number of answers when a reply was unusable or a point has no mark.
+    """
+    prompts = {i.id: " ".join(i.prompt.split()) for i in arms[0].evaluations[0].individual_results}
+    shared = os.path.commonprefix(list(prompts.values())) if len(prompts) > 1 else ""
+    results = _results(arms, outcomes, tasks, metric)
+    rows = []
+    for task in tasks:
+        points: dict[str, dict[str, Any]] = {}
+        for arm in arms:
+            marks: set[tuple[Any, Any]] = set()
+            for evaluation in arm.evaluations:
+                for item in evaluation.individual_results:
+                    usable = item.id == task and metric in item.metrics and item.is_valid_response
+                    details = item.metrics[metric].details if usable else {}
+                    if isinstance(details.get("points"), list):
+                        marks.add((details.get("marks_earned"), details.get("marks_available")))
+                        for point in details["points"]:
+                            row = points.setdefault(str(point.get("id", point["text"])), {
+                                "text": str(point["text"]), "avoid": bool(point.get("avoid")),
+                                "must_pass": bool(point.get("must_pass")),
+                                "models": {a.arm_id: {"kept": 0, "decided": 0} for a in arms},
+                            })
+                            row["models"][arm.arm_id]["kept"] += point.get("kept") is True
+                            row["models"][arm.arm_id]["decided"] += point.get("kept") is not None
+            # With repetitions, the marks can differ from one answer to the next.
+            earned, available = next(iter(marks)) if len(marks) == 1 else (None, None)
+            results[task][arm.arm_id].update(marks_earned=earned, marks_available=available)
+        rows.append({
+            "task_id": task, "prompt": _excerpt(prompts.get(task, ""), shared),
+            "results": results[task], "points": list(points.values()),
+        })
+    return rows
+
+
+def _results(
+    arms: Sequence[ComparisonArm],
+    outcomes: Mapping[str, Mapping[str, float | None]],
+    tasks: Sequence[str],
+    metric: str,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """``{task_id: {arm_id: whether and how often the model solved the task}}``."""
+    out: dict[str, dict[str, dict[str, Any]]] = {task: {} for task in tasks}
+    for arm in arms:
+        seen = collect_item_scores(arm.evaluations, metric)
+        for task in tasks:
+            statuses, values = seen[task].statuses, seen[task].values
+            out[task][arm.arm_id] = {
+                "solved": bool(outcomes[arm.arm_id][task]),
+                "solved_repetitions": sum(v == 1.0 for v in values),
+                "repetitions": sum(v is not None or s == INVALID for v, s in zip(values, statuses, strict=True)),
+                "unusable_reply": INVALID in statuses,
+            }
+    return out
 
 
 def _often_failed(
@@ -278,7 +373,7 @@ def _load_review(
             for block in ([whole] if whole else [check, corrected]) if block for w in block["warnings"]
         ]
         review = {
-            "path": str(target), "sha256": hashlib.sha256(raw).hexdigest(),
+            "path": target.name, "sha256": hashlib.sha256(raw).hexdigest(),
             "judge_check": check, "corrected_rates": corrected, "warnings": warnings,
         }
         # Everything the report prints is read once here, so that a damaged file fails now.
@@ -338,24 +433,24 @@ def _mismatch(review: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> l
 # The blocks: one list for Markdown and HTML
 # ---------------------------------------------------------------------------
 
-#: ("title" | "heading" | "subheading" | "banner" | "text", text), ("verdict", first sentence, more
+#: ("title" | "heading" | "subheading" | "banner" | "text" | "command", text), ("verdict", first sentence, more
 #: sentences ...), ("list", items), ("table", headers, rows, indexes of the numeric columns) or
 #: ("details", heading, blocks), which a web page shows closed.
 Block = tuple[Any, ...]
 
 
 def _percent(rate: float | None) -> str:
-    return "n/a" if rate is None else f"{100 * rate:.1f}".removesuffix(".0") + "%"
+    return "not known" if rate is None else f"{100 * rate:.1f}".removesuffix(".0") + "%"
 
 
 def _signed_points(value: float) -> str:
     return f"{100 * value:+.1f}".removesuffix(".0") if round(100 * value, 1) else "0"
 
 
-def _money(amount: float | None, currency: str | None) -> str:
+def _money(amount: float | None, currency: str | None, missing: str | None = None) -> str:
     """An amount with three significant digits, or two decimals from 1 upwards."""
     if amount is None:
-        return "n/a"
+        return _NO_COST.get(missing or "", "not known")
     text = f"{amount:.2f}" if amount >= 1 or amount == 0 else format_cost_amount(float(f"{amount:.3g}"))
     if amount and float(text) == 0:
         text = f"{amount:.12f}".rstrip("0")
@@ -363,7 +458,11 @@ def _money(amount: float | None, currency: str | None) -> str:
 
 
 def _seconds(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:.2f} s"
+    return "not known" if value is None else f"{value:.2f} s"
+
+
+def _or_unknown(value: Any) -> Any:
+    return "not known" if value is None else value
 
 
 def _count(number: int, one: str, many: str | None = None) -> str:
@@ -397,11 +496,15 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
         out.append(("banner", "People checked the judge, and their marks put this result in doubt. Read "
                               "\"How the judge was checked\" before you rely on it."))
     out.append(("verdict", *describe(p)))
-    out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, scored by {p['metric']}. "
-                        f"The gap that matters was set to {_points(p['gap'])}."))
-    out += _model_blocks(p, names)
-    out += _more_blocks(p)
-    out += _difference_blocks(p, names)
+    out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, scored by {p['metric']}."
+                        + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))
+    if p["outcome"] == BETTER:
+        out.append(("text", "To be surer, run the models once more on new tasks and see whether the lead holds."))
+    if p["task_by_task"]:
+        # With so few tasks, what happened on each of them says more than any count.
+        out += _task_blocks(p, names) + _model_blocks(p, names) + _more_blocks(p)
+    else:
+        out += _model_blocks(p, names) + _more_blocks(p) + _difference_blocks(p, names)
     out += _judge_blocks(p, names)
     warnings = _warning_lines(p["warnings"], names)
     if warnings:
@@ -415,27 +518,30 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
 def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     runs = {r["arm_id"]: r for r in p["runs"]}
     out: list[Block] = [("heading", "The models")]
-    if not p["pairs"]:
+    if not p["tasks_compared"]:
         out.append(("table", ["Model", "Run", "Tasks with a result"],
                     [[names[a], a, runs[a]["tasks_with_result"]] for a in names], {2}))
         return out + _left_out_blocks(p, names)
     marks = any(m["marks_share"] is not None for m in p["models"])
+    one_task = p["tasks_compared"] == 1  # no rates then: "100%" would say too much
     spend = {s["arm_id"]: s for s in p["spend"]}
     rows = []
     for m in p["models"]:
         s = spend[m["arm_id"]]
-        per_solved = _money(s["cost_per_solved"], s["currency"])
+        per_solved = _money(s["cost_per_solved"], s["currency"], s["cost_note"])
         if s["cost_per_solved_note"] == "none solved" and s["cost_per_task"] is not None:
             per_solved = "none solved"
+        solved = f"{m['solved']} of {m['tasks']} ({_percent(m['solved_rate'])})"
         rows.append([
             names[m["arm_id"]],
-            f"{m['solved']} of {m['tasks']} ({_percent(m['solved_rate'])})",
+            solved if not one_task else "yes" if m["solved"] else "no",
             *([_percent(m["marks_share"])] if marks else []),
-            _money(s["cost_per_task"], s["currency"]),
-            per_solved,
+            _money(s["cost_per_task"], s["currency"], s["cost_note"]),
+            *([] if one_task else [per_solved]),
             _seconds(s["median_seconds"]),
         ])
-    headers = ["Model", "Solved", *(["Marks"] if marks else []), "Cost per task", "Cost per solved task", "Typical time"]
+    headers = ["Model", "Solved", *(["Marks"] if marks else []), "Cost per task",
+               *([] if one_task else ["Cost per solved task"]), "Typical time"]
     out.append(("table", headers, rows, set(range(1, len(headers)))))
     return out + _left_out_blocks(p, names) + _spend_notes(p, names)
 
@@ -458,7 +564,7 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     for s in p["spend"]:
         name = names[s["arm_id"]]
         if s["cost_note"]:
-            notes.append(f"Cost of {name}: {s['cost_note']}.")
+            notes.append(f"Cost of {name}: {_NO_COST.get(s['cost_note'], s['cost_note'])}.")
         elif "estimated" in s["token_source"]:
             notes.append(f"Cost of {name}: rough, because its token counts were estimated, not reported.")
         if s["cached_answers"] and not s["timed_answers"]:
@@ -504,7 +610,7 @@ def _difference_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[B
     out: list[Block] = [("heading", "Where the models differed")]
     if not d["tasks"]:
         return [*out, ("text", "Nowhere: on every compared task, either all models or none solved it.")]
-    out.append(("text", f"Some models solved {_count(d['tasks'], 'task')} that others didn't."
+    out.append(("text", f"The models differed on {_count(d['tasks'], 'task')}."
                         + (f" {len(d['shown'])} of them are shown, taken in turn from each group below."
                            if len(d["shown"]) < d["tasks"] else "")))
     out.append(("list", [
@@ -520,6 +626,48 @@ def _difference_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[B
     out.append(("table", ["Task", "Question", *(names[a] for a in ids)],
                 [[r["task_id"], r["prompt"], *(_answer(r["results"][a]) for a in ids)] for r in d["shown"]], set()))
     return out
+
+
+def _task_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
+    """Every compared task, point by point. Only for a few tasks, where nobody can be found better."""
+    ids = [m["arm_id"] for m in p["models"]]
+    out: list[Block] = [("heading", "What each model kept and missed")]
+    for task in p["task_by_task"]:
+        rows = [
+            [_LABELS[point["must_pass"], point["avoid"]] + point["text"],
+             *(_point_result(point, a, task["results"][a]) for a in ids)]
+            for point in task["points"]
+        ]
+        out += [
+            ("subheading", task["task_id"]), ("text", task["prompt"]),
+            ("table", ["Point of the checklist" if rows else "", *(names[a] for a in ids)],
+             [*rows, ["Task solved", *(_task_result(task, a) for a in ids)]], set()),
+        ]
+    if any(point["must_pass"] for task in p["task_by_task"] for point in task["points"]):
+        out.append(("text", "A task isn't solved if a point with \"Must\" or \"Must not\" is broken, whatever the marks."))
+    return out
+
+
+def _point_result(point: Mapping[str, Any], arm_id: str, result: Mapping[str, Any]) -> str:
+    kept, decided = point["models"][arm_id]["kept"], point["models"][arm_id]["decided"]
+    if not decided:
+        return "no usable reply" if result["unusable_reply"] else "not marked"
+    if 0 < kept < decided:
+        return f"kept {kept} of {decided} times"
+    return "kept" if kept else "did it" if point["avoid"] else "missed"
+
+
+def _task_result(task: Mapping[str, Any], arm_id: str) -> str:
+    result = task["results"][arm_id]
+    text = "yes" if result["solved"] else "no"
+    if result["repetitions"] > 1:
+        text += f", {result['solved_repetitions']} of {result['repetitions']} times"
+    elif result["marks_available"]:
+        text += f", {result['marks_earned']} of {_count(result['marks_available'], 'mark')}"
+        mine = [(point["must_pass"], point["models"][arm_id]) for point in task["points"]]
+        if any(must and count["kept"] < count["decided"] for must, count in mine):
+            text += ", but broke a must"
+    return text
 
 
 def _answer(result: Mapping[str, Any]) -> str:
@@ -543,7 +691,12 @@ def _judge_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
         return [*out, ("text", f"No AI judge was used. {p['metric']} scores answers with a fixed rule.")]
     judge = f"Judge: {', '.join(p['judges'])}."
     if p["review"] is None:
-        return [*out, ("text", f"{judge} {JUDGE_NOT_CHECKED}")]
+        if not all(run["run_ids"] for run in p["runs"]):
+            return [*out, ("text", f"{judge} {JUDGE_NOT_CHECKED}")]
+        return [
+            *out, ("text", f"{judge} {JUDGE_NOT_CHECKED} To check it, mark some of the answers yourself:"),
+            ("command", f"openbench review create --runs {' '.join(names)} --output review"),
+        ]
     check, corrected = p["review"]["judge_check"], p["review"]["corrected_rates"]
     # How often the judge agreed with a person, then how often two people agreed, if two marked.
     agreement = check["sentences"][: 1 if check["person_with_person"]["agreement"] is None else 2] if check else []
@@ -586,7 +739,7 @@ def _corrected_rows(corrected: Mapping[str, Any], names: Mapping[str, str]) -> l
 
     def interval(row: Mapping[str, Any]) -> str:
         if row["interval"] is None:
-            return "n/a"
+            return "not known"
         text = " to ".join(_percent(v) for v in row["interval"])
         return "too few marked tasks" if corrected["tasks_marked"] < FEW_TASKS else text
 
@@ -606,7 +759,7 @@ def _test_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     return [
         ("subheading", "The tests"),
         ("table",
-         ["A", "B", "Only A solved", "Only B solved", "B minus A, in points",
+         ["A", "B", "Only A solved", "Only B solved", "B minus A, in percentage points",
           "95% interval (approximate, not used for the result)", "p, difference", "p, tie", "Result"],
          [[names[q["a"]], names[q["b"]], q["only_a"], q["only_b"], _signed_points(q["difference"]),
            " to ".join(_signed_points(v) for v in q["interval"]), p_value(q["p_difference"]), p_value(q["p_tie"]),
@@ -630,7 +783,7 @@ def _provenance_blocks(p: Mapping[str, Any]) -> list[Block]:
         files.append(["review", p["review"]["path"], p["review"]["sha256"]])
     return [
         ("subheading", "Where the numbers come from"),
-        ("table", ["Field", "Value"], [[label, prov.get(key)] for label, key in fields], set()),
+        ("table", ["Field", "Value"], [[label, _or_unknown(prov.get(key))] for label, key in fields], set()),
         ("table", ["Run", "File", "SHA-256"], files, set()),
         ("text", prov["integrity_disclaimer"]),
     ]
@@ -646,7 +799,7 @@ _MD_LINE_START = re.compile(r"^([#>+=~-])")
 
 def _md_cell(value: Any) -> str:
     """Text from a payload as plain Markdown text: no markup, links or HTML, on one line."""
-    return _MD_SPECIAL.sub(r"\\\1", " ".join(("n/a" if value is None else str(value)).split()))
+    return _MD_SPECIAL.sub(r"\\\1", " ".join(str(value).split()))
 
 
 def _md(value: Any) -> str:
@@ -665,6 +818,8 @@ def _markdown_parts(blocks: Sequence[Block]) -> list[str]:
             parts.append("\n".join(f"- {_md(item)}" for item in content))
         elif kind == "details":
             parts += [f"## {_md(content)}", *_markdown_parts(rest[0])]
+        elif kind == "command":
+            parts.append(f"```bash\n{' '.join(content.replace('`', '').split())}\n```")
         elif kind == "verdict":
             parts.append(" ".join([f"**{_md_cell(content)}**", *map(_md_cell, rest)]))
         else:
@@ -688,6 +843,8 @@ def _html_parts(blocks: Sequence[Block]) -> list[str]:
             inside = "".join(_html_parts(rest[0]))
             parts.append(f'<details><summary style="font-size:18px;font-weight:600;margin:32px 0 8px;cursor:pointer">'
                          f"{esc(content)}</summary>{inside}</details>")
+        elif kind == "command":
+            parts.append(f'<div class="scroll"><pre>{esc(content)}</pre></div>')
         elif kind == "verdict":
             text = " ".join([f"<strong>{esc(content)}</strong>", *map(esc, rest)])
             parts.append(f'<p style="font-size:19px">{text}</p>')

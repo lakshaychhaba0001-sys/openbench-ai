@@ -162,6 +162,11 @@ def not_settled(folder: Path):
     return pair_of_runs(folder, 20, 4, 1, 13)
 
 
+def one_task(folder: Path):
+    """One task that both models tried: model-a forgot the time, and model-b did everything."""
+    return pair_of_runs(folder, 1, 1, 0, 0)
+
+
 def no_comparison(folder: Path):
     manager = ExperimentManager(folder / "exp")
     for run, model, prefix in (("run_a1", "model-a", "support"), ("run_b1", "model-b", "returns")):
@@ -203,7 +208,7 @@ def reviewed(manager: ExperimentManager, runs: Sequence[str], folder: Path) -> P
 #: outcome: (runs, people checked the judge)
 EXAMPLES = {
     "better": (better, True), "tied": (tied, False), "not_settled": (not_settled, False),
-    "no_comparison": (no_comparison, False),
+    "no_comparison": (no_comparison, False), "one_task": (one_task, False),
 }
 
 
@@ -216,14 +221,13 @@ def freeze(report: dict[str, Any]) -> dict[str, Any]:
     report = json.loads(json.dumps(report))
     for run in report["runs"]:
         run["evaluation_ids"] = ["eval_example" for _ in run["evaluation_ids"]]
-        run["source_paths"] = [f"experiments/{run['arm_id']}/evaluation.json" for _ in run["source_paths"]]
         run["input_sha256"] = ["0" * 64 for _ in run["input_sha256"]]
     report["provenance"].update(FROZEN)
     for arm in report["provenance"]["inputs"]:
-        arm["files"] = [{"path": f"experiments/{arm['arm_id']}/evaluation.json", "sha256": "0" * 64} for _ in arm["files"]]
+        arm["files"] = [{**file, "sha256": "0" * 64} for file in arm["files"]]
         for lineage in arm["run_lineage"]:
             lineage.update(started_at=None, completed_at=None)
     if report["review"]:
-        report["review"].update(path="review/report.json", sha256="0" * 64)
+        report["review"].update(sha256="0" * 64)
         report["provenance"]["parameters_sha256"] = "0" * 64  # holds the review's checksum
     return report
