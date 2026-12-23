@@ -109,7 +109,7 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider ollama --mode
 | --- | --- |
 | `--judge-model NAME` or `PROVIDER=NAME` | The judge. Without a provider it is `openai_compatible`, or the profile's. The text is split at the first `=`, so a name that has one needs its provider in front. `openai=NAME` is a model at OpenAI itself. |
 | `--judge-endpoint URL` | Where the judge is, if not at its provider's usual address. |
-| `--judge-api-key-env NAME` | The name of the variable that holds the judge's key, never the key itself. Without it, the provider's own variable is used only at the [provider's own address](providers.md#which-key-goes-where-v060). |
+| `--judge-api-key-env NAME` | The name of the variable that holds the judge's key, never the key itself. Without it, the provider's own variable is used, but only [at the provider's own address or on this computer](providers.md#which-key-goes-where-v060). |
 | `--pass-mark SHARE` | Only for the [checklist metrics](checklists.md). |
 | `--pricing-file FILE` | The same [file of prices](performance_monitoring.md#prices-for-several-models-in-one-file) as for the models. The judge needs an entry in it. |
 
