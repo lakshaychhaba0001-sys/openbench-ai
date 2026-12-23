@@ -12,23 +12,28 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from itertools import count
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from openbench.evaluator import EvaluationConfig, Evaluator
-from openbench.exceptions import ConfigurationError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig
 from openbench.judging import CHECKLIST_METRICS, CostCeiling, judge_cost, judge_plans
 from openbench.performance import PricingConfig, format_cost_amount
+from openbench.security import sanitize_error_message
 from openbench.stats import BINARY_EXACT_MAX_N, mcnemar_exact
 from openbench.verdict import _is_solved_or_not, _points, decide
 
 if TYPE_CHECKING:
     from openbench.adapters.base import BaseModelAdapter
+    from openbench.cache import ResponseCache
     from openbench.dataset import Dataset
+    from openbench.experiments import ExperimentManager, ExperimentRecord
+    from openbench.metrics import BaseMetric
 
 #: Providers that refuse to send a request without an API key.
 _KEY_NEEDED = ("anthropic", "gemini")
@@ -323,6 +328,8 @@ def plan_pick(
     records = evaluator._apply_configured_filters(dataset)
     if len(records) < 2:
         raise ConfigurationError(f"a comparison needs at least two tasks, and there is {len(records)}")
+    scorer = next(m for m, name in zip(evaluator.metrics, evaluation.metric_names, strict=True) if name == metric)
+    unscorable = _try_metric(scorer, records)
     # A trial verdict on two invented tasks: a wrong gap, alpha or resamples is told now.
     decide(
         {"a": {"1": 1.0, "2": 0.0}, "b": {"1": 0.0, "2": 1.0}},
@@ -350,10 +357,10 @@ def plan_pick(
     services = [(m.model.label, m.model.provider, "the tasks") for m in plans]
     services += [(f"{name} (judge)", judge, "the tasks and every answer") for name, judge in judge_adapters.items()]
     missing, warnings = _key_notes(services)
-    warnings += _size_warnings(len(models), len(records), alpha)
+    warnings += unscorable + _size_warnings(len(models), len(records), alpha)
     for m in plans:
-        for scorer in evaluator.metrics:
-            warnings += scorer.evaluation_warnings(m.model.provider.model_name)
+        for selected in evaluator.metrics:
+            warnings += selected.evaluation_warnings(m.model.provider.model_name)
     return PickPlan(
         dataset=dataset, models=tuple(plans), evaluation=evaluator.config, execution=execution, metric=metric,
         tasks=len(records), repetitions=repetitions, gap=gap, alpha=alpha, resamples=resamples,
@@ -361,6 +368,32 @@ def plan_pick(
         destinations=tuple((who, _where(provider), gets) for who, provider, gets in services),
         warnings=tuple(dict.fromkeys(warnings)), missing=tuple(missing),
     )
+
+
+def _try_metric(scorer: BaseMetric, records: Dataset) -> list[str]:
+    """Score an invented answer to every task, to find tasks that the metric can never score.
+
+    ``number_match``, for example, has no result when the expected answer isn't a number. Only for
+    built-in metrics without a judge: they cost nothing, and a plugin may call a service.
+    """
+    if scorer.needs_checklist or not type(scorer).__module__.startswith("openbench.metrics."):
+        return []
+    without = []
+    for record in records:
+        try:
+            if scorer.compute_item(record, "an answer") is None:
+                without.append(record.id)
+        except OpenBenchError as exc:
+            raise ConfigurationError(f"the metric '{scorer.name}' can't score task '{record.id}': {exc}") from exc
+    if not without:
+        return []
+    message = (
+        f"the metric '{scorer.name}' can't score {len(without)} of {len(records)} tasks (for example "
+        f"'{without[0]}'), because their expected answer doesn't fit it"
+    )
+    if len(records) - len(without) < 2:
+        raise ConfigurationError(message)
+    return [f"{message}. They are paid for and don't count."]
 
 
 def _judge_adapters(evaluator: Evaluator) -> Mapping[str, BaseModelAdapter]:
@@ -409,3 +442,153 @@ def _size_warnings(models: int, tasks: int, alpha: float) -> list[str]:
     if tasks > BINARY_EXACT_MAX_N:
         return [f"With more than {BINARY_EXACT_MAX_N} tasks a tie can't be confirmed, only a difference."]
     return []
+
+
+# ---------------------------------------------------------------------------
+# The run
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ModelRun:
+    """What came of one model."""
+
+    label: str
+    #: The stored run (``run_...``) or repeat group (``grp_...``). ``None`` if nothing was stored.
+    identifier: str | None
+    answered: int
+    expected: int
+    #: Why answers are missing, if some are.
+    error: str | None = None
+
+    @property
+    def is_complete(self) -> bool:
+        return self.identifier is not None and self.answered == self.expected
+
+
+@dataclass(frozen=True)
+class PickResult:
+    """The runs of a comparison and, if at least two models gave answers, the verdict on them."""
+
+    experiment_id: str
+    runs: tuple[ModelRun, ...]
+    #: From :func:`openbench.report_verdict.verdict_report`. ``None`` when there is no verdict.
+    report: dict[str, Any] | None
+    #: What went wrong apart from single requests, in sentences.
+    problems: tuple[str, ...] = ()
+
+    @property
+    def is_complete(self) -> bool:
+        return self.report is not None and not self.problems and all(run.is_complete for run in self.runs)
+
+    @property
+    def compared(self) -> list[str]:
+        """The stored runs that the verdict is about: every model that answered something."""
+        return [run.identifier for run in self.runs if run.identifier is not None and run.answered]
+
+
+def run_pick(
+    plan: PickPlan,
+    manager: ExperimentManager,
+    *,
+    cache: ResponseCache | None = None,
+    experiment_id: str | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> PickResult:
+    """Ask every model of ``plan``, one after another, and return the verdict.
+
+    Raises :class:`ConfigurationError` before the first request if :meth:`PickPlan.blockers` has
+    something to say, or if the plan has no gap. A model that fails on some or all tasks doesn't
+    stop the others. An error outside the requests does, such as a judge that fails on every call:
+    the next model would be paid for and then meet the same error. All runs share one
+    ``experiment_id``.
+    """
+    from openbench.report_verdict import verdict_report
+
+    if plan.gap is None:
+        raise ConfigurationError("a verdict needs a gap, the smallest difference that matters to you")
+    blockers = plan.blockers()
+    if blockers:
+        raise ConfigurationError(" ".join(blockers))
+    experiment_id = experiment_id or f"pick_{uuid.uuid4().hex[:12]}"
+    tell = on_progress or (lambda message: None)
+
+    runs: list[ModelRun] = []
+    problems: list[str] = []
+    for number, step in enumerate(plan.models, start=1):
+        tell(f"Model {number} of {len(plan.models)}: {step.model.label}, {step.requests} requests")
+        run, failure = _ask(step, plan, manager, cache, experiment_id, tell)
+        runs.append(run)
+        if failure is not None:
+            problem = f"Stopped at {run.label}: {failure}"
+            later = [m.model.label for m in plan.models[number:]]
+            if later:
+                problem += f" Not asked: {', '.join(later)}."
+                runs += [ModelRun(m.model.label, None, 0, m.requests, "not asked") for m in plan.models[number:]]
+            problems.append(problem)
+            break
+
+    result = PickResult(experiment_id, tuple(runs), None, tuple(problems))
+    if len(result.compared) < 2:
+        problems.append("No verdict: fewer than two models gave answers that could be scored.")
+        return replace(result, problems=tuple(problems))
+    try:
+        report = verdict_report(
+            _arms(manager, result.compared), manager, gap=plan.gap, metric=plan.metric, alpha=plan.alpha,
+            resamples=plan.resamples, analysis_seed=plan.analysis_seed,
+        )
+    except OpenBenchError as exc:
+        problems.append(f"No verdict: {sanitize_error_message(str(exc))}")
+        return replace(result, problems=tuple(problems))
+    return replace(result, report=report)
+
+
+def _arms(manager: ExperimentManager, identifiers: Sequence[str]) -> list[Any]:
+    from openbench.paired import ComparisonArm
+
+    return [ComparisonArm.from_experiments(manager, identifier) for identifier in identifiers]
+
+
+def _ask(
+    step: ModelPlan,
+    plan: PickPlan,
+    manager: ExperimentManager,
+    cache: ResponseCache | None,
+    experiment_id: str,
+    tell: Callable[[str], None],
+) -> tuple[ModelRun, str | None]:
+    """Run one model. The second value is an error that would hit the next model too."""
+    from openbench.experiments import first_run_error
+
+    stored: list[ExperimentRecord] = []
+    failure: str | None = None
+    unmarked = 0
+    try:
+        group = manager.execute_repeated(
+            plan.dataset,
+            step.model.provider,
+            plan.repetitions,
+            generation_base_seed=plan.generation_base_seed,
+            evaluation_config=plan.evaluation,
+            execution_config=replace(plan.execution, pricing=step.model.pricing),
+            cache=cache,
+            experiment_id=experiment_id,
+            on_repetition=stored.append,
+        )
+        unmarked = sum(
+            item.status == "evaluated" and item.is_valid_response and plan.metric not in item.metrics
+            for evaluation in group.evaluations for item in evaluation.individual_results
+        )
+    except (OpenBenchError, OSError) as exc:
+        failure = sanitize_error_message(str(exc)).rstrip(".") + "."
+    answered = sum(record.completed_items for record in stored)
+    error = failure or next((e for e in map(first_run_error, stored) if e), None)
+    identifier = (stored[0].repeat_group_id or stored[0].run_id) if stored else None
+    run = ModelRun(step.model.label, identifier, answered, step.requests, error)
+    if failure is None:
+        tell(f"  {answered} of {step.requests} answered -> {identifier}")
+        if error and not run.is_complete:
+            tell(f"  {step.requests - answered} failed. First error: {error}")
+        if unmarked:
+            tell(f"  {unmarked} answered but not scored: the judge gave no clear result.")
+    return run, failure
