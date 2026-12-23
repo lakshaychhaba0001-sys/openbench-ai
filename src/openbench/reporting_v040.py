@@ -158,6 +158,11 @@ def settings_lines(payload: dict[str, Any]) -> list[str]:
             line += "Their settings can't be compared."
         if entry["not_stored"]:
             line += f" Not stored for every arm: {_and([_SETTING_WORDS.get(s, s) for s in entry['not_stored']])}."
+        if entry.get("hidden"):
+            line += (
+                f" Can't be compared, because a possible secret was cut from it: "
+                f"{_and([_SETTING_WORDS.get(s, s) for s in entry['hidden']])}."
+            )
         lines.append(line)
     return lines
 

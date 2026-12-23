@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -14,7 +15,7 @@ from typing import Any
 from openbench.evaluator import ResponseItem
 from openbench.exceptions import OpenBenchError
 from openbench.filelock import FileLock
-from openbench.security import redact_sensitive_data
+from openbench.security import hidden_setting_names, redact_sensitive_data
 
 
 @dataclass(frozen=True)
@@ -114,9 +115,10 @@ class ResponseCache:
     - The SHA-256 `cache_key` incorporates `provider_name`, `model_name`, `model_version`,
       `dataset_name`, `dataset_version`, `record_id`, `prompt_sha256`, and the canonical JSON
       hash of `redact_sensitive_data(generation_config)`.
-    - Redacting credentials before hashing and storing ensures that rotating an API key or
-      token does not invalidate valid cached responses and that raw credentials are never
+    - Redacting credentials before hashing and storing ensures that raw credentials are never
       persisted inside cache artifacts on disk.
+    - Settings from which something was redacted are neither looked up nor stored (v0.6.0): two
+      that differ only there have the same key, and one would get the answers of the other.
 
     Repetition isolation (v0.4.0):
     - With ``repetition_context=(repeat_group_id, repetition_index)`` both values are added to
@@ -142,6 +144,7 @@ class ResponseCache:
         self.enabled = enabled
         self.hits = 0
         self.misses = 0
+        self._noted: set[tuple[str, str]] = set()
         self._index_path = self.cache_dir / "cache_entries.jsonl"
         self._memory_map: dict[str, CacheRecord] | None = None
         # Serialises loads, lookups and appends when the execution engine runs concurrently.
@@ -188,6 +191,24 @@ class ResponseCache:
         composite = json.dumps(components, sort_keys=True, ensure_ascii=False)
         key = hashlib.sha256(composite.encode("utf-8")).hexdigest()
         return key, prompt_hash, gen_hash
+
+    @staticmethod
+    def uncacheable_settings(generation_config: dict[str, Any] | None) -> list[str]:
+        """Names of the settings that keep a request out of the cache (v0.6.0). Empty: it can be cached."""
+        return hidden_setting_names(redact_sensitive_data(generation_config or {}))
+
+    def note_uncacheable(
+        self, provider_name: str, model_name: str, generation_config: dict[str, Any] | None
+    ) -> None:
+        """Say once per model on standard error that its answers are not cached, if so (v0.6.0)."""
+        names = self.uncacheable_settings(generation_config) if self.enabled else []
+        if names and (provider_name, model_name) not in self._noted:
+            self._noted.add((provider_name, model_name))
+            print(
+                f"Note: the cache isn't used for {provider_name}/{model_name}, because {', '.join(names)} may "
+                "hold a secret, and settings that differ only in a secret can't be told apart.",
+                file=sys.stderr,
+            )
 
     def _ensure_loaded(self) -> dict[str, CacheRecord]:
         if self._memory_map is not None:
@@ -255,8 +276,11 @@ class ResponseCache:
         generation_config: dict[str, Any] | None = None,
         repetition_context: tuple[str, int] | None = None,
     ) -> CacheRecord | None:
-        """Look up a cached response for the exact request parameters."""
-        if not self.enabled:
+        """Look up a cached response for the exact request parameters.
+
+        Always a miss when a possible secret was redacted from ``generation_config`` (v0.6.0).
+        """
+        if not self.enabled or self.uncacheable_settings(generation_config):
             self.misses += 1
             return None
 
@@ -292,7 +316,10 @@ class ResponseCache:
         generation_config: dict[str, Any] | None = None,
         repetition_context: tuple[str, int] | None = None,
     ) -> CacheRecord:
-        """Store a response in the cache with full configuration provenance (redacting any secrets)."""
+        """Store a response in the cache with full configuration provenance (redacting any secrets).
+
+        Nothing is stored when a possible secret was redacted from ``generation_config`` (v0.6.0).
+        """
         key, prompt_hash, gen_hash = self.compute_cache_key(
             provider_name=provider_name,
             model_name=model_name,
@@ -323,7 +350,7 @@ class ResponseCache:
             repetition_index=repetition_context[1] if repetition_context else None,
             token_source=response_item.token_source,
         )
-        if not self.enabled:
+        if not self.enabled or self.uncacheable_settings(generation_config):
             return rec
 
         with self._lock:

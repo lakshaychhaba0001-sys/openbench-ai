@@ -193,6 +193,20 @@ def redact_request_options(options: dict[str, Any]) -> dict[str, Any]:
     return redact_sensitive_data(hide(options))
 
 
+def hidden_setting_names(value: Any, path: str = "") -> list[str]:
+    """Where a redacted value stands in stored settings, such as ``extra_options.user_token``.
+
+    Two settings that differ only there look the same once redacted, so equal redacted settings
+    prove nothing when this names one (v0.6.0).
+    """
+    if isinstance(value, dict):
+        return [n for key, item in value.items() for n in hidden_setting_names(item, f"{path}.{key}" if path else str(key))]
+    if isinstance(value, (list, tuple)):
+        return [n for i, item in enumerate(value) for n in hidden_setting_names(item, f"{path}[{i}]")]
+    # Also the marker for a token inside a longer text, "[REDACTED_TOKEN]".
+    return [path] if isinstance(value, str) and "[REDACTED" in value else []
+
+
 def redact_prompt_if_private(text: str, privacy_mode: bool = False) -> str:
     """Mask prompt or response text in logs when configurable `privacy_mode=True` is active.
 
