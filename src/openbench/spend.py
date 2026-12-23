@@ -10,6 +10,7 @@ Assumptions:
 * A failed request has no answer and no token counts. It is counted, but adds no cost and isn't
   part of any average.
 * An unknown amount stays unknown (``None``). It is never counted as zero.
+* An imported answer has a cost only if token counts came with it. Prices alone can't give it one.
 """
 
 from __future__ import annotations
@@ -18,12 +19,15 @@ import math
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
-from openbench.performance import compute_percentile
+from openbench.performance import compute_percentile, stored_price_source
 
 if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult
     from openbench.experiments import ExperimentManager
     from openbench.paired import ComparisonArm
+
+#: ``cost_note`` of answers that were pasted or imported without any token counts.
+NOT_MEASURED = "not measured"
 
 #: Metrics that can share one judge. The same calls must not be counted twice.
 _SHARED_JUDGE_METRICS = ("checklist_solved", "checklist")
@@ -149,6 +153,7 @@ def arm_spend(
     seconds: list[float] = []
     amounts: list[float] = []
     currencies: set[str] = set()
+    price_sources: set[tuple[str | None, str | None]] = set()
     has_rows = False
     unpriced_run = False
 
@@ -203,6 +208,7 @@ def arm_spend(
             if rates is not None:
                 amounts.append(_money(rates, row_in, row_out))
                 currencies.add(rates[2])
+                price_sources.add(stored_price_source(performance.get("estimated_cost")))
 
     cost_note: str | None = None
     if not has_rows:
@@ -211,6 +217,11 @@ def arm_spend(
         cost_note = "different currencies"
     elif not amounts:
         cost_note = "no prices" if tokens_in or unpriced_run else "no token counts"
+        # OpenBench didn't request these answers, so asking for prices would lead nowhere.
+        if not tokens_in and arm.run_records and all(
+            record.get("execution_origin") == "manually_imported" for record in arm.run_records
+        ):
+            cost_note = NOT_MEASURED
     elif len(amounts) < answers:
         cost_note = "some answers have no price or no token counts"
 
@@ -231,6 +242,12 @@ def arm_spend(
     else:
         token_source = "mixed_provider_and_estimated"
 
+    price_source, price_source_file = None, None
+    if len(price_sources) == 1:
+        price_source, price_source_file = next(iter(price_sources))
+    elif price_sources:
+        price_source = "mixed"
+
     seconds.sort()
     return {
         "arm_id": arm.arm_id,
@@ -247,8 +264,8 @@ def arm_spend(
         "cost_total": round(spent, _MONEY_DECIMALS) if whole else None,
         "cost_note": cost_note,
         "currency": next(iter(currencies)) if comparable else None,
-        # Filled in once runs record where their prices came from (#422).
-        "price_source": None,
+        "price_source": price_source,
+        **({"price_source_file": price_source_file} if price_source_file else {}),
         "tokens_in_per_task": math.fsum(tokens_in) / len(tokens_in) if tokens_in else None,
         "tokens_out_per_task": math.fsum(tokens_out) / len(tokens_out) if tokens_out else None,
         "token_source": token_source,

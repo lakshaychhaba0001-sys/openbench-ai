@@ -133,6 +133,9 @@ class ExecutionConfig:
             "pricing": self.pricing.to_dict() if self.pricing else None,
             "request_metadata": dict(self.request_metadata),
         }
+        # v0.6.0: beside the prices, not inside them, and only when known.
+        if self.pricing is not None:
+            payload.update(self.pricing.source_fields())
         # v0.5.0 fields are written only when set, so v0.4.0 configurations serialise unchanged.
         if self.max_requests_per_minute is not None:
             payload["max_requests_per_minute"] = self.max_requests_per_minute

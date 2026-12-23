@@ -575,6 +575,51 @@ v0.6.0: let a model propose a checklist. Nothing uses it until you rename the fi
 | `--max-cost` |  |  |  | v0.6.0: don't send the request if it could cost more than this; needs --pricing-file. |
 | `--dry-run` |  |  |  | v0.6.0: show what would be sent and what it could cost, without a request or a file. |
 
+## `openbench import-answers`
+
+v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and store a run per model.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `file` | yes |  |  | v0.6.0: The file with the answers. It is only read. |
+| `--format` | yes |  | `csv`, `jsonl`, `promptfoo` | v0.6.0: What the file is. promptfoo is Promptfoo's .json or .jsonl output. |
+| `--tasks` | yes |  |  | v0.6.0: Your tasks: a task folder or a JSONL dataset. |
+| `--id-field` |  |  |  | v0.6.0: The column with the task's ID (default: task_id or id). For Promptfoo, the variable or metadata field with it. |
+| `--model-field` |  |  |  | v0.6.0: The column with the model's name (default: model or model_name). |
+| `--answer-field` |  |  |  | v0.6.0: The column with the answer (default: answer, response or output). |
+| `--model-name` |  |  |  | v0.6.0: Name of the model, when all answers in the file come from one. |
+| `--prompt` |  |  |  | v0.6.0: For Promptfoo: read only the results of the prompt with this label or ID. |
+| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: checklist_solved checklist when every task has a checklist and a judge is named, exact_match accuracy keyword_coverage when every task has an answer and no checklist, otherwise none: the answers are stored for people to mark). |
+| `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
+| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
+| `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices, for the cost estimate of the judge. |
+| `--max-cost` |  |  |  | v0.6.0: Stop before the first judge call if the judge could cost more than this, in the currency of its prices. |
+| `--dry-run` |  |  |  | v0.6.0: Read and match the answers and count the judge calls, but call and store nothing. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+
+## `openbench paste`
+
+v0.6.0: Paste a model's answers from a chat window and store them as a run. Needs no API key.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL dataset. |
+| `--model-name` | yes |  |  | v0.6.0: The name of the model whose answers you paste, as you want to see it in reports. |
+| `--model-version` |  |  |  | v0.6.0: Its version, if the chat tells you (default: unspecified). |
+| `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json). |
+| `--redo` |  | `[]` |  | v0.6.0: Ask for these tasks again, for example after a wrong paste. |
+| `--note` |  |  |  | v0.6.0: A remark about what this took, such as "a tenth of my weekly limit". Reports show it as your own words. Without it you are asked once at the end. |
+| `--end-line` |  |  |  | v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line. |
+| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: accuracy when every task has an expected answer; for tasks with a checklist, checklist_solved and checklist if you name a judge model, otherwise none, so that people can mark them). |
+| `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
+| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
+| `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--pricing-file` |  |  |  | v0.6.0: Read the judge model's token prices from a JSON file keyed by model name. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+
 ## `openbench review`
 
 v0.6.0: let people mark checklist answers without knowing which model wrote them, and check the judge against them.
@@ -630,6 +675,7 @@ v0.6.0: Say which model did better on your tasks, which are tied, or that it isn
 | `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 percentage points. Needed; there is no default. |
 | `--metric` |  | `checklist_solved` |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved). |
 | `--review` |  |  |  | v0.6.0: The report.json that `openbench review report` wrote for these runs, to show how people checked the judge and the corrected rates. |
+| `--people` |  |  |  | v0.6.0: The same report.json, to decide by people's marks alone, without a judge. A judge's marks on these runs aren't used then. |
 | `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the tests (default: 0.05). |
 | `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the intervals (default: 10000). |
 | `--seed` |  | `0` |  | v0.6.0: Seed for the resampling (default: 0). |

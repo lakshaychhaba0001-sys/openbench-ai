@@ -760,3 +760,30 @@ difference is off by 14 points in the first setting.
 
 - **Check.** `tests/reference/test_verdict_calibration.py` repeats these, apart from the rows with 200
   tasks, with `OPENBENCH_RUN_SLOW=1`.
+- **People's marks alone (`--people`).** The same tests on a yes or no for each task and model: solved when
+  more than half of the people who count for the task found it solved, not solved when less than half did. A
+  person counts for a task only with a result for every model's answer. A task on which people are split evenly
+  for any model is left out for all models. If the marking is blind and people slip equally often for every
+  model, the difference test keeps its meaning for the tasks that count. 2,000 invented tests per row, with
+  equal models, 5% of marks missing and 5% "unsure":
+
+| Tasks | People, and how often they slip | Tasks that count | Wrong "better" |
+| --- | --- | --- | --- |
+| 40 | 1 (10%) | 81% | 0.026 |
+| 40 | 2 (10%, 25%) | 63% | 0.020 |
+| 100 | 1 (10%) | 81% | 0.028 |
+| 100 | 2 (10%, 25%) | 63% | 0.037 |
+| 100 | 2 (10%, 25%), a third (10%) for the split tasks | 97% | 0.031 |
+| 100 | 3 (10%, 25%, 10%) | 83% | 0.024 |
+
+  **No rule removes a lean in the marking.** If people miss 20% of one model's right answers and 5% of the
+  other's, two equal models (60% solved, 100 tasks, two people) get a wrong "better" in 17% of the tests, and in
+  14% after a third person who slips in the same way. Counting a split as not solved is much worse, because a
+  slip by either person is then enough. So the report counts the split answers of each model, and warns if one
+  has at least 5 and at least twice as many as another. In that simulation the warning was missing from a
+  wrong "better" in only 2% of the tests. With even slips it appeared in 2% to 15% of them. The report also
+  says so when 20% or more of the tasks are split. Both limits are rules of thumb.
+
+  The tie test is about the solved rates *as marked*. Random slips shrink the difference between two models, so a
+  tie as marked can hide a larger real difference. The report says so next to a tie. A smaller
+  simulation is in `tests/test_people_verdict.py`.

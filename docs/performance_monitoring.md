@@ -72,6 +72,22 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 
 An example file in this format is [`examples/pricing_example_2026-12.json`](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/examples/pricing_example_2026-12.json). Its prices were checked on 2026-12-21. Prices change and the file is not kept up to date, so copy it, check each price before using it, and add your own models. OpenBench AI has no built-in prices: the file is only read when you pass it with `--pricing-file`. The DeepSeek entry uses its peak-hour rates; off-peak rates are half of those.
 
+### Where a run's prices came from
+
+Since v0.6.0 a run with prices stores where they came from next to its estimated cost in `performance.json`, as `price_source`:
+
+| `price_source` | The prices came from |
+| --- | --- |
+| `cli_flags` | `--prompt-cost-per-1k` and `--completion-cost-per-1k` |
+| `pricing_file` | `--pricing-file`; `price_source_file` holds the file's name, never its folder |
+| `profile` | `performance.pricing` in the profile, or a judge's `metric_options` |
+
+`runs show` and `runs compare` (text, Markdown and HTML) say it next to the cost, for example `0.283 USD (prices from prices.json; tokens reported by the provider)`. The JSON and CSV output of `runs compare` has the fields `price_source` and `price_source_file`. A resumed run keeps the source it started with.
+
+A [judge model's](llm_judge.md) prices are recorded in the same way, next to the judge's own estimated cost (`judge_estimated_cost` in the metric's `details` in `evaluation.json`). They come from `pricing_file` or `profile`, never from the two cost flags, which are for the model only.
+
+Runs stored before v0.6.0, and runs started from Python with a `PricingConfig` that has no `source`, show `prices from: not recorded` (`not_recorded` in JSON and CSV).
+
 ---
 
 ## 4. Before and After a Run
@@ -163,13 +179,13 @@ Experiment Run: run_82741eeb833f (completed)
   Dataset       : reasoning/sample (checksum=c448ee83...)
   Items         : 20 / 20 completed (0 failed)
   Tokens        : 526 total, 506 prompt, 20 completion (source: provider_reported)
-  Est. cost     : 0.283 USD
+  Est. cost     : 0.283 USD (prices from the command line; tokens reported by the provider)
   Scores        : {'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}
   Integrity     : VALID
   Run Directory : .../experiments/run_82741eeb833f
 ```
 
-The dashboard's run page shows the same `Tokens` and `Estimated cost` for the selected run; see [HTML reports and the local dashboard](dashboard.md).
+The dashboard's run page shows the same `Tokens` and `Estimated cost` for the selected run, without the price source; see [HTML reports and the local dashboard](dashboard.md).
 
 ### The estimate counts cache hits, and the provider does not
 
@@ -185,7 +201,7 @@ A cached response keeps the token counts it was generated with, and those counts
 
 ## 5. Viewing Tokens and Cost for a Stored Run
 
-`openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied.
+`openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied. The cost says where its prices came from ([section 3](#where-a-runs-prices-came-from)) and where its token counts came from ([section 2](#2-strict-token-usage-provenance)).
 
 A `Latency` line follows `Est. cost` with the run's median and 95th-percentile request latency in milliseconds (for example `median 12.5 ms, p95 48.25 ms`), read the same way as `runs compare`, and shows `unavailable` when the run has no usable latency data.
 
@@ -215,12 +231,12 @@ print(spend["cost_per_task"], spend["cost_per_solved"], spend["currency"], spend
 | `cost_per_task` | Average cost of an answer with a price and token counts |
 | `cost_total` | Cost of all answers |
 | `cost_per_solved` | `cost_total` divided by `solved_answers` |
-| `cost_note`, `cost_per_solved_note` | Why a cost is missing, for example `no prices` or `none solved`; `None` when nothing is missing |
+| `cost_note`, `cost_per_solved_note` | Why a cost is missing, for example `no prices`, `none solved`, or `not measured` for answers that were [pasted in](paste_answers.md) or imported without token counts; `None` when nothing is missing |
 | `currency` | Currency of the three costs |
 | `tokens_in_per_task`, `tokens_out_per_task` | Average prompt and completion tokens per answer |
 | `token_source` | `provider_reported`, `locally_estimated`, `mixed_provider_and_estimated` or `unavailable` ([section 2](#2-strict-token-usage-provenance)) |
 | `median_seconds`, `p95_seconds`, `timed_answers` | Response times, and how many answers they are based on |
-| `price_source` | Reserved for where the prices came from; always `None` for now |
+| `price_source` | Where the prices came from ([section 3](#where-a-runs-prices-came-from)), or `mixed` when the runs differ. `None` when the run has no prices or didn't record it. For `pricing_file` there is also `price_source_file` |
 | `judge_calls`, `judge_cost`, `judge_currency` | Calls to a judge model and their cost. Never added to the model's own cost |
 
 A worked example: four tasks cost 0.70, 1.20, 1.70 and 2.20 USD, and the model solves two of them. The total is 5.80 USD, so a task costs 1.45 USD and a solved task costs 2.90 USD.

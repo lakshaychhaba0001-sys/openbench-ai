@@ -27,9 +27,16 @@ from typing import TYPE_CHECKING, Any
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, collect_item_scores
 from openbench.judge_check import FEW_TASKS
+from openbench.people_verdict import (
+    load_people,
+    marked_by_people,
+    people_sentences,
+    people_warnings,
+    unfinished_sentence,
+)
 from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
-from openbench.spend import arm_spend
+from openbench.spend import NOT_MEASURED, arm_spend
 from openbench.stats import BINARY_EXACT_MAX_N
 from openbench.verdict import (
     BETTER,
@@ -59,7 +66,7 @@ _REVIEW_BLOCKS = ("judge_check", "corrected_rates")
 #: Warnings of a review report that are about the fine print. All others stand in the judge section.
 _FINE_PRINT = {"few_differences", "no_difference_seen", "outside_0_to_1", "few_resamples", "no_judge", "mock_provider"}
 #: What to say for an amount that isn't there, by the reason that :func:`arm_spend` gives.
-_NO_COST = {"no prices": "no price given", "no run data": "not measured"}
+_NO_COST = {"no prices": "no price given", "no run data": NOT_MEASURED, NOT_MEASURED: NOT_MEASURED}
 #: How a point of a checklist starts in a table, by whether it is a must and whether it is to be avoided.
 _LABELS = {(True, False): "Must: ", (True, True): "Must not: ", (False, True): "Should not: ", (False, False): ""}
 #: From this many tasks on, a point that a model failed again and again is named.
@@ -81,6 +88,7 @@ def verdict_report(
     resamples: int = 10_000,
     analysis_seed: int = 0,
     review: str | Path | None = None,
+    people: str | Path | None = None,
 ) -> dict[str, Any]:
     """Return the verdict on stored runs with everything the report shows.
 
@@ -88,7 +96,21 @@ def verdict_report(
     marks on these runs. Costs and times cover the compared tasks only, so that every model is
     priced for the same work. A model whose cost is only partly known has no say in which tied
     model costs less.
+
+    ``people`` is the JSON report of people's marks too, but here their marks alone decide, and
+    a judge's marks aren't used. It can't be combined with ``review``.
     """
+    by_hand: dict[str, Any] | None = None
+    if people is not None:
+        if review is not None:
+            raise ConfigurationError(
+                "Use either people's marks alone (--people) or the judge's marks, checked by people (--review)."
+            )
+        if metric != "checklist_solved":
+            raise ConfigurationError(f"--people takes the place of a metric, so it can't be combined with '{metric}'.")
+        by_hand = load_people(people, [a.arm_id for a in arms])
+        by_hand["judges_not_used"] = _judges(arms, metric)
+        arms = marked_by_people(arms, by_hand)
     outcomes, details = outcomes_from_arms(arms, metric)
     arms = sorted(arms, key=lambda a: a.arm_id)
     judges = _judges(arms, metric)
@@ -112,10 +134,22 @@ def verdict_report(
     parameters = {
         "metric": metric, "gap": payload["gap"], "alpha": payload["alpha"], "resamples": resamples,
         "review_sha256": checked["sha256"] if checked else None,
+        **({"people_sha256": by_hand["sha256"]} if by_hand else {}),
     }
+    if by_hand:
+        # Said below in the words that fit people's marks.
+        payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(
+            by_hand, tied=payload["outcome"] == "tied"
+        )
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
+    payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
+    notes = _user_notes(arms)
+    if by_hand:
+        by_hand["path"] = Path(by_hand["path"]).name
     return {
         **payload,
+        **({"user_notes": notes} if notes else {}),
+        **({"people": by_hand} if by_hand else {}),
         "runs": [
             {
                 **by_id[a].summary(), "source_paths": _without_folders(by_id[a]),
@@ -124,9 +158,9 @@ def verdict_report(
             for a in order
         ],
         "spend": [spend[a] for a in order],
-        "differences": _differences([by_id[a] for a in order], outcomes, tasks, metric),
+        "differences": _differences([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None),
         "task_by_task": (
-            _task_by_task([by_id[a] for a in order], outcomes, tasks, metric)
+            _task_by_task([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None)
             if len(tasks) < fewest_tasks(len(arms), payload["alpha"]) else []
         ),
         "judges": judges,
@@ -156,19 +190,41 @@ def _warning(code: str, message: str) -> dict[str, str]:
     return {"code": code, "message": message}
 
 
+def _user_notes(arms: Sequence[ComparisonArm]) -> dict[str, str]:
+    """What the user wrote about answers they pasted in, by run or group ID."""
+    found = {}
+    for arm in arms:
+        sources = [ev.inference_config.get("import") for ev in arm.evaluations]
+        given = [source.get("note") for source in sources if isinstance(source, dict)]
+        texts = [text for text in dict.fromkeys(given) if isinstance(text, str) and text.strip()]
+        if texts:
+            found[arm.arm_id] = "; ".join(texts)
+    return found
+
+
 def _spend_warnings(
     payload: Mapping[str, Any], spend: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, str]]:
     """Say why a cost that the table shows wasn't used."""
     names = _names(payload)
     partly = [names[a] for a in names if spend[a]["cost_note"] and spend[a]["cost_per_task"] is not None]
-    if not partly or payload["outcome"] != "tied":
+    never = [names[a] for a in names if spend[a]["cost_note"] == NOT_MEASURED]
+    if payload["outcome"] != "tied":
         return []
-    return [_warning(
-        "cost_partly_known",
-        f"The cost of {', '.join(partly)} is only partly known, because some answers have no price or no "
-        "token counts. So it isn't used to say which model costs less.",
-    )]
+    out = []
+    if partly:
+        out.append(_warning(
+            "cost_partly_known",
+            f"The cost of {', '.join(partly)} is only partly known, because some answers have no price or no "
+            "token counts. So it isn't used to say which model costs less.",
+        ))
+    if never:
+        out.append(_warning(
+            "cost_not_measured",
+            f"The cost of {', '.join(never)} wasn't measured, because OpenBench didn't request the answers. So "
+            "cost can't decide between the tied models.",
+        ))
+    return out
 
 
 def _judges(arms: Sequence[ComparisonArm], metric: str) -> list[str]:
@@ -188,6 +244,7 @@ def _differences(
     outcomes: Mapping[str, Mapping[str, float | None]],
     tasks: Sequence[str],
     metric: str,
+    by_hand: bool = False,
 ) -> dict[str, Any]:
     """Tasks that some models solved and others didn't, a few from each kind of difference."""
     kinds: dict[tuple[bool, ...], list[str]] = {}
@@ -201,7 +258,7 @@ def _differences(
     prompts = {i.id: " ".join(i.prompt.split()) for i in arms[0].evaluations[0].individual_results}
     shared = os.path.commonprefix(list(prompts.values())) if len(prompts) > 1 else ""
     categories = {i.id: i.category for i in arms[0].evaluations[0].individual_results}
-    results = _results(arms, outcomes, shown, metric)
+    results = _results(arms, outcomes, shown, metric, by_hand)
     rows = []
     for task in shown:
         for arm in arms:
@@ -229,6 +286,7 @@ def _task_by_task(
     outcomes: Mapping[str, Mapping[str, float | None]],
     tasks: Sequence[str],
     metric: str,
+    by_hand: bool = False,
 ) -> list[dict[str, Any]]:
     """What each model kept and missed on every compared task, for a page about a few tasks.
 
@@ -237,19 +295,20 @@ def _task_by_task(
     """
     prompts = {i.id: " ".join(i.prompt.split()) for i in arms[0].evaluations[0].individual_results}
     shared = os.path.commonprefix(list(prompts.values())) if len(prompts) > 1 else ""
-    results = _results(arms, outcomes, tasks, metric)
+    results = _results(arms, outcomes, tasks, metric, by_hand)
     rows = []
     for task in tasks:
         points: dict[str, dict[str, Any]] = {}
         for arm in arms:
             marks: set[tuple[Any, Any]] = set()
-            for evaluation in arm.evaluations:
+            for evaluation in arm.evaluations[:1] if by_hand else arm.evaluations:
                 for item in evaluation.individual_results:
                     usable = item.id == task and metric in item.metrics and item.is_valid_response
                     details = item.metrics[metric].details if usable else {}
-                    if isinstance(details.get("points"), list):
+                    found = details.get("all_points", details.get("points"))
+                    if isinstance(found, list):
                         marks.add((details.get("marks_earned"), details.get("marks_available")))
-                        for point in details["points"]:
+                        for point in found:
                             row = points.setdefault(str(point.get("id", point["text"])), {
                                 "text": str(point["text"]), "avoid": bool(point.get("avoid")),
                                 "must_pass": bool(point.get("must_pass")),
@@ -272,6 +331,7 @@ def _results(
     outcomes: Mapping[str, Mapping[str, float | None]],
     tasks: Sequence[str],
     metric: str,
+    by_hand: bool = False,
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """``{task_id: {arm_id: whether and how often the model solved the task}}``."""
     out: dict[str, dict[str, dict[str, Any]]] = {task: {} for task in tasks}
@@ -279,6 +339,8 @@ def _results(
         seen = collect_item_scores(arm.evaluations, metric)
         for task in tasks:
             statuses, values = seen[task].statuses, seen[task].values
+            if by_hand:  # people's result is for the task as a whole, not for each repetition
+                statuses, values = statuses[:1], values[:1]
             out[task][arm.arm_id] = {
                 "solved": bool(outcomes[arm.arm_id][task]),
                 "solved_repetitions": sum(v == 1.0 for v in values),
@@ -495,8 +557,11 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if p["review"] and p["review"]["in_doubt"]:
         out.append(("banner", "People checked the judge, and their marks put this result in doubt. Read "
                               "\"How the judge was checked\" before you rely on it."))
+    if p.get("people") and (unfinished := unfinished_sentence(p["people"])):
+        out.append(("banner", unfinished))
     out.append(("verdict", *describe(p)))
-    out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, scored by {p['metric']}."
+    scored = "marked by people with the checklist" if p.get("people") else f"scored by {p['metric']}"
+    out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, {scored}."
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))
     if p["outcome"] == BETTER:
         out.append(("text", "To be surer, run the models once more on new tasks and see whether the lead holds."))
@@ -538,7 +603,7 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
             *([_percent(m["marks_share"])] if marks else []),
             _money(s["cost_per_task"], s["currency"], s["cost_note"]),
             *([] if one_task else [per_solved]),
-            _seconds(s["median_seconds"]),
+            _seconds(s["median_seconds"]) if s["cost_note"] != NOT_MEASURED or s["timed_answers"] else NOT_MEASURED,
         ])
     headers = ["Model", "Solved", *(["Marks"] if marks else []), "Cost per task",
                *([] if one_task else ["Cost per solved task"]), "Typical time"]
@@ -547,6 +612,8 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
 
 
 def _left_out_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
+    if p.get("people"):
+        return []  # a warning says it in words that fit people's marks
     items = []
     for a, c in p["left_out"].items():
         why = [_count(c["no_result"], "task") + " without a result"] if c["no_result"] else []
@@ -563,12 +630,18 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
         notes.append("Tasks were run more than once. Cost and time count every repetition as one answer.")
     for s in p["spend"]:
         name = names[s["arm_id"]]
-        if s["cost_note"]:
+        if s["cost_note"] == NOT_MEASURED:
+            what = "Cost" if s["timed_answers"] else "Cost and time"
+            notes.append(f"{what} of {name}: not measured, because OpenBench didn't request these answers.")
+        elif s["cost_note"]:
             notes.append(f"Cost of {name}: {_NO_COST.get(s['cost_note'], s['cost_note'])}.")
         elif "estimated" in s["token_source"]:
             notes.append(f"Cost of {name}: rough, because its token counts were estimated, not reported.")
         if s["cached_answers"] and not s["timed_answers"]:
             notes.append(f"Time of {name}: not known, because every answer came from the cache.")
+        if s["arm_id"] in p.get("user_notes", {}):
+            notes.append(f"Note on {name}, written by the person who added its answers and not checked: "
+                         f"\"{p['user_notes'][s['arm_id']]}\"")
     judge = [f"{_money(s['judge_cost'], s['judge_currency'])} for all answers of {names[s['arm_id']]}"
              for s in p["spend"] if s["judge_cost"] is not None]
     if judge:
@@ -686,6 +759,12 @@ def _answer(result: Mapping[str, Any]) -> str:
 
 
 def _judge_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
+    if p.get("people"):
+        text = [*people_sentences(p["people"])]
+        unused: list[str] = p["people"]["judges_not_used"]
+        if unused:
+            text.append(f"The marks of the judge ({', '.join(unused)}) weren't used.")
+        return [("heading", "How the answers were marked"), ("text", " ".join(text))]
     out: list[Block] = [("heading", "How the judge was checked")]
     if not p["judges"]:
         return [*out, ("text", f"No AI judge was used. {p['metric']} scores answers with a fixed rule.")]
@@ -781,6 +860,8 @@ def _provenance_blocks(p: Mapping[str, Any]) -> list[Block]:
     files = [[i["arm_id"], f["path"], f["sha256"]] for i in prov["inputs"] for f in i["files"]]
     if p["review"]:
         files.append(["review", p["review"]["path"], p["review"]["sha256"]])
+    if p.get("people"):
+        files.append(["people's marks", p["people"]["path"], p["people"]["sha256"]])
     return [
         ("subheading", "Where the numbers come from"),
         ("table", ["Field", "Value"], [[label, _or_unknown(prov.get(key))] for label, key in fields], set()),
