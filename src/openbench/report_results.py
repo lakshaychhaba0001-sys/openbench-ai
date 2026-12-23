@@ -4,8 +4,8 @@
 with :func:`openbench.ranking.rank_arms`. :func:`render_results` writes the pages and
 :func:`write_pages` stores them.
 
-* A table never shows one bare order. Every model has a range of places, and models are split into
-  groups only where the tests separate **every** pair across the split.
+* A table never shows one bare order. Every model has a range of places, and the sentence above the
+  table says that some models did better than others only where the tests separate **every** pair.
 * The pages say what these runs showed on these tasks, never which model is best in general.
 * They are made to be shared: no prompts, answers, system prompts or file paths are on them. They
   have no scripts and load nothing from anywhere. Building them calls no model and sends nothing.
@@ -50,6 +50,8 @@ SETTINGS = ("temperature", "top_p", "max_tokens", "seed")
 MARKER = "<!-- openbench results page -->"
 
 _FEW_TASKS = 30
+#: Up to this many models are named in a sentence.
+_NAMED = 4
 #: Lets a checksum or a long command break on a narrow screen.
 _WRAP = "overflow-wrap:anywhere"
 #: The defaults of ``openbench rank``. The command under a table names only what differs from them.
@@ -81,6 +83,8 @@ def results_report(
     if not 0.0 < alpha < 0.5:
         raise ConfigurationError("alpha must be a number above 0 and below 0.5")
     _check_runs_used_once(arms)
+    if not any(has_scores(a) for a in arms):
+        raise ConfigurationError("These runs have no scores, so there is nothing to show yet.")
     computed = {a.arm_id: _computed(a) for a in arms}
     every = list(dict.fromkeys(m for a in arms for m in computed[a.arm_id]))
     unknown = [m for m in metrics or () if m not in every]
@@ -121,6 +125,11 @@ def results_report(
     }
 
 
+def has_scores(arm: ComparisonArm) -> bool:
+    """Whether a metric or a judge scored any answer. Marks that people gave aren't stored in a run."""
+    return any(item.metrics for ev in arm.evaluations for item in ev.individual_results)
+
+
 def _check_runs_used_once(arms: Sequence[ComparisonArm]) -> None:
     """A run that is also part of a repeat group would stand against itself."""
     owner: dict[str, str] = {}
@@ -154,6 +163,11 @@ def _dataset_key(arm: ComparisonArm, *, names: bool = False) -> tuple[str, ...]:
     content = data["sha256"] or f"{data['name']}|{data['version']}"
     key = (str(content), hashlib.sha256(json.dumps(tasks).encode("utf-8")).hexdigest())
     return (data["name"], str(data["version"]), *key) if names else key
+
+
+def same_tasks(arms: Sequence[ComparisonArm]) -> bool:
+    """Whether all runs answered the same tasks of the same dataset."""
+    return len({_dataset_key(a) for a in arms}) == 1
 
 
 def _tables(arms: Sequence[ComparisonArm], metric: str) -> list[tuple[list[ComparisonArm], list[str]]]:
@@ -378,12 +392,19 @@ def _interval(table: Mapping[str, Any], row: Mapping[str, Any]) -> str:
     if row["interval"] is None or row["interval"][0] is None:
         return "n/a"
     low, high = row["interval"]
-    return "n/a (all tasks scored alike)" if low == high else " to ".join(map(_score_format(table), (low, high)))
+    return "not known: all tasks scored alike" if low == high else " to ".join(map(_score_format(table), (low, high)))
+
+
+def _ordinal(number: int) -> str:
+    ending = "th" if number % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{ending}"
 
 
 def _places(row: Mapping[str, Any]) -> str:
     low, high = row["places"]
-    return str(low) if low == high else f"{low} to {high}"
+    if low == high:
+        return _ordinal(low)
+    return f"{_ordinal(low)} {'or' if high == low + 1 else 'to'} {_ordinal(high)}"
 
 
 def _mock_banner(names: Sequence[str]) -> str:
@@ -399,7 +420,7 @@ def _index(
 ) -> str:
     dates = sorted(str(m["started_at"])[:10] for r in p["runs"] for m in r["members"] if m["started_at"])
     when = "" if not dates else f" on {dates[0]}" if dates[0] == dates[-1] else f" from {dates[0]} to {dates[-1]}"
-    models = len({r["page"] for r in p["runs"]})
+    models = len({r["page"] for r in p["runs"] if r["arm_id"] not in p["runs_without_a_table"]})
     out = [
         "<h1>What these runs showed</h1>",
         _mock_banner(sorted({str(r["label"]) for r in p["runs"] if r["is_mock_provider"]})),
@@ -418,12 +439,10 @@ def _index(
         out.append(_list([f"{a} has none of the metrics shown here." for a in p["runs_without_a_table"]]))
     if any(t["compared"] for _, t in tables):
         out.append("<h2>How to read the tables</h2>" + _list([
-            "Places: where a model may stand once luck is taken into account. 1 to 3 means that these runs "
-            "can't tell whether it comes first, second or third.",
-            "Group: every model did better than every model in the groups after it, by more than luck would "
-            "explain. Within a group, at least part of the order is not settled.",
-            "Not settled against: the models it couldn't be told apart from. That doesn't make them equal. Often "
-            "there are too few tasks to tell.",
+            "Possible place: where a model may stand once luck is taken into account. \"1st to 3rd\" means that "
+            "these runs can't tell whether it comes first, second or third.",
+            "Not settled yet against: the models it couldn't be told apart from. That doesn't make them equal. "
+            "Often there are too few tasks to tell.",
             "95% interval: how far the score could move with other tasks like these. Whether two models differ is "
             "tested task by task, so overlapping intervals don't settle it.",
             "Each table is tested on its own. The more tables there are, the likelier it is that one shows a "
@@ -458,16 +477,16 @@ def _metric_section(t: Mapping[str, Any], number: int, runs: Mapping[str, Mappin
 
     out = [f'<h3 id="table-{number}">{_esc(t["metric"])}</h3>']
     if t["compared"]:
-        out.append(f"<p><strong>{_esc(_result(t, names))}</strong></p>")
-        group = {a: i for i, members in enumerate(t["groups"], start=1) for a in members}
+        first, *more = _result(t, names)
+        out.append("<p>" + " ".join([f"<strong>{_esc(first)}</strong>", *map(_esc, more)]) + "</p>")
         rows = []
         for row in t["rows"]:
             model, value, interval, run = cells(row)
             others = row["not_settled_against"]
             against = "all others" if len(others) == len(t["rows"]) - 1 > 1 else ", ".join(names[a] for a in others)
-            rows.append([str(group[row["arm_id"]]), model, _places(row), value, interval, _esc(against or "none"), run])
-        headers = ["Group", "Model", "Places", "Score", "95% interval", "Not settled against", "Run"]
-        out.append(_grid(headers, rows, {3, 4}))
+            rows.append([model, _places(row), value, interval, _esc(against or "none"), run])
+        headers = ["Model", "Possible place", "Score", "95% interval", "Not settled yet against", "Run"]
+        out.append(_grid(headers, rows, {2, 3}))
     else:
         rows = []
         for row in t["rows"]:
@@ -480,18 +499,27 @@ def _metric_section(t: Mapping[str, Any], number: int, runs: Mapping[str, Mappin
     return "".join(out)
 
 
-def _result(t: Mapping[str, Any], names: Mapping[str, str]) -> str:
-    """What the tests support, in one sentence."""
-    first, *later = t["groups"]
-    if later and len(first) == 1:
-        rest = names[later[0][0]] if len(t["rows"]) == 2 else "every other model here"
-        return f"{names[first[0]]} did better than {rest}, by more than luck would explain."
-    if later:
-        return (f"These models fall into {len(t['groups'])} groups. Every model did better than those in the groups "
-                "after it, by more than luck would explain.")
-    if any(row["did_better_than"] for row in t["rows"]):
-        return "Partly settled: some models did better than others, but the tests don't split them into clear groups."
-    return "Not settled: these runs don't show that any of these models did better than another."
+def _some(arm_ids: Sequence[str], names: Mapping[str, str], many: str) -> str:
+    return _join([names[a] for a in arm_ids]) if len(arm_ids) <= _NAMED else many
+
+
+def _result(t: Mapping[str, Any], names: Mapping[str, str]) -> list[str]:
+    """What the tests support, in sentences like those of the verdict."""
+    groups, better = t["groups"], {row["arm_id"]: row["did_better_than"] for row in t["rows"]}
+    if len(groups) == 1 and not any(better.values()):
+        return ["Not settled yet: these runs don't show that any of these models did better than another."]
+    out = []
+    for i, group in enumerate(groups):
+        after = [a for later in groups[i + 1:] for a in later]
+        these = _some(group, names, f"The {'first' if i == 0 else 'next'} {len(group)} models in the table")
+        if after:
+            luck = ", by more than luck would explain" if i == 0 else ""
+            out.append(f"{these} did better than {_some(after, names, 'every model below')}{luck}.")
+        if len(group) > 1:
+            how = "only partly settled" if any(set(better[a]) & set(group) for a in group) else "not settled yet"
+            order = _some(group, names, "these models" if after else f"the last {len(group)} models")
+            out.append(f"The order of {order} is {how}.")
+    return out
 
 
 def _notes(t: Mapping[str, Any], names: Mapping[str, str], alpha: float) -> list[str]:
@@ -550,7 +578,10 @@ def _model_page(
         ]
         for number, (d, t) in enumerate(tables, start=1) for row in t["rows"] if row["arm_id"] in ids
     ]
-    out.append(_grid(["Dataset and metric", "Score", "95% interval", "Places", "Tasks", "Run"], rows, {1, 2, 4}))
+    if not rows:
+        out.append("<p>None yet: these runs have no score for the metrics on this page.</p>")
+    else:
+        out.append(_grid(["Dataset and metric", "Score", "95% interval", "Possible place", "Tasks", "Run"], rows, {1, 2, 4}))
     for r in own:
         out.append(f'<h2 id="{_esc(_anchor(r["arm_id"]))}">Run {_esc(r["arm_id"])}</h2>')
         settings = [f"{k} {v}" for k, v in r["settings"].items() if v is not None]
