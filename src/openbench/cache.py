@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sys
 import threading
 from collections.abc import Callable
@@ -16,6 +15,7 @@ from typing import Any
 from openbench.evaluator import ResponseItem
 from openbench.exceptions import OpenBenchError
 from openbench.filelock import FileLock
+from openbench.filewrite import is_link, write_text
 from openbench.security import hidden_setting_names, redact_sensitive_data
 
 
@@ -220,6 +220,11 @@ class ResponseCache:
     def _ensure_loaded(self) -> dict[str, CacheRecord]:
         if self._memory_map is not None:
             return self._memory_map
+        if is_link(self._index_path) and self._index_path.resolve().parent != self.cache_dir.resolve():
+            raise OpenBenchError(
+                f"The cache file {self._index_path} is a link to another folder, so nothing is read from it or added "
+                "to it. Name that folder as the cache folder instead."
+            )
         if not self._index_path.exists():
             self._memory_map = {}
             return self._memory_map
@@ -481,9 +486,7 @@ class ResponseCache:
                         continue
                 removed += 1
             if removed and not dry_run:
-                tmp = self._index_path.with_suffix(".jsonl.tmp")
-                tmp.write_text("".join(f"{entry}\n" for entry in keep), encoding="utf-8")
-                os.replace(tmp, self._index_path)
+                write_text(self._index_path, "".join(f"{entry}\n" for entry in keep))
                 self._memory_map = None
             return PruneResult(removed, kept, unknown, dry_run)
 

@@ -12,13 +12,13 @@ say which model wrote an answer. :class:`SavedLines` and :class:`Session` are th
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.filewrite import write_bytes
 from openbench.review import (
     MAX_NOTE_CHARS,
     TASKS_FILE,
@@ -75,9 +75,7 @@ class SavedLines:
                 "saved. Run the same command again to go on from the file as it is now."
             )
         data = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows).encode("utf-8")
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_bytes(data)
-        os.replace(temporary, self.path)
+        write_bytes(self.path, data)
         self.on_disk = data
 
 

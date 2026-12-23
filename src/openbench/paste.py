@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.evaluator import ModelResponseSet, ResponseItem, ResponseLoader
 from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.filewrite import write_text
 from openbench.security import validate_safe_output_path
 
 if TYPE_CHECKING:
@@ -148,9 +149,7 @@ class AnswerFile:
         }
         text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, self.path)
+        write_text(self.path, text)
         self._on_disk = text
 
     def fit(self, records: Sequence[DatasetRecord], place: str) -> str:

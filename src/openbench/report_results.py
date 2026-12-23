@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from openbench.exceptions import ConfigurationError
+from openbench.filewrite import is_link, write_text
 from openbench.itemscores import (
     INVALID,
     MISSING,
@@ -616,6 +617,9 @@ def _is_ours(path: Path) -> bool:
         return False
 
 
+_ELSEWHERE = "Choose another folder for the pages, or name the place itself."
+
+
 def write_pages(pages: Mapping[str, str], folder: str | Path) -> Path:
     """Store the pages in ``folder`` and return the path of ``index.html``.
 
@@ -623,6 +627,9 @@ def write_pages(pages: Mapping[str, str], folder: str | Path) -> Path:
     other file stays as it is; if one is in the way, nothing is written.
     """
     root = validate_safe_output_path(folder)
+    for place in (root, root / "models", *(root / name for name in pages)):
+        if is_link(place):
+            raise ConfigurationError(f"{place} is a link to another place, so nothing is written there. {_ELSEWHERE}")
     for place in (root, root / "models"):
         if place.exists() and not place.is_dir():
             raise ConfigurationError(f"{place} is a file, and a folder is needed there. Choose another folder for the pages.")
@@ -633,7 +640,7 @@ def write_pages(pages: Mapping[str, str], folder: str | Path) -> Path:
     old = [p for p in sorted((root / "models").glob("*.html")) if p not in targets and _is_ours(p)]
     for path, text in targets.items():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
+        write_text(path, text, newline="\n")
     for path in old:
         path.unlink()
     return root / "index.html"

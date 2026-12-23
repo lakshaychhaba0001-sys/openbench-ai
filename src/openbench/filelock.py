@@ -14,6 +14,7 @@ from pathlib import Path
 from types import TracebackType
 
 from openbench.exceptions import OpenBenchError
+from openbench.filewrite import is_link
 
 
 class FileLockTimeoutError(OpenBenchError):
@@ -76,6 +77,8 @@ class FileLock:
             self._depth += 1
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if is_link(self.path):
+            raise OpenBenchError(f"The lock file {self.path} is a link to another place. Remove it and try again.")
         fd = os.open(str(self.path), os.O_RDWR | os.O_CREAT, 0o644)
         deadline = time.monotonic() + self.timeout_seconds
         try:

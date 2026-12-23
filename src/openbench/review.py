@@ -41,6 +41,7 @@ from openbench.checklist import (
     score_checklist,
 )
 from openbench.exceptions import ConfigurationError, DatasetValidationError
+from openbench.filewrite import is_link, write_bytes
 from openbench.judge_check import (
     SIMPLE_RANDOM_TASKS,
     PointMark,
@@ -98,7 +99,16 @@ def _json_line(payload: Mapping[str, Any]) -> str:
 
 def _write(path: Path, text: str) -> None:
     # Bytes, so that Windows keeps "\n" and the stored SHA-256 matches everywhere.
-    path.write_bytes(text.encode("utf-8"))
+    write_bytes(path, text.encode("utf-8"))
+
+
+def _refuse_links(paths: Iterable[Path]) -> None:
+    """People send each other review folders, and a link in one can lead anywhere."""
+    for path in paths:
+        if is_link(path):
+            raise ConfigurationError(
+                f"{path} is a link to another place, so nothing is written there. Remove the link, or choose another folder."
+            )
 
 
 def _read(path: Path) -> str:
@@ -716,6 +726,7 @@ def write_review(
     key_file = validate_safe_output_path(key_path) if key_path else folder / KEY_FILE
     sheets = {folder / _marks_name(name): review.sheet(name, (marks or {}).get(name)) for name in names}
     files = {folder / TASKS_FILE: review.tasks_jsonl(), folder / READING_FILE: review.reading_text(), **sheets}
+    _refuse_links((folder, *files, key_file))
     if key_file.resolve() in {path.resolve() for path in files}:
         raise ConfigurationError(f"The key needs a file of its own, not {key_file}")
 
@@ -1588,6 +1599,7 @@ def write_report(report: Mapping[str, Any], output_dir: str | Path, *, overwrite
     """
     folder = validate_safe_output_path(output_dir)
     markdown, data = (folder / name for name in REPORT_FILES)
+    _refuse_links((folder, markdown, data))
     foreign = [str(path) for path in (markdown, data) if path.exists() and not _is_own_report(path)]
     if foreign and not overwrite:
         raise ConfigurationError(

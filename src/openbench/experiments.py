@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import platform
 import shutil
 import stat
@@ -31,6 +30,7 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, ExecutionEngine
+from openbench.filewrite import write_text
 from openbench.history import ResultHistoryStore
 from openbench.integrity import (
     IntegrityCheckResult,
@@ -606,7 +606,7 @@ class ExperimentManager:
         logs_path = run_dir / "logs.jsonl"
 
         config_payload = record.to_dict()
-        config_path.write_text(json.dumps(config_payload, indent=2) + "\n", encoding="utf-8")
+        write_text(config_path, json.dumps(config_payload, indent=2) + "\n")
 
         model_meta_payload = {
             "run_id": record.run_id,
@@ -620,7 +620,7 @@ class ExperimentManager:
         if record.lineage:
             model_meta_payload["repeat_group_id"] = record.lineage.get("repeat_group_id")
             model_meta_payload["repetition_index"] = record.lineage.get("repetition_index", 0)
-        model_meta_path.write_text(json.dumps(model_meta_payload, indent=2) + "\n", encoding="utf-8")
+        write_text(model_meta_path, json.dumps(model_meta_payload, indent=2) + "\n")
 
         responses_payload = {
             "model_name": response_set.model_name,
@@ -629,14 +629,14 @@ class ExperimentManager:
             "inference_config": redact_sensitive_data(response_set.inference_config),
             "responses": [item.to_dict() for item in response_set.responses],
         }
-        responses_path.write_text(json.dumps(responses_payload, indent=2) + "\n", encoding="utf-8")
+        write_text(responses_path, json.dumps(responses_payload, indent=2) + "\n")
 
         ReportGenerator.save_json(eval_result, eval_path)
         performance = perf_report if isinstance(perf_report, dict) else perf_report.to_dict()
-        perf_path.write_text(json.dumps(performance, indent=2) + "\n", encoding="utf-8")
+        write_text(perf_path, json.dumps(performance, indent=2) + "\n")
 
         log_lines = [json.dumps(entry, ensure_ascii=False) for entry in logs]
-        logs_path.write_text(("\n".join(log_lines) + "\n") if log_lines else "", encoding="utf-8")
+        write_text(logs_path, ("\n".join(log_lines) + "\n") if log_lines else "")
 
         repro_payload = {
             "schema_version": RUN_SCHEMA_VERSION if record.lineage else "0.3.0",
@@ -677,7 +677,7 @@ class ExperimentManager:
             repro_payload["generation_configuration_without_seed_checksum"] = compute_dict_sha256(
                 generation_config_without_seed(record.generation_configuration)
             )
-        repro_path.write_text(json.dumps(repro_payload, indent=2) + "\n", encoding="utf-8")
+        write_text(repro_path, json.dumps(repro_payload, indent=2) + "\n")
 
     def list_runs(
         self,
@@ -1085,9 +1085,7 @@ class ExperimentManager:
         index = self._compose_group_index(repeat_group_id, planned, members, extra, warnings)
         self.root.mkdir(parents=True, exist_ok=True)
         path = self._group_index_path(repeat_group_id)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        write_text(path, json.dumps(index, indent=2) + "\n")
         return index
 
     def _compose_group_index(

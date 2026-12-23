@@ -12,6 +12,7 @@ from typing import Any
 
 from openbench.comparison import ComparisonResult
 from openbench.evaluator import EvaluationResult
+from openbench.filewrite import write_text
 from openbench.points import (
     MISSED_POINTS_SHOWN,
     NOT_MARKED,
@@ -65,7 +66,7 @@ class ReportGenerator:
         """Write JSON report to disk and return the resolved path."""
         target = Path(output_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(ReportGenerator.to_json(result), encoding="utf-8")
+        write_text(target, ReportGenerator.to_json(result))
         return target
 
     @staticmethod
@@ -187,7 +188,7 @@ class ReportGenerator:
         """Write CSV report to disk and return the resolved path."""
         target = Path(output_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(ReportGenerator.to_csv(result, mode=mode), encoding="utf-8", newline="")
+        write_text(target, ReportGenerator.to_csv(result, mode=mode), newline="")
         return target
 
     @staticmethod
@@ -655,5 +656,5 @@ class ReportGenerator:
             content = ReportGenerator.comparison_to_markdown(result)
         else:
             content = ReportGenerator.to_markdown(result)
-        target.write_text(content, encoding="utf-8")
+        write_text(target, content)
         return target

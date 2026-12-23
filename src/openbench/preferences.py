@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.filewrite import write_text
 from openbench.stats.bootstrap import bootstrap_mean_ci
 
 SCHEMA_VERSION = "0.4.0"
@@ -415,12 +416,12 @@ def write_task_set(
             f"{', '.join(chosen)} has choices for the tasks that are in {out_dir} now, and they don't fit other "
             "tasks. Use another folder for the new tasks."
         )
-    tasks_path.write_text(task_set.tasks_jsonl(), encoding="utf-8")
+    write_text(tasks_path, task_set.tasks_jsonl())
     key_file.parent.mkdir(parents=True, exist_ok=True)
-    key_file.write_text(json.dumps(task_set.key, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text(key_file, json.dumps(task_set.key, indent=2, ensure_ascii=False) + "\n")
     written = {"tasks": str(tasks_path), "key": str(key_file)}
     if write_csv:
-        (out_dir / "tasks.csv").write_text(task_set.tasks_csv(), encoding="utf-8")
+        write_text(out_dir / "tasks.csv", task_set.tasks_csv())
         written["tasks_csv"] = str(out_dir / "tasks.csv")
     return written
 
