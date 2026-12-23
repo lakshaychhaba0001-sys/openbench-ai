@@ -17,7 +17,7 @@
 
 OpenBench AI strictly distinguishes three token usage states in `token_usage_summary["source"]`:
 1. **`"provider_reported"`**: Exact token counts returned directly by the model provider (e.g., Ollama's `prompt_eval_count` and `eval_count`).
-2. **`"locally_estimated"`**: Heuristic word-based estimates (`~1.3 tokens/word`), computed **only** when `estimate_missing_tokens: true` is explicitly enabled in configuration, and accompanied by an explicit `estimation_disclaimer`.
+2. **`"locally_estimated"`**: Heuristic word-based estimates (`~1.3 tokens/word`), computed **only** when `estimate_missing_tokens: true` is explicitly enabled in configuration, and accompanied by an explicit `estimation_disclaimer`. Since v0.6.0 the label is stored with each estimated answer (`"token_source": "locally_estimated"` in the response cache and in `responses.json`), so it stays when an answer comes from the cache, when a run is resumed, or when a stored `responses.json` is evaluated again. Estimates stored before v0.6.0 carry no label and can't be told apart from reported counts, so they still show as `provider_reported` when they are reused. To get the right label, run again with `--no-cache`, which calls the model again.
 3. **`"unavailable"`**: Reported as `null` when the provider does not return token counts and estimation is disabled. OpenBench AI never fabricates missing token numbers.
 
 When an OpenAI-compatible provider reports reasoning tokens, `total_reasoning_tokens` sums only the reported counts. `runs show` displays this subtotal within completion tokens, so the estimated cost stays the same.
@@ -154,3 +154,50 @@ A cached response keeps the token counts it was generated with, and those counts
 `openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied.
 
 A `Latency` line follows `Est. cost` with the run's median and 95th-percentile request latency in milliseconds (for example `median 12.5 ms, p95 48.25 ms`), read the same way as `runs compare`, and shows `unavailable` when the run has no usable latency data.
+
+---
+
+## 6. Cost and Time per Model and per Solved Task
+
+`arm_spend` (`openbench.spend`, v0.6.0) turns stored runs into the numbers you need to compare models: what one task costs, what one *solved* task costs, and how long an answer takes. It reads stored files only and never calls a provider.
+
+```python
+from openbench import ExperimentManager
+from openbench.paired import ComparisonArm
+from openbench.spend import arm_spend
+
+manager = ExperimentManager()
+arm = ComparisonArm.from_experiments(manager, "run_82741eeb833f")  # or a repeat group, grp_...
+spend = arm_spend(arm, manager, metric="exact_match")
+print(spend["cost_per_task"], spend["cost_per_solved"], spend["currency"], spend["median_seconds"])
+```
+
+`metric` decides what "solved" means: an answer is solved when it passed that metric. The default is `checklist_solved`.
+
+| Field | Meaning |
+| --- | --- |
+| `answers`, `cached_answers`, `failed_requests` | Answers the model gave, how many of them came from the cache, and requests that never got an answer |
+| `solved_answers` | Answers that passed the metric; `None` when the metric has no scores |
+| `cost_per_task` | Average cost of an answer with a price and token counts |
+| `cost_total` | Cost of all answers |
+| `cost_per_solved` | `cost_total` divided by `solved_answers` |
+| `cost_note`, `cost_per_solved_note` | Why a cost is missing, for example `no prices` or `none solved`; `None` when nothing is missing |
+| `currency` | Currency of the three costs |
+| `tokens_in_per_task`, `tokens_out_per_task` | Average prompt and completion tokens per answer |
+| `token_source` | `provider_reported`, `locally_estimated`, `mixed_provider_and_estimated` or `unavailable` ([section 2](#2-strict-token-usage-provenance)) |
+| `median_seconds`, `p95_seconds`, `timed_answers` | Response times, and how many answers they are based on |
+| `price_source` | Reserved for where the prices came from; always `None` for now |
+| `judge_calls`, `judge_cost`, `judge_currency` | Calls to a judge model and their cost. Never added to the model's own cost |
+
+A worked example: four tasks cost 0.70, 1.20, 1.70 and 2.20 USD, and the model solves two of them. The total is 5.80 USD, so a task costs 1.45 USD and a solved task costs 2.90 USD.
+
+How the numbers are counted:
+
+- **Repeat groups:** the costs of all repetitions are added, and each repetition of a task counts as one answer. Running a test three times makes `cost_total` three times as large, but doesn't change `cost_per_task` or `cost_per_solved` by itself.
+- **Cached answers** cost the same as when they were generated ([section 4](#the-estimate-counts-cache-hits-and-the-provider-does-not)), but they have no real response time, so they are left out of the times. If every answer came from the cache, `timed_answers` is 0 and the times are `None`.
+- **Failed requests** add no cost and aren't part of any average, so a model doesn't look cheaper because it failed. If your provider charges for failed or retried requests, the real cost is higher.
+- **Unknown is never zero.** If some answers have no price or no token counts, `cost_per_task` is the average of the others, and `cost_total` and `cost_per_solved` are `None`.
+- **Different currencies are never added.** The three costs are then `None`.
+- **An evaluation file** has no run behind it, so its cost and time are `None`.
+
+These are estimates from your own prices, not a provider invoice. Compare the costs of two models only when both answered the same tasks.

@@ -1,0 +1,241 @@
+"""Cost and time of one model, per task and per solved task (v0.6.0).
+
+:func:`arm_spend` reads stored runs only. It never calls a provider, and every amount is an
+estimate from the user's own prices, not a provider invoice.
+
+Assumptions:
+
+* A cached answer keeps the tokens it was generated with, so it costs the same as a fresh one.
+  It has no real response time and is left out of the times.
+* A failed request has no answer and no token counts. It is counted, but adds no cost and isn't
+  part of any average.
+* An unknown amount stays unknown (``None``). It is never counted as zero.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Any
+
+from openbench.performance import compute_percentile
+
+if TYPE_CHECKING:
+    from openbench.evaluator import EvaluationResult
+    from openbench.experiments import ExperimentManager
+    from openbench.paired import ComparisonArm
+
+#: Metrics that can share one judge. The same calls must not be counted twice.
+_SHARED_JUDGE_METRICS = ("checklist_solved", "checklist")
+
+_JUDGE_KEYS = (
+    "judge",
+    "judge_calls",
+    "cached_judge_calls",
+    "judge_failed_items",
+    "judge_prompt_tokens",
+    "judge_completion_tokens",
+    "judge_estimated_cost",
+)
+
+# Money is rounded only to hide floating-point noise, so a very cheap model never shows as free.
+_MONEY_DECIMALS = 12
+
+
+def _amount(value: Any) -> float | None:
+    """Return a finite number >= 0 as a float, else ``None``."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = float(value)
+        if math.isfinite(number) and number >= 0:
+            return number
+    return None
+
+
+def _rates(cost: Any) -> tuple[float, float, str] | None:
+    """Prompt rate, completion rate and currency of a stored cost block, if it has them."""
+    if not isinstance(cost, dict):
+        return None
+    prompt = _amount(cost.get("prompt_cost_per_1k_tokens"))
+    completion = _amount(cost.get("completion_cost_per_1k_tokens"))
+    if prompt is None or completion is None:
+        return None
+    return prompt, completion, str(cost.get("currency") or "").strip()
+
+
+def _money(rates: tuple[float, float, str], tokens_in: float, tokens_out: float) -> float:
+    return tokens_in / 1000.0 * rates[0] + tokens_out / 1000.0 * rates[1]
+
+
+def _count_solved(evaluation: EvaluationResult, metric: str) -> tuple[int, int]:
+    """``(solved, scored)`` answers of one repetition. Solved is the metric's own ``passed``."""
+    solved = scored = 0
+    for item in evaluation.individual_results:
+        result = item.metrics.get(metric)
+        if item.status != "evaluated" or item.model_response is None or result is None:
+            continue
+        scored += 1
+        if item.is_valid_response and result.passed:
+            solved += 1
+    return solved, scored
+
+
+def _judge_blocks(evaluation: EvaluationResult) -> list[dict[str, Any]]:
+    """Judge details per metric, with calls shared by the two checklist metrics listed once."""
+    blocks = {
+        name: {key: aggregate.details.get(key) for key in _JUDGE_KEYS}
+        for name, aggregate in evaluation.aggregate_results.items()
+        if _amount(aggregate.details.get("judge_calls"))
+    }
+    first, second = _SHARED_JUDGE_METRICS
+    if first in blocks and blocks[first] == blocks.get(second):
+        del blocks[second]
+    return list(blocks.values())
+
+
+def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
+    calls = 0
+    amounts: list[float] = []
+    currencies: set[str] = set()
+    complete = True
+    for evaluation in evaluations:
+        for block in _judge_blocks(evaluation):
+            calls += int(block["judge_calls"])
+            rates = _rates(block["judge_estimated_cost"])
+            tokens_in = _amount(block["judge_prompt_tokens"])
+            tokens_out = _amount(block["judge_completion_tokens"])
+            if rates is None or not tokens_in or tokens_out is None:
+                complete = False
+                continue
+            amounts.append(_money(rates, tokens_in, tokens_out))
+            currencies.add(rates[2])
+    known = complete and len(currencies) == 1
+    return {
+        "judge_calls": calls,
+        "judge_cost": round(math.fsum(amounts), _MONEY_DECIMALS) if known else None,
+        "judge_currency": currencies.pop() if known else None,
+    }
+
+
+def arm_spend(
+    arm: ComparisonArm, manager: ExperimentManager | None, *, metric: str = "checklist_solved"
+) -> dict[str, Any]:
+    """Return the cost and time of one arm (a stored run, or a repeat group as a whole).
+
+    ``metric`` decides which answers are solved: those that passed it. In a repeat group every
+    repetition of a task is one answer, for the costs and for the solved count, so repeating a
+    test changes neither ``cost_per_task`` nor ``cost_per_solved`` by itself.
+
+    ``cost_per_task`` is the average over answers with a price and token counts. ``cost_total``
+    and ``cost_per_solved`` need all of them, and are ``None`` when part of the money is unknown;
+    ``cost_note`` then says why. ``cost_per_solved_note`` is ``"none solved"`` when no answer was
+    solved. An evaluation file has no run behind it, so its cost and time are ``None``.
+    """
+    answers = cached = failed = solved = scored = 0
+    tokens_in: list[float] = []
+    tokens_out: list[float] = []
+    sources: set[str] = set()
+    seconds: list[float] = []
+    amounts: list[float] = []
+    currencies: set[str] = set()
+    has_rows = False
+    unpriced_run = False
+
+    for index, evaluation in enumerate(arm.evaluations):
+        run_solved, run_scored = _count_solved(evaluation, metric)
+        solved += run_solved
+        scored += run_scored
+
+        performance: dict[str, Any] = {}
+        config: Any = None
+        if manager is not None and index < len(arm.run_records):
+            record = arm.run_records[index]
+            performance = manager.load_performance(str(record["run_id"]))
+            config = record.get("execution_configuration")
+        rows = performance.get("per_request_telemetry")
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        if not rows:
+            answers += evaluation.evaluated_items_count
+            continue
+        has_rows = True
+
+        # A run without any token counts stores no cost block, so its prices are read from its
+        # configuration. That keeps "no prices" and "no token counts" apart.
+        rates = _rates(performance.get("estimated_cost")) or _rates(
+            config.get("pricing") if isinstance(config, dict) else None
+        )
+        unpriced_run = unpriced_run or rates is None
+
+        for row in rows:
+            if row.get("status") not in {"completed", "cached"}:
+                failed += 1
+                continue
+            answers += 1
+            is_cached = row.get("cache_hit") is True
+            cached += is_cached
+            # A resumed run keeps the 0 ms of an answer that came from the cache earlier.
+            latency = _amount(row.get("latency_ms"))
+            if latency and not is_cached:
+                seconds.append(latency / 1000.0)
+            row_in = _amount(row.get("prompt_tokens"))
+            row_out = _amount(row.get("completion_tokens"))
+            if row_in is None or row_out is None:
+                continue
+            tokens_in.append(row_in)
+            tokens_out.append(row_out)
+            sources.add(str(row.get("token_source")))
+            if rates is not None:
+                amounts.append(_money(rates, row_in, row_out))
+                currencies.add(rates[2])
+
+    cost_note: str | None = None
+    if not has_rows:
+        cost_note = "no run data"
+    elif len(currencies) > 1:
+        cost_note = "different currencies"
+    elif not amounts:
+        cost_note = "no prices" if tokens_in or unpriced_run else "no token counts"
+    elif len(amounts) < answers:
+        cost_note = "some answers have no price or no token counts"
+
+    comparable = len(currencies) == 1
+    spent = math.fsum(amounts)
+    whole = cost_note is None
+
+    cost_per_solved_note = cost_note
+    if scored == 0:
+        cost_per_solved_note = "not scored"
+    elif solved == 0:
+        cost_per_solved_note = "none solved"
+
+    if not sources:
+        token_source = "unavailable"
+    elif len(sources) == 1:
+        token_source = next(iter(sources))
+    else:
+        token_source = "mixed_provider_and_estimated"
+
+    seconds.sort()
+    return {
+        "arm_id": arm.arm_id,
+        "metric": metric,
+        "answers": answers,
+        "cached_answers": cached,
+        "failed_requests": failed,
+        "solved_answers": solved if scored else None,
+        "cost_per_task": round(spent / len(amounts), _MONEY_DECIMALS) if comparable else None,
+        "cost_per_solved": (
+            round(spent / solved, _MONEY_DECIMALS) if cost_per_solved_note is None else None
+        ),
+        "cost_per_solved_note": cost_per_solved_note,
+        "cost_total": round(spent, _MONEY_DECIMALS) if whole else None,
+        "cost_note": cost_note,
+        "currency": next(iter(currencies)) if comparable else None,
+        # Filled in once runs record where their prices came from (#422).
+        "price_source": None,
+        "tokens_in_per_task": math.fsum(tokens_in) / len(tokens_in) if tokens_in else None,
+        "tokens_out_per_task": math.fsum(tokens_out) / len(tokens_out) if tokens_out else None,
+        "token_source": token_source,
+        "timed_answers": len(seconds),
+        "median_seconds": round(compute_percentile(seconds, 50.0), 6) if seconds else None,
+        "p95_seconds": round(compute_percentile(seconds, 95.0), 6) if seconds else None,
+        **_judge_spend(arm.evaluations),
+    }
