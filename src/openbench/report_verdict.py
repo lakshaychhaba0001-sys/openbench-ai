@@ -47,6 +47,7 @@ from openbench.verdict import (
     decide,
     describe,
     fewest_tasks,
+    missing_results_help,
     outcomes_from_arms,
 )
 
@@ -156,6 +157,7 @@ def verdict_report(
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
     payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
     notes = _user_notes(arms)
+    commands = _commands_for_gaps(payload, arms, manager) if manager is not None and not by_hand else []
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
     added: dict[str, Any] = {}
@@ -172,6 +174,7 @@ def verdict_report(
     return {
         **payload,
         **({"user_notes": notes} if notes else {}),
+        **({"commands_for_gaps": commands} if commands else {}),
         **({"people": by_hand} if by_hand else {}),
         **added,
         "runs": [
@@ -248,6 +251,25 @@ def _days_warning(days: Mapping[str, AnswerDays], names: Mapping[str, str]) -> d
         "answers_from_different_days",
         f"Not all answers are from the same day: {given}. A hosted model can change behind the same name.",
     )
+
+
+def _commands_for_gaps(
+    payload: Mapping[str, Any], arms: Sequence[ComparisonArm], manager: ExperimentManager
+) -> list[dict[str, str]]:
+    """The commands that get the missing results, where these may help."""
+    from openbench.missing_marks import resume_command
+
+    if not missing_results_help(payload):
+        return []
+    missing = payload["missing"]
+    found = []
+    for gets, count in (("answers", "request_failed"), ("marks", "no_mark")):
+        for arm in arms:
+            if missing["by_model"].get(arm.arm_id, {}).get(count):
+                command = resume_command(manager, arm.arm_id, marks=gets == "marks")
+                if command:
+                    found.append({"arm_id": arm.arm_id, "gets": gets, "command": command})
+    return found
 
 
 def _spend_warnings(
@@ -617,6 +639,7 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if p.get("suite"):  # added by openbench.suite
         when = p["suite"]["started_at"][:16].replace("T", " ")
         out.append(("text", f"Test: {p['suite']['name']}, last run on {when} UTC."))
+    out += _gap_blocks(p)
     if p["outcome"] == BETTER:
         out.append(("text", "To be surer, run the models once more on new tasks and see whether the lead holds."))
     if p["task_by_task"]:
@@ -632,6 +655,35 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
         *_test_blocks(p, names), *_judge_details(p, names), *_provenance_blocks(p),
     ]))
     return out
+
+
+def _gap_blocks(p: Mapping[str, Any]) -> list[Block]:
+    """The commands that get the missing results, ready to copy."""
+    commands = p.get("commands_for_gaps", [])
+    if not commands:
+        return []
+    out: list[Block] = []
+    for gets, what in (
+        ("answers", "This sends only the failed requests again:"),
+        ("marks", "This asks the judge again, only about the answers without a mark:"),
+    ):
+        chosen = [c["command"] for c in commands if c["gets"] == gets]
+        if chosen:
+            out += [("text", what), *(("command", command) for command in chosen)]
+    fill_in = [
+        text for part, text in (
+            (" --api-key-env NAME", "In --api-key-env, write the variable that holds the model's key."),
+            (" --judge-api-key-env NAME", "In --judge-api-key-env, write the variable that holds the judge's key."),
+            (" --experiments-dir FOLDER", "In --experiments-dir, write the folder with your runs."),
+        ) if any(part in c["command"] for c in commands)
+    ]
+    after = ["Then make this report again."]
+    if any(c["gets"] == "marks" for c in commands):
+        after.append(
+            "If marks are still missing then, another judge can mark all answers: use --judge-model PROVIDER=NAME in "
+            "place of --missing-marks, for every run in this report."
+        )
+    return [*out, ("text", " ".join([*fill_in, *after]))]
 
 
 def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:

@@ -30,6 +30,7 @@ import math
 import threading
 import uuid
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError, OpenBenchError, ProviderRateLimitError
@@ -190,6 +191,30 @@ class SpendGuard:
     def message(self) -> str:
         """One line for people: why it stopped, if it did, and how much was used."""
         return f"Stopped by the cost limit: {self.reason}. {self.used()}." if self.reason else f"{self.used()}."
+
+    def count_open_requests(self) -> None:
+        """Count requests that nobody waits for any more, at the most that they can cost (v0.6.0).
+
+        For after a second Ctrl+C, when the answers on their way may still be billed.
+        """
+        with self._changed:
+            self._spent += self._reserved
+            self._assumed += self._reserved
+            self._reserved, self._in_flight = 0.0, 0
+
+    def to_dict(self, *, used_by_run: float) -> dict[str, Any]:
+        """The ``cost_limit`` that a run stores."""
+        return {
+            "budget_id": self.budget_id,
+            "limit": self.limit,
+            "currency": self.currency,
+            "used_by_run": round(used_by_run, 9),
+            "used_in_all": round(self.spent, 9),
+            "counted_at_most": round(self.assumed, 9),
+            "stopped": self.reason,
+            # Finer than completed_at, to tell which limit of a repeat group was given last.
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+        }
 
     # -- before and after a request --------------------------------------------------------
 
