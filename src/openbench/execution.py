@@ -286,6 +286,11 @@ class ExecutionEngine:
             else:
                 pending_records.append(rec)
 
+        if pending_records:
+            self.cache.note_uncacheable(
+                self.provider.provider_name, self.provider.model_name, self.provider.inference_config
+            )
+
         guard = self.spend_guard
 
         def _process_one(

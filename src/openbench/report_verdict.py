@@ -609,6 +609,9 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     scored = "marked by people with the checklist" if p.get("people") else f"scored by {p['metric']}"
     out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, {scored}."
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))
+    if p.get("suite"):  # added by openbench.suite
+        when = p["suite"]["started_at"][:16].replace("T", " ")
+        out.append(("text", f"Test: the suite {p['suite']['name']}, last run on {when} UTC."))
     if p["outcome"] == BETTER:
         out.append(("text", "To be surer, run the models once more on new tasks and see whether the lead holds."))
     if p["task_by_task"]:
