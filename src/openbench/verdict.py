@@ -569,9 +569,9 @@ def describe(payload: Mapping[str, Any]) -> list[str]:
 def _headline(payload: Mapping[str, Any]) -> str:
     names = _names(payload)
     if payload["outcome"] == BETTER:
-        return f"Model {names[payload['recommended']]} solved more of these tasks."
+        return f"{names[payload['recommended']]} solved more of these tasks."
     if payload["outcome"] == TIED:
-        return f"{_models([names[m['arm_id']] for m in _candidates(payload)])} are tied on these tasks."
+        return f"{_join([names[m['arm_id']] for m in _candidates(payload)])} are tied on these tasks."
     if payload["outcome"] == NOT_SETTLED:
         return "Not settled yet."
     return "These runs can't be compared."
@@ -580,9 +580,9 @@ def _headline(payload: Mapping[str, Any]) -> str:
 def _describe_better(payload: Mapping[str, Any]) -> list[str]:
     names = _names(payload)
     best, *others = sorted(payload["models"], key=lambda m: not m["candidate"])
-    against = _join([f"{m['solved']} for model {names[m['arm_id']]}" for m in others])
+    against = _join([f"{m['solved']} for {names[m['arm_id']]}" for m in others])
     return [
-        f"Model {names[best['arm_id']]} solved more of these tasks: {best['solved']} of {best['tasks']}, "
+        f"{names[best['arm_id']]} solved more of these tasks: {best['solved']} of {best['tasks']}, "
         f"against {against}.",
         "That is more than luck would explain.",
     ]
@@ -594,7 +594,7 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
     points = _points(payload["gap"])
     two = len(tied) == 2
     sentences = [
-        f"{_models([names[m['arm_id']] for m in tied])} are tied on these tasks: the "
+        f"{_join([names[m['arm_id']] for m in tied])} are tied on these tasks: the "
         f"{'difference is' if two else 'differences are'} smaller than the {points} you chose."
     ]
     in_tie = {m["arm_id"] for m in tied}
@@ -603,7 +603,7 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
             behind = _loser(pair)
             ahead = pair["b"] if behind == pair["a"] else pair["a"]
             sentences.append(
-                f"Model {names[ahead]} is slightly ahead of model {names[behind]}: it solved "
+                f"{names[ahead]} is slightly ahead of {names[behind]}: it solved "
                 f"{abs(pair['only_b'] - pair['only_a'])} more of {payload['tasks_compared']} tasks, "
                 "which is more than luck would explain."
             )
@@ -612,7 +612,7 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
     least = "less" if two else "least"
     if payload["recommended"] is not None:
         sentences.append(
-            f"Model {names[payload['recommended']]} costs {least}, so it is the sensible choice."
+            f"{names[payload['recommended']]} costs {least}, so it is the sensible choice."
         )
     elif any(c is None for c in costs):
         sentences.append(f"Add prices to see which one costs {least}.")
@@ -620,7 +620,7 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
         sentences.append(f"Their prices are in different currencies, so this can't say which one costs {least}.")
     else:
         cheap = [names[m["arm_id"]] for m in tied if _as_cheap(m["cost_per_task"], min(costs))]
-        sentences.append(f"{_models(cheap)} cost as much as each other, so cost doesn't decide it.")
+        sentences.append(f"{_join(cheap)} cost as much as each other, so cost doesn't decide it.")
     return sentences
 
 
@@ -628,14 +628,14 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
     names = _names(payload)
     models = _candidates(payload)
     n = payload["tasks_compared"]
-    listed = _models([names[m["arm_id"]] for m in models])
+    listed = _join([names[m["arm_id"]] for m in models])
     counts = [m["solved"] for m in models]
     sentences = ["Not settled yet."]
     if len(set(counts)) == 1:
         sentences.append(f"{listed} each solved {counts[0]} of {n} tasks, which isn't enough to call a tie.")
     elif len(models) == 2:
         sentences.append(
-            f"Model {names[models[0]['arm_id']]} solved {counts[0] - counts[1]} more of {n} tasks, "
+            f"{names[models[0]['arm_id']]} solved {counts[0] - counts[1]} more of {n} tasks, "
             "which could still be luck."
         )
     else:
@@ -679,8 +679,8 @@ def _describe_out(payload: Mapping[str, Any], names: Mapping[str, str]) -> list[
         ]
         best = min(above, key=lambda other: (-solved[other], other))
         sentences.append(
-            f"Model {names[a]} is out: it solved {solved[a]} of {model['tasks']} tasks, against "
-            f"{solved[best]} for model {names[best]}, which is more than luck would explain."
+            f"{names[a]} is out: it solved {solved[a]} of {model['tasks']} tasks, against "
+            f"{solved[best]} for {names[best]}, which is more than luck would explain."
         )
     return sentences
 
@@ -701,10 +701,6 @@ def _names(payload: Mapping[str, Any]) -> dict[str, str]:
 def _points(gap: float) -> str:
     points = f"{100 * gap:.6g}"
     return f"{points} point" if points == "1" else f"{points} points"
-
-
-def _models(names: Sequence[str]) -> str:
-    return f"Models {_join(names)}"
 
 
 def _join(parts: Sequence[str]) -> str:

@@ -122,7 +122,7 @@ def test_wording_better():
         pair(60, 19, 4, both=29), gap=0.1, details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST
     )
     assert text(payload) == (
-        "Model B solved more of these tasks: 48 of 60, against 33 for model A. That is more than luck "
+        "B solved more of these tasks: 48 of 60, against 33 for A. That is more than luck "
         "would explain. " + CLOSING_SENTENCE
     )
     assert (payload["recommended"], payload["recommended_because"]) == ("b", "solved_more")
@@ -132,7 +132,7 @@ def test_wording_better():
 @pytest.mark.parametrize(
     ("costs", "recommended", "ending"),
     [
-        ({"a": (0.001, "USD"), "b": (0.002, "USD")}, "a", "Model A costs less, so it is the sensible choice."),
+        ({"a": (0.001, "USD"), "b": (0.002, "USD")}, "a", "A costs less, so it is the sensible choice."),
         (None, None, "Add prices to see which one costs less."),
         ({"a": (0.001, "USD")}, None, "Add prices to see which one costs less."),
         (
@@ -141,9 +141,9 @@ def test_wording_better():
         ),
         (
             {"a": (0.1 + 0.2, "USD"), "b": (0.3, "USD")}, None,
-            "Models A and B cost as much as each other, so cost doesn't decide it.",
+            "A and B cost as much as each other, so cost doesn't decide it.",
         ),
-        ({"a": (0.0, "USD"), "b": (0.002, "USD")}, "a", "Model A costs less, so it is the sensible choice."),
+        ({"a": (0.0, "USD"), "b": (0.002, "USD")}, "a", "A costs less, so it is the sensible choice."),
     ],
 )
 def test_wording_tied_and_costs(costs, recommended, ending):
@@ -152,7 +152,7 @@ def test_wording_tied_and_costs(costs, recommended, ending):
         details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
     )
     assert text(payload) == (
-        "Models A and B are tied on these tasks: the difference is smaller than the 10 points you chose. "
+        "A and B are tied on these tasks: the difference is smaller than the 10 points you chose. "
         f"{ending} {CLOSING_SENTENCE}"
     )
     assert payload["recommended"] == recommended
@@ -166,7 +166,7 @@ def test_a_real_gap_inside_the_chosen_one_is_a_tie_that_names_who_is_ahead():
     )
     assert payload["outcome"] == "tied"
     assert (
-        "Model B is slightly ahead of model A: it solved 13 more of 300 tasks, which is more than "
+        "B is slightly ahead of A: it solved 13 more of 300 tasks, which is more than "
         "luck would explain." in payload["sentences"]
     )
     assert payload["recommended"] == "a"
@@ -178,7 +178,7 @@ def test_wording_not_settled_recommends_nothing_even_when_one_is_much_cheaper():
         details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
     )
     assert text(payload) == (
-        "Not settled yet. Model B solved 3 more of 20 tasks, which could still be luck. Roughly 220 more "
+        "Not settled yet. B solved 3 more of 20 tasks, which could still be luck. Roughly 220 more "
         "tasks would be needed to settle a gap of 10 points. " + CLOSING_SENTENCE
     )
     assert payload["recommended"] is payload["recommended_because"] is None
@@ -186,7 +186,7 @@ def test_wording_not_settled_recommends_nothing_even_when_one_is_much_cheaper():
 
 def test_wording_not_settled_when_both_solved_as_many():
     payload = decide(pair(20, 3, 3, both=5), gap=0.1, **FAST)
-    assert "Models a and b each solved 8 of 20 tasks, which isn't enough to call a tie." in text(payload)
+    assert "a and b each solved 8 of 20 tasks, which isn't enough to call a tie." in text(payload)
 
 
 @pytest.mark.parametrize("shared", [0, 1])
@@ -228,7 +228,7 @@ def test_gap_in_points(gap, words):
 
 def test_two_runs_of_one_model_are_told_apart():
     payload = decide(pair(20, 4, 1), gap=0.1, details=OutcomeDetails(labels={"a": "m\n1", "b": "m 1"}), **FAST)
-    assert "Model m 1 (b) solved 3 more" in text(payload)
+    assert "m 1 (b) solved 3 more" in text(payload)
 
 
 # --- three and four models --------------------------------------------------------------------
@@ -240,7 +240,7 @@ def test_three_models_one_winner():
     assert [m["arm_id"] for m in payload["models"]] == ["b", "c", "a"]
     assert [(p["a"], p["b"]) for p in payload["pairs"]] == [("a", "b"), ("a", "c"), ("b", "c")]
     assert payload["sentences"][0] == (
-        "Model b solved more of these tasks: 50 of 60, against 24 for model c and 20 for model a."
+        "b solved more of these tasks: 50 of 60, against 24 for c and 20 for a."
     )
 
 
@@ -252,7 +252,7 @@ def test_two_tied_leaders_and_a_third_that_is_out():
     # The cheapest model of all is out, so it isn't the one named.
     assert payload["recommended"] == "b"
     assert (
-        "Model c is out: it solved 90 of 200 tasks, against 150 for model a, which is more than luck "
+        "c is out: it solved 90 of 200 tasks, against 150 for a, which is more than luck "
         "would explain." in payload["sentences"]
     )
     # A missing price of a model that is out doesn't matter.
@@ -265,13 +265,13 @@ def test_three_tied_models_use_costs_least():
     costs = {"a": (2.0, "USD"), "b": (1.0, "USD"), "c": (1.0, "USD")}
     payload = decide(columns(200, solved, solved, solved), gap=0.1, costs=costs, **FAST)
     assert payload["sentences"][:2] == [
-        "Models a, b and c are tied on these tasks: the differences are smaller than the 10 points you chose.",
-        "Models b and c cost as much as each other, so cost doesn't decide it.",
+        "a, b and c are tied on these tasks: the differences are smaller than the 10 points you chose.",
+        "b and c cost as much as each other, so cost doesn't decide it.",
     ]
     assert payload["recommended"] is None
     costs["c"] = (0.5, "USD")
     payload = decide(columns(200, solved, solved, solved), gap=0.1, costs=costs, **FAST)
-    assert "Model c costs least, so it is the sensible choice." in payload["sentences"]
+    assert "c costs least, so it is the sensible choice." in payload["sentences"]
 
 
 def test_three_leaders_with_one_open_pair_are_not_settled():
@@ -283,7 +283,7 @@ def test_three_leaders_with_one_open_pair_are_not_settled():
     assert [p["result"] for p in payload["pairs"]] == ["tied", "not_settled", "not_settled"]
     assert payload["outcome"] == "not_settled" and payload["recommended"] is None
     assert payload["sentences"][1] == (
-        "Models a, b and c solved 100, 100 and 97 of 150 tasks, which isn't enough to separate them "
+        "a, b and c solved 100, 100 and 97 of 150 tasks, which isn't enough to separate them "
         "all or to call a tie."
     )
     assert payload["more_tasks"]["assumes_disagreement"] == pytest.approx(48 / 152)
@@ -569,7 +569,7 @@ def test_compatibility_warnings_are_passed_on_once(make_arm):
 def test_docs_page_quotes_what_the_code_says():
     page = (Path(__file__).resolve().parents[1] / "docs" / "verdict.md").read_text(encoding="utf-8")
     quotes = " ".join(page.replace("\n> ", " ").split())
-    names = OutcomeDetails(labels={"a": "A", "b": "B"})
+    names = OutcomeDetails(labels={"a": "model-a", "b": "model-b"})
     costs = {"a": (0.0021, "USD"), "b": (0.0040, "USD")}
     for outcomes, prices in [
         (pair(60, 19, 4, both=29), None),
