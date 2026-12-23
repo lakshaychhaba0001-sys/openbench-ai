@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from openbench.commands.verdict import _WHAT_A_GAP_IS, _gap
 
 if TYPE_CHECKING:
+    from openbench.cache import ResponseCache
+    from openbench.experiments import ExperimentManager
     from openbench.pick import PickModel, PickPlan, PickResult
 
 NAME = "pick"
@@ -79,7 +81,9 @@ def register(subparsers: Any) -> None:
     add("--timeout", type=float, default=None, help="v0.6.0: Seconds to wait for a reply (default: 30).")
     add("--generation-seed", type=int, default=None,
         help="v0.6.0: Seed sent to models that accept one (repetition i uses seed + i).")
-    add("--no-cache", action="store_true", help="v0.6.0: Ask again, even for answers that are in the cache.")
+    add("--fresh", "--no-cache", dest="fresh", action="store_true",
+        help="v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, "
+             "and answers in the cache aren't asked for again.")
     add("--cache-dir", default=None, help="v0.6.0: Directory of the answer cache (default: .openbench_cache).")
     add("--experiments-dir", default=None, help="v0.6.0: Directory for the stored runs (default: experiments).")
     add("--alpha", type=float, default=0.05, help="v0.6.0: Error rate of the verdict's tests (default: 0.05).")
@@ -201,7 +205,7 @@ def _timeout(args: argparse.Namespace) -> float:
     return 30.0 if args.timeout is None else args.timeout
 
 
-def _plan(args: argparse.Namespace) -> PickPlan:
+def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseCache) -> PickPlan:
     from openbench.dataset import DatasetLoader
     from openbench.evaluator import EvaluationConfig
     from openbench.exceptions import ConfigurationError
@@ -230,11 +234,12 @@ def _plan(args: argparse.Namespace) -> PickPlan:
     return plan_pick(
         dataset, _models(args), evaluation, metric=metric, gap=args.gap, repetitions=args.repetitions,
         execution=ExecutionConfig(
-            timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.no_cache,
+            timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.fresh,
             max_requests_per_minute=args.max_requests_per_minute,
         ),
         generation_base_seed=args.generation_seed, max_cost=args.max_cost, alpha=args.alpha,
         resamples=args.resamples, analysis_seed=args.seed,
+        reuse_from=None if args.fresh else manager, cache=cache,
     )
 
 
@@ -257,12 +262,14 @@ def _check_can_write(path: str | None, *, folder: bool, option: str) -> None:
         raise ConfigurationError(f"{option} {path} can't be written.")
 
 
-def _verdict_command(args: argparse.Namespace, plan: PickPlan, runs: list[str]) -> str:
+def _verdict_command(args: argparse.Namespace, plan: PickPlan, result: PickResult, runs: list[str]) -> str:
     """The command that makes the same verdict again from the stored runs."""
+    repriced = result.report is not None and "repriced" in result.report
     words = ["openbench", "verdict", "--runs", *runs, "--gap", str(args.gap), "--metric", plan.metric]
     for option, value, default in (
         ("--alpha", args.alpha, 0.05), ("--resamples", args.resamples, 10_000), ("--seed", args.seed, 0),
         ("--experiments-dir", args.experiments_dir, None),
+        ("--pricing-file", args.pricing_file if repriced else None, None),
     ):
         if value != default:
             words += [option, str(value)]
@@ -281,24 +288,25 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
         lines.append("Not complete: " + ", ".join(
             f"{run.label} ({run.answered} of {run.expected} answered)" for run in unfinished
         ))
-    if not result.is_complete and plan.repetitions == 1 and not args.no_cache:
-        again = "Answers are kept in the cache, so the same command asks only for those that are missing."
-        if any(run.cut_short for run in result.runs):
-            again += " Its limit then counts from 0 again."
-        lines.append(again)
-    elif any(run.cut_short for run in result.runs):
-        cut = next(run for run in result.runs if run.cut_short)
+    cut = next((run for run in result.runs if run.cut_short), None)
+    if not result.is_complete and not args.fresh:
+        again = (
+            "Answers are kept in the cache, so the same command asks only for those that are missing."
+            if plan.repetitions == 1 else "The same command asks only the models that aren't complete."
+        )
+        lines.append(again + (" Its limit then counts from 0 again." if cut else ""))
+    if cut is not None and (args.fresh or plan.repetitions > 1):
         folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
-        lines.append(f"To go on with {cut.label}, with a limit that includes what was used:")
+        lines.append(f"To finish {cut.label} without asking for its answers again, with a limit that includes what was used:")
         lines.append("  " + " ".join(map(shlex.quote, ["openbench", "runs", "resume", str(cut.identifier), *folder]))
                      + " --max-cost LIMIT")
     if len(result.compared) >= 2:
         lines.append("To make this verdict again without asking a model:")
-        lines.append(f"  {_verdict_command(args, plan, result.compared)}")
+        lines.append(f"  {_verdict_command(args, plan, result, result.compared)}")
         whole = [run.identifier for run in result.runs if run.is_complete and run.identifier is not None]
         if 2 <= len(whole) < len(result.compared):
             lines.append("To compare only the models that answered everything:")
-            lines.append(f"  {_verdict_command(args, plan, whole)}")
+            lines.append(f"  {_verdict_command(args, plan, result, whole)}")
     return lines
 
 
@@ -317,7 +325,9 @@ def handle(args: argparse.Namespace) -> int:
     try:
         _check_can_write(args.output, folder=False, option="--output")
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
-        plan = _plan(args)
+        manager = ExperimentManager(experiments_root=args.experiments_dir)
+        cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.fresh)
+        plan = _plan(args, manager, cache)
     except (OpenBenchError, ValueError, OSError) as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 2
@@ -329,8 +339,8 @@ def handle(args: argparse.Namespace) -> int:
         print("\n".join(plan.lines()))
         for blocker in plan.blockers():
             print(f"A real run would stop here: {blocker}")
-        print("Nothing was sent. Answers that are already in the cache aren't asked for again, so the real number "
-              "can be lower.")
+        print("Nothing was sent." + (" Judge replies that are already in the cache cost nothing, so the judge may cost "
+                                     "less." if plan.judge_calls else ""))
         return 0
 
     _tell("\n".join(plan.lines()))
@@ -341,12 +351,7 @@ def handle(args: argparse.Namespace) -> int:
         print("Nothing was sent.", file=sys.stderr)
         return 2
 
-    result = run_pick(
-        plan,
-        ExperimentManager(experiments_root=args.experiments_dir),
-        cache=ResponseCache(cache_dir=args.cache_dir, enabled=not args.no_cache),
-        on_progress=_tell,
-    )
+    result = run_pick(plan, manager, cache=cache, on_progress=_tell)
     for line in _summary(args, plan, result):
         _tell(line)
     if result.report is not None:
