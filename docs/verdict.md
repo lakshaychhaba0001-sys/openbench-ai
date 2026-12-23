@@ -103,9 +103,9 @@ The tests and the wording are the same as for any other verdict. What is differe
   split evenly.
 - **An answer that people left open can keep the result open.** People may be unsure about the very answers that
   one model got wrong. An answer counts as open too if one person passed over it and another person marked it
-  without the other models' answers to the same task. So "better" and "tied" are only said if they hold however these answers would have come
-  out. Otherwise it is "not settled yet", and the page says whose answers are open and which ones another person
-  should look at. See [When marks are missing](#when-marks-are-missing).
+  without the other models' answers to the same task. So "better" and "tied" are only said if they hold however
+  these answers would have come out. Otherwise it is "not settled yet", and the page says whose answers are open
+  and which ones another person should look at. See [When marks are missing](#when-marks-are-missing).
 - **A task that one model has no answer to can too**, for example after a failed request. People can't mark such a
   task. `review create` names the model before anyone marks, with the command that gets the answers. If you go on
   without them, the verdict counts these tasks as open and says "model-b has no answer to 5 of 60 tasks". What helps
@@ -113,8 +113,9 @@ The tests and the wording are the same as for any other verdict. What is differe
   tasks counts, rounded up.
 - **While marking isn't finished**, the report says so at the top, with the number of answers that are marked.
 - **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
-  evenly are left out and counted, unless most of the splits are about one model (see below). Calling them not solved
-  would count against a model whose answers are harder to mark. The review report shows the average over people instead, so its rates can differ a little.
+  evenly are left out and counted, unless most of the splits are about one model (see below). Calling them not
+  solved would count against a model whose answers are harder to mark. The review report shows the average over
+  people instead, so its rates can differ a little.
 - **Let a third person settle the split tasks.** With two people, a quarter of the tasks or more can be split.
   `review report` names the answers that one more person should mark, and nothing else. Do this before you look
   at the report or the verdict. [Add the person](checking_the_judge.md#marking-step-by-step) with the same `--seed`.
