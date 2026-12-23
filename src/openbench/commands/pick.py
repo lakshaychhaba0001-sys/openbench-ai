@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from openbench.pick import PickModel, PickPlan, PickResult
 
 NAME = "pick"
+_VARIANT_SETTINGS = ("system-prompt-file", "temperature", "max-tokens", "reasoning-effort")
 
 
 def register(subparsers: Any) -> None:
@@ -40,7 +41,12 @@ def register(subparsers: Any) -> None:
     add("--tasks", required=True, metavar="PATH",
         help="v0.6.0: Your tasks: a folder of text files, or anything that `openbench run --dataset` takes.")
     add("--models", nargs="+", required=True, metavar="[PROVIDER=]NAME",
-        help="v0.6.0: Two or more models. A NAME alone uses --provider. Split at the first '='.")
+        help="v0.6.0: Two or more models, or one with two --variant. A NAME alone uses --provider. Split at the "
+             "first '='.")
+    add("--variant", action="append", nargs="+", default=None, metavar=("NAME", "SETTING=VALUE"),
+        help="v0.6.0: Ask every model with these settings, under a short name, for example --variant brief "
+             "system-prompt-file=brief.txt. Repeat it for each variant. Settings: system-prompt-file, temperature, "
+             "max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model.")
     add("--provider", default=None, help="v0.6.0: Provider of the models that name none.")
     add("--gap", type=_gap, default=None,
         help="v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. "
@@ -86,6 +92,41 @@ def register(subparsers: Any) -> None:
              "--dry-run, json gives the plan as data.")
 
 
+def _variants(values: list[list[str]] | None) -> list[tuple[str | None, dict[str, Any]]]:
+    """Read every ``--variant NAME SETTING=VALUE ...``. Without any, one without a name."""
+    from openbench.adapters.base import REASONING_EFFORTS
+    from openbench.exceptions import ConfigurationError
+    from openbench.lineage import validate_variant
+
+    variants: list[tuple[str | None, dict[str, Any]]] = []
+    for name, *pairs in values or []:
+        validate_variant(name)
+        settings: dict[str, Any] = {}
+        for pair in pairs:
+            setting, equals, value = pair.partition("=")
+            if setting not in _VARIANT_SETTINGS or not equals:
+                raise ConfigurationError(
+                    f"--variant {name}: {pair!r} isn't a setting. Write SETTING=VALUE, with one of "
+                    f"{', '.join(_VARIANT_SETTINGS)}."
+                )
+            if setting in settings:
+                raise ConfigurationError(f"--variant {name} sets {setting} twice")
+            settings[setting] = value
+        try:
+            if "temperature" in settings:
+                settings["temperature"] = float(settings["temperature"])
+            if "max-tokens" in settings:
+                settings["max-tokens"] = int(settings["max-tokens"])
+        except ValueError:
+            raise ConfigurationError(f"--variant {name}: temperature and max-tokens take a number.") from None
+        if settings.get("max-tokens", 1) < 1:
+            raise ConfigurationError(f"--variant {name}: max-tokens must be 1 or more.")
+        if settings.get("reasoning-effort", "low") not in REASONING_EFFORTS:
+            raise ConfigurationError(f"--variant {name}: reasoning-effort is one of {', '.join(REASONING_EFFORTS)}.")
+        variants.append((name, settings))
+    return variants or [(None, {})]
+
+
 def _models(args: argparse.Namespace) -> list[PickModel]:
     """Make the provider of every model. Nothing is sent."""
     from openbench.adapters import PROVIDER_REGISTRY, GenerationConfig
@@ -99,8 +140,12 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
     from openbench.performance import load_pricing_file
     from openbench.pick import PickModel
 
-    if args.temperature is not None and not (math.isfinite(args.temperature) and args.temperature >= 0):
-        raise ConfigurationError("--temperature must be a finite number, 0 or more.")
+    variants = _variants(args.variant)
+    temperatures = {"--temperature": args.temperature}
+    temperatures.update({f"--variant {name}: temperature": settings.get("temperature") for name, settings in variants})
+    for option, value in temperatures.items():
+        if value is not None and not (math.isfinite(value) and value >= 0):
+            raise ConfigurationError(f"{option} must be a finite number, 0 or more.")
     named = []
     for value in args.models:
         provider, name = parse_judge_model(value, option="--models")
@@ -122,30 +167,34 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
         )
     if args.api_key_env:
         shared["api_key_env"] = args.api_key_env
-    if args.system_prompt_file is not None:
-        without = sorted(providers - _SYSTEM_PROMPT_PROVIDERS)
-        if without:
-            raise ConfigurationError(
-                f"--system-prompt-file doesn't work with {', '.join(without)}, and every model has to get the same "
-                "instructions. Put them in the tasks instead."
-            )
-        shared["system_prompt"] = _read_system_prompt_file(args.system_prompt_file)
+    prompts = {name: settings.get("system-prompt-file", args.system_prompt_file) for name, settings in variants}
+    without = sorted(providers - _SYSTEM_PROMPT_PROVIDERS)
+    if without and any(path is not None for path in prompts.values()):
+        raise ConfigurationError(
+            f"a system prompt file doesn't work with {', '.join(without)}, and every model has to get the same "
+            "instructions. Put them in the tasks instead."
+        )
 
     defaults = GenerationConfig()
-    generation = GenerationConfig(
-        temperature=defaults.temperature if args.temperature is None else args.temperature,
-        max_tokens=args.max_tokens or defaults.max_tokens,
-    )
-    return [
-        PickModel(
-            _instantiate_provider_from_args_or_profile(
+    models = []
+    for provider, name in named:
+        for variant, settings in variants:
+            temperature = settings.get("temperature", args.temperature)
+            generation = GenerationConfig(
+                temperature=defaults.temperature if temperature is None else temperature,
+                max_tokens=settings.get("max-tokens") or args.max_tokens or defaults.max_tokens,
+                reasoning_effort=settings.get("reasoning-effort"),
+            )
+            own = dict(shared)
+            if prompts[variant] is not None:
+                own["system_prompt"] = _read_system_prompt_file(prompts[variant])
+            adapter = _instantiate_provider_from_args_or_profile(
                 provider_name=provider, model_name=name, model_version="1.0", endpoint=args.endpoint,
-                gen_cfg=generation, timeout_seconds=_timeout(args), extra_prov_cfg=dict(shared),
-            ),
-            load_pricing_file(args.pricing_file, name) if args.pricing_file is not None else None,
-        )
-        for provider, name in named
-    ]
+                gen_cfg=generation, timeout_seconds=_timeout(args), extra_prov_cfg=own,
+            )
+            pricing = load_pricing_file(args.pricing_file, name) if args.pricing_file is not None else None
+            models.append(PickModel(adapter, pricing, variant))
+    return models
 
 
 def _timeout(args: argparse.Namespace) -> float:

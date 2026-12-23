@@ -596,3 +596,55 @@ def test_variants_that_say_nothing_are_refused_before_the_first_request(models, 
             DatasetLoader.load(folder()), models(), EvaluationConfig(metric_names=["accuracy"]), metric="accuracy", gap=0.2
         )
     assert nothing_happened()
+
+
+def test_variants_from_the_command_line(capsys):
+    folder()
+    assert pick("--resamples", "200", "--max-tokens", "50", "--variant", "calm", "--variant", "wild", "temperature=1.5",
+                "max-tokens=99", models=["fake=good"]) == 0
+    assert "good [calm] solved more" in capsys.readouterr().out.replace("\\", "")
+    used = {run.lineage["variant"]: run.generation_configuration for run in stored()}
+    assert (used["calm"]["temperature"], used["calm"]["max_tokens"]) == (0.0, 50)
+    assert (used["wild"]["temperature"], used["wild"]["max_tokens"]) == (1.5, 99)
+
+
+def test_variants_with_prompts_and_efforts_reach_the_provider():
+    folder()
+    Path("brief.txt").write_text("Be brief.\n", encoding="utf-8")
+    Path("all.txt").write_text("Be kind.\n", encoding="utf-8")
+    from openbench.cli import build_parser
+    from openbench.commands.pick import _models
+
+    args = build_parser().parse_args([
+        "pick", "--tasks", "my_tasks", "--models", "m", "n", "--provider", "openai_compatible", "--system-prompt-file",
+        "all.txt", "--variant", "brief", "system-prompt-file=brief.txt", "--variant", "deep", "reasoning-effort=high",
+    ])
+    found = [
+        (m.label, m.provider.system_prompt, m.provider.generation_config.reasoning_effort) for m in _models(args)
+    ]
+    assert found == [
+        ("openai_compatible/m [brief]", "Be brief.", None), ("openai_compatible/m [deep]", "Be kind.", "high"),
+        ("openai_compatible/n [brief]", "Be brief.", None), ("openai_compatible/n [deep]", "Be kind.", "high"),
+    ]
+
+
+@pytest.mark.parametrize(("variants", "says"), [
+    (["a", "a"], "fake/good [a] is named twice"),
+    (["a"], "at least two models"),
+    (["a", "b"], "fake/good [a] and fake/good [b] are the same model with the same settings"),
+    (["a colour=red"], "'colour=red' isn't a setting. Write SETTING=VALUE"),
+    (["a temperature"], "'temperature' isn't a setting. Write SETTING=VALUE"),
+    (["a temperature=1 temperature=2"], "--variant a sets temperature twice"),
+    (["a temperature=hot"], "temperature and max-tokens take a number"),
+    (["a temperature=nan"], "--variant a: temperature must be a finite number, 0 or more"),
+    (["a max-tokens=0"], "max-tokens must be 1 or more"),
+    (["a reasoning-effort=max"], "reasoning-effort is one of low, medium, high"),
+    (["a reasoning-effort=low", "b"], "'fake' does not take a reasoning effort"),
+    (["a system-prompt-file=no.txt", "b"], "a system prompt file doesn't work with fake"),
+])
+def test_variants_that_cant_be_used(variants, says, capsys):
+    folder()
+    words = [word for variant in variants for word in ("--variant", *variant.split())]
+    assert pick(*words, models=["fake=good"]) == 2
+    assert says in capsys.readouterr().err
+    assert nothing_happened()

@@ -331,7 +331,8 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or anything that `openbench run --dataset` takes. |
-| `--models` | yes |  |  | v0.6.0: Two or more models. A NAME alone uses --provider. Split at the first '='. |
+| `--models` | yes |  |  | v0.6.0: Two or more models, or one with two --variant. A NAME alone uses --provider. Split at the first '='. |
+| `--variant` |  |  |  | v0.6.0: Ask every model with these settings, under a short name, for example --variant brief system-prompt-file=brief.txt. Repeat it for each variant. Settings: system-prompt-file, temperature, max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model. |
 | `--provider` |  |  |  | v0.6.0: Provider of the models that name none. |
 | `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. Needed, except with --dry-run; there is no default. |
 | `--metric` |  |  |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved when every task has a checklist, accuracy when none has). |
