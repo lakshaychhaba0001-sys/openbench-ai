@@ -1,0 +1,182 @@
+# Checking the judge against people
+
+When an AI judge marks the answers, its mistakes end up in your result. A judge that is equally
+strict with every model does little harm. A judge that is **kinder to one model** can put the wrong
+model on top, and more tasks don't help, because the mistake is repeated on every one.
+
+The way out is to have people mark a small random part of the same answers. OpenBench then tells
+you two things:
+
+1. how often the judge agrees with a person, next to how often people agree with each other;
+2. what each model's solved rate is after correcting for the judge's mistakes.
+
+The numbers describe the judge on **your** tasks, with **your** checklist. OpenBench never says that
+a judge is good or bad.
+
+> **v0.6.0:** this page describes the Python functions in `openbench.judge_check`.
+
+## How many answers to mark
+
+**Mark 50 tasks if you have up to 200, 100 for up to 500, 150 for 1,000, and at least 300 for 5,000.**
+Draw them at random, and mark every model's answer to each. With two models and 50 tasks, that is
+100 answers. Decide the number before you start.
+
+| Tasks in your test | Tasks to mark |
+| --- | --- |
+| up to 50 | all of them |
+| up to 200 | 50 |
+| up to 500 | 100 |
+| up to 1,000 | 150 |
+| more | at least 300 |
+
+In Python, `recommended_marked_tasks(total)` gives this number.
+
+With fewer, trust the difference between models more than each model's own rate, and read both as
+rough. **With fewer than 20, OpenBench doesn't say how sure a result is**, because the intervals are
+far too narrow then.
+
+Four rules matter more than the number:
+
+- **Draw the tasks at random.** Don't pick the ones that look wrong, or the short ones. A correction
+  from hand-picked tasks is wrong in a way that nobody can see, so OpenBench refuses it.
+- **Mark every model's answer to a drawn task.** Otherwise the models are corrected on different
+  tasks.
+- **Mark blind.** Don't look at the model's name or the judge's marks first.
+- **Finish the set.** If a point can't be decided, say "unsure". Don't skip the hard tasks.
+
+**Ask a second person to mark the same answers**, or at least part of them. If the judge agrees with
+you 85% of the time, that means one thing when two people agree 98% of the time and another when
+they agree 86% of the time. Without a second person you can still correct the rates.
+
+## Reading the agreement
+
+An invented example: two models, 50 tasks, three checklist points each, marked by Ana and Ben.
+
+> The judge gave the same mark as a person 85.7% of the time (300 checklist points).
+>
+> Two people gave the same mark 89.3% of the time (300 checklist points).
+>
+> On the points that two or more people marked, the judge agreed with people 3.7 percentage points
+> less often than people agreed with each other (95% interval -7.5 to -0.2). That is more than
+> chance would easily explain.
+>
+> For model-a, the judge said yes 1.0 percentage points more often than people did (95% interval
+> -2.3 to +4.3). The direction isn't settled: it could be chance.
+>
+> For model-b, the judge said yes 10.3 percentage points more often than people did (95% interval
+> +4.0 to +17.0). That is more than chance would easily explain.
+
+- **Start with the last two lines.** The judge is kinder to model B. That can change who wins, and
+  the overall 85.7% doesn't show it.
+- **The interval** is the range that the real figure plausibly lies in. If it runs from below zero to
+  above zero, you don't know the direction yet.
+- **"Yes" means that the reply does what the point says.** For a point that names something the reply
+  must *not* do, more yes means that the judge is stricter, not kinder.
+- **Kappa** is agreement with luck taken out: 1 is perfect, 0 is what luck alone would give. Look at
+  it when nearly every mark is a yes. A judge that says yes to everything then agrees with people
+  most of the time and still has a kappa of 0.
+- **The same figures for must-pass points alone** come separately, because one wrong mark there
+  changes whether a task counts as solved.
+
+The judge is compared with single people, not with what most of them said. A majority makes fewer
+slips than any one person, so a comparison with it would flatter the judge.
+
+## Reading the corrected rates
+
+On the marked tasks, OpenBench knows how far the judge is off for each model. It adds that to the
+judge's rate on all tasks:
+
+`corrected rate = judge's rate on all tasks + average of (people - judge) on the marked tasks`
+
+By hand: the judge calls 77% of model B's 200 tasks solved. On the 50 marked tasks it says 76% and
+people say 66%, so it is 10 points too kind. The corrected rate is 77 - 10 = 67%.
+
+> model-a: 71.0% solved by the judge's marks, 75.0% after the correction (95% interval 67.5% to
+> 82.5%).
+>
+> model-b: 77.0% solved by the judge's marks, 67.0% after the correction (95% interval 56.0% to
+> 77.5%).
+>
+> After the correction, model-a is 8.0 percentage points ahead of model-b (95% interval -2.5 to
+> +18.5). The direction isn't settled: it could be chance.
+>
+> The correction changes who is ahead: by the judge's marks alone, model-b was ahead.
+
+The judge alone would have picked model B. The corrected rates lean to model A, but they don't
+settle it.
+
+In Python, with one result per model and task (1 solved, 0 not solved, `None` for no result):
+
+```python
+from openbench.judge_check import corrected_rates
+
+judge = {"model-a": {"t1": 1, "t2": 1, "t3": 0, "t4": 1}, "model-b": {"t1": 1, "t2": 1, "t3": 1, "t4": 1}}
+people = {"model-a": {"t1": 1, "t3": 0}, "model-b": {"t1": 1, "t3": 0}}  # the drawn tasks only
+
+result = corrected_rates(judge, people, sampling="simple_random_tasks")
+for sentence in result["sentences"]:
+    print(sentence)
+```
+
+Two marked tasks are far too few, and the result says so. With several people, give
+each task the average of their results. `judge_check` takes one `PointMark` for each checklist point
+of each answer.
+
+## What to do when the judge is off
+
+| What you see | What to do |
+| --- | --- |
+| The judge is kinder or stricter to **one** model | Use the corrected difference between the models. Don't rank them by the judge's marks. |
+| It is off by about the same for **every** model | The order is probably right, but the rates aren't. Report the corrected ones. |
+| It disagrees with people, and **people disagree with each other** just as much | The checklist is unclear. Reword the points that people read differently, then mark again. |
+| It disagrees with people, and people agree with each other | Look at the points where it goes wrong. Reword them, or try another judge. |
+| It is wrong mostly on **must-pass** points | Have people check those points on every answer, or try another judge. |
+| The corrected interval is too wide to decide anything | Draw more tasks at random and mark them. If the judge is wrong often, it adds little, and marking by hand is the better use of time. |
+
+**After any change to the judge or the checklist, judge all tasks again and draw new tasks to mark.**
+The old ones helped you to choose the change, so they would make the new judge look better than it is.
+
+## How far to rely on the intervals
+
+A 95% interval should hold the true value 95 times in 100. We tried it on invented tests where the
+truth is known. A set-up is one kind of judge (careful, too kind to one model, too strict with one)
+with models that solve from 10% to 95% of the tasks. Each was tried 2,000 times, and passes if the
+intervals hold the truth in 93% to 97% of tries. The last two columns show the worst set-up.
+
+| All tasks | Marked | Passes (93% to 97%) | Lowest, one model | Lowest, difference |
+| --- | --- | --- | --- | --- |
+| 100 | 50 | 15 of 15 | 94.2% | 93.7% |
+| 200 | 30 | 16 of 40 | 87.0% | 91.3% |
+| 200 | **50** | **40 of 40** | 93.4% | 93.4% |
+| 200 | 100 | 40 of 40 | 93.8% | 93.8% |
+| 500 | 50 | 4 of 15 | 85.0% | 92.0% |
+| 500 | **100** | **15 of 15** | 93.1% | 93.8% |
+| 1,000 | 50 | 2 of 40 | 77.0% | 90.7% |
+| 1,000 | 100 | 35 of 40 | 90.6% | 93.2% |
+| 1,000 | **150** | **15 of 15** | 93.3% | 93.2% |
+| 5,000 | 100 | 2 of 15 | 72.2% | 90.5% |
+| 5,000 | **300** | 14 of 15 | 91.5% | 93.0% |
+
+- **The correction is right on average everywhere.** In one invented test the judge put a model 14
+  points ahead of an equally good one. After the correction, nothing was left of that lead on average.
+- **With the numbers advised above, the 95% interval held the truth in about 93% to 97% of invented
+  tests.** For 5,000 tasks, one set-up in 15 fell short.
+- **With fewer than 100 tasks, a model that solves nearly everything or nearly nothing can have an
+  interval that is too narrow.** The difference between two models holds up better. Marking more can't cure
+  this, but OpenBench warns you when fewer than five of a model's marked tasks were solved, or fewer
+  than five weren't.
+- **With fewer marked tasks than advised, a single model's rate suffers most.** The difference between two models holds up better.
+- **What breaks the interval is too few differences** between the judge and people on the marked tasks.
+  OpenBench also warns you when there are fewer than five for a model.
+
+What the correction can't do:
+
+- **It takes people's marks as right.** A mistake that all your people make stays in.
+- **It is about these tasks.** Other tasks can come out differently.
+- **It can give a rate a little below 0% or above 100%.** It is shown as it came out, because
+  cutting it off would make the results wrong on average. Read it as "close to that end".
+
+The assumptions and formulas are in [statistical_methodology.md](statistical_methodology.md),
+section 21. The method is known as prediction-powered inference: Angelopoulos, Bates, Fannjiang,
+Jordan and Zrnic (2023), *Science* 382:669-674. For a judge that picks the better of two answers, see
+[llm_judge.md](llm_judge.md).
