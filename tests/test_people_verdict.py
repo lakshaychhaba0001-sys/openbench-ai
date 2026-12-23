@@ -130,6 +130,14 @@ def test_few_tasks_settle_nothing(tmp_path):
     assert payload["sentences"][0] == "Not settled yet."
 
 
+def test_a_tie_says_that_it_rests_on_the_marking(tmp_path):
+    manager = two_runs(tmp_path, 40, {1, 2, 3, 4}, {5, 6, 7, 8})
+    report = mark(manager, tmp_path, {"ana": one_person})
+    wide, narrow = by_people(manager, report, gap=0.4), by_people(manager, report, gap=0.05)
+    assert wide["outcome"] == "tied" and "slips_favour_a_tie" in warnings(wide)
+    assert narrow["outcome"] == "not_settled" and "slips_favour_a_tie" not in warnings(narrow)
+
+
 # --- which tasks count ------------------------------------------------------------------------
 
 

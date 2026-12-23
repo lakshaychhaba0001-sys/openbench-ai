@@ -744,3 +744,20 @@ difference is off by 14 points in the first setting.
 
 - **Check.** `tests/reference/test_verdict_calibration.py` repeats these, apart from the rows with 200
   tasks, with `OPENBENCH_RUN_SLOW=1`.
+- **People's marks alone (`--people`).** The same tests on a yes or no for each task and model: solved when
+  more than half of the people who count for the task found it solved. A person counts for a task only with a
+  result for every model's answer, so the rule treats all models alike, and swapping two models swaps the
+  result. If the marking is blind and people slip equally often for every model, the difference test keeps its
+  meaning. 2,000 invented tests per row, with equal models, 5% of marks missing and 5% "unsure":
+
+| Tasks | People, and how often they slip | Wrong "better" |
+| --- | --- | --- |
+| 40 | 1 (10%) | 0.027 |
+| 40 | 2 (10%, 25%) | 0.034 |
+| 100 | 1 (10%) | 0.028 |
+| 100 | 2 (10%, 25%) | 0.032 |
+| 100 | 3 (10%, 25%, 10%) | 0.031 |
+
+  The tie test is about the solved rates *as marked*. Random slips shrink the difference between two models, so a
+  tie as marked can hide a larger real difference. The report says so next to a tie. A smaller
+  simulation is in `tests/test_people_verdict.py`.

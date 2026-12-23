@@ -164,7 +164,7 @@ def people_sentences(people: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def people_warnings(people: Mapping[str, Any]) -> list[dict[str, str]]:
+def people_warnings(people: Mapping[str, Any], *, tied: bool = False) -> list[dict[str, str]]:
     """What was left out and why, and what weakens the result."""
     from openbench.review import LEFT_OUT_REASONS
 
@@ -187,5 +187,10 @@ def people_warnings(people: Mapping[str, Any]) -> list[dict[str, str]]:
             "code": "tasks_not_settled_by_people",
             "message": f"Left out: {left_out:,} of the {people['tasks_picked']:,} tasks to mark, "
                        f"{' and '.join(reasons)}. If those are the hard ones, the result speaks for the easier tasks only.",
+        })
+    if tied:
+        out.append({
+            "code": "slips_favour_a_tie",
+            "message": "Slips in marking make models look more alike than they are, so a tie is only as good as the marking.",
         })
     return [*out, *people["warnings"]]

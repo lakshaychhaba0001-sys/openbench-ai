@@ -123,7 +123,9 @@ def verdict_report(
     }
     if by_hand:
         # Said below in the words that fit people's marks.
-        payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(by_hand)
+        payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(
+            by_hand, tied=payload["outcome"] == "tied"
+        )
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
     payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
     notes = _user_notes(arms)
@@ -154,8 +156,8 @@ def _user_notes(arms: Sequence[ComparisonArm]) -> dict[str, str]:
     found = {}
     for arm in arms:
         sources = [ev.inference_config.get("import") for ev in arm.evaluations]
-        texts = [source.get("note") for source in sources if isinstance(source, dict)]
-        texts = [text for text in dict.fromkeys(texts) if isinstance(text, str) and text.strip()]
+        given = [source.get("note") for source in sources if isinstance(source, dict)]
+        texts = [text for text in dict.fromkeys(given) if isinstance(text, str) and text.strip()]
         if texts:
             found[arm.arm_id] = "; ".join(texts)
     return found

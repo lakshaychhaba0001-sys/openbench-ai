@@ -90,6 +90,8 @@ The tests and the wording are the same as for any other verdict. What is differe
 - **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
   `--review` is the other way round: the judge decides, and people check it.
 - **Choose the gap before you open the review report**, because that report shows the solved rates.
+- **Mark with care.** Random slips make two models look more alike than they are. They rarely make a wrong
+  "better", but they can hide a difference, so a tie is only as good as the marking.
 - **Mark once.** Decide how many tasks to mark before you start, as with any other test.
 
 In the JSON, `people` holds the number of people, the tasks that were left out, and what they found for each
