@@ -46,7 +46,7 @@ An unavailable statistic is `null` with a reason, never 0.
 - **JSON is strict**: no NaN or infinity.
 - **Markdown** is rendered from the same payload, so its numbers agree with the JSON.
 - **Exploratory comparisons** carry a banner in every format.
-- **CSV cells** that start with `=`, `+`, `-`, `@`, a tab or a carriage return are prefixed with `'` to stop spreadsheet formula injection. Plain numbers are left as they are. This also applies to the existing evaluation and comparison CSV; for the built-in data the output is unchanged.
+- **CSV cells** that start with `=`, `+`, `-`, `@`, a tab or a carriage return are prefixed with `'` to stop spreadsheet formula injection. Since v0.6.0, so are cells that start with the wide forms of these signs, or with line feeds in front of a sign. Plain numbers are left as they are. This also applies to the existing evaluation and comparison CSV; for the built-in data the output is unchanged.
 
 ## Integrity
 
