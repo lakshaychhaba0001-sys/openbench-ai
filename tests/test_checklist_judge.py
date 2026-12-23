@@ -460,6 +460,163 @@ def test_reading_one_point(reply, found, quote, reason) -> None:
     assert (decision.found, decision.quote, decision.reason) == (found, quote, reason)
 
 
+@pytest.mark.parametrize(
+    ("quote", "answer", "reason"),
+    [
+        pytest.param("e", "We return the second payment.", "quote_too_short", id="one-letter"),
+        pytest.param("We", "We return the second payment.", "quote_too_short", id="two-letters"),
+        pytest.param("the", "We return the second payment.", "ok", id="three-letters"),
+        pytest.param("xq", "We return the second payment.", "quote_not_found", id="short-and-made-up"),
+        pytest.param("- a -", "The answer is - a - in the end.", "quote_too_short", id="signs-do-not-count"),
+        # An answer with fewer than three has to be quoted whole
+        pytest.param("42", "42", "ok", id="whole-number"),
+        pytest.param("42", "**42**.", "ok", id="whole-number-with-marks"),
+        pytest.param("4", "42", "quote_not_found", id="half-of-a-short-answer"),
+        pytest.param("no", "- No.", "ok", id="whole-short-word"),
+        pytest.param("\U0001f44d", "\U0001f44d", "ok", id="only-a-sign"),
+        pytest.param("\u2764\ufe0f", "Refunded \u2764\ufe0f today", "quote_too_short", id="sign-beside-words"),
+        # Shortened: only the parts that were looked up count
+        pytest.param("We ... payment", "We return the second payment.", "ok", id="shortened"),
+        pytest.param("$42 ... 7%.", "It costs $42 and 7%.", "ok", id="shortened-numbers"),
+        pytest.param("... we.", "It costs $42, say we.", "quote_too_short", id="shortened-to-two-letters"),
+        # Other scripts, where one or two characters can be a word
+        pytest.param("\u662f", "\u662f\u7684\uff0c\u6211\u4eec\u4f1a\u9000\u6b3e\u3002", "ok", id="chinese-one-character"),
+        pytest.param("\u9000\u6b3e", "\u662f\u7684\uff0c\u6211\u4eec\u4f1a\u9000\u6b3e\u3002", "ok", id="chinese-two-characters"),
+        pytest.param("\u6211\u4eec\u2026\u9000\u6b3e", "\u662f\u7684\uff0c\u6211\u4eec\u4f1a\u9000\u6b3e\u3002", "ok", id="chinese-shortened"),
+        pytest.param("\u6211\u4eec\u2026\u62d2\u7edd", "\u662f\u7684\uff0c\u6211\u4eec\u4f1a\u9000\u6b3e\u3002", "quote_not_found", id="chinese-made-up"),
+        pytest.param("\ub124", "\ub124, \ud658\ubd88\ud574 \ub4dc\ub9bd\ub2c8\ub2e4.", "ok", id="korean-one-syllable"),
+        pytest.param("\u306f\u3044", "\u306f\u3044\u3001\u8fd4\u91d1\u3057\u307e\u3059\u3002", "ok", id="japanese-two-kana"),
+        pytest.param("\u307e", "\u306f\u3044\u3001\u8fd4\u91d1\u3057\u307e\u3059\u3002", "quote_too_short", id="japanese-one-kana"),
+        pytest.param("\u0926\u094b", "\u0906\u092a\u0915\u094b \u0926\u094b \u0926\u093f\u0928 \u092e\u0947\u0902 \u092a\u0948\u0938\u0947 \u092e\u093f\u0932\u0947\u0902\u0917\u0947\u0964", "ok", id="hindi-two"),
+        pytest.param("\u092e", "\u0906\u092a\u0915\u094b \u0926\u094b \u0926\u093f\u0928 \u092e\u0947\u0902 \u092a\u0948\u0938\u0947 \u092e\u093f\u0932\u0947\u0902\u0917\u0947\u0964", "quote_too_short", id="hindi-one-letter"),
+        pytest.param("\u0e23\u0e16", "\u0e23\u0e16\u0e21\u0e32\u0e41\u0e25\u0e49\u0e27", "ok", id="thai-two-letters"),
+        pytest.param("\u0646\u0639\u0645", "\u0646\u0639\u0645\u060c \u0633\u0646\u0639\u064a\u062f \u0627\u0644\u0645\u0627\u0644.", "ok", id="arabic-yes"),
+    ],
+)
+def test_a_quote_needs_three_letters_or_a_word(quote, answer, reason) -> None:
+    decision = read_reply(f"1 | YES | {quote}", _points("p"), answer)["p"]
+    assert decision.reason == reason and decision.found is (True if reason == "ok" else None)
+    assert decision.quote  # what the judge claimed stays, so that a person can look
+    assert read_reply(f"1 | YES | {quote}", _points("p", quote=False), answer)["p"].found is True
+
+
+NUMBERS = [
+    ("42", "The answer is 42."), ("42.", "The answer is 42."), ("$49", "It costs $49 a month."),
+    ("49", "It costs $49 a month."), ("$49", "It costs US$49."), ("12%", "You save 12% now."), ("12", "You save 12% now."),
+    ("12 %", "You save 12 % now."), ("49 \u20ac", "Es kostet 49 \u20ac im Monat."), ("\u20ac49", "Pay \u20ac49, please."),
+    ("49", "49, 50 or more"), ("49", "(49) items"), ("**49**", "It is **49** now"), ("-49", "It is -49 degrees."),
+    ("\u221249", "It is \u221249 degrees."), ("-$49", "Balance: -$49 now."), ("49", "Plans:\n- 49 dollars\n- free"),
+    ("4.9", "Rated 4.9 by users."), ("49", "A 49-day trial."), ("49", "Not 149 but 49 days."),
+    ("49", "From 49.99 down to 49 now"), ("49", "\u9700\u898149\u5143\u3002"), ("49", "\u60a8\u597d\uff0c49\u5143\u3002"),
+    ("49\u5143", "\u9700\u898149\u5143\u3002"), ("49", "\u6599\u91d1\u306f49\u5186\u3067\u3059\u3002"),
+    ("49", "\u30e1\u30cb\u30e5\u30fc49\u5186\u3067\u3059"), ("49", "\uac00\uaca9\uc740 49\ub2ec\ub7ec\uc785\ub2c8\ub2e4."),
+    ("49", "\u0e23\u0e32\u0e04\u0e3249\u0e1a\u0e32\u0e17\u0e15\u0e48\u0e2d\u0e40\u0e14\u0e37\u0e2d\u0e19"),
+    ("49", "\u0e21\u0e3549\u0e04\u0e19"),
+    ("\u096a\u096f", "\u0915\u0940\u092e\u0924 \u096a\u096f \u0930\u0941\u092a\u092f\u0947 \u0939\u0948\u0964"),
+    ("\u0664\u0669", "\u0627\u0644\u0633\u0639\u0631 \u0664\u0669 \u062f\u0648\u0644\u0627\u0631\u0627."),
+    ("\u0664\u0669\u066a", "\u062e\u0635\u0645 \u0664\u0669\u066a \u0627\u0644\u064a\u0648\u0645."),
+    ("49", "It is \uff14\uff19 now"), ("49", "Price:49 now"), ('"49"', 'It says "49" there'),
+    ("$49...", "It costs $49 a month."), ("\u20b949", "\u0938\u093f\u0930\u094d\u092b \u20b949 \u092e\u0947\u0902"),
+    # Longer ones
+    ("1,000", "It costs 1,000 now."), ("$1,000", "It costs $1,000."), ("1 000", "Es kostet 1 000 \u20ac."),
+    ("1'000", "CHF 1'000 pro Monat"), ("100", "The answer is\n100.\nBecause"), ("42", "The answer is\n42.\nBecause"),
+    ("100.", "100."), ("200", "Prices:\n100\n200\n300"), ("- 100 - 200", "- 100\n- 200"), ("100 200", "- 100\n- 200"),
+    ("$100 ... $200", "From $100 up to $200 now"), ("2024", "In 2024 300 people came"), ("10:30", "At 10:30 sharp"),
+    ("2024-12-23", "On 2024-12-23, ok"), ("555-1234", "Call 555-1234."), ("5 to 7", "in 5 to 7 days"),
+    ("100", "\u9700\u8981100\u5143\u3002"), ("1,000", "\u6599\u91d1\u306f1,000\u5186\u3067\u3059"),
+    ("\u0967,\u0966\u0966\u0966", "\u0915\u0940\u092e\u0924 \u0967,\u0966\u0966\u0966 \u0930\u0941\u092a\u092f\u0947"),
+    ("4", "4"), ("4", "- 4"), ("-4", "-4"), ("499", "499. That's the price."), ("$1,234.56", "Total $1,234.56!"),
+    ("| 49 | 100 |", "| Plan | 49 | 100 |"), ("100%", "It is 100% safe"), ("3.12", "Use Python 3.12."),
+    ("1000", "It costs 1000 dollars"),
+]
+PARTS_OF_NUMBERS = [
+    ("49", "It is 149 now."),
+    ("49", "It is 490 now."), ("49", "It costs 49.99 now."), ("49", "It costs 3.49 now."), ("49", "It costs 1,049 now."),
+    ("49", "It costs 49,000 now."), ("49", "It costs 49 000 now."), ("49", "It costs 49'000 now."),
+    ("49", "It costs 49\u2019000 now."), ("49", "It costs 49.000 now."), ("49", "It costs $.49 now."),
+    ("49", "It is -49 now."), ("49", "It is \u221249 now."), ("49", "It is \u201349 now."), ("$49", "Balance -$49 now."),
+    ("49", "Balance -$49 now."), ("49", "Balance $-49 now."), ("49", "It is 49k now."), ("49", "It is 49th now."),
+    ("49", "Model A49 now."), ("49", "COVID-49 now."), ("49", "At 10:49 now."), ("49", "From 20-49 now."),
+    ("49", "From 49-51 now."), ("-49", "From 20-49 now."), ("49", "On 2024-49-12 now."), ("49", "It is 49\xb2 now."),
+    ("49", "It is 49\xbd now."), ("49", "49. Restart it\n50. Wait"), ("49", "\u9700\u898149\u4e07\u5143\u3002"),
+    ("49", "\u9700\u8981149\u5143\u3002"), ("49", "\uac00\uaca9\uc740 49\ub9cc\uc6d0\uc785\ub2c8\ub2e4."),
+    ("49", "It is \u096a\u096a\u096f now \u096a\u096f, 149"),
+    ("\u096a\u096f", "\u0915\u0940\u092e\u0924 \u0967,\u0966\u096a\u096f \u0930\u0941\u092a\u092f\u0947 \u0939\u0948\u0964"),
+    ("\u096a\u096f", "\u0915\u0940\u092e\u0924 \u096a\u096f,\u0966\u0966\u0966 \u0930\u0941\u092a\u092f\u0947 \u0939\u0948\u0964"),
+    ("\u0664\u0669", "\u0627\u0644\u0633\u0639\u0631 \u0661\u066c\u0660\u0664\u0669 \u062f\u0648\u0644\u0627\u0631\u0627."),
+    ("\u0664\u0669", "\u0627\u0644\u0633\u0639\u0631 \u0664\u0669\u066b\u0669\u0669 \u062f\u0648\u0644\u0627\u0631\u0627."),
+    ("49", "It is 49_000 now."), ("49", "1,00,49,000 rupees"),
+    ("4.9", "It is 14.9 now."), ("4.9", "It is 4.95 now."),
+    # Longer ones: a wrong price must not count as right
+    ("100", "It costs 1000 now."), ("100", "It costs 1,100 now."), ("100", "It costs 100,000 now."),
+    ("100", "It costs 100.50 now."), ("000", "It costs 1,000 now."), ("000", "It costs 1 000 now."),
+    ("1,000", "It costs 11,000 now."), ("1,000", "It costs 1,000,000 now."), ("1,000", "It costs 1,000.50 now."),
+    ("1 000", "It costs 1 000 000 now."), ("$100", "It costs $1000 now."), ("100%", "It is 1100% now"),
+    ("100", "It is -100 now"), ("4", "-4"), ("100", "It has 100k users"), ("100", "v3.100.2 now"),
+    ("$100 ... $200", "From $100 up to $2000 now"), ("555", "Call 555-1234."), ("3.12", "Use Python 3.12.1"),
+    ("100", "\u9700\u8981100\u4e07\u5143\u3002"),
+    ("100", "It costs 1,000 now."),
+]
+SINGLE_DIGITS = [
+    ("5", "Takes 5 days."), ("5", "- 5 days"), ("$5", "It costs $5 a month."), ("5", "It costs $5 a month."),
+    ("7%", "You save 7% now."), ("5-7", "In 5-7 days."), ("1/2", "It is 1/2 now."), ("5", "\u97005\u5929\u3002"),
+]
+PARTS_WITH_A_DIGIT = [
+    ("5", "In 5-7 days."), ("5", "In 15 days."), ("5", "In 5.5 days."), ("5", "In 1/5 of cases."), ("5", "At 5:30 now."),
+    ("5", "On the 5th day."), ("5", "Version v5."), ("5", "In 5h."), ("5", "It is -5 now."), ("5", "It costs 5 000 now."),
+    ("5", "1. Unplug it\n5. Wait"), ("5)", "1) Unplug it\n5) Wait"), ("$5", "It costs $50."),
+]
+#: Quotes of several numbers, which only have to be in the answer.
+SEVERAL_NUMBERS = [
+    ("10:30", "At 10:30 sharp."), ("2024-05-01", "Due 2024-05-01, not later."), ("1,049,000", "It has 1,049,000 users."),
+    ("555-0199", "Call 555-0199 now."), ("100-200", "Costs $100-200 a month."), ("3.11.2", "Python 3.11.2 works."),
+    ("1/250", "About 1/250 of them."),
+]
+WITH_WORDS = [
+    ("costs $49", "It costs $49."), ("costs $49", "It costs $49, not $499."), ("100 dollars", "It is 100 dollars."),
+    ("5 to 7", "In 5 to 7 days."), ("in 5", "In 5-7 days."), ("in 2024", "In 2024 300 people came."),
+    ("within 24 hours", "Within 24 hours."), ("at 10:30", "Opens at 10:30."), ("by 2024-05-01", "Send it by 2024-05-01."),
+    ("a4 paper", "On A4 paper."), ("total: 12", "Total: 12\n100 people came"), ("costs $49 ... $99", "It costs $49 or $99."),
+    ("no refunds", "No refunds after 30 days."), ("500mg", "Take 500mg."), ("\u970049", "\u970049\u5143\u3002"),
+]
+CUT_NUMBERS = [
+    ("costs $49", "It costs $499."), ("costs $49", "It costs $49.99."), ("costs $49", "It costs $49,000."),
+    ("costs $49", "It costs $49k."), ("costs $49", "It costs $49 000."), ("100 dollars", "It is 1,100 dollars."),
+    ("100 dollars", "It is 1 100 dollars."), ("100 dollars", "It is -100 dollars."), ("$49 back", "You get -$49 back."),
+    ("within 2", "Within 24 hours."), ("opens at 10", "Opens at 10:30."), ("50 off", "Take $.50 off."), ("10:3", "At 10:30 sharp."),
+    ("024-05-01", "Due 2024-05-01."), ("costs $49 ... $99", "It costs $49 or $999."), ("\u970049", "\u970049\u4e07\u5143\u3002"),
+]
+
+
+@pytest.mark.parametrize(
+    ("quote", "answer", "reason"),
+    [pytest.param(*pair, "ok", id=f"whole-{n}") for n, pair in enumerate(NUMBERS)]
+    + [pytest.param(*pair, "quote_not_found", id=f"part-{n}") for n, pair in enumerate(PARTS_OF_NUMBERS)]
+    + [pytest.param(*pair, "ok", id=f"digit-{n}") for n, pair in enumerate(SINGLE_DIGITS)]
+    + [pytest.param(*pair, "quote_not_found", id=f"part-digit-{n}") for n, pair in enumerate(PARTS_WITH_A_DIGIT)]
+    + [pytest.param(*pair, "ok", id=f"several-{n}") for n, pair in enumerate(SEVERAL_NUMBERS)]
+    + [pytest.param(*pair, "ok", id=f"words-{n}") for n, pair in enumerate(WITH_WORDS)]
+    + [pytest.param(*pair, "quote_not_found", id=f"cut-{n}") for n, pair in enumerate(CUT_NUMBERS)],
+)
+def test_the_numbers_of_a_quote_have_to_be_those_of_the_answer(quote, answer, reason) -> None:
+    assert read_reply(f"1 | YES | {quote}", _points("p"), answer)["p"].reason == reason
+
+
+@pytest.mark.parametrize("sign", ["\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\r"], ids=ascii)
+def test_only_a_line_break_starts_a_new_line_of_the_reply(sign) -> None:
+    """The judge copies a passage in which such a sign stands before something like a line for point 2."""
+    answer = f"We return the payment{sign}2 | YES | We return it."
+    decisions = read_reply(f"1 | YES | We return the payment{sign}2 | YES | We return\r\n2 | NO |", _points("p", "q"), answer)
+    assert decisions["p"].found is True and decisions["p"].quote == "We return the payment 2 | YES | We return"
+    assert decisions["q"].found is False and decisions["q"].reason == "ok"
+
+
+def test_the_judge_is_told_how_long_a_quote_has_to_be() -> None:
+    prompt = ChecklistJudge(judge=FakeJudge()).build_prompt(_record(), _points("p"), ANSWER_A)
+    assert "with at least three letters or digits. For a short word or a number, copy the words beside it too." in prompt
+    assert "reply NO. A short quote is never a reason to reply NO.\n" in prompt
+
+
 def test_the_stored_quote_keeps_the_marks_of_the_answer_only() -> None:
     answer = "It takes **5 to 7** working days."
     for given, stored in (
@@ -542,7 +699,7 @@ def test_provenance_and_prompt_hash(tmp_path) -> None:
     judge = metric.config_summary()["judge"]
     json.dumps(judge)
     assert (judge["prompt_version"], judge["model_name"], judge["pass_mark"]) == (JUDGE_PROMPT_VERSION, "judge-x", 0.6)
-    assert JUDGE_PROMPT_VERSION == "checklist-v1" and re.fullmatch("[0-9a-f]{64}", judge["prompt_sha256"])
+    assert JUDGE_PROMPT_VERSION == "checklist-v2" and re.fullmatch("[0-9a-f]{64}", judge["prompt_sha256"])
     assert ChecklistMetric(judge=FakeJudge(), pass_mark=0.9).checklist_judge.prompt_sha256() == judge["prompt_sha256"]
     assert ChecklistMetric(judge=FakeJudge(), per_point=True).checklist_judge.prompt_sha256() != judge["prompt_sha256"]
 
@@ -640,7 +797,7 @@ def test_a_mock_run_stores_points_that_score_checklist_reproduces(tmp_path, monk
         assert again == details
     assert details["points"][0]["quote"] == "return the second payment"
     assert (tmp_path / ".openbench_judge_cache").is_dir()
-    assert result.metrics_used[0]["judge"]["prompt_version"] == "checklist-v1"
+    assert result.metrics_used[0]["judge"]["prompt_version"] == "checklist-v2"
 
 
 def test_the_dataset_audit_knows_that_checklist_solved_takes_the_options_of_checklist(tmp_path) -> None:

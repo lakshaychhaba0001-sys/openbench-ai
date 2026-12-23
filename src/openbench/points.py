@@ -22,6 +22,7 @@ MISSED_POINTS_SHOWN = 10
 
 NOT_MARKED = {
     "quote_not_found": "the judge's quote isn't in the answer",
+    "quote_too_short": "the judge's quote is too short to prove anything",
     "no_line": "the judge skipped this point",
     "unreadable": "the judge's reply couldn't be read",
     "call_failed": "the request to the judge failed",
@@ -69,8 +70,8 @@ def marks_needed(marks: dict[str, Any]) -> int:
 def evidence(point: dict[str, Any]) -> str | None:
     """The words in the answer that show the point was found, or ``None``.
 
-    A quote that isn't in the answer is stored too, with the reason ``quote_not_found``. It is
-    the judge's claim and proves nothing, so it is never returned.
+    A quote that isn't in the answer is stored too, with the reason ``quote_not_found``, and so is one
+    that is too short, with ``quote_too_short``. They prove nothing, so they are never returned.
     """
     if point.get("found") is True and point.get("reason") == "ok" and point.get("quote"):
         return str(point["quote"])

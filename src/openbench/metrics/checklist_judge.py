@@ -1,7 +1,8 @@
 """``checklist_solved`` and ``checklist``: a judge model marks each point of a task (v0.6.0).
 
 The judge says for each point whether the answer does it, and copies the words that prove it.
-OpenBench looks for those words in the answer, so a quote that the judge made up never counts.
+OpenBench looks for those words in the answer, so a quote that the judge made up never counts, and
+neither does one that is too short to say anything. Whether the words prove the point isn't checked.
 :func:`openbench.checklist.score_checklist` then turns the decisions into marks and a result; the
 judge never sees the marks, which points are must-pass, or the name of the model it is judging.
 
@@ -15,10 +16,12 @@ See ``docs/checklists.md``. A judge's marks are another model's opinion, not gro
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import string
 import sys
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -41,7 +44,7 @@ if TYPE_CHECKING:
     from openbench.performance import PricingConfig
     from openbench.spend_guard import SpendGuard
 
-JUDGE_PROMPT_VERSION = "checklist-v1"
+JUDGE_PROMPT_VERSION = "checklist-v2"
 
 JUDGE_TEMPLATE = """You are checking one answer against a list of points. For each point, decide whether the answer does what the point says.
 
@@ -61,7 +64,7 @@ Points:
 How to decide:
 - Go only by what the answer says. Don't fill gaps from what you know, and don't reward length.
 - A point may describe a fault. YES still means that the answer does it.
-- For YES, give a quote: the shortest passage that proves it, copied word for word from the answer, on one line. You may shorten a long passage with "...". If no words in the answer prove the point, reply NO.
+- For YES, give a quote: the shortest passage that proves it, copied word for word from the answer, on one line, with at least three letters or digits. For a short word or a number, copy the words beside it too. Copy the whole answer if it is shorter than that. You may shorten a long passage with "...". If no words in the answer prove the point, reply NO. A short quote is never a reason to reply NO.
 - A point marked "{no_quote}" is about the answer as a whole. Leave its quote empty.
 
 Reply with one line for each point, in order, and nothing else:
@@ -76,6 +79,7 @@ NO_QUOTE_LABEL = "(no quote needed)"
 #: Why a point has a decision, or has none.
 OK = "ok"
 QUOTE_NOT_FOUND = "quote_not_found"
+QUOTE_TOO_SHORT = "quote_too_short"
 NO_LINE = "no_line"
 UNREADABLE = "unreadable"
 CALL_FAILED = "call_failed"
@@ -92,11 +96,39 @@ _QUOTATION_MARKS = str.maketrans(dict.fromkeys("'‘’‚‛“”„‟«»‹
 _EMPHASIS = str.maketrans("", "", "*_`")
 _BULLET_OR_HEADING = re.compile(r"^\s*(?:[-+*•]\s+|#{1,6}\s+)+", re.MULTILINE)
 _LINE_MARK = re.compile(r"^\s*(?:[-+*•]\s+|#{1,6}\s+|[0-9]{1,4}[.)]\s+)+", re.MULTILINE)
+#: As above, but a number that is all there is on its line is the answer, not the number of a list item.
+_LIST_MARK = re.compile(r"^\s*(?:[-+*•]\s+|#{1,6}\s+|[0-9]{1,4}[.)][^\S\n]+(?=\S))+", re.MULTILINE)
 _BARE_NUMBER_MARK = re.compile(r"\s*[0-9]{1,4}[.)]\s*")
 _WRAPPING = " \t\"'`*|‘’‚‛“”„‟«»‹›"
 _MIN_PART_CHARS = 3
 #: A judge that has no quote may write "-" or "...". That proves nothing.
 _EMPTY_QUOTE = string.punctuation + "–—"
+#: How many letters or digits a quote needs. One letter is in nearly every answer.
+_LETTERS_NEEDED = 3
+#: Scripts, by the first word of their characters' Unicode names, in which a letter is a word or a syllable.
+#: A word of one or two characters is a real quote there, so a letter counts as three, or as two.
+_WORD_SCRIPTS = frozenset({"CJK", "HANGUL"})
+_SYLLABLE_SCRIPTS = frozenset({
+    "BENGALI", "DEVANAGARI", "ETHIOPIC", "GUJARATI", "GURMUKHI", "HIRAGANA", "KANNADA", "KATAKANA", "KHMER", "LAO",
+    "MALAYALAM", "MYANMAR", "ORIYA", "SINHALA", "TAMIL", "TELUGU", "THAI", "TIBETAN",
+})
+#: Scripts written without spaces, or with the unit right after the number. A letter beside a number is another word there.
+_CLOSE_SCRIPTS = _WORD_SCRIPTS | {
+    "ETHIOPIC", "HIRAGANA", "IDEOGRAPHIC", "KATAKANA", "KHMER", "LAO", "MYANMAR", "THAI", "TIBETAN",
+}
+_DASHES = "-‐‑‒–—−"
+_CURRENCY = "$¢-¥֏؋৲৳૱௹฿៛₠-⃀"
+_CURRENCY_BEFORE = re.compile(f"[{_CURRENCY}] ?$")
+#: Ten, hundred, thousand, million and so on, where they stand right after the digits.
+_POWERS = "十百千万萬亿億兆십백천만억조"
+#: The numbers in a text of :func:`_comparable`: 49, 1,049, 49.99, 49 000, 10:30, 1/2, -$49, .5 and 49k. An apostrophe
+#: is a quotation mark by then. A range such as 20-49 is two numbers.
+_NUMBERS = re.compile(
+    rf"(?:(?<![^\s(:={_CURRENCY}ก-๛぀-ヿ㐀-鿿가-힣])[{_DASHES}](?:[{_CURRENCY}] ?)?(?=\.?\d))?(?:(?<![\w.])\.(?=\d))?"
+    rf"(?:\d{{1,3}}(?: \d{{3}})+(?:[.,٫]\d+)?(?![.,:/\"·٫٬⁄]?\d)|\d+(?:[.,:/\"·٫٬⁄]\d+)*)(?:(?:k|m|bn)(?![a-z])|[{_POWERS}])?"
+)
+#: From its first digit to its last, a quote that is one number, not a time, a date, a range or a list.
+_ONE_NUMBER = re.compile(r"\d{1,3}(?:[ ,.\"٬]\d{2,3})+(?:[.,٫]\d+)?|\d+(?:[.,٫]\d+)?")
 
 
 @dataclass(frozen=True)
@@ -104,7 +136,8 @@ class PointDecision:
     """What the judge decided for one point of one answer.
 
     ``quote`` holds the judge's words. With the reason ``"ok"`` they are in the answer. With
-    ``"quote_not_found"`` they are what the judge claimed, and they are **not** in the answer.
+    ``"quote_not_found"`` they are what the judge claimed, and they are **not** in the answer. With
+    ``"quote_too_short"`` they are in the answer, and they are too few to prove anything.
     """
 
     found: bool | None
@@ -123,43 +156,156 @@ def quote_in_answer(quote: str, answer: str) -> bool:
     Letter case, spacing, the style of quotation marks, and Markdown marks don't matter: ``*``,
     ``_`` and backticks anywhere, and list or heading marks at the start of a line. A list number
     in the quote must be one that the answer has. A quote may be shortened with ``...`` or ``…``:
-    each part of at least three characters must then appear, in order.
+    each part of at least three characters, or of a whole word in a script such as Chinese, must then
+    appear, in order.
+
+    A quote of one letter can be found too. Whether it is long enough is :func:`_checked_quote`'s part.
     """
+    return _letters_found(quote, answer) is not None
+
+
+def _letters(text: str, enough: float = math.inf) -> int:
+    """How many letters and digits a text of :func:`_comparable` has. See ``_WORD_SCRIPTS`` for other scripts.
+
+    It stops counting once there are ``enough``.
+    """
+    count = 0
+    for character in text:
+        if count >= enough:
+            break
+        kind = unicodedata.category(character)
+        if kind[0] == "L":
+            script = _script(character)
+            count += 3 if script in _WORD_SCRIPTS else 2 if script in _SYLLABLE_SCRIPTS else 1
+        elif kind[0] == "N" or kind in ("Mn", "Mc") and not "\ufe00" <= character <= "\ufe0f":
+            count += 1  # a vowel sign counts, the sign that makes an emoji colourful doesn't
+    return count
+
+
+def _script(character: str) -> str:
+    return re.split("[ -]", unicodedata.name(character, ""), maxsplit=1)[0]
+
+
+def _is_part_of_word(beside: str) -> bool:
+    """Whether a character right beside a number belongs to it, as in "49k" or "A49". Not so in "49元"."""
+    if not beside or unicodedata.category(beside)[0] not in "LMN":
+        return False
+    return unicodedata.numeric(beside, None) is not None or beside in _POWERS or (
+        _script(beside) not in _CLOSE_SCRIPTS | {"VARIATION"}
+    )
+
+
+def _numbers_are_whole(quote: str, answer: str) -> bool:
+    """Whether the quote is somewhere in the answer without cutting a number there in two.
+
+    "costs $49" isn't in "costs $499", "$49.99" or "$49k", and "100 dollars" isn't in "1,100 dollars". A quote that
+    is only one number has to stand alone: "100" isn't in "100mg", "20-100" or "-100" either. For a shortened
+    quote this goes for each part.
+    """
+    bare = _LIST_MARK.sub("", answer)
+    plain = [_comparable(text) for text in (*bare.split("\n"), bare)]  # a number ends with its line
+    texts = [*plain, _comparable(answer), _comparable(_LINE_MARK.sub("", answer))]
+
+    def found(part: str) -> bool:
+        digits = [place for place, character in enumerate(part) if character.isdecimal()]
+        if not digits:
+            return True
+        alone = bool(_ONE_NUMBER.fullmatch(part[digits[0]:digits[-1] + 1])) and not _has_letters(part)
+        if alone:
+            part = part.strip(" .,;:!?()[]\"")
+        # A list has few items, so only a short number can be the number of one.
+        return any(_is_whole_in(part, text, alone) for text in (plain if alone and len(digits) < 3 else texts))
+
+    for wanted in dict.fromkeys((_comparable(_BULLET_OR_HEADING.sub("", quote)), _comparable(quote))):
+        if found(wanted) or all(map(found, parts := re.split(r" ?\.{3,} ?", wanted))) and len(parts) > 1:
+            return True
+    return False
+
+
+def _is_whole_in(part: str, text: str, alone: bool) -> bool:
+    if part not in text:
+        return False
+    numbers = [match.span() for match in _NUMBERS.finditer(text)]
+    starts = [first for first, _ in numbers]
+    digits = [place for place, character in enumerate(part) if character.isdecimal()]
+
+    def cuts(edge: int) -> bool:
+        place = bisect_left(starts, edge) - 1  # the last number that begins before it
+        return place >= 0 and edge < numbers[place][1]
+
+    for match in re.finditer(f"(?={re.escape(part)})", text):
+        start, end = match.start(), match.start() + len(part)
+        if cuts(start) or cuts(end):
+            continue
+        if not alone:
+            return True
+        first, last = start + digits[0], start + digits[-1] + 1
+        if _is_part_of_word(text[first - 1:first]) or _is_part_of_word(text[last:last + 1]):
+            continue
+        if text[last:last + 1] in tuple(_DASHES) and text[last + 1:last + 2].isdecimal():
+            continue
+        # In "20-49" or "A-49" the number is a part of something longer, also if the quote has the "-".
+        sign = max(0, first - 2) + len(_CURRENCY_BEFORE.sub("", text[max(0, first - 2):first])) - 1
+        if text[max(0, sign):sign + 1] in tuple(_DASHES) and (sign < start or _is_part_of_word(text[max(0, sign - 1):sign])):
+            continue
+        return True
+    return False
+
+
+def _has_letters(text: str) -> bool:
+    return any(unicodedata.category(character)[0] in "LM" for character in text)
+
+
+def _letters_found(quote: str, answer: str) -> int | None:
+    """How many letters of the quote were found in the answer, or ``None`` if the quote isn't there."""
     # With and without the marks at the start of a line: a judge that quotes two list items on
     # one line may keep the mark between them or leave it out.
     texts = [_comparable(_LINE_MARK.sub("", answer))]
     if not _BARE_NUMBER_MARK.fullmatch(quote):  # "1." may be only the number of a list item
         texts.append(_comparable(answer))
     quotes = dict.fromkeys((_comparable(quote), _comparable(_BULLET_OR_HEADING.sub("", quote))))
-    return any(_contains(text, wanted) for wanted in quotes for text in texts)
+    found = [count for wanted in quotes for text in texts if (count := _count_in(text, wanted)) is not None]
+    return max(found, default=None)
 
 
-def _contains(text: str, wanted: str) -> bool:
+def _count_in(text: str, wanted: str) -> int | None:
     if not wanted.strip(_EMPTY_QUOTE):
-        return False
+        return None
     if wanted in text:
-        return True
+        return _letters(wanted)
     parts = [part.strip() for part in re.split(r"\.{3,}", wanted)]
     if len(parts) == 1:
-        return False
-    parts = [part for part in parts if len(part) >= _MIN_PART_CHARS]
+        return None
+    parts = [part for part in parts if len(part) >= _MIN_PART_CHARS or _letters(part) >= _LETTERS_NEEDED]
     position = 0
     for part in parts:
         start = text.find(part, position)
         if start < 0:
-            return False
+            return None
         position = start + len(part)
-    return bool(parts)
+    return sum(map(_letters, parts)) if parts else None
 
 
-def _checked_quote(raw: str, answer: str) -> tuple[str | None, bool]:
-    """Return the quote as it is stored, and whether it is in the answer."""
-    quote = raw.strip()
+def _checked_quote(raw: str, answer: str) -> tuple[str | None, str]:
+    """Return the quote as it is stored, and whether it counts: ``OK``, or the reason why not.
+
+    It has to be in the answer and hold at least three letters or digits, or a number and no letters. An
+    answer with fewer has to be quoted whole. The numbers in it have to be those of the answer.
+    """
+    quote = " ".join(raw.splitlines()).strip()  # a line break inside would be one that isn't "\n"
     bare = quote.strip(_WRAPPING)  # judges often put the quote in quotation marks
+    needed = min(_LETTERS_NEEDED, _letters(_comparable(_LINE_MARK.sub("", answer)), _LETTERS_NEEDED))
+    short = None
     for candidate in (quote, bare) if quote in answer else (bare, quote):
-        if candidate and quote_in_answer(candidate, answer):
-            return candidate, True
-    return bare or None, False
+        letters = _letters_found(candidate, answer) if candidate else None
+        if letters is None:
+            continue
+        numeric = any(map(str.isdecimal, _comparable(candidate)))
+        if letters < needed and (not numeric or _has_letters(_comparable(candidate))):
+            short = short or candidate
+        elif not numeric or _numbers_are_whole(candidate, answer):
+            return candidate, OK
+    return (short, QUOTE_TOO_SHORT) if short else (bare or None, QUOTE_NOT_FOUND)
 
 
 def read_reply(reply: str | None, points: Sequence[ChecklistPoint], answer: str) -> dict[str, PointDecision]:
@@ -171,7 +317,9 @@ def read_reply(reply: str | None, points: Sequence[ChecklistPoint], answer: str)
     if reply is None:
         return {point.id: PointDecision(None, None, CALL_FAILED) for point in points}
     lines: dict[int, list[tuple[bool, str]]] = {}
-    for line in reply.splitlines():
+    # Not splitlines(): that also splits at signs such as U+2028. A quote can hold one of them, and what
+    # comes after it still belongs to the same line of the judge.
+    for line in reply.replace("\r\n", "\n").split("\n"):
         match = _LINE.match(line)
         if match and 1 <= int(match.group(1)) <= len(points):
             lines.setdefault(int(match.group(1)), []).append((match.group(2).upper() == "YES", match.group(3) or ""))
@@ -189,14 +337,14 @@ def read_reply(reply: str | None, points: Sequence[ChecklistPoint], answer: str)
             decisions[point.id] = PointDecision(False, None, OK)
             continue
         checked = [_checked_quote(raw, answer) for _, raw in given]
-        real = next((quote for quote, in_answer in checked if in_answer), None)
+        real = next((quote for quote, reason in checked if reason == OK), None)
         if real is not None:
             decisions[point.id] = PointDecision(True, real, OK)
         elif not point.quote:
             decisions[point.id] = PointDecision(True, None, OK)
         else:
-            claimed = next((quote for quote, _ in checked if quote), None)
-            decisions[point.id] = PointDecision(None, claimed, QUOTE_NOT_FOUND)
+            claimed = [(quote, reason) for quote, reason in checked if quote]
+            decisions[point.id] = PointDecision(None, *(claimed[0] if claimed else (None, QUOTE_NOT_FOUND)))
     return decisions
 
 

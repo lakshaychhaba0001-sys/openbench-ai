@@ -158,6 +158,15 @@ def test_a_quote_that_isnt_in_the_answer_is_never_shown_as_evidence(tmp_path, ca
     assert (payload["run_id"], payload["model_name"], payload["item"]["id"]) == (run_id, "m", "open")
 
 
+def test_a_quote_that_is_too_short_is_shown_as_such(tmp_path, capsys) -> None:
+    short = _marks({"p1": None, "p2": True, "p3": True, "p4": False}, {"p1": "we"}, {"p1": "quote_too_short"})
+    run_id, result = _evaluated(tmp_path, ANSWERS, {**MARKS, "open": short})
+    code, out, _ = _show(tmp_path, capsys, run_id, "open")
+    assert code == 0 and 'Not marked: the judge\'s quote is too short to prove anything: "we"' in out
+    assert "(the judge's quote is too short to prove anything)" in ReportGenerator.to_markdown(result)
+    assert evidence({"found": None, "reason": "quote_too_short", "quote": "we"}) is None
+
+
 def test_item_works_without_a_checklist(tmp_path, capsys) -> None:
     run_id, _ = _evaluated(tmp_path, {"a": "yes"})
     code, out, _ = _show(tmp_path, capsys, run_id, "a")

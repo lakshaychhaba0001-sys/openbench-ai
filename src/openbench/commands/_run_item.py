@@ -145,7 +145,8 @@ def _marks_lines(names: list[str], judge: str | None, marks: dict[str, Any]) -> 
         if quote is not None:
             lines.append(f"{'':<26}In the answer: \"{' '.join(quote.split())}\"")
         elif point["kept"] is None:
-            lines.append(f"{'':<26}Not marked: {NOT_MARKED.get(str(point.get('reason')), 'no decision')}")
+            short = f': "{point["quote"]}"' if point.get("reason") == "quote_too_short" else ""
+            lines.append(f"{'':<26}Not marked: {NOT_MARKED.get(str(point.get('reason')), 'no decision')}{short}")
     return lines
 
 
