@@ -507,6 +507,37 @@ def test_a_group_that_began_without_a_limit_has_one_budget_from_then_on(world, m
     assert main(["runs", "resume", stopped]) == 1 and world.model.bill == bill
 
 
+def test_a_group_keeps_the_limit_that_was_given_last(world, capsys) -> None:
+    def late_after_ten(record, output):
+        if len(world.model.sent) > 10:
+            raise TimeoutError("timed out")
+        return Provider.reply(record, output)
+
+    world.model.act = late_after_ten
+    assert main([*RUN, "--repetitions", "2", "--max-cost", "2.4"]) == 1  # stops in the second one
+    group_id = ExperimentManager("experiments").list_groups()[0]["repeat_group_id"]
+    assert main(["runs", "resume", group_id, "--max-cost", "3"]) == 1
+    sent = len(world.model.sent)
+    capsys.readouterr()
+    assert main(["runs", "resume", group_id]) == 1
+    assert " of 3.0 USD." in capsys.readouterr().err and len(world.model.sent) == sent
+
+
+def test_the_last_limit_counts_when_a_later_repetition_has_an_older_one(world, capsys) -> None:
+    def second_one_fails(record, output):
+        if len(world.model.sent) == 15:
+            raise TimeoutError("timed out")
+        return Provider.reply(record, output)
+
+    world.model.act = second_one_fails
+    assert main([*RUN, "--repetitions", "3", "--max-attempts", "1", "--max-cost", "9"]) == 1
+    group_id = ExperimentManager("experiments").list_groups()[0]["repeat_group_id"]
+    capsys.readouterr()
+    for extra in (["--max-cost", "1"], []):  # stops in the second, and the third keeps the 9
+        assert main(["runs", "resume", group_id, *extra]) == 1
+        assert " of 1.0 USD." in capsys.readouterr().err and len(world.model.sent) == 30
+
+
 def test_without_a_limit_nothing_is_guarded_or_stored(world, capsys) -> None:
     world.model.output = 700
     assert main(RUN) == 0
