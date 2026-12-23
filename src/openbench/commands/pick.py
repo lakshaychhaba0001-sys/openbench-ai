@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 
 NAME = "pick"
 _MADE_BY = "openbench pick"
-_OPENAI = "https://api.openai.com/v1"
 _VARIANT_SETTINGS = ("system-prompt-file", "temperature", "max-tokens", "reasoning-effort")
 
 
@@ -147,7 +146,12 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
         _read_system_prompt_file,
     )
     from openbench.exceptions import ConfigurationError
-    from openbench.judging import parse_judge_model
+    from openbench.judging import (
+        endpoint_for,
+        key_variable_for,
+        parse_judge_model,
+        takes_key_variable,
+    )
     from openbench.performance import load_pricing_file
     from openbench.pick import PickModel
 
@@ -170,14 +174,11 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
     providers = {
         getattr(PROVIDER_REGISTRY.get(provider), "provider_name", provider) for provider, _ in named
     }
-    shared: dict[str, Any] = {}
     if len(providers) > 1 and (args.endpoint or args.api_key_env):
         raise ConfigurationError(
             "--endpoint and --api-key-env are for models of one provider, and these use "
             f"{', '.join(sorted(providers))}. A key must never go to a provider it doesn't belong to."
         )
-    if args.api_key_env:
-        shared["api_key_env"] = args.api_key_env
     prompts = {name: settings.get("system-prompt-file", args.system_prompt_file) for name, settings in variants}
     without = sorted(providers - _SYSTEM_PROMPT_PROVIDERS)
     if without and any(path is not None for path in prompts.values()):
@@ -187,11 +188,23 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
         )
 
     defaults = GenerationConfig()
+    addresses = {endpoint_for(provider, args.endpoint) for provider, _ in named}
+    if args.api_key_env and len(addresses) > 1:
+        raise ConfigurationError(
+            "--api-key-env names one key, and these models are not all in one place: openai=NAME is at OpenAI, and "
+            "openai_compatible=NAME is a server on this computer. A key must only go where it belongs. Leave the "
+            "option out: then OpenAI gets the key in OPENAI_API_KEY, and the server gets none. If each model needs "
+            "its own key, list the models in a test file for `openbench suite run`, with an api_key_env for each."
+        )
     models = []
     for provider, name in named:
-        # In `run`, the name openai has always meant any server of that kind, one on this computer
-        # unless told otherwise. Here a name without an endpoint means what it says.
-        endpoint = args.endpoint or (_OPENAI if provider == "openai" else None)
+        endpoint = endpoint_for(provider, args.endpoint)
+        account: dict[str, Any] = {}
+        if takes_key_variable(provider):
+            # Also when it is None: without it, the adapter would send its usual key anywhere.
+            account["api_key_env"] = key_variable_for(provider, endpoint, args.api_key_env)
+        elif args.api_key_env:
+            account["api_key_env"] = args.api_key_env
         for variant, settings in variants:
             temperature = settings.get("temperature", args.temperature)
             generation = GenerationConfig(
@@ -199,7 +212,7 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
                 max_tokens=settings.get("max-tokens") or args.max_tokens or defaults.max_tokens,
                 reasoning_effort=settings.get("reasoning-effort"),
             )
-            own = dict(shared)
+            own = dict(account)
             if prompts[variant] is not None:
                 own["system_prompt"] = _read_system_prompt_file(prompts[variant])
             adapter = _instantiate_provider_from_args_or_profile(
@@ -209,6 +222,19 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
             pricing = load_pricing_file(args.pricing_file, name) if args.pricing_file is not None else None
             models.append(PickModel(adapter, pricing, variant))
     return models
+
+
+def _judge_key_variable(args: argparse.Namespace) -> str | None:
+    """The variable named for the judge, or for the models if the judge is at the same address."""
+    from openbench.judging import endpoint_for, parse_judge_model, same_address
+
+    if args.judge_api_key_env is not None or args.api_key_env is None or args.judge_model is None:
+        return args.judge_api_key_env
+    judge = parse_judge_model(args.judge_model)[0] or ""
+    # `_models` makes sure that this variable is for one address only.
+    model = parse_judge_model(args.models[0], option="--models")[0] or args.provider or ""
+    together = same_address(endpoint_for(judge, args.judge_endpoint), endpoint_for(model, args.endpoint))
+    return args.api_key_env if together else None
 
 
 def _timeout(args: argparse.Namespace) -> float:
@@ -228,9 +254,8 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
     evaluation = EvaluationConfig(metric_names=names)
     judge_given = [args.judge_model, args.judge_endpoint, args.judge_api_key_env, args.pass_mark]
     if judge_metrics(names):
-        to_openai = args.judge_model is not None and args.judge_model.strip().lower().startswith("openai=")
         evaluation = with_judge(
-            evaluation, model=args.judge_model, endpoint=args.judge_endpoint or (_OPENAI if to_openai else None), api_key_env=args.judge_api_key_env,
+            evaluation, model=args.judge_model, endpoint=args.judge_endpoint, api_key_env=_judge_key_variable(args),
             pass_mark=args.pass_mark, pricing_file=args.pricing_file,
         )
         if not judge_options(evaluation, names[0]).get("model"):
