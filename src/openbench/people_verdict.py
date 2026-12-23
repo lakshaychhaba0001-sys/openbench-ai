@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 METRIC = "checklist_solved"
 _VERSION = "people"
 #: Warnings of the review report that matter for a result from people alone.
-_WARNINGS = ("tasks_changed", "possible_identity_leak")
+_WARNINGS = ("tasks_changed", "possible_identity_leak", "uneven_marks_carried_over")
 #: Rules of thumb for a warning: this share of the tasks is split, or a model has at least this many
 #: split answers and at least twice as many as another model.
 MANY_SPLIT = 0.2
@@ -208,10 +208,20 @@ def unfinished_sentence(people: Mapping[str, Any]) -> str | None:
             f"marked. This result is about {people['tasks_counted']:,} of the {people['tasks_picked']:,} tasks.")
 
 
-def settle_sentence(answers: Sequence[int], people: int) -> str:
-    """Which answers one more person should mark. It names no model, so that person may read it."""
+def settle_sentence(answers: Sequence[int], people: int, folder: str | None = None) -> str:
+    """Which answers one more person should mark. It names no model, so that person may read it.
+
+    With the ``folder`` of the review it ends with the command.
+    """
+    if folder is not None:
+        numbers = " ".join(map(str, answers))
+        return (
+            f"To settle these tasks, let {'a third' if people == 2 else 'one more'} person mark just the answers to them:\n"
+            f"  openbench review mark {folder} --reviewer NAME --only {numbers}"
+        )
     which = (
-        f"just ANSWER {_listed([str(number) for number in answers])} of the review file" if len(answers) <= _NAMED_ANSWERS
+        f"just answer {_listed([str(number) for number in answers])} of the review ('openbench review mark' with --only)"
+        if len(answers) <= _NAMED_ANSWERS
         else f"just the {len(answers):,} answers under 'answers_to_settle' in the JSON of the verdict"
     )
     return f"To settle these tasks, let {'a third' if people == 2 else 'one more'} person mark {which}."
