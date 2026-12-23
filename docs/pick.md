@@ -135,9 +135,7 @@ set a limit in your account at the provider too.
   and then only the tasks that every model answered count. If that leaves too few, the command prints
   a second line that compares only the complete models.
 - **A judge that fails on every call stops the comparison**, before the next model is paid for.
-- **Answers are kept in the cache.** Run the same command again, and only the missing answers are
-  asked for. This also means that adding a third model later doesn't pay for the first two again. It
-  doesn't work with `--repetitions` above 1 or `--no-cache`.
+- **The same command again asks only for what is missing.** See the next section.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -147,6 +145,36 @@ set a limit in your account at the provider too.
 
 Every run is stored as usual. At the end, the command prints the `openbench verdict` line that makes
 the same report again without asking a model.
+
+## Add a model later
+
+When a new model comes out, add it to `--models` and run the command again. Only the new model is
+asked. The plan shows what is used again, from which day it is and what it cost then:
+
+```text
+  openai_compatible/model-a   nothing to ask  20 stored answers from 21 December 2026, paid then: 0.0018 USD
+  openai_compatible/model-c      20 requests  up to 0.0053 USD
+  Together now                      20 calls  up to 0.0053 USD
+A hosted model can change behind the same name. --fresh asks every model again.
+```
+
+The estimate, and so `--max-cost`, counts only what is sent now, never what you paid earlier.
+
+Stored answers are used only if **everything** is the same: the model, its settings, every task with
+its answer and checklist, the number of repetitions, the metric, the judge and the pass mark. No
+answer may be missing, and the files must be unchanged. Otherwise the plan says what differs and asks
+again. If several stored runs fit, the newest is used.
+
+With one repetition, the answer cache helps where a stored run doesn't fit. If you change one task,
+only that task is asked again. If you change a checklist or the judge, the models aren't asked, and
+the judge marks the answers they gave. The plan says how many answers come from the cache. With more
+repetitions, the whole model is asked again.
+
+If the answers in a verdict are from different days, the report says so in its warnings, with the days
+of each model. Use `--fresh` to ask every model on the same day. `--no-cache` means the same here.
+
+If you add or change prices, the report prices the stored answers with your file as it is now, so that
+all models are compared at the same prices. What the judge cost stays as it was.
 
 ## Use it from Python
 
@@ -171,4 +199,5 @@ if not plan.blockers():
 ```
 
 `plan_pick` sends nothing. `plan.total` is the estimate for everything together, or `None` if a price
-is missing. `run_pick` refuses a plan that has `blockers()`.
+is missing. `run_pick` refuses a plan that has `blockers()`. Give `plan_pick` your `ExperimentManager`
+as `reuse_from` to use stored answers; without it, every model is asked.

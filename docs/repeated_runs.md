@@ -78,6 +78,22 @@ v0.3.1 reused cached responses across repetitions, so "repeated" runs returned i
 
 The cache is a local file with in-process locking. It is not safe for several processes writing at once, and OpenBench does not provide distributed exactly-once execution.
 
+## Your own tasks, and a new model later
+
+Keep your tasks in one folder, and compare models on it with [`openbench pick`](pick.md):
+
+```bash
+openbench pick --tasks my_tasks/ --models ollama=model-a ollama=model-b --gap 0.2 --repetitions 3
+# weeks later
+openbench pick --tasks my_tasks/ --models ollama=model-a ollama=model-b ollama=model-c --gap 0.2 --repetitions 3
+```
+
+The second command asks only `model-c`. The response cache can't do that for repeat groups, because
+its entries belong to one group. So `pick` looks for a complete stored group of the same model with the
+same settings, tasks, seed, number of repetitions, metric and judge
+([the details](pick.md#add-a-model-later)). A task that you change in between is a new test: then every
+model is asked again.
+
 ## Resuming
 
 ```bash
