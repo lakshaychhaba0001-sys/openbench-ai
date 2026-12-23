@@ -367,9 +367,11 @@ class PerformanceReport:
     estimated_cost: dict[str, Any] | None
     per_request_telemetry: list[RequestTelemetry] = field(default_factory=list)
     category_latency: dict[str, dict[str, float]] = field(default_factory=dict)
+    #: v0.6.0: what was used of the run's cost limit. ``None``, and not stored, without a limit.
+    cost_limit: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "total_duration_ms": (
                 round(self.total_duration_ms, 3) if self.total_duration_ms is not None else None
             ),
@@ -390,6 +392,9 @@ class PerformanceReport:
             "category_latency": dict(self.category_latency),
             "per_request_telemetry": [t.to_dict() for t in self.per_request_telemetry],
         }
+        if self.cost_limit is not None:
+            payload["cost_limit"] = dict(self.cost_limit)
+        return payload
 
 
 class PerformanceMonitor:
