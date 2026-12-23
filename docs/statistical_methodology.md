@@ -580,3 +580,54 @@ The same interpretation and small-sample caveats as section 3 apply.
   the unchanged v0.4.0 rule. The largest empirical size was 0.000: the test is very
   conservative, as its finite-sample guarantee implies.
 - **Default.** `--continuous-equivalence descriptive` keeps the v0.4.0 behaviour (section 10).
+
+## 23. The verdict: better, tied or not settled (`openbench.verdict`, v0.6.0)
+
+- **Input.** Tasks solved or not solved, on the tasks that every model has a result for. With
+  repetitions, a task counts as solved when more than half of the repetitions with a result solved
+  it, so each task is one binary outcome per model.
+- **Difference test.** The exact McNemar test (section 4) for each pair, Holm-adjusted over all
+  pairs. *Exact* when the two models are interchangeable on every task they disagree on.
+- **Tie test.** The exact unconditional score TOST (section 8) with the gap the user chose, in a
+  Holm family of its own. *Exact* (conservative) when tasks are independent draws from a larger set
+  of similar tasks and the gap was fixed beforehand. It covers up to 500 tasks. Above that it isn't
+  run, and no tie is reported.
+- **Order.** A pair is tied if the tie test passes, even when a real but smaller difference was
+  found; otherwise better if the difference test passes; otherwise not settled. The absence of a
+  significant difference is never reported as a tie.
+- **Several models.** A model is out when some model is better than it. One model left: better.
+  Several left, every pair tied: tied. Anything else: not settled.
+- **Interval.** A 95% percentile bootstrap interval per pair (section 3). *Approximate*, not adjusted
+  for the number of pairs, and not used for the decision.
+- **Large p-values of the tie test.** Certifying them to nine digits can take over a minute, so a
+  p-value more than 0.001 above `alpha` is reported as an upper bound at most 0.001 too high (before
+  the Holm adjustment). Decisions are the ones the full calculation makes.
+- **More tasks.** *Approximate.* With disagreement `psi = max((only_a + only_b + 1) / (n + 2), gap)`
+  and `alpha` divided by the number of pairs, take the larger of the exact McNemar sample size for a
+  difference of `gap` (section 19) and `(z_{1-alpha} + z_{0.9})^2 * psi / gap^2` for a tie between
+  models that do equally well, both at 80% power, minus the tasks done. The result is rounded up to
+  two significant digits. It plans one new look. With two models that do equally well (20 tasks,
+  gap 0.2, 1,500 tests), adding the suggested number once gave 0.039 wrong "better" in all and
+  settled 0.82 of the tests; adding 20 tasks up to four times gave 0.075.
+- **Error rates, two models.** Computed by adding up the probability of every outcome, with nominal
+  `alpha` 0.05. "Disagree" is the share of tasks that exactly one model solves.
+
+| Tasks | Gap | Disagree | "Better" when there is no difference | "Tied" when the difference is the gap |
+| --- | --- | --- | --- | --- |
+| 20 | 0.2 | 0.2 / 0.3 / 0.5 | 0.005 / 0.013 / 0.023 | 0.012 / 0.009 / 0.000 |
+| 40 | 0.2 | 0.2 / 0.3 / 0.5 | 0.019 / 0.024 / 0.030 | 0.029 / 0.038 / 0.022 |
+| 60 | 0.1 | 0.2 / 0.3 / 0.5 | 0.024 / 0.029 / 0.031 | 0.018 / 0.001 / 0.000 |
+
+- **Error rates in simulation.** 1,500 invented tests per row, half of the tasks easy (solved 90% of
+  the time) and half harder (60%). For three models, a mistake in any pair counts.
+
+| Tasks | Gap | Models | Wrong "better" | Wrong "tied" |
+| --- | --- | --- | --- | --- |
+| 40 | 0.2 | 2, no difference / one behind by the gap | 0.024 | 0.045 |
+| 100 | 0.1 | 2, no difference / one behind by the gap | 0.025 | 0.005 |
+| 200 | 0.1 | 2, no difference / one behind by the gap | 0.043 | 0.036 |
+| 40 | 0.2 | 3, no difference / one behind by the gap | 0.021 | 0.003 |
+| 100 | 0.1 | 3, no difference / one behind by the gap | 0.022 | 0.000 |
+
+- **Check.** `tests/reference/test_verdict_calibration.py` repeats these, apart from the rows with 200
+  tasks, with `OPENBENCH_RUN_SLOW=1`.
