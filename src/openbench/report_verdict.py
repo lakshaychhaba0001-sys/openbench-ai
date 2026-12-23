@@ -598,14 +598,15 @@ def _test_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     return [
         ("subheading", "The tests"),
         ("table",
-         ["A", "B", "Only A solved", "Only B solved", "B minus A, in points", "95% interval", "p, difference", "p, tie", "Result"],
+         ["A", "B", "Only A solved", "Only B solved", "B minus A, in points",
+          "95% interval (approximate, not used for the result)", "p, difference", "p, tie", "Result"],
          [[names[q["a"]], names[q["b"]], q["only_a"], q["only_b"], _signed_points(q["difference"]),
            " to ".join(_signed_points(v) for v in q["interval"]), p_value(q["p_difference"]), p_value(q["p_tie"]),
            _RESULT_WORDS[q["result"]]] for q in p["pairs"]],
          {2, 3, 4, 5, 6, 7}),
         ("text", f"Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of "
                  f"{_points(p['gap'])}. Both are Holm-adjusted for the number of pairs and count at or below "
-                 f"{p['alpha']:g}. The interval is approximate, for one pair alone, and decides nothing."),
+                 f"{p['alpha']:g}. The interval is for one pair alone, so it can point another way than the result."),
     ]
 
 
