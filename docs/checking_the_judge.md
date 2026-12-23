@@ -61,17 +61,21 @@ openbench review create --runs run_<a> run_<b> --output review/ --reviewers ana 
 ```
 
 This draws 50 tasks at random (`--tasks` changes that) and takes every model's answer to each. The
-same `--seed` draws the same tasks. The folder then holds:
+folder then holds:
 
 | File | What it is |
 | --- | --- |
 | `tasks.txt` | The answers to read, numbered and shuffled. It doesn't say which model wrote them. |
 | `marks-ana.jsonl`, `marks-ben.jsonl` | One file to fill in for each person |
 | `tasks.jsonl` | The same answers for programs, and for checking the marks. Leave it as it is. |
-| `tasks.key.json` | Which model wrote which answer, and what the judge said |
+| `tasks.key.json` | Which model wrote which answer, what the judge said, and the seed of the draw |
 
 **Keep `tasks.key.json` to yourself.** Someone else who marks gets the other files only. If you mark
 too, don't open it before you finish. `--key-output` puts it in another folder.
+
+The draw and the order come from a secret random seed that only the key holds. You can choose one
+with `--seed`, to make the same files again. Then keep it from the people who mark, because it could
+help someone to work out the order.
 
 OpenBench never changes an answer. If one names a model, for example "As model X, I can't ...", you
 get a warning, because that answer isn't blind.
@@ -125,8 +129,8 @@ Good to know:
 - **Repeated runs:** every repetition is shown. A task counts as solved when more than half of the
   repetitions with a result solved it.
 - **Your marks are safe.** `create --overwrite` replaces blank files, but never one with marks in it.
-  To add a person later, run `create` again with the same runs, `--tasks` and `--seed`, the new name
-  only, and `--overwrite`.
+  To add a person later, run `create` again with the same runs and `--tasks`, `--seed` with the
+  `seed` from the key, the new name only, and `--overwrite`.
 
 ## Reading the agreement
 

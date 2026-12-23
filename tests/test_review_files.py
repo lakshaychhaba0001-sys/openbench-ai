@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -18,6 +19,7 @@ from openbench.exceptions import ConfigurationError
 from openbench.experiments import ExperimentManager
 from openbench.metrics.base import AggregateMetricResult, MetricResult
 from openbench.paired import ComparisonArm
+from openbench.preferences import _seed_int
 from openbench.review import (
     build_report,
     build_review,
@@ -215,8 +217,41 @@ def test_same_seed_same_files_whatever_the_order_of_the_runs(two_runs: Path) -> 
     ]
 
 
+def test_nobody_can_rebuild_the_order_from_the_files_they_get(two_runs: Path, tmp_path: Path, capsys) -> None:
+    """The code is public, so the seed must stay in the key, and even a known seed gives no order."""
+    seeds = set()
+    for extra in ([], [], ["--seed", "987654321"]):
+        folder = tmp_path / f"review{len(seeds)}"
+        assert create(two_runs, folder, "--reviewers", "lc", *extra) == 0
+        captured = capsys.readouterr()
+        key = load_key(folder / "tasks.key.json")
+        seeds.add(key["seed"])
+        for path in folder.iterdir():
+            if path.name != "tasks.key.json":
+                assert str(key["seed"]) not in path.read_text(encoding="utf-8"), path.name
+        assert ("Don't tell them the --seed" in captured.out) is bool(extra)
+        if not extra:
+            assert str(key["seed"]) not in captured.out + captured.err
+
+        # Undo the shuffle as someone could who knows the code and the seed, but no run ID.
+        # Success would put the two answers to each task side by side, model A always first.
+        prompts = [task["prompt"] for task in rows(folder / "tasks.jsonl")]
+
+        def pairs_side_by_side(text: str, prompts: list[str] = prompts) -> int:
+            order = list(range(len(prompts)))
+            random.Random(_seed_int(text)).shuffle(order)
+            before = [prompt for _, prompt in sorted(zip(order, prompts, strict=True))]
+            return sum(a == b for a, b in zip(before[::2], before[1::2], strict=True))
+
+        for text in (f"{key['seed']}|review_order", f"{key['seed']}|review_order|", "0|review_order"):
+            assert pairs_side_by_side(text) < 6
+        assert pairs_side_by_side(f"{key['seed']}|review_order|{'|'.join(RUNS)}") == 12  # the attack itself works
+    assert len(seeds) == 3
+    assert max(seeds) > 2**40  # a small one could be found by trying them all
+
+
 def test_answers_of_one_model_dont_stand_together(two_runs: Path) -> None:
-    order = [entry["arm_id"] for entry in build_review(arms(two_runs), tasks=12).key["tasks"]]
+    order = [entry["arm_id"] for entry in build_review(arms(two_runs), tasks=12, seed=0).key["tasks"]]
     assert order != sorted(order) and order != sorted(order, reverse=True)
     changes = sum(a != b for a, b in zip(order, order[1:], strict=False))
     assert 4 <= changes < len(order) - 1

@@ -42,7 +42,11 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: how many tasks to draw; people mark every model's answer to each "
         f"(default: {DEFAULT_TASKS}).",
     )
-    create.add_argument("--seed", type=int, default=0, help="v0.6.0: seed for the draw and the order (default: 0).")
+    create.add_argument(
+        "--seed", type=int, default=None,
+        help="v0.6.0: seed for the draw and the order, to make the same files again "
+        "(default: a secret random one, stored in the key).",
+    )
     create.add_argument("--output", required=True, help="v0.6.0: folder for the files.")
     create.add_argument(
         "--reviewers", nargs="+", default=list(DEFAULT_REVIEWERS), metavar="NAME",
@@ -146,6 +150,8 @@ def _create(args: argparse.Namespace) -> int:
         print(f"  {path}")
     print(f"Then check them with: openbench review validate {args.output}")
     print(f"The key names the models. Keep it away from the people who mark: {written['key']}")
+    if args.seed is not None:
+        print("Don't tell them the --seed either: it could help someone to work out the order.")
     if review.key["not_shown"]:
         print(f"{len(review.key['not_shown'])} empty or unusable answer(s) count as not solved and aren't shown.")
     for reason, count in review.key["left_out"].items():
