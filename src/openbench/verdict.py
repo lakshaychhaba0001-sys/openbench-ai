@@ -21,7 +21,6 @@ again finds a "better" model by luck more often than ``alpha``. Nothing here cal
 from __future__ import annotations
 
 import math
-import shlex
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -42,6 +41,7 @@ from openbench.itemscores import (
     metric_score_kind,
 )
 from openbench.paired import ComparisonArm, check_compatibility
+from openbench.shell import command_line
 from openbench.stats import (
     BINARY_EXACT_MAX_N,
     EquivalenceResult,
@@ -213,7 +213,7 @@ def _review_command(arms: Sequence[ComparisonArm]) -> str:
     folders = {Path(path).parent.parent for a in arms for path in a.source_paths}
     if len(folders) == 1 and Path.cwd() / "experiments" not in {folder.absolute() for folder in folders}:
         words += ["--experiments-dir", *map(str, folders)]
-    return " ".join(map(shlex.quote, words))
+    return command_line(words)
 
 
 def _is_solved_or_not(metric: str) -> bool:
