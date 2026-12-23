@@ -20,6 +20,17 @@ not in the 0.5.1 release on PyPI yet. To use them now, install from a clone of t
 
 ## Start here
 
+| You want to | Command | Read |
+| --- | --- | --- |
+| **Try it:** a small example test, free and without a key | `openbench init` | [Your first test](installation.md#your-first-test) |
+| **Compare models once** on your own tasks | `openbench pick` | [Which model for your work?](pick.md) |
+| **Compare without a key:** paste the answers from a chat window | `openbench paste` | [Compare models without an API key](paste_answers.md) |
+| **Keep a test that you repeat:** the same tasks every time | `openbench suite` | [Tests you can repeat](suites.md) |
+
+These four are new in v0.6.0. `openbench --help` lists every command, in groups.
+
+## Everything else
+
 | If you want to… | Read |
 | --- | --- |
 | Install it and run a first comparison | [Installation](installation.md), [Usage](usage.md) |
