@@ -51,6 +51,23 @@ Behaviour:
 - **Security.** The key is read from the environment for each request and is never written to configs, caches, run directories, logs or reports. Error messages are scrubbed of credentials. The name of the key variable is not stored with a run. `openbench runs resume` reads `OPENAI_API_KEY` for local endpoints and for `api.openai.com`; for any other remote endpoint it stops and asks for `--api-key-env NAME`, so a key is never sent to a provider it was not meant for.
 - `openbench providers check openai_compatible --endpoint ... --model ...` calls `GET {endpoint}/models` and reports whether the model is listed.
 
+### Which key goes where (v0.6.0)
+
+A key is sent only to the address it belongs to. This holds for every judge model, in every command, and for `checklist draft`:
+
+- `OPENAI_API_KEY` is used by itself only at `https://api.openai.com`, `ANTHROPIC_API_KEY` only at `https://api.anthropic.com`, and `GEMINI_API_KEY` only at `https://generativelanguage.googleapis.com`.
+- Any other address gets a key only when you name its variable, with `--judge-api-key-env NAME` or with `api_key_env` in the judge's `metric_options`. `openbench judge` and `checklist draft` call the option `--api-key-env`.
+- Without a named variable, no key is sent. For a judge on another computer, a note says so before the first request:
+
+```text
+Note: the judge my-judge-model at api.example.com gets no API key. If it needs one, name its variable with --judge-api-key-env, or with api_key_env in its metric_options.
+```
+
+- `--judge-endpoint` with another address than the profile's leaves out the profile's `api_key_env`, because that key was meant for the old address.
+- When a server redirects to another address, the key doesn't go along. This holds for the models you test as well.
+
+The model you test with `run` still gets `OPENAI_API_KEY` by default wherever `--endpoint` points, as in v0.5. If you keep an OpenAI key in that variable and test a model somewhere else, name the right variable with `--api-key-env`.
+
 ### Reasoning effort (v0.6.0)
 
 `--reasoning-effort` compares one model at two effort levels like any other setting. A [variant name](model_comparison.md#comparing-two-prompts-or-settings-of-one-model-v060) keeps the runs apart in the reports:

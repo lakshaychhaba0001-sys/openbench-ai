@@ -9,7 +9,6 @@ import json
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from openbench.questions import SPLITS
 
@@ -151,10 +150,18 @@ def _tell_what_is_there(args: argparse.Namespace, suite: Suite | None, questions
         providers = sorted({model.provider for model in suite.models})
         print()
         print("Checks on this computer (nothing is sent):")
-        lines = [line for model in suite.models for line in _checks(model.provider, model.endpoint, model.api_key_env)]
+        lines = [
+            line for model in suite.models
+            for line in _checks(
+                f"the model {model.model}", model.provider, model.endpoint, model.api_key_env, option="--api-key-env"
+            )
+        ]
         if suite.judge:
             judge = suite.judge
-            lines += _checks(judge["provider"], judge.get("endpoint"), judge.get("api_key_env"))
+            lines += _checks(
+                f"the judge {judge['model']}", judge["provider"], judge.get("endpoint"), judge.get("api_key_env"),
+                option="--judge-api-key-env",
+            )
         for line in dict.fromkeys(lines):
             print(f"  {line}")
     print()
@@ -234,7 +241,7 @@ def _models(args: argparse.Namespace) -> list[tuple[str, str, str | None]]:
 
 def _judge(args: argparse.Namespace, models: list[tuple[str, str, str | None]]) -> dict[str, str] | None:
     from openbench.exceptions import ConfigurationError
-    from openbench.judging import endpoint_for, parse_judge_model
+    from openbench.judging import endpoint_for, parse_judge_model, same_address
     from openbench.suite import _provider_name
 
     if args.judge_model is None:
@@ -257,12 +264,12 @@ def _judge(args: argparse.Namespace, models: list[tuple[str, str, str | None]]) 
     judge = {"provider": _provider_name(word, "--judge-model"), "model": name}
     # openai=NAME is OpenAI itself, also when the models are somewhere else.
     endpoint, key = endpoint_for(provider or "", args.judge_endpoint), args.judge_api_key_env
-    places = {(place, address) for place, _, address in models}
+    same_provider = {place for place, _, _ in models} == {judge["provider"]}
     if endpoint is None:
-        same = {place for place, _ in places} == {judge["provider"]}
-        endpoint = endpoint_for(word, args.endpoint if same else None)
-    if key is None and places == {(judge["provider"], endpoint)}:
-        key = args.env_var_name  # the same address as the models, so the key goes to nobody new
+        endpoint = endpoint_for(word, args.endpoint if same_provider else None)
+    theirs = models[0][2]  # one variable is for one address, so with a variable all models are there
+    if key is None and same_provider and (endpoint == theirs or same_address(endpoint, theirs)):
+        key = args.env_var_name
     if endpoint is not None:
         judge["endpoint"] = endpoint
     if key is not None:
@@ -270,28 +277,29 @@ def _judge(args: argparse.Namespace, models: list[tuple[str, str, str | None]]) 
     return judge
 
 
-def _checks(provider: str, endpoint: str | None, env_var_name: str | None) -> list[str]:
+def _checks(who: str, provider: str, endpoint: str | None, given: str | None, *, option: str) -> list[str]:
     """What ``openbench doctor --provider NAME`` finds, without what doesn't matter for this test."""
     from openbench.cli import _handle_doctor
+    from openbench.judging import key_variable_for, no_key_note
 
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        _handle_doctor(argparse.Namespace(provider=provider, env_var_name=env_var_name, format="json"))
+    variable = key_variable_for(provider, endpoint, given)
     needed = {"python", "experiments_dir"}
-    # A server on this computer usually takes requests without a key. Without an address that is what is asked.
-    here = urlsplit(endpoint or "http://localhost").hostname in ("localhost", "127.0.0.1", "::1")
-    if env_var_name or provider != "openai_compatible" or not here:
+    if variable is not None:
         needed.add("api_key")
     if provider == "huggingface_transformers":
         needed.add("extra:huggingface")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        _handle_doctor(argparse.Namespace(provider=provider, env_var_name=variable, format="json"))
     lines = []
     for check in json.loads(out.getvalue())["checks"]:
-        if check["name"] not in needed or (check["name"] == "api_key" and check["status"] == "info"):
+        if check["name"] not in needed:
             continue
         lines.append(f"[{check['status']}] {check['detail']}")
         if check["fix"]:
             lines.append(f"       fix: {check['fix']}")
-    return lines
+    note = no_key_note(who, provider, endpoint, given, option=option)
+    return [*lines, f"[note] {note}"] if note else lines
 
 
 def _shown(path: Path) -> str:

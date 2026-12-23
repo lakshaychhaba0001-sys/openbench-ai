@@ -221,6 +221,12 @@ def test_models_need_a_judge(tmp_path, capsys) -> None:
      {"provider": "openai_compatible", "model": "c", "endpoint": "https://y.example.com/v1"}),
     (["--provider", "openai", "--model", "a", "b", "--api-key-env", "K", "--judge-model", "gemini=c"],
      {"provider": "gemini", "model": "c"}),
+    # The same address, written in another way, or the provider's own.
+    (["--model", "openai=a", "openai=b", "--endpoint", "https://x.example.com/v1", "--api-key-env", "K",
+      "--judge-model", "openai=c", "--judge-endpoint", "https://X.example.com:443/v1/"],
+     {"provider": "openai_compatible", "model": "c", "endpoint": "https://X.example.com:443/v1/", "api_key_env": "K"}),
+    (["--provider", "gemini", "--model", "a", "b", "--api-key-env", "K", "--judge-model", "c"],
+     {"provider": "gemini", "model": "c", "api_key_env": "K"}),
     # openai=NAME is OpenAI itself, wherever the models are. A key goes along only to the same address.
     (["--model", "openai=a", "ollama=b", "--judge-model", "openai=c", "--judge-api-key-env", "J"],
      {"provider": "openai_compatible", "model": "c", "endpoint": "https://api.openai.com/v1", "api_key_env": "J"}),
@@ -246,6 +252,15 @@ def test_the_judge_in_the_file(monkeypatch, capsys, args, judge) -> None:
     assert data["judge"] == judge and data["metrics"] == ["checklist_solved", "checklist"]
     assert plan_suite(open_suite("my_test.json")).blockers() == []
     assert "my_test.json --dry-run" in capsys.readouterr().out
+
+
+def test_a_judge_without_a_key_is_named(monkeypatch, capsys) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    assert main(["init", "--provider", "openai", "--model", "a", "b", "--judge-model", "c",
+                 "--judge-endpoint", "https://y.example.com/v1"]) == 0
+    out = capsys.readouterr().out
+    assert "[ok] API key variable OPENAI_API_KEY: set" in out
+    assert "[note] the judge c at y.example.com gets no API key." in out and "--judge-api-key-env" in out
 
 
 def test_a_judge_works_for_the_examples_too(capsys) -> None:

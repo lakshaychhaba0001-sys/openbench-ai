@@ -148,7 +148,10 @@ def test_a_server_on_this_computer_is_not_said_to_need_a_key(capsys) -> None:
     assert main(["init", "--dir", "two", *args, "--endpoint", "http://127.0.0.1:1234/v1"]) == 0
     assert "API key" not in capsys.readouterr().out
     assert main(["init", "--dir", "three", *args, "--endpoint", "https://api.example.com/v1"]) == 0
-    assert "OPENAI_API_KEY: not set" in capsys.readouterr().out
+    # Another company's address doesn't get the OpenAI key, so its absence is not the problem.
+    out = capsys.readouterr().out
+    assert "OPENAI_API_KEY" not in out
+    assert "[note] the model a at api.example.com gets no API key. If it needs one, name its variable with --api-key-env." in out
 
 
 def test_openai_is_openai_itself(monkeypatch, capsys) -> None:
