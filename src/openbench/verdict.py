@@ -278,6 +278,7 @@ def decide(
     recommended: str | None = None
     because: str | None = None
     more_tasks: dict[str, Any] | None = None
+    tie_out_of_reach = False
     if n < 2:
         outcome = NO_COMPARISON
     elif len(candidates) == 1:
@@ -288,7 +289,7 @@ def decide(
         because = COSTS_LESS if recommended else None
     else:
         outcome = NOT_SETTLED
-        more_tasks = _more_tasks(open_pairs, n, gap, alpha / len(pairs))
+        more_tasks, tie_out_of_reach = _more_tasks(open_pairs, n, gap, alpha / len(pairs))
 
     marked = [t for t in tasks if all(t in details.marks_share.get(a, {}) for a in arm_ids)]
     models: list[dict[str, Any]] = [
@@ -325,7 +326,7 @@ def decide(
         "recommended_because": because,
         "more_tasks": more_tasks,
         "warnings": [dict(w) for w in details.warnings]
-        + _warnings(outcomes, arm_ids, every_task, n, pairs, more_tasks, alpha),
+        + _warnings(outcomes, arm_ids, every_task, n, pairs, tie_out_of_reach, alpha),
     }
     payload["headline"] = _headline(payload)
     payload["sentences"] = describe(payload)
@@ -444,32 +445,39 @@ def _as_cheap(amount: float, lowest: float) -> bool:
     return math.isclose(amount, lowest, rel_tol=_COST_TOLERANCE)
 
 
-def _more_tasks(
-    open_pairs: Sequence[Mapping[str, Any]], n: int, gap: float, alpha: float
-) -> dict[str, Any] | None:
-    """Roughly how many more tasks would settle every open pair (approximate, 80% power).
+def _tasks_needed(psi: float, gap: float, alpha: float) -> dict[str, int]:
+    """Tasks for 80% power: to find a difference of ``gap``, and to confirm a tie.
 
-    ``alpha`` is already divided by the number of pairs. To find a difference as large as the
-    gap: exact power of the paired test. To confirm a tie between models that solve equally
-    many tasks: a normal approximation. Above ``BINARY_EXACT_MAX_N`` tasks a tie can't be
-    confirmed, so only the first one counts, and there may be nothing to report.
+    Difference: exact power of the paired test. Tie between models that do equally well: a
+    normal approximation. ``alpha`` is already divided by the number of pairs.
     """
-    psi = max(max((p["only_a"] + p["only_b"] + 1) / (n + 2) for p in open_pairs), gap)
-    needed: dict[str, int] = {}
+    z = NormalDist().inv_cdf(1.0 - alpha) + NormalDist().inv_cdf(0.9)
+    needed = {"tie": math.ceil(z * z * psi / (gap * gap))}
     items = plan_binary(delta=gap, discordance=psi, alpha=alpha, max_n=_PLAN_MAX_TASKS)["items_needed"]
     if items is not None:
         needed["difference"] = items
-    if n <= BINARY_EXACT_MAX_N:
-        z = NormalDist().inv_cdf(1.0 - alpha) + NormalDist().inv_cdf(0.9)
-        needed["tie"] = math.ceil(z * z * psi / (gap * gap))
-    elif needed.get("difference", 0) <= n:
-        return None
+    return needed
+
+
+def _more_tasks(
+    open_pairs: Sequence[Mapping[str, Any]], n: int, gap: float, alpha: float
+) -> tuple[dict[str, Any] | None, bool]:
+    """Roughly how many more tasks would settle every open pair, and whether a tie is out of reach.
+
+    It is out of reach when the plan ends above ``BINARY_EXACT_MAX_N`` tasks, where a tie can't be
+    confirmed. Then only finding a difference is planned, and there may be nothing to report.
+    """
+    psi = max(max((p["only_a"] + p["only_b"] + 1) / (n + 2) for p in open_pairs), gap)
+    needed = _tasks_needed(psi, gap, alpha)
     purpose = max(needed, key=lambda k: (needed[k], k))
-    return {
-        "about": _round_up(max(1, needed[purpose] - n)),
-        "for": purpose,
-        "assumes_disagreement": psi,
-    }
+    about = _round_up(max(1, needed[purpose] - n))
+    out_of_reach = n > BINARY_EXACT_MAX_N or (needed[purpose] > n and n + about > BINARY_EXACT_MAX_N)
+    if out_of_reach:
+        purpose = "difference"
+        if needed.get(purpose, 0) <= n:
+            return None, True
+        about = _round_up(needed[purpose] - n)
+    return {"about": about, "for": purpose, "assumes_disagreement": psi}, out_of_reach
 
 
 def _round_up(value: int) -> int:
@@ -503,7 +511,7 @@ def _warnings(
     every_task: set[str],
     n: int,
     pairs: Sequence[Mapping[str, Any]],
-    more_tasks: Mapping[str, Any] | None,
+    tie_out_of_reach: bool,
     alpha: float,
 ) -> list[dict[str, str]]:
     found: list[tuple[str, str]] = []
@@ -541,7 +549,7 @@ def _warnings(
         ))
     elif any(p["p_tie"] is None for p in pairs):
         found.append(("tie_not_tested", "The exact tie test gave no answer for at least one pair."))
-    elif more_tasks and more_tasks["for"] == "tie" and n + more_tasks["about"] > BINARY_EXACT_MAX_N:
+    elif tie_out_of_reach:
         found.append((
             "tie_out_of_reach",
             f"Confirming a tie would take more than the {BINARY_EXACT_MAX_N} tasks that the exact "
@@ -581,11 +589,15 @@ def _describe_better(payload: Mapping[str, Any]) -> list[str]:
     names = _names(payload)
     best, *others = sorted(payload["models"], key=lambda m: not m["candidate"])
     against = _join([f"{m['solved']} for {names[m['arm_id']]}" for m in others])
-    return [
+    sentences = [
         f"{names[best['arm_id']]} solved more of these tasks: {best['solved']} of {best['tasks']}, "
         f"against {against}.",
         "That is more than luck would explain.",
     ]
+    lead = (best["solved"] - max(m["solved"] for m in others)) / best["tasks"]
+    if lead < payload["gap"] - 1e-9:
+        sentences.append(f"The lead seen here is smaller than the {_points(payload['gap'])} you chose.")
+    return sentences
 
 
 def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
@@ -644,13 +656,21 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
             "separate them all or to call a tie."
         )
     sentences += _describe_out(payload, names)
-    if n > BINARY_EXACT_MAX_N:
-        sentences.append(f"A tie can't be confirmed with more than {BINARY_EXACT_MAX_N} tasks.")
     more = payload["more_tasks"]
     points = _points(payload["gap"])
-    if more is not None and more["about"] > 1:
-        aim = "settle" if n <= BINARY_EXACT_MAX_N else "find"
-        sentences.append(f"Roughly {more['about']:,} more tasks would be needed to {aim} a gap of {points}.")
+    above = n > BINARY_EXACT_MAX_N
+    if above or any(w["code"] == "tie_out_of_reach" for w in payload["warnings"]):
+        if more is not None:
+            sentences.append(
+                f"Finding a gap of {points} would take roughly {more['about']:,} more "
+                f"{'task' if more['about'] == 1 else 'tasks'}."
+            )
+        sentences.append(
+            f"A tie {'' if above else 'that close '}can't be confirmed, because the tie test covers "
+            f"up to {BINARY_EXACT_MAX_N} tasks."
+        )
+    elif more is not None and more["about"] > 1:
+        sentences.append(f"Roughly {more['about']:,} more tasks would be needed to settle a gap of {points}.")
     elif more is not None:
         # The plan is already met: "roughly 1 more" would promise too much.
         sentences.append(

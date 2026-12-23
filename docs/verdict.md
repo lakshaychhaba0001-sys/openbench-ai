@@ -45,6 +45,9 @@ The metric must say solved or not solved for each task (`score_kind = "binary"`,
 metric to use. If you already know which tasks each model solved, skip the runs and pass
 `{"model-a": {"task-1": 1, "task-2": 0}, ...}` to `decide`.
 
+If the better model's lead is smaller than your gap, the verdict adds "The lead seen here is
+smaller than the 10 points you chose." The model is better, but maybe not by enough to matter to you.
+
 ## One invented example of each
 
 A shop tests two models, `model-a` and `model-b`, on answers to customers. The gap is 10 points.
@@ -94,12 +97,12 @@ too, because every pair has to be settled.
 
 A tie can only be confirmed with up to 500 tasks, the limit of the exact tie test. Above that, a
 win can still be found, but "tied" is never said. So the 5-point row is out of reach for a tie
-unless the models rarely disagree.
+unless the models rarely disagree, and the verdict then says so instead of asking for more tasks.
 
 **Decide on the number of tasks once.** If you test, add tasks and test again until something
-comes out, luck gets several chances. In 1,500 invented tests of two models that do equally well,
-starting with 20 tasks and adding 20 up to four times called one of them better 7.5% of the time.
-Adding the suggested number once did so 3.9% of the time, and 82% of the tests were settled.
+comes out, luck gets several chances, and each kind of mistake can happen more than 5% of the time.
+Even one extra round of the suggested size was wrong up to about 7% of the time in invented tests,
+and more rounds add to that.
 
 ## What is counted
 

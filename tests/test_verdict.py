@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import random
+import re
 from pathlib import Path
 
 import pytest
@@ -219,11 +220,11 @@ def test_the_words_equal_and_the_same_never_appear():
 
 @pytest.mark.parametrize(
     ("gap", "words"),
-    [(0.01, "1 point."), (0.07, "7 points."), (0.125, "12.5 points."), (0.29, "29 points.")],
+    [(0.01, "1 point"), (0.07, "7 points"), (0.125, "12.5 points"), (0.29, "29 points")],
 )
 def test_gap_in_points(gap, words):
     payload = decide(pair(20, 4, 1), gap=gap, **FAST)
-    assert f"to settle a gap of {words}" in text(payload)
+    assert re.search(rf"gap of {re.escape(words)}\b", text(payload))
 
 
 def test_two_runs_of_one_model_are_told_apart():
@@ -361,7 +362,7 @@ def test_above_500_tasks_a_tie_is_never_claimed():
     assert payload["pairs"][0]["p_tie"] is None
     assert "tie_not_tested" in codes(payload)
     assert payload["more_tasks"] is None
-    assert "A tie can't be confirmed with more than 500 tasks." in payload["sentences"]
+    assert "A tie can't be confirmed, because the tie test covers up to 500 tasks." in payload["sentences"]
     # A difference can still be found there.
     assert decide(pair(501, 40, 10), gap=0.1, resamples=1)["outcome"] == "better"
 
@@ -369,14 +370,39 @@ def test_above_500_tasks_a_tie_is_never_claimed():
 def test_above_500_tasks_only_a_difference_is_planned():
     payload = decide(pair(600, 90, 80), gap=0.02, resamples=1)
     assert payload["more_tasks"]["for"] == "difference"
-    assert "more tasks would be needed to find a gap of 2 points." in text(payload)
+    assert "Finding a gap of 2 points would take roughly" in text(payload)
 
 
 def test_a_tie_that_needs_more_than_500_tasks_is_flagged():
     payload = decide(pair(20, 4, 1), gap=0.05, **FAST)
-    assert payload["more_tasks"]["for"] == "tie" and payload["more_tasks"]["about"] > 480
+    assert payload["more_tasks"]["for"] == "difference" and payload["more_tasks"]["about"] > 480
     assert "tie_out_of_reach" in codes(payload)
     assert "tie_out_of_reach" not in codes(decide(pair(20, 4, 1), gap=0.1, **FAST))
+
+
+def test_a_tie_out_of_reach_is_not_promised():
+    outcomes = columns(100, range(30), range(15, 48))
+    payload = decide(outcomes, gap=0.05, **FAST)
+    needed = verdict._tasks_needed(34 / 102, 0.05, 0.05)
+    about = verdict._round_up(needed["difference"] - 100)
+    assert payload["sentences"][2:4] == [
+        f"Finding a gap of 5 points would take roughly {about:,} more tasks.",
+        "A tie that close can't be confirmed, because the tie test covers up to 500 tasks.",
+    ]
+    assert payload["more_tasks"] == {
+        "about": about, "for": "difference", "assumes_disagreement": pytest.approx(34 / 102),
+    }
+    assert describe(json.loads(json.dumps(payload))) == payload["sentences"]
+
+
+def test_a_better_model_with_a_lead_inside_the_gap_says_so():
+    lead = "The lead seen here is smaller than the 10 points you chose."
+    payload = decide(pair(120, 12, 3), gap=0.1, **FAST)
+    assert (payload["outcome"], payload["recommended"]) == ("better", "b")
+    assert payload["sentences"][1:3] == ["That is more than luck would explain.", lead]
+    assert lead not in decide(pair(60, 19, 4), gap=0.1, **FAST)["sentences"]
+    # A lead of exactly the gap isn't smaller than it, whatever the rounding.
+    assert lead not in decide(pair(60, 6, 0), gap=0.1, **FAST)["sentences"]
 
 
 def test_enough_tasks_but_still_open_doesnt_promise_one_more_task():
@@ -580,6 +606,8 @@ def test_docs_page_quotes_what_the_code_says():
         assert text(decide(outcomes, gap=0.1, details=names, costs=prices, **FAST)) in quotes
     ahead = decide(pair(300, 16, 3), gap=0.1, details=names, **FAST)["sentences"][1]
     assert ahead in quotes
+    lead = decide(pair(120, 12, 3), gap=0.1, **FAST)["sentences"][2]
+    assert lead in quotes
 
 
 def test_docs_table_of_tasks_needed():
@@ -589,7 +617,4 @@ def test_docs_table_of_tasks_needed():
         assert f"| {100 * gap:g} points | {' | '.join(cells)} |" in page
         for share, expected in zip((10, 20, 30, 40), row, strict=True):
             if expected is not None:
-                # 98 tasks with share% disagreement, counted as the code does: (b + c + 1) / (n + 2).
-                open_pair = {"only_a": share - 1, "only_b": 0}
-                more = verdict._more_tasks([open_pair], 98, gap, 0.05)
-                assert more["about"] == verdict._round_up(max(1, expected - 98))
+                assert max(verdict._tasks_needed(share / 100, gap, 0.05).values()) == expected
