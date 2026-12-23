@@ -205,6 +205,7 @@ def _models(args: argparse.Namespace) -> list[tuple[str, str, str | None]]:
     """Provider, name and address of every model."""
     from openbench.exceptions import ConfigurationError
     from openbench.judging import endpoint_for, parse_judge_model
+    from openbench.shell import command_line
     from openbench.suite import _provider_name
 
     if args.provider:
@@ -226,11 +227,12 @@ def _models(args: argparse.Namespace) -> list[tuple[str, str, str | None]]:
         models.append((_provider_name(provider, "--model"), name, endpoint_for(provider, args.endpoint)))
     if len(models) < 2:
         provider, name, endpoint = models[0]
-        address = f" --endpoint {endpoint}" if endpoint else ""
+        address = ["--endpoint", endpoint] if endpoint else []
+        alone = ["openbench", "run", "--dataset", "my_tasks/", "--provider", provider, "--model", name, *address,
+                 "--metrics", "accuracy"]
         raise ConfigurationError(
             f"a test compares two or more models, and only {name!r} was named. Name another one after it. To "
-            f"try one model alone, run `openbench init` and then: openbench run --dataset my_tasks/ --provider "
-            f"{provider} --model {name}{address} --metrics accuracy"
+            f"try one model alone, run `openbench init` and then: {command_line(alone)}"
         )
     if (args.endpoint or args.env_var_name) and len({(provider, endpoint) for provider, _, endpoint in models}) > 1:
         raise ConfigurationError(
@@ -310,4 +312,4 @@ def _shown(path: Path) -> str:
     """A path as it can be pasted into a terminal, on Windows too."""
     from openbench.shell import command_line
 
-    return command_line([str(path)])
+    return command_line([path])

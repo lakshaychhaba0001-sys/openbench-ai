@@ -357,7 +357,7 @@ def test_the_readme_names_paste_only_when_it_is_there() -> None:
 
 @pytest.mark.parametrize(("name", "content", "part"), [
     ("my questions.txt", "A?\nB?\n", 'is one text file, and a test needs a folder with a file for each task. Make that folder '
-                                     'from your questions with: openbench init --from "my questions.txt"'),
+                                     "from your questions with: " + command_line(["openbench", "init", "--from", "my questions.txt"])),
     ("q.md", "# My questions\n", "openbench init --from q.md"),
     ("q.csv", "question\nA?\n", "is a table"),
     ("q.docx", b"PK\x03\x04\xff", "is a Word file"),

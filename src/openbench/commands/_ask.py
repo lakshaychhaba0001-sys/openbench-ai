@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 
@@ -15,7 +16,7 @@ def shell(*words: Any) -> str:
     """Write words, such as a path, the way they can be pasted into this computer's terminal."""
     from openbench.shell import command_line
 
-    return command_line([str(word) for word in words])
+    return command_line([word if isinstance(word, Path) else str(word) for word in words])
 
 
 def show(text: str) -> None:

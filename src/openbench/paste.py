@@ -25,6 +25,7 @@ from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.filewrite import write_text
 from openbench.jsonread import MAX_IMPORT_BYTES, TOO_LARGE, read_json
 from openbench.security import validate_safe_output_path
+from openbench.shell import command_line
 from openbench.terminal import without_controls as _visible
 
 if TYPE_CHECKING:
@@ -354,7 +355,7 @@ class PasteSession:
             queue.popleft()
             if action != KEEP:
                 again = f"type {BACK} now, or " if queue else ""
-                self._write(f"Not right? You can {again}use --redo {record.id} later.")
+                self._write(f"Not right? You can {again}use {command_line(['--redo', record.id])} later.")
         return True
 
     def ask_note(self) -> None:
