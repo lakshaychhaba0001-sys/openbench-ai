@@ -42,7 +42,7 @@ def step_p(won: int, lost: int, n: int, gap: float) -> float:
 @pytest.fixture
 def quick(monkeypatch):
     monkeypatch.setattr(
-        gate, "_p_no_worse", lambda row, gap, alpha, candidates: step_p(row["only_candidate"], row["only_baseline"], row["tasks"], gap)
+        gate, "_p_no_worse", lambda lost, won, n, gap, alpha, candidates: step_p(won, lost, n, gap)
     )
 
 
@@ -59,7 +59,7 @@ def test_the_quick_question_gives_the_same_result(monkeypatch, gap):
     cases = [(n, lost, won) for n in (14, 30, 45) for lost in range(0, 14, 3) for won in (0, 2, 6) if lost + won <= n]
     real = [result(*case, gap) for case in cases]
     monkeypatch.setattr(
-        gate, "_p_no_worse", lambda row, gap, alpha, candidates: step_p(row["only_candidate"], row["only_baseline"], row["tasks"], gap)
+        gate, "_p_no_worse", lambda lost, won, n, gap, alpha, candidates: step_p(won, lost, n, gap)
     )
     assert [result(*case, gap) for case in cases] == real
     assert len(set(real)) >= 3

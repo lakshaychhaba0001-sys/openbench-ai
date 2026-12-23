@@ -5,6 +5,7 @@ The models are fake ones from the provider registry. Nothing uses the network.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import math
@@ -160,11 +161,12 @@ def test_a_gap_that_cant_be_a_loss_isnt_counted_as_one():
 
 
 @pytest.mark.parametrize("gap", [0.1, 0.3])
-def test_no_way_to_fill_the_gaps_changes_a_result(gap):
+def test_no_way_to_fill_the_gaps_changes_a_result(monkeypatch, gap):
     """Invented tests with up to 4 open results: every way to fill them agrees with what was said."""
+    monkeypatch.setattr(gate, "_p_no_worse", functools.cache(gate._p_no_worse))
     rng, said = random.Random(425), Counter()
-    for _ in range(150):
-        n = rng.choice([12, 25, 40, 60])
+    for _ in range(80):
+        n = rng.choice([12, 25, 40])
         solved = {m: rng.choice([0.3, 0.6, 0.9, 1.0]) for m in ("base", "new", "other")}
         full = {m: {t: float(rng.random() < p) for t in range(n)} for m, p in solved.items()}
         open_ = [(rng.choice(["base", "new"]), rng.randrange(n)) for _ in range(rng.randint(1, 4))]

@@ -51,7 +51,7 @@ def compare_with_baseline(
     """Compare every model with ``baseline``, from ``{model: {task_id: 1.0 | 0.0 | None}}``.
 
     ``None`` is a task without a result. ``gap`` is the smallest loss in the solved rate that matters
-    (0.1 is 10 points), chosen before looking at results. A model with no task at all may be passed
+    (0.1 is 10 percentage points), chosen before looking at results. A model with no task at all may be passed
     as ``{}``: it is never settled, and still counts as one of the candidates in the adjustment.
 
     Returns one row for each candidate, in the given order. ``p_worse`` and ``p_no_worse`` are
