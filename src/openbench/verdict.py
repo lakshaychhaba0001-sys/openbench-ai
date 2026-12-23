@@ -86,6 +86,8 @@ CostView = tuple[float, str]
 
 _LOW_TASKS = 30
 _ROUGH_TOLERANCE = 1e-3
+#: How many of the ways to bring models close together get the exact tie test.
+_WAYS_TRIED = 4
 _COST_TOLERANCE = 1e-9
 _PLAN_MAX_TASKS = 100_000_000
 
@@ -393,12 +395,15 @@ def decide(
     elif outcome == TIED:
         recommended = _cheapest(candidates, costs)
         because = COSTS_LESS if recommended else None
-    elif outcome == NOT_SETTLED and seen[0] == NOT_SETTLED:
-        # Only what more tasks can settle. A pair that gaps keep open needs those results instead.
+    # A result that was said holds however the gaps are filled. Without one, they may bring it.
+    could_change = (
+        outcome in (NOT_SETTLED, NO_COMPARISON) and len(asked) > n and _gaps_can_settle(outcomes, arm_ids, asked, gap, alpha)
+    )
+    # Results that are missing come before more tasks, which would leave the same gaps.
+    if outcome == NOT_SETTLED and seen[0] == NOT_SETTLED and not could_change:
         plan = [p for p in open_pairs if not p["gaps_decide"]]
         if plan:
             more_tasks, tie_out_of_reach = _more_tasks(plan, n, gap, alpha / len(pairs))
-    could_change = any(p["gaps_decide"] for p in open_pairs)
 
     marked = [t for t in tasks if all(t in details.marks_share.get(a, {}) for a in arm_ids)]
     models: list[dict[str, Any]] = [
@@ -520,6 +525,76 @@ def _hold_against_gaps(
             for q in pairs:
                 if q["result"] == TIED and {q["a"], q["b"]} & ({p["a"], p["b"]} - out):
                     q["result"], q["gaps_decide"] = NOT_SETTLED, True
+
+
+def _gaps_can_settle(
+    outcomes: Mapping[str, Mapping[str, float | None]], arm_ids: Sequence[str], asked: Sequence[str], gap: float, alpha: float
+) -> bool:
+    """Whether some way of filling the gaps gives "better" or "tied".
+
+    ``True`` always rests on such a way. The ways tried are the best one for each model and those that
+    bring the models closest together. With two models that missed none in tests of every way. With
+    three it missed about 2 in 100, so ``False`` says that none was found, not that there is none.
+    """
+    n = len(asked)
+    if n < 2:
+        return False
+    couples = list(combinations(arm_ids, 2))
+    known = {a: {t for t in asked if outcomes[a][t] == 1.0} for a in arm_ids}
+    open_ = {a: [t for t in asked if outcomes[a][t] is None] for a in arm_ids}
+
+    def counts(filled: Mapping[str, set[str]]) -> list[tuple[int, int]]:
+        return [(len(filled[a] - filled[b]), len(filled[b] - filled[a])) for a, b in couples]
+
+    def settles(filled: Mapping[str, set[str]]) -> bool:
+        found = counts(filled)
+        differ = adjust_p_values([_mcnemar_p(only_b, only_a) for only_a, only_b in found], "holm").adjusted
+        ties = []
+        for only_a, only_b in found:
+            near = n <= BINARY_EXACT_MAX_N and abs(only_a - only_b) < gap * n
+            p_value = _tie_test(only_b, only_a, n, gap, alpha).p_tost if near else 1.0
+            ties.append(1.0 if p_value is None else p_value)
+        tied = adjust_p_values(ties, "holm").adjusted
+        pairs = [
+            {
+                "a": a, "b": b, "only_a": only_a, "only_b": only_b,
+                "result": TIED if tied[i] <= alpha else BETTER if differ[i] <= alpha else NOT_SETTLED,
+            }
+            for i, ((a, b), (only_a, only_b)) in enumerate(zip(couples, found, strict=True))
+        ]
+        return _conclude(arm_ids, pairs)[0] != NOT_SETTLED
+
+    for best in arm_ids:
+        if settles({a: known[a] | set(open_[a]) if a == best else known[a] for a in arm_ids}):
+            return True
+    if n > BINARY_EXACT_MAX_N:
+        return False
+
+    # Give each gap what the other models have there, then move the totals towards each other.
+    others = {t: sum(1 if outcomes[a][t] else -1 for a in arm_ids if outcomes[a][t] is not None) for t in asked}
+    ranked = {a: sorted(open_[a], key=lambda t: -others[t]) for a in arm_ids}
+    agreeing = {a: sum(others[t] > 0 for t in open_[a]) for a in arm_ids}
+    totals = {a: len(known[a]) + agreeing[a] for a in arm_ids}
+
+    def moved(goal: int, steps: int) -> dict[str, set[str]]:
+        filled = {}
+        for a in arm_ids:
+            by = max(-steps, min(steps, goal - totals[a]))
+            filled[a] = known[a] | set(ranked[a][:max(0, agreeing[a] + by)])
+        return filled
+
+    def closeness(filled: Mapping[str, set[str]]) -> float:
+        def of(only_a: int, only_b: int) -> float:
+            share = abs(only_a - only_b) / n
+            return (gap - share) / math.sqrt(((only_a + only_b) / n - share**2) / n + 1e-9)
+
+        return min(of(*c) for c in counts(filled))
+
+    goals = {min(totals.values()), max(totals.values()), round(sum(totals.values()) / len(totals))}
+    apart = max(totals.values()) - min(totals.values())
+    ways = [moved(goal, steps) for goal in goals for steps in range(min(apart, max(map(len, open_.values()))) + 1)]
+    different = {tuple(counts(way)): way for way in ways}.values()
+    return any(map(settles, sorted(different, key=closeness, reverse=True)[:_WAYS_TRIED]))
 
 
 def _check_number(name: str, value: object, below: float) -> None:
@@ -706,7 +781,19 @@ def _missing(
             by_model[a] = {**count, "tasks_open": len(gaps)}
     if not by_model:
         return None
-    return {"by_model": by_model, "could_change_result": could_change, "result_without_them": without_them}
+    return {
+        "by_model": by_model, "tasks_asked": len(asked),
+        "could_change_result": could_change, "result_without_them": without_them,
+    }
+
+
+def missing_results_help(payload: Mapping[str, Any]) -> bool:
+    """Whether to advise getting the missing results: there is no result, and they may help."""
+    missing = payload.get("missing")
+    if not missing or payload["outcome"] not in (NOT_SETTLED, NO_COMPARISON):
+        return False
+    # Above the limit of the tie test, similar models stay open with every result there.
+    return missing["could_change_result"] or missing["tasks_asked"] <= BINARY_EXACT_MAX_N
 
 
 def _left_out(
@@ -819,12 +906,15 @@ def _describe_missing(payload: Mapping[str, Any]) -> str:
 def _describe_help(payload: Mapping[str, Any]) -> str:
     """How to get the missing results."""
     counts = payload["missing"]["by_model"].values()
-    steps = []
-    if any(c["no_mark"] for c in counts):
-        steps.append("have those answers marked by another judge or by people")
-    if any(c[REQUEST_FAILED] for c in counts):
-        steps.append("get the missing answers, for example by sending failed requests again")
-    return f"What helps: {_join(steps)}."
+    marks, answers = any(c["no_mark"] for c in counts), any(c[REQUEST_FAILED] for c in counts)
+    send_again = "for example by sending failed requests again"
+    if marks and answers:
+        return (
+            f"What helps: get the missing answers, {send_again}, and the missing marks from another judge or from people."
+        )
+    if answers:
+        return f"What helps: get the missing answers, {send_again}."
+    return "What helps: get the missing marks from another judge or from people."
 
 
 def _headline(payload: Mapping[str, Any]) -> str:
@@ -900,12 +990,17 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
     listed = _join([names[m["arm_id"]] for m in models])
     counts = [m["solved"] for m in models]
     missing = payload.get("missing")
-    if missing and missing["could_change_result"]:
-        gaps = [f"{_describe_missing(payload)}, and that could change the result.", _describe_help(payload)]
+    gaps = []
+    if missing:
+        could = ", and that could change the result" if missing["could_change_result"] else ""
+        gaps = [f"{_describe_missing(payload)}{could}.", *([_describe_help(payload)] if missing_results_help(payload) else [])]
         if missing["result_without_them"] != NOT_SETTLED:
+            if missing["tasks_asked"] > BINARY_EXACT_MAX_N and not could:
+                gaps.append(
+                    f"Even with them, a tie couldn't be confirmed: these runs have {missing['tasks_asked']} tasks, and "
+                    f"the tie test covers up to {BINARY_EXACT_MAX_N}."
+                )
             return ["Not settled yet.", *gaps]
-    else:
-        gaps = [f"{_describe_missing(payload)}."] if missing else []
     sentences = ["Not settled yet."]
     if len(set(counts)) == 1:
         sentences.append(f"{listed} each solved {counts[0]} of {n} tasks, which isn't enough to call a tie.")
