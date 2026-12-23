@@ -1,0 +1,41 @@
+name: macOS
+
+# Not on pull requests: macOS machines are scarce, and waiting for one held every pull request up.
+on:
+  push:
+    branches: ["main", "master"]
+  schedule:
+    - cron: "41 2 * * *"   # every day at 02:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# When several pull requests are merged in a row, only the newest waits for a machine.
+concurrency:
+  group: macos-tests
+  cancel-in-progress: false
+
+jobs:
+  test-os:
+    name: Pytest on macos-latest (Python 3.12)
+    # Forks inherit the schedule, and don't need to run it.
+    if: github.repository == 'lakshaychhaba0001-sys/openbench-ai'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,config,metrics]"
+      - name: Pytest
+        run: python -m pytest -W error::SyntaxWarning -q -rf -p no:cacheprovider
+      - name: CLI smoke
+        run: |
+          openbench --version
+          openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model os-a --repetitions 2 --seed 1 --experiments-dir results/os_exp --cache-dir results/os_cache
+          openbench runs list --experiments-dir results/os_exp
