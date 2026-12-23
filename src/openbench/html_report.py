@@ -28,9 +28,12 @@ from openbench.reporting_v040 import (
     _cluster_cells,
     _preference_summary,
     _variability_summary,
+    arm_names,
     fmt,
     fmt_ci,
     fmt_p,
+    name_with_id,
+    settings_lines,
 )
 from openbench.security import redact_sensitive_data
 
@@ -157,6 +160,7 @@ def paired_html_body(p: dict[str, Any]) -> str:
     """Escaped report content shared by the standalone page and dashboard."""
     params = p["parameters"]
     level = f"{round(params['confidence_level'] * 100, 3):g}%"
+    names = arm_names(p)
     out = [
         "<h1>Paired model comparison</h1>",
         f'<p class="meta">Analysis <code>{esc(p["analysis_id"])}</code> · mode {esc(p["analysis_mode"])} · '
@@ -166,6 +170,7 @@ def paired_html_body(p: dict[str, Any]) -> str:
         out.append(
             f'<div class="banner"><strong>{esc(p.get("banner"))}</strong><br>Reason given: {esc(p.get("exploratory_reason"))}</div>'
         )
+    out.extend(f"<p>{esc(line)}</p>" for line in settings_lines(p))
     out.append(
         "<p>Difference = challenger − baseline; higher is better for every metric. "
         "A difference that is not significant is not evidence that the models are equivalent.</p>"
@@ -175,7 +180,7 @@ def paired_html_body(p: dict[str, Any]) -> str:
     chart = _ci_chart(
         [
             (
-                f"{c['metric']['name']}: {c['baseline']} → {c['challenger']}",
+                f"{c['metric']['name']}: {names[c['baseline']]} → {names[c['challenger']]}",
                 c.get("point_estimate"),
                 (c.get("confidence_interval") or {}).get("lower"),
                 (c.get("confidence_interval") or {}).get("upper"),
@@ -204,7 +209,7 @@ def paired_html_body(p: dict[str, Any]) -> str:
             [
                 [
                     c["metric"]["name"],
-                    f"{c['baseline']} → {c['challenger']}",
+                    f"{names[c['baseline']]} → {names[c['challenger']]}",
                     c["sample_count"],
                     fmt(c["arm_means"][c["baseline"]]),
                     fmt(c["arm_means"][c["challenger"]]),
@@ -246,7 +251,7 @@ def paired_html_body(p: dict[str, Any]) -> str:
         for key, reason in sorted(c.get("unavailable", {}).items()):
             items.append(f"Unavailable <code>{esc(key)}</code>: {esc(reason)}")
         out.append(
-            f"<h3>{esc(c['metric']['name'])}: {esc(c['baseline'])} → {esc(c['challenger'])}</h3><ul>"
+            f"<h3>{esc(c['metric']['name'])}: {esc(names[c['baseline']])} → {esc(names[c['challenger']])}</h3><ul>"
             + "".join(f"<li>{i}</li>" for i in items)
             + "</ul>"
         )
@@ -330,7 +335,7 @@ def paired_html_body(p: dict[str, Any]) -> str:
                 ],
                 [
                     [
-                        f"{f['baseline']} → {f['challenger']}",
+                        f"{names[f['baseline']]} → {names[f['challenger']]}",
                         f["sample_count"],
                         fmt(f["failure_rate"][f["baseline"]]),
                         fmt(f["failure_rate"][f["challenger"]]),
@@ -363,7 +368,7 @@ def paired_html_body(p: dict[str, Any]) -> str:
             for e in comp[key]
         ]
         out.append(
-            f"<p><strong>{esc(pair['baseline'])} vs {esc(pair['challenger'])}</strong>: {esc(status)}</p>"
+            f"<p><strong>{esc(names[pair['baseline']])} vs {esc(names[pair['challenger']])}</strong>: {esc(status)}</p>"
         )
         if entries:
             out.append("<ul>" + "".join(f"<li>{e}</li>" for e in entries) + "</ul>")
@@ -464,6 +469,7 @@ def render_ranking_html(p: dict[str, Any]) -> str:
 
 def ranking_html_body(p: dict[str, Any]) -> str:
     """Escaped report content shared by the standalone page and dashboard."""
+    names = arm_names(p)
     out = [
         "<h1>Model ranking</h1>",
         f'<p class="meta">Metric <code>{esc(p["metric"])}</code> ({esc(p["score_kind"])}) · {esc(p["items"])} items · '
@@ -471,10 +477,11 @@ def ranking_html_body(p: dict[str, Any]) -> str:
     ]
     if p.get("banner"):
         out.append(f'<div class="banner"><strong>{esc(p["banner"])}</strong></div>')
+    out.extend(f"<p>{esc(line)}</p>" for line in settings_lines(p))
     chart = _ci_chart(
         [
             (
-                m["model"],
+                names[m["model"]],
                 m["mean"],
                 (m["mean_confidence_interval"] or {}).get("lower"),
                 (m["mean_confidence_interval"] or {}).get("upper"),
@@ -493,7 +500,7 @@ def ranking_html_body(p: dict[str, Any]) -> str:
                 [
                     fmt(m["observed_rank"], 1),
                     f"{m['rank_interval'][0]}–{m['rank_interval'][1]}",
-                    m["model"],
+                    name_with_id(names, m["model"]),
                     fmt(m["mean"]),
                     fmt_ci(m["mean_confidence_interval"]),
                     fmt(m["tied_with_top"]),
@@ -507,7 +514,7 @@ def ranking_html_body(p: dict[str, Any]) -> str:
     out.append(f"<p>{esc(p['interpretation'])}</p>")
     if p.get("baseline_comparisons"):
         ci_label = f"{int(round(p['confidence_level'] * 100))}% CI (unadjusted)"
-        out.append(f"<h2>Comparisons against baseline <code>{esc(p['baseline'])}</code></h2>")
+        out.append(f"<h2>Comparisons against baseline <code>{esc(names[p['baseline']])}</code></h2>")
         out.append(f"<p>{esc(p['baseline_interpretation'])}</p>")
         out.append(
             _table(
@@ -522,7 +529,7 @@ def ranking_html_body(p: dict[str, Any]) -> str:
                 ],
                 [
                     [
-                        c["challenger"],
+                        names[c["challenger"]],
                         fmt(c["mean_difference_challenger_minus_baseline"]),
                         fmt_ci(c["difference_confidence_interval"]),
                         c["test"],
@@ -541,8 +548,8 @@ def ranking_html_body(p: dict[str, Any]) -> str:
             ["Model A", "Model B", "Difference (B − A)", "Test", "p", "Adjusted p", "Significant"],
             [
                 [
-                    t["model_a"],
-                    t["model_b"],
+                    names[t["model_a"]],
+                    names[t["model_b"]],
                     fmt(t["mean_difference_b_minus_a"]),
                     t["test"],
                     fmt_p(t["p_value"]),
