@@ -694,6 +694,51 @@ def test_create_two_people_validate_report(two_runs: Path, tmp_path: Path, capsy
     assert main(["review", "report", str(folder), "--output", str(tmp_path / "out"), "--resamples", "1000"]) == 0
 
 
+def test_open_answers_give_a_range_and_are_named(two_runs: Path, tmp_path: Path, capsys) -> None:
+    """The person is unsure about half of model B's answers. The judge found them not solved."""
+    folder = tmp_path / "review"
+    assert create(two_runs, folder, "--reviewers", "lc") == 0
+    key = json.loads((folder / "tasks.key.json").read_text(encoding="utf-8"))
+    bad = {e["task_id"] for e in key["tasks"] if e["arm_id"] == RUNS[1] and not key["judge"]["solved"][RUNS[1]][e["record_id"]]}
+    sheet = rows(folder / "marks-lc.jsonl")
+    for row in sheet:
+        row["points"] = {p: "unsure" if row["task_id"] in bad else says_good("", p) for p in row["points"]}
+    save(folder / "marks-lc.jsonl", sheet)
+    capsys.readouterr()
+    assert main(["review", "report", str(folder), "--resamples", "1000"]) == 0
+    captured = capsys.readouterr()
+    advice = next(line for line in captured.out.splitlines() if line.startswith("People left an answer open"))
+    assert "on 6 task(s), and that makes the corrected rates less exact. To settle these tasks, let one more" in advice
+    assert MODEL_A not in advice and MODEL_B not in advice
+    assert "review mark" in captured.out and "--reviewer NAME --only " in captured.out
+    warning = (f"People left 6 answers of {MODEL_B} open. So the corrected rates are given as a range: with all of these "
+               "answers solved, and with none.")
+    assert warning in captured.err and "nobody got to them" not in captured.err
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    by_arm = {row["arm_id"]: row for row in report["corrected_rates"]["models"]}
+    assert by_arm[RUNS[1]]["corrected_range"] == pytest.approx([0.5, 1.0])
+    assert by_arm[RUNS[0]]["corrected_range"] == pytest.approx([1.0, 1.0])  # known on every task
+    markdown = (folder / "report.md").read_text(encoding="utf-8")
+    assert "50.0% solved by the judge's marks, 50.0% to 100.0% after the correction" in markdown and warning in markdown
+
+
+def test_tasks_that_nobody_got_to_are_not_open_for_the_correction(two_runs: Path, tmp_path: Path) -> None:
+    write_review(build_review(arms(two_runs)), tmp_path / "r", reviewers=["lc"])
+    sheet = rows(tmp_path / "r" / "marks-lc.jsonl")
+    for row in sheet[:16]:
+        row["points"] = {point: says_good("", point) for point in row["points"]}
+    save(tmp_path / "r" / "marks-lc.jsonl", sheet)
+    key = load_key(tmp_path / "r" / "tasks.key.json")
+    corrected = build_report(key, load_marks(find_marks(tmp_path / "r"), key_points(key)), resamples=1000)["corrected_rates"]
+    numbers: dict[str, list[int]] = {}
+    for number, entry in enumerate(key["tasks"]):
+        numbers.setdefault(entry["record_id"], []).append(number)
+    done = sum(max(places) < 16 for places in numbers.values())
+    assert corrected["tasks_marked"] == done and corrected["left_out"]["tasks_with_open_answers"] == 0
+    assert corrected["left_out"]["drawn_tasks_not_used"] == 12 - done > 0
+    assert all(row["corrected_range"] is None for row in [*corrected["models"], *corrected["pairs"]])
+
+
 def test_report_by_hand_with_an_unfinished_second_person(two_runs: Path, tmp_path: Path) -> None:
     review = build_review(arms(two_runs), tasks=4)
     write_review(review, tmp_path / "r", reviewers=["lc", "ab"])

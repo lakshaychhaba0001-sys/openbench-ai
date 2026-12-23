@@ -240,6 +240,15 @@ people say 66%, so it is 10 points too kind. The corrected rate is 77 - 10 = 67%
 The judge alone would have picked model B. The corrected rates lean to model A, but they don't
 settle it.
 
+**If people left answers open or "unsure"**, the page names the models: "People left 9 answers of model-b open and 1 of
+model-a." These may be the answers that the model got wrong. So the corrected rates are worked out twice, with all open
+answers solved and with none, and the page shows both ends:
+
+> model-b: 65.0% solved by the judge's marks, 52.0% to 61.0% after the correction (95% interval 43.0% to 70.5%).
+
+If the two ends put different models ahead, the page doesn't say who is ahead. `openbench review report` names the
+answers that one more person should mark. Do that before you read the report.
+
 In Python, with one result per model and task (1 solved, 0 not solved, `None` for no result):
 
 ```python
@@ -253,7 +262,8 @@ for sentence in result["sentences"]:
     print(sentence)
 ```
 
-Two marked tasks are far too few, and the result says so. With several people, give
+`None` in `people` means that people left the answer open. Name drawn tasks that nobody got to in `not_asked`. Two marked
+tasks are far too few, and the result says so. With several people, give
 each task the average of their results. `judge_check` takes one `PointMark` for each checklist point
 of each answer.
 

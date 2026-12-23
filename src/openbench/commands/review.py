@@ -519,10 +519,10 @@ def _report(args: argparse.Namespace) -> int:
     print(f"Report: {markdown} and {data}")
     print("It names the models. Don't show it to anyone who is still marking.")
     left_open = [row for row in report["people_results"] if row["left_open"]]
-    if key["judge"] is None and len(report["models"]) > 1 and left_open:
+    if left_open and (key["judge"] is not None or len(report["models"]) > 1):
+        harm = "can keep a verdict from being settled" if key["judge"] is None else "makes the corrected rates less exact"
         print(
-            f"People left an answer open or unsure on {len(left_open)} task(s), and that can keep a verdict from being "
-            "settled. "
+            f"People left an answer open or unsure on {len(left_open)} task(s), and that {harm}. "
             + settle_sentence(
                 sorted(number for row in left_open for number in row["answers"]),
                 sum(1 for row in report["reviewers"].values() if row["answers_marked"]),

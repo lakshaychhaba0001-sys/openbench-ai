@@ -604,9 +604,27 @@ people's result P (averaged over people) on n of them:
   for a difference between two models is a paired one. Intervals aren't adjusted for the number
   of pairs.
 - **Missing results.** Only tasks with a judge result for every model count, so all rates are
-  about the same tasks. A drawn task that people couldn't settle for some model stays in the group
-  of unmarked tasks. Both are counted and give a warning, since tasks that go missing for a reason
-  can shift the result.
+  about the same tasks. A drawn task that nobody got to stays in the group of unmarked tasks. Both are
+  counted and give a warning, since tasks that go missing for a reason can shift the result.
+- **Answers that people left open.** They may be the very answers that one model got wrong, so they aren't
+  left out. Each rate is worked out twice, with all open answers solved and with none. A difference between two
+  models takes the open answers of one as solved and those of the other as not solved, and then the other way round.
+  Every way to settle them lies between these two ends. The interval goes from the lower end's interval to the upper
+  end's. If the ends put different models ahead, no leader is named. `corrected_rate` in the JSON is then the middle
+  of the range. 1,000 invented tests per row: 400 tasks, 100 drawn, models at 80% and 65%, and a judge that passes 30%
+  of the wrong answers and misses 5% of the right ones:
+
+| Left open | Interval of the difference holds the truth, open tasks left out | With both ends | Shows that the first model is ahead, open tasks left out | With both ends |
+| --- | --- | --- | --- | --- |
+| Nothing | 98% | 98% | 84% | 84% |
+| 1% of all, at random | 98% | 99% | 88% | 80% |
+| 5% of all, at random | 97% | 99.9% | 82% | 44% |
+| 30% of the second model's wrong ones | 94% | 98% | 73% | 14% |
+| 60% of the second model's wrong ones | 84% | 98% | 53% | 0.2% |
+
+  With two equal models at 70% and 60% of one model's wrong answers open, leaving them out made that model look ahead,
+  beyond chance, in 16% of the tests. With both ends it is 3%. The price is a wide range, so settling the open answers
+  is worth more than marking new ones.
 - **No clipping.** Rates and interval ends are reported as they come, also below 0 or above 1.
   Clipping would shift the average.
 - **When people and the judge never differ** on the marked tasks, resampling can't show that the

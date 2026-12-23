@@ -1244,6 +1244,18 @@ def _people_solved(
     }
 
 
+def _with_open_answers(
+    results: Sequence[Mapping[str, Any]], arm_ids: Sequence[str]
+) -> dict[str, dict[str, float | None]]:
+    """:func:`_people_solved`, and what is known beside an answer that people left open."""
+    known = {SOLVED: 1.0, NOT_SOLVED: 0.0, OPEN: None}
+    people = _people_solved(results, arm_ids)
+    for row in results:
+        for arm, state in (row["left_open"] or {}).items():
+            people[arm][row["record_id"]] = known[state]
+    return people
+
+
 def _differences(
     key: Mapping[str, Any], marks: Mapping[tuple[str, str], ReviewMark], reviewers: Sequence[str]
 ) -> list[dict[str, Any]]:
@@ -1337,7 +1349,8 @@ def build_report(
     judge = key["judge"]
     pass_mark = judge["pass_mark"] if judge else DEFAULT_PASS_MARK
     people_results = _people_results(key, marks, reviewers, pass_mark)
-    people = _people_solved(people_results, [model["arm_id"] for model in key["models"]])
+    arm_ids = [model["arm_id"] for model in key["models"]]
+    people = _people_solved(people_results, arm_ids)
     corrected = None
     try:
         agreement = _named(judge_check(rows, **settings), labels)
@@ -1349,7 +1362,12 @@ def build_report(
                 for arm, by_record in judge["solved"].items()
             }
             corrected = _named(
-                corrected_rates(solved, people, sampling=key["sampling"]["method"], **settings), labels
+                corrected_rates(
+                    solved, _with_open_answers(people_results, arm_ids), sampling=key["sampling"]["method"],
+                    not_asked={row["record_id"] for row in people_results if not row["people"] and not row["left_open"]},
+                    **settings,
+                ),
+                labels,
             )
     except (ValueError, TypeError) as exc:
         raise ConfigurationError(str(exc)) from exc

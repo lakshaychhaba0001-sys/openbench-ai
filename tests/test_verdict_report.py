@@ -478,6 +478,24 @@ def test_corrected_rates_stand_beside_the_plain_ones(sixty):
     assert payload["review"]["in_doubt"] is False and IN_DOUBT not in page
 
 
+def test_open_answers_show_both_ends_and_no_leader(sixty, tmp_path):
+    def change(data):
+        corrected = data["corrected_rates"]
+        corrected["models"][1].update(corrected_range=[0.5, 0.75], open_answers=9)
+        corrected["pairs"][0].update(
+            corrected_range=[-0.05, 0.2], interval=[-0.12, 0.31], ahead_corrected=None, order_changed=None, open_answers_decide=True)
+        corrected["sentences"][2:] = ["After the correction, the answers that people left open decide whether run_a1 or run_b1 is ahead."]
+        data["warnings"].append({"code": "answers_left_open", "message": "People left 9 answers of model-b open."})
+    payload = report(*sixty[:2], review=_changed(sixty[2], tmp_path, change))
+    page = render_verdict(payload, "markdown")
+    assert "| model-b | 80% | 50% to 75% | 62.3% to 84.7% |" in page
+    assert "People left 9 answers of model-b open." in page
+    # The judge's marks still decide the verdict, and the page says at the top that people's marks don't carry it.
+    assert payload["outcome"] == "better" and payload["review"]["in_doubt"] is True and IN_DOUBT in page
+    assert "the answers that people left open decide whether model-a or model-b is ahead" in page
+    assert "ahead of" not in page
+
+
 @pytest.mark.parametrize("change", [{"order_changed": True}, {"interval": [-0.02, 0.3]}])
 def test_marks_that_put_the_result_in_doubt_are_said_at_the_top(sixty, tmp_path, change):
     path = _changed(sixty[2], tmp_path, lambda d: d["corrected_rates"]["pairs"][0].update(change))

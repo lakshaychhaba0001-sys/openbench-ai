@@ -965,8 +965,12 @@ def _corrected_rows(corrected: Mapping[str, Any], names: Mapping[str, str]) -> l
         text = " to ".join(_percent(v) for v in row["interval"])
         return "too few marked tasks" if corrected["tasks_marked"] < FEW_TASKS else text
 
+    def corrected_rate(row: Mapping[str, Any]) -> str:
+        ends = row.get("corrected_range") if row.get("open_answers") else None  # both are new in reports with open answers
+        return " to ".join(_percent(v) for v in ends or [row["corrected_rate"]])
+
     return [
-        [names[a], _percent(rates[a]["judge_rate"]), _percent(rates[a]["corrected_rate"]), interval(rates[a])]
+        [names[a], _percent(rates[a]["judge_rate"]), corrected_rate(rates[a]), interval(rates[a])]
         for a in names
     ]
 

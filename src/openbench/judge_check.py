@@ -24,10 +24,10 @@ not proof of what is correct. See ``docs/checking_the_judge.md`` and section 21 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Any
+from typing import Any, TypeVar
 
 from openbench.performance import compute_percentile
 from openbench.preferences import cohens_kappa
@@ -431,11 +431,14 @@ def _leader(arm_a: str, arm_b: str, difference: float) -> str | None:
     return arm_b if difference > 0 else arm_a
 
 
+_Column = TypeVar("_Column", bound=Hashable)
+
+
 def _resampled_rates(
-    judge: Mapping[str, Sequence[float]], judge_marked: Mapping[str, Sequence[float]],
-    gaps: Mapping[str, Sequence[float]], *, analysis_seed: int, resamples: int,
-) -> dict[str, list[float]]:
-    """Corrected rate of every arm in every resample. All arms share the drawn tasks.
+    judge: Mapping[_Column, Sequence[float]], judge_marked: Mapping[_Column, Sequence[float]],
+    gaps: Mapping[_Column, Sequence[float]], *, analysis_seed: int, resamples: int,
+) -> dict[_Column, list[float]]:
+    """Corrected rate of every arm, or of both its ends, in every resample. All share the drawn tasks.
 
     ``judge`` holds the unmarked tasks only. Marked and unmarked tasks are drawn separately, each
     group keeping its size, so a marked task brings its judge result and its correction together.
@@ -446,7 +449,7 @@ def _resampled_rates(
     draw_marked = derive_stream(analysis_seed, "stratum:marked", "corrected_rates").random
     draw_unmarked = derive_stream(analysis_seed, "stratum:unmarked", "corrected_rates").random
     fsum = math.fsum
-    out: dict[str, list[float]] = {arm: [] for arm in arms}
+    out: dict[_Column, list[float]] = {arm: [] for arm in arms}
     columns = [
         (judge[arm].__getitem__, judge_marked[arm].__getitem__, gaps[arm].__getitem__, out[arm].append)
         for arm in arms
@@ -471,6 +474,7 @@ def corrected_rates(
     people_solved: Mapping[str, Mapping[str, float | None]],
     *,
     sampling: str,
+    not_asked: Collection[str] = (),
     analysis_seed: int = 0,
     confidence_level: float = 0.95,
     resamples: int = 10_000,
@@ -479,14 +483,22 @@ def corrected_rates(
 
     ``judge_solved`` is ``{arm_id: {record_id: 0.0 | 1.0 | None}}`` for every task.
     ``people_solved`` has the same shape for the drawn tasks only, averaged over people. Put a
-    drawn task in it even when people couldn't settle it, as ``None``, so that it is counted.
+    drawn task in it even when people couldn't settle a model's answer to it, as ``None``: that answer
+    is open. ``not_asked`` names the drawn tasks that say nothing about a model, because nobody got to
+    them. They count as unmarked.
     ``sampling`` says how the tasks were drawn: anything but ``"simple_random_tasks"`` is refused,
     and so is a drawn task for which one model's answer is absent.
 
     Only tasks with a judge result for every model are used, so that all rates are about the same
-    tasks. A drawn task without a result from people for every model counts as unmarked.
-    Values are never clipped, so a corrected rate can fall slightly below 0 or above 1.
+    tasks. Values are never clipped, so a corrected rate can fall slightly below 0 or above 1.
     ``pairs`` gives B minus A, with arms in ID order.
+
+    People may leave open the very answers that one model got wrong. So with open answers, every rate
+    is worked out twice, with all of them solved and with none, and every difference with those of
+    one model solved and those of the other not. ``corrected_range`` holds the two ends, ``interval``
+    goes from the lower end's interval to the upper end's, and ``corrected_rate`` or
+    ``corrected_difference`` is the middle of the range. If the two ends put different models ahead,
+    ``ahead_corrected`` and ``order_changed`` are ``None`` and ``open_answers_decide`` is true.
     """
     _check_settings(analysis_seed, confidence_level, resamples)
     if sampling != SIMPLE_RANDOM_TASKS:
@@ -515,8 +527,9 @@ def corrected_rates(
     judged = [t for t in sorted(known) if all(judge[arm].get(t) is not None for arm in arms)]
     usable = set(judged)
     marked = [t for t in drawn if t in usable and all(people[arm][t] is not None for arm in arms)]
-    in_marked = set(marked)
-    unmarked = [t for t in judged if t not in in_marked]
+    left_open = [t for t in drawn if t in usable and t not in not_asked and any(people[arm][t] is None for arm in arms)]
+    corrects = {*marked, *left_open}
+    unmarked = [t for t in judged if t not in corrects]
 
     def column(source: Mapping[str, Mapping[str, float | None]], arm: str, tasks: Sequence[str]) -> list[float]:
         row = source[arm]
@@ -526,15 +539,33 @@ def corrected_rates(
     judge_marked = {arm: column(judge, arm, marked) for arm in arms}
     people_marked = {arm: column(people, arm, marked) for arm in arms}
     gaps = {arm: [h - j for h, j in zip(people_marked[arm], judge_marked[arm], strict=True)] for arm in arms}
+    judge_open = {arm: column(judge, arm, left_open) for arm in arms}
+    # The two ends for each model: every open answer not solved, and every one solved.
+    ends = {
+        (arm, end): gaps[arm] + [
+            (float(end) if (h := people[arm][t]) is None else h) - j for t, j in zip(left_open, judge_open[arm], strict=True)
+        ]
+        for arm in arms for end in ((0, 1) if left_open else (0,))
+    }
+    top = 1 if left_open else 0
 
-    plain = {arm: _mean(judge_rest[arm] + judge_marked[arm]) for arm in arms}
+    plain = {arm: _mean(judge_rest[arm] + judge_marked[arm] + judge_open[arm]) for arm in arms}
     reason = "fewer_than_two_marked_tasks" if len(marked) < 2 else None
-    corrected: dict[str, float] = {}
-    draws: dict[str, list[float]] = {}
+    corrected: dict[tuple[str, int], float] = {}
+    draws: dict[tuple[str, int], list[float]] = {}
     if reason is None:
-        for arm in arms:
-            corrected[arm] = math.fsum(judge_rest[arm] + judge_marked[arm]) / len(judged) + math.fsum(gaps[arm]) / len(marked)
-        draws = _resampled_rates(judge_rest, judge_marked, gaps, analysis_seed=analysis_seed, resamples=resamples)
+        for (arm, end), added in ends.items():
+            whole = math.fsum(judge_rest[arm] + judge_marked[arm] + judge_open[arm])
+            corrected[arm, end] = whole / len(judged) + math.fsum(added) / len(added)
+        draws = _resampled_rates(
+            {(arm, end): judge_rest[arm] for arm, end in ends},
+            {(arm, end): judge_marked[arm] + judge_open[arm] for arm, end in ends},
+            ends, analysis_seed=analysis_seed, resamples=resamples,
+        )
+
+    def interval(low: Sequence[float], high: Sequence[float]) -> list[float]:
+        lower = _percentile_interval(low, confidence_level)
+        return [lower[0], _percentile_interval(high, confidence_level)[1]] if left_open else lower
 
     models = [{
         "arm_id": arm,
@@ -542,8 +573,10 @@ def corrected_rates(
         "judge_rate_marked": _mean(judge_marked[arm]),
         "people_rate_marked": _mean(people_marked[arm]),
         "correction": _mean(gaps[arm]) if reason is None else None,
-        "corrected_rate": corrected.get(arm),
-        "interval": _percentile_interval(draws[arm], confidence_level) if arm in draws else None,
+        "corrected_rate": None if reason else (corrected[arm, 0] + corrected[arm, top]) / 2 if left_open else corrected[arm, 0],
+        "corrected_range": [corrected[arm, 0], corrected[arm, top]] if left_open and not reason else None,
+        "interval": None if reason else interval(draws[arm, 0], draws[arm, top]),
+        "open_answers": sum(people[arm][t] is None for t in left_open),
         "tasks_with_a_difference": sum(abs(gap) > _TOLERANCE for gap in gaps[arm]),
     } for arm in arms]
 
@@ -554,20 +587,30 @@ def corrected_rates(
         row: dict[str, Any] = {
             "a": a, "b": b, "judge_difference": plain_difference, "corrected_difference": None, "interval": None,
             "ahead_by_judge": None if plain_difference is None else _leader(a, b, plain_difference),
-            "ahead_corrected": None, "order_changed": None,
+            "corrected_range": None, "ahead_corrected": None, "order_changed": None, "open_answers_decide": False,
         }
         if reason is None:
-            row["corrected_difference"] = corrected[b] - corrected[a]
-            row["interval"] = _percentile_interval(
-                [y - x for x, y in zip(draws[a], draws[b], strict=True)], confidence_level)
-            row["ahead_corrected"] = _leader(a, b, row["corrected_difference"])
-            row["order_changed"] = row["ahead_corrected"] != row["ahead_by_judge"]
+            # The least that b can be ahead: its open answers not solved, and those of a solved.
+            least, most = corrected[b, 0] - corrected[a, top], corrected[b, top] - corrected[a, 0]
+            row["corrected_difference"] = (least + most) / 2 if left_open else least
+            row["corrected_range"] = [least, most] if left_open else None
+            row["interval"] = interval(
+                [y - x for x, y in zip(draws[a, top], draws[b, 0], strict=True)],
+                [y - x for x, y in zip(draws[a, 0], draws[b, top], strict=True)],
+            )
+            leaders = {_leader(a, b, least), _leader(a, b, most)}
+            if len(leaders) == 1:
+                row["ahead_corrected"] = leaders.pop()
+                row["order_changed"] = row["ahead_corrected"] != row["ahead_by_judge"]
+            else:
+                row["open_answers_decide"] = True
         pairs.append(row)
 
     left_out = {
         "tasks_without_a_judge_result": len(known) - len(judged),
         "no_judge_result": {arm: sum(judge[arm].get(t) is None for t in known) for arm in arms},
-        "drawn_tasks_not_used": len(drawn) - len(marked),
+        "tasks_with_open_answers": len(left_open),
+        "drawn_tasks_not_used": len(drawn) - len(corrects),
         "no_people_result": {arm: sum(people[arm][t] is None for t in drawn) for arm in arms},
     }
     warnings = _correction_warnings(models, left_out, total=len(judged), marked=len(marked), reason=reason)
@@ -617,8 +660,17 @@ def _correction_warnings(
             "at least one model and are left out. If those were harder or easier than the rest, every rate is off."))
     if left_out["drawn_tasks_not_used"]:
         warnings.append(_warning(
-            "drawn_tasks_not_used", f"{left_out['drawn_tasks_not_used']} drawn task(s) couldn't be used for the correction. "
-            "If people skipped the hard ones, the correction is off."))
+            "drawn_tasks_not_used", f"{left_out['drawn_tasks_not_used']} drawn task(s) aren't used for the correction, because "
+            "nobody got to them or the judge has no result. If those are the hard ones, the correction is off."))
+    if left_out["tasks_with_open_answers"]:
+        counts = sorted(((m["open_answers"], m["arm_id"]) for m in models if m["open_answers"]), key=lambda row: -row[0])
+        (most, first), *others = counts
+        listed = [f"{most:,} {'answer' if most == 1 else 'answers'} of {first} open", *(f"{n:,} of {arm}" for n, arm in others)]
+        text = " and ".join([", ".join(listed[:-1]), listed[-1]] if len(listed) > 1 else listed)
+        warnings.append(_warning(
+            "answers_left_open", f"People left {text}."
+            + (" So the corrected rates are given as a range: with all of these answers solved, and with none."
+               if reason is None else "")))
     if reason is not None:
         return warnings
     for model in models:
@@ -646,6 +698,12 @@ def _correction_warnings(
     return warnings
 
 
+def _corrected_text(model: Mapping[str, Any]) -> str:
+    """A model's corrected rate, or both ends where answers were left open."""
+    ends = model["corrected_range"]
+    return " to ".join(map(_percent, ends)) if ends and model["open_answers"] else _percent(model["corrected_rate"])
+
+
 def _correction_sentences(
     models: Sequence[Mapping[str, Any]], pairs: Sequence[Mapping[str, Any]], level: float, reason: str | None,
     marked: int,
@@ -658,14 +716,24 @@ def _correction_sentences(
         low, high = model["interval"]
         sure = f". {_TOO_FEW}" if few else f" ({100 * level:g}% interval {_percent(low)} to {_percent(high)})."
         out.append(f"{model['arm_id']}: {_percent(model['judge_rate'])} solved by the judge's marks, "
-                   f"{_percent(model['corrected_rate'])} after the correction{sure}")
+                   f"{_corrected_text(model)} after the correction{sure}")
     for pair in pairs:
         ahead, was = pair["ahead_corrected"], pair["ahead_by_judge"]
+        ends = pair["corrected_range"]
+        if pair["open_answers_decide"]:
+            least, most = map(_signed, ends)
+            sure = f". {_TOO_FEW}" if few else f" ({_interval_text(pair['interval'], level)})."
+            out.append(f"After the correction, the answers that people left open decide whether {pair['a']} or {pair['b']} "
+                       f"is ahead. {pair['b']} minus {pair['a']} is between {least} and {most} percentage points{sure}")
+            continue
         if ahead is None:
             text = f"After the correction, neither {pair['a']} nor {pair['b']} is ahead"
         else:
             other = pair["a"] if ahead == pair["b"] else pair["b"]
-            text = f"After the correction, {ahead} is {_points(pair['corrected_difference'])} ahead of {other}"
+            lead = _points(pair["corrected_difference"])
+            if ends:
+                lead = f"{100 * min(map(abs, ends)):.1f} to {_points(max(ends, key=abs))}"
+            text = f"After the correction, {ahead} is {lead} ahead of {other}"
         # The sentence speaks about the model that is ahead, so its interval does too.
         interval = pair["interval"] if ahead != pair["a"] else [-pair["interval"][1], -pair["interval"][0]]
         out.append(text + _sureness(interval, level, marked))
