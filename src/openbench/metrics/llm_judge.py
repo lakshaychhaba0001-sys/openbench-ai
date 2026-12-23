@@ -22,6 +22,7 @@ from typing import Any
 
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
+from openbench.interrupt import stop_requested
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
 
 JUDGE_PROMPT_VERSION = "rubric-v1"
@@ -286,7 +287,8 @@ class LLMJudgeMetric(BaseMetric):
             est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
             amount = format_cost_amount(est["estimated_total_cost"])
             message += f"; estimated cost ceiling {amount} {est['currency']} (estimate, not an invoice)"
-        print(message, file=sys.stderr)
+        if not stop_requested():
+            print(message, file=sys.stderr)
 
         dataset = Dataset(
             name=f"openbench-llm-judge/{self.judge.model_name}",

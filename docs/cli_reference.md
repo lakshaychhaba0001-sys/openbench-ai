@@ -698,11 +698,11 @@ v0.6.0: Keep a test in a file, run it the same way every time and compare its mo
 
 ## `openbench suite run`
 
-v0.6.0: Ask every model of the suite all of its tasks, and say which did better.
+v0.6.0: Ask every model of the test all of its tasks, and say which did better.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `suite_file` | yes |  |  | v0.6.0: The suite file (JSON, or YAML with the config extra). |
+| `suite_file` | yes |  |  | v0.6.0: The test file (JSON, or YAML with the config extra). |
 | `--dry-run` |  |  |  | v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then stop. Nothing is sent. |
 | `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
 | `--timeout` |  | `30.0` |  | v0.6.0: Seconds to wait for one answer (default: 30). |
@@ -713,11 +713,11 @@ v0.6.0: Ask every model of the suite all of its tasks, and say which did better.
 
 ## `openbench suite report`
 
-v0.6.0: Compare the models of the suite's last run. Calls no model.
+v0.6.0: Compare the models of the test's last run. Calls no model.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `suite_file` | yes |  |  | v0.6.0: The suite file. |
+| `suite_file` | yes |  |  | v0.6.0: The test file. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
 | `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |
@@ -728,7 +728,7 @@ v0.6.0: Fail if a model of the last run is worse than the baseline. Calls no mod
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `suite_file` | yes |  |  | v0.6.0: The suite file. It has to name a baseline. |
+| `suite_file` | yes |  |  | v0.6.0: The test file. It has to name a baseline. |
 | `--not-settled` |  |  | `ok`, `fail` | v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. Default: exit code 3. Missing answers or marks never count as ok. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--format` |  | `text` | `text`, `json` | v0.6.0: Output format. |

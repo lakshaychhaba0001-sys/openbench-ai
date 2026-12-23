@@ -38,9 +38,9 @@ def register(subparsers: Any) -> None:
     _suggest_run(parser)
 
     run = actions.add_parser(
-        "run", help="v0.6.0: Ask every model of the suite all of its tasks, and say which did better.",
+        "run", help="v0.6.0: Ask every model of the test all of its tasks, and say which did better.",
     )
-    run.add_argument("suite_file", metavar="FILE", help="v0.6.0: The suite file (JSON, or YAML with the config extra).")
+    run.add_argument("suite_file", metavar="FILE", help="v0.6.0: The test file (JSON, or YAML with the config extra).")
     run.add_argument("--dry-run", action="store_true",
                      help="v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then "
                           "stop. Nothing is sent.")
@@ -61,9 +61,9 @@ def register(subparsers: Any) -> None:
                      help="v0.6.0: Directory for the stored runs (default: experiments).")
 
     report = actions.add_parser(
-        "report", help="v0.6.0: Compare the models of the suite's last run. Calls no model.",
+        "report", help="v0.6.0: Compare the models of the test's last run. Calls no model.",
     )
-    report.add_argument("suite_file", metavar="FILE", help="v0.6.0: The suite file.")
+    report.add_argument("suite_file", metavar="FILE", help="v0.6.0: The test file.")
     report.add_argument("--experiments-dir", default=None,
                         help="v0.6.0: Directory of the stored runs (default: experiments).")
     report.add_argument("--output", default=None, help="v0.6.0: Write the report to this file instead of stdout.")
@@ -83,7 +83,7 @@ def register(subparsers: Any) -> None:
             "  3  not settled yet (see --not-settled)"
         ),
     )
-    check.add_argument("suite_file", metavar="FILE", help="v0.6.0: The suite file. It has to name a baseline.")
+    check.add_argument("suite_file", metavar="FILE", help="v0.6.0: The test file. It has to name a baseline.")
     check.add_argument("--not-settled", choices=["ok", "fail"], default=None,
                        help="v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. "
                             "Default: exit code 3. Missing answers or marks never count as ok.")
@@ -191,8 +191,8 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     place = ["--experiments-dir", args.experiments_dir] if args.experiments_dir else []
     again = shlex.join(["openbench", "suite", "run", args.suite_file, *place])
     if result.interrupted:
-        kept = ", ".join(f"{model} {run.answered} of {run.expected}" for model, run in zip(ids, result.runs, strict=True))
-        _tell(f"Stopped. These answers are stored: {kept}.")
+        kept = ", ".join(f"{model} ({run.how_far})" for model, run in zip(ids, result.runs, strict=True))
+        _tell(f"Stopped. What is stored: {kept}.")
         _tell(f"To go on without paying for them again: {again}")
         return EXIT_CODE
     for problem in result.problems:

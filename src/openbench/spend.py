@@ -109,13 +109,14 @@ def _judge_blocks(evaluation: EvaluationResult) -> list[dict[str, Any]]:
 
 
 def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
-    calls = 0
+    calls = cached = 0
     amounts: list[float] = []
     currencies: set[str] = set()
     complete = True
     for evaluation in evaluations:
         for block in _judge_blocks(evaluation):
             calls += int(block["judge_calls"])
+            cached += int(_amount(block["cached_judge_calls"]) or 0)
             rates = _rates(block["judge_estimated_cost"])
             tokens_in = _amount(block["judge_prompt_tokens"])
             tokens_out = _amount(block["judge_completion_tokens"])
@@ -127,6 +128,7 @@ def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
     known = complete and len(currencies) == 1
     return {
         "judge_calls": calls,
+        "judge_calls_cached": cached,
         "judge_cost": round(math.fsum(amounts), _MONEY_DECIMALS) if known else None,
         "judge_currency": currencies.pop() if known else None,
     }

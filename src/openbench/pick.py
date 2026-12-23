@@ -636,7 +636,7 @@ class ModelRun:
     expected: int
     #: Why answers are missing, if some are.
     error: str | None = None
-    #: The cost limit was reached during this model, so some answers or their marks are missing.
+    #: The cost limit or Ctrl+C came during this model, so some answers or their marks are missing.
     cut_short: bool = False
     #: Answers that the judge couldn't mark.
     unmarked: int = 0
@@ -876,7 +876,7 @@ def _ask(
     answered = sum(record.completed_items for record in stored)
     error = failure or next((e for e in map(first_run_error, stored) if e), None)
     identifier = (stored[0].repeat_group_id or stored[0].run_id) if stored else None
-    cut_short = guard is not None and guard.stopped and (answered < step.answers or unmarked > 0)
+    cut_short = (stop_requested() or (guard is not None and guard.stopped)) and (answered < step.answers or unmarked > 0)
     if failure is not None and not stored and cache is not None and plan.repetitions == 1:
         # A judge that fails on every call leaves no stored run. The answers are in the cache.
         records = Evaluator(config=plan.evaluation)._apply_configured_filters(plan.dataset)

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from openbench.checklist import DEFAULT_PASS_MARK, ChecklistPoint, marks_available, score_checklist
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
+from openbench.interrupt import stop_requested
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
 from openbench.metrics.llm_judge import JUDGE_CACHE_DIR
 
@@ -421,6 +422,8 @@ class ChecklistJudge:
         self._served = [reader]
 
     def _announce(self, requests: Sequence[DatasetRecord]) -> None:
+        if stop_requested():
+            return
         from openbench.performance import ceiling_tokens, format_cost_amount
 
         message = f"checklist judge: {len(requests)} call(s) planned with {self.name}"

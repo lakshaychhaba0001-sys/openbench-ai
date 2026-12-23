@@ -93,7 +93,9 @@ def handle(args: argparse.Namespace) -> int:
         print(f"Error: {problem}", file=sys.stderr)
         return 2
 
-    saving: dict[str, Any] = {"overwrite": args.overwrite, "protected": [args.review, args.people]}
+    saving: dict[str, Any] = {
+        "overwrite": args.overwrite, "protected": [args.review, args.people, args.pricing_file]
+    }
     try:
         check_output(args.output, MADE_BY, **saving)
     except ConfigurationError as exc:

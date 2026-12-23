@@ -118,11 +118,11 @@ def load_suite(path: str | Path) -> Suite:
     try:
         text = target.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
-        raise SuiteError(f"suite file not found: {target}") from None
+        raise SuiteError(f"test file not found: {target}") from None
     except UnicodeDecodeError:
         raise SuiteError(f"{target} is not valid UTF-8") from None
     except OSError as exc:
-        raise SuiteError(f"cannot read the suite file {target}: {exc.strerror or exc}") from exc
+        raise SuiteError(f"cannot read the test file {target}: {exc.strerror or exc}") from exc
     if target.suffix.lower() in (".yaml", ".yml"):
         return parse_suite(_read_yaml(text, target), target)
     try:
@@ -152,7 +152,7 @@ def _read_yaml(text: str, target: Path) -> Any:
     except ImportError:
         raise SuiteError(
             f"reading {target} needs the optional YAML support: pip install 'openbench-ai[config]'. "
-            "A suite file in JSON needs nothing extra."
+            "A test file in JSON needs nothing extra."
         ) from None
     try:
         return yaml.safe_load(text)
@@ -406,7 +406,7 @@ def open_suite(suite: Suite | str | Path) -> SuiteTest:
     # Checked here, because the loader would go on to look for a built-in dataset of that name.
     if not suite.tasks.startswith("plugin:") and not Path(suite.tasks).exists():
         raise SuiteError(
-            f"{suite.path}: tasks not found at {suite.tasks}. Paths are read from the suite file's folder."
+            f"{suite.path}: tasks not found at {suite.tasks}. Paths are read from the test file's folder."
         )
     dataset = DatasetLoader.load(suite.tasks)
     if suite.metrics is None:
@@ -547,7 +547,7 @@ def stopped_suite(test: SuiteTest, manager: ExperimentManager) -> StoppedSuite |
     every model again, because only new answers can show that a model has changed.
     """
     from openbench.experiments import _is_finished
-    from openbench.reuse import StartedRun, describe_stored
+    from openbench.reuse import StartedRun, StoredAnswers, describe_stored
 
     starts = _starts(test, manager)
     if not starts or starts[max(starts)].finished:
@@ -764,7 +764,7 @@ class SuiteRuns:
     stopped: bool = False
 
 
-_CHANGED = "the suite file or its tasks have changed since"
+_CHANGED = "the test file or its tasks have changed since"
 _OTHER_TASKS = "the tasks had changed when they were finished"
 #: How many runs that don't match are named in a warning. The JSON report names all.
 _SHOWN_RUNS = 5
@@ -792,7 +792,7 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
     starts = _starts(test, manager)
     if not batches and not starts:
         raise ConfigurationError(
-            f"No stored run in {manager.root} matches the suite '{test.suite.name}' as it is now."
+            f"No stored run in {manager.root} matches the test '{test.suite.name}' as it is now."
             + (f" {_runs(len(not_matching))} left out: {_CHANGED}." if not_matching else "")
             + f" Run it with: openbench suite run {test.suite.path}"
         )
@@ -863,7 +863,7 @@ def suite_report(
     runs = suite_runs(test, manager)
     if len(runs.arms) < 2:
         raise ConfigurationError(
-            f"The last run of the suite '{test.suite.name}' has answers from {len(runs.arms)} of "
+            f"The last run of the test '{test.suite.name}' has answers from {len(runs.arms)} of "
             f"{len(test.models)} models, and a comparison needs two. "
             + " ".join(f"{model_id}: {why}." for model_id, why in runs.missing.items())
             + f" Run it again with: openbench suite run {test.suite.path}"
@@ -893,7 +893,7 @@ def suite_report(
 
 def _suite_warnings(test: SuiteTest, runs: SuiteRuns) -> list[dict[str, str]]:
     found = [
-        ("model_not_compared", f"The model {model_id} of this suite isn't compared, because {why}.")
+        ("model_not_compared", f"The model {model_id} of this test isn't compared, because {why}.")
         for model_id, why in runs.missing.items()
     ]
     found += [
@@ -1008,7 +1008,7 @@ def describe_check(payload: Mapping[str, Any]) -> list[str]:
 
     rows, gap, alpha = payload["candidates"], payload["gap"], payload["alpha"]
     when = payload["started_at"][:16].replace("T", " ")
-    lines = [f"Suite {payload['suite']}, last run on {when} UTC, scored by {payload['metric']}."]
+    lines = [f"Test: {payload['suite']}, last run on {when} UTC, scored by {payload['metric']}."]
     if payload["mock"]:
         lines.append(f"Test data: {', '.join(payload['mock'])} used the mock provider, which is not a real model.")
     lines += [
