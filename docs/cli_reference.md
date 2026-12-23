@@ -216,6 +216,30 @@ Show score changes between two recorded evaluations.
 | `--store` |  |  |  | Path to the history JSONL store (default: results/history.jsonl). |
 | `--format` |  | `text` | `text`, `json`, `markdown` | Output format (default: text). |
 
+## `openbench import-answers`
+
+v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and store a run per model.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `file` | yes |  |  | v0.6.0: The file with the answers. It is only read. |
+| `--format` | yes |  | `csv`, `jsonl`, `promptfoo` | v0.6.0: What the file is. promptfoo is Promptfoo's .json or .jsonl output. |
+| `--tasks` | yes |  |  | v0.6.0: Your tasks: a task folder or a JSONL dataset. |
+| `--id-field` |  |  |  | v0.6.0: The column with the task's ID (default: task_id or id). For Promptfoo, the variable or metadata field with it. |
+| `--model-field` |  |  |  | v0.6.0: The column with the model's name (default: model or model_name). |
+| `--answer-field` |  |  |  | v0.6.0: The column with the answer (default: answer, response or output). |
+| `--model-name` |  |  |  | v0.6.0: Name of the model, when all answers in the file come from one. |
+| `--prompt` |  |  |  | v0.6.0: For Promptfoo: read only the results of the prompt with this label or ID. |
+| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: checklist_solved checklist when every task has a checklist and a judge is named, exact_match accuracy keyword_coverage when every task has an answer and no checklist, otherwise none: the answers are stored for people to mark). |
+| `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
+| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
+| `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices, for the cost estimate of the judge. |
+| `--max-cost` |  |  |  | v0.6.0: Stop before the first judge call if the judge could cost more than this, in the currency of its prices. |
+| `--dry-run` |  |  |  | v0.6.0: Read and match the answers and count the judge calls, but call and store nothing. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+
 ## `openbench import-dataset`
 
 v0.5.0: convert a local benchmark file (QA or multiple choice) into an OpenBench JSONL dataset.
