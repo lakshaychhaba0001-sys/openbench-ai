@@ -20,8 +20,6 @@ not in the 0.5.1 release on PyPI yet. To use them now, install from a clone of t
 
 ## Start here
 
-New to the statistics? Start with the [glossary](glossary.md).
-
 | If you want to… | Read |
 | --- | --- |
 | Install it and run a first comparison | [Installation](installation.md), [Usage](usage.md) |
@@ -33,7 +31,7 @@ New to the statistics? Start with the [glossary](glossary.md).
 | Check a benchmark before trusting it | [Quality audits](quality_audits.md), [Benchmark tools](benchmark_tools.md) |
 | Share results with people who don't use Python | [HTML reports and dashboard](dashboard.md) |
 | Extend OpenBench with your own metrics, providers or datasets | [Plugins](plugins.md), [Custom providers](custom_provider.md) |
-| Understand the statistics | [Statistical methodology](statistical_methodology.md) |
+| Understand the statistics, or look up a word | [Glossary](glossary.md), [Statistical methodology](statistical_methodology.md) |
 | Fix an error | [Troubleshooting](troubleshooting.md) |
 
 ## Principles
