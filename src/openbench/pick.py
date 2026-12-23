@@ -240,8 +240,8 @@ class PickPlan:
         lines += [f"  {name:<{widths[0]}}  {calls:>{widths[1]}}  {cost}" for name, calls, cost in rows]
         if self._amounts():
             lines.append(
-                "The amounts are estimates at your own prices: prompts are counted roughly, and every reply is "
-                "counted at its longest. Requests that have to be repeated are not in them."
+                "The amounts are estimates at your own prices: prompts are counted from above, and every reply at "
+                "its longest. Requests that have to be repeated are not in them."
             )
         else:
             lines.append("The cost isn't known, because no prices were given (--pricing-file).")
