@@ -43,13 +43,13 @@ def _base_run_args(tmp_path: Path, dataset_path: Path) -> list[str]:
 
 
 def test_max_cost_above_ceiling_runs_normally(tmp_path: Path, capsys) -> None:
-    """When estimated cost ceiling (0.49 USD) is at or below --max-cost, run proceeds."""
+    """When estimated cost ceiling (0.6 USD) is at or below --max-cost, run proceeds."""
     dataset_path = _write_mini_dataset(tmp_path / "mini.jsonl")
     rc = main([
         *_base_run_args(tmp_path, dataset_path),
         "--prompt-cost-per-1k", "2.5",
         "--completion-cost-per-1k", "1.0",
-        "--max-cost", "0.50",
+        "--max-cost", "0.60",
     ])
     assert rc == 0
     out = capsys.readouterr().out
@@ -76,7 +76,7 @@ def test_max_cost_below_ceiling_exits_2_without_requests(
     ])
     assert rc == 2
     err = capsys.readouterr().err
-    assert "0.49" in err
+    assert "0.6" in err
     assert "0.25" in err
     assert "judge calls" not in err
 
@@ -119,7 +119,7 @@ def test_max_cost_rejects_negative_or_non_finite(
 @pytest.mark.parametrize(
     ("limit", "expected_phrase"),
     [
-        ("0.50", "would pass"),
+        ("0.60", "would pass"),
         ("0.25", "would fail"),
     ],
 )
@@ -144,5 +144,5 @@ def test_max_cost_with_dry_run_reports_pass_or_fail(
     ])
     assert rc == 0
     out = capsys.readouterr().out
-    assert "Estimated cost ceiling: 0.49 USD" in out
+    assert "Estimated cost ceiling: 0.6 USD" in out
     assert expected_phrase in out
