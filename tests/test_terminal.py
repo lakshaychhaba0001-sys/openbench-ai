@@ -195,11 +195,19 @@ def test_a_name_from_a_dataset_stays_on_its_line(small, capsys):
 
 # -- in a real terminal ------------------------------------------------------------------------
 
-pty = pytest.importorskip("pty", reason="needs a pseudo-terminal", exc_type=ImportError)
+def _reads_keys_itself(terminal):
+    """Whether the command edits the line itself. Before that, the system does, and cuts a line at 4,096 bytes."""
+    import termios
+
+    return not termios.tcgetattr(terminal)[3] & termios.ICANON
 
 
-def _talk(command, talk, cwd):
-    """Run a command in a pseudo-terminal. Type each answer when its question is there."""
+def _talk(command, talk, cwd, *, edits=False):
+    """Run a command in a pseudo-terminal. Type each answer when its question is there.
+
+    With ``edits``, the first answer also waits until the command edits the line itself.
+    """
+    pty = pytest.importorskip("pty", reason="needs a pseudo-terminal", exc_type=ImportError)
     parent, child = pty.openpty()
     process = subprocess.Popen(
         [sys.executable, "-m", "openbench.cli", *command], stdin=child, stdout=child, stderr=child, cwd=cwd,
@@ -209,10 +217,10 @@ def _talk(command, talk, cwd):
     talk, seen, typing, until = list(talk), b"", b"", time.monotonic() + 60
     try:
         while time.monotonic() < until:
-            if talk and not typing and talk[0][0].encode() in seen:
+            if talk and not typing and talk[0][0].encode() in seen and (not edits or _reads_keys_itself(parent)):
                 seen, typing = seen.replace(talk[0][0].encode(), b"(asked)"), talk.pop(0)[1].encode()
             # Both ways at once: a terminal takes no more input while its output waits to be read.
-            can_read, can_write, _ = select.select([parent], [parent] if typing else [], [], 1)
+            can_read, can_write, _ = select.select([parent], [parent] if typing else [], [], 0.1)
             if can_write:
                 typing = typing[os.write(parent, typing[:512]):]
             if can_read:
@@ -243,7 +251,7 @@ def test_paste_still_reads_a_long_line_and_edits_it(one_task):
     shown = _talk(
         ["paste", "--tasks", "d.jsonl", "--model-name", "M", "--answers", "a.json", "--metrics", "accuracy", "--note", "n"],
         # The backspace key takes a slip back.
-        [("Paste the answer", f"{long}yz\x7f\n/end\n")], one_task,
+        [("Paste the answer", f"{long}yz\x7f\n/end\n")], one_task, edits=True,
     )
     stored = json.loads((one_task / "a.json").read_text(encoding="utf-8"))
     assert stored["responses"][0]["response"] == long + "y"
