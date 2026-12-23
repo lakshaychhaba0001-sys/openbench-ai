@@ -38,6 +38,7 @@ from openbench.people_verdict import (
     open_sentence,
     people_sentences,
     people_warnings,
+    settled_against,
     unfinished_sentence,
     why_missing,
 )
@@ -48,6 +49,7 @@ from openbench.spend import NOT_MEASURED, arm_spend, stored_rates
 from openbench.stats import BINARY_EXACT_MAX_N
 from openbench.verdict import (
     BETTER,
+    TIED,
     CostView,
     _names,
     _points,
@@ -56,7 +58,7 @@ from openbench.verdict import (
     fewest_tasks,
     missing_results_help,
     outcomes_from_arms,
-    winner_holds,
+    result_holds,
 )
 
 if TYPE_CHECKING:
@@ -161,7 +163,8 @@ def verdict_report(
         **({"people_sha256": by_hand["sha256"]} if by_hand else {}),
     }
     if by_hand:
-        by_hand["rests_on_splits"] = _rests_on_splits(payload, by_hand, runs)
+        by_hand["splits_lean_to"] = _splits_lean_to(payload, by_hand, runs)
+        by_hand["rests_on_splits"] = by_hand["splits_lean_to"] is not None
         by_hand["tasks_counted"] = len(tasks)  # fewer than people settled if some repetitions have no answer
         # Said below in the words that fit people's marks.
         payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(
@@ -209,15 +212,26 @@ def verdict_report(
     }
 
 
-def _rests_on_splits(payload: Mapping[str, Any], people: Mapping[str, Any], arms: Sequence[ComparisonArm]) -> bool:
-    """Whether the winner wins only because split tasks are left out, and most of the splits are about it."""
-    if payload["outcome"] != BETTER or not leans_to(people, payload["recommended"]):
-        return False
+def _splits_lean_to(
+    payload: Mapping[str, Any], people: Mapping[str, Any], arms: Sequence[ComparisonArm]
+) -> str | None:
+    """The winner or the tied model that more of the splits are about, if the result rests on leaving them out."""
+    if payload["outcome"] not in (BETTER, TIED):
+        return None
+    leaning = leans_to(people, [m["arm_id"] for m in payload["models"] if m["candidate"]])
+    if not leaning:
+        return None
     people = {**people, "split_counts_as_open": True}
+    why = why_missing(people)
     outcomes, details = outcomes_from_arms(
-        marked_by_people(arms, people), PEOPLE, not_asked=not_asked(people), by_people=why_missing(people)
+        marked_by_people(arms, people), PEOPLE, not_asked=not_asked(people), by_people=why
     )
-    return not winner_holds(payload, outcomes, details)
+    for arm in leaning:
+        # A tie could break either way. Only the way that the sentence names counts, as for a winner.
+        settled = outcomes if payload["outcome"] == BETTER else settled_against(outcomes, why, arm)
+        if not result_holds(payload, settled, details):
+            return arm
+    return None
 
 
 def _without_folders(arm: ComparisonArm) -> list[str]:
@@ -679,7 +693,7 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
         out.append(("banner", unfinished))
     out.append(("verdict", *describe(p)))
     if p.get("people") and p["people"]["rests_on_splits"]:
-        out.append(("banner", lean_sentence(p["people"], names[p["recommended"]])))
+        out.append(("banner", lean_sentence(p["people"], names, tied=p["outcome"] == TIED)))
     scored = "marked by people with the checklist" if p.get("people") else f"scored by {p['metric']}"
     out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, {scored}."
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))

@@ -44,7 +44,7 @@ _WARNINGS = ("tasks_changed", "possible_identity_leak", "uneven_marks_carried_ov
 #: split answers and at least twice as many as another model.
 MANY_SPLIT = 0.2
 UNEVEN_SPLITS = 5
-#: Below that limit, the winner's split answers are named under the verdict from this many times as many on.
+#: Below that limit, the split answers of the winner or of a tied model are named from this many times as many on.
 MORE_SPLITS = 1.5
 #: How many answers for one more person are named one by one.
 _NAMED_ANSWERS = 40
@@ -319,18 +319,41 @@ def open_sentence(people: Mapping[str, Any]) -> str | None:
     return settle_sentence(answers, people["people"], listed_in="open_answers_to_settle") if answers else None
 
 
-def leans_to(people: Mapping[str, Any], winner: str) -> bool:
-    """Whether split tasks were left out, and clearly more of the splits are about the winner than about another model."""
+def leans_to(people: Mapping[str, Any], candidates: Sequence[str]) -> list[str]:
+    """The winner, or the tied models with the most splits, if split tasks were left out and lean that way.
+
+    That is so if clearly more of the splits are about this model than about another one.
+    """
     splits = people["split_answers"]
-    fewest = min(count for arm, count in splits.items() if arm != winner)
-    return not people["split_counts_as_open"] and splits[winner] >= max(UNEVEN_SPLITS, MORE_SPLITS * fewest)
+    most = max(splits[arm] for arm in candidates)
+    return [
+        arm for arm in candidates
+        if not people["split_counts_as_open"] and splits[arm] == most
+        and most >= max(UNEVEN_SPLITS, MORE_SPLITS * min(count for other, count in splits.items() if other != arm))
+    ]
 
 
-def lean_sentence(people: Mapping[str, Any], name: str) -> str:
-    """What to say right under a verdict that rests on leaving out the split tasks."""
+def settled_against(
+    outcomes: Mapping[str, Mapping[str, float | None]], why: Mapping[str, Mapping[str, str]], arm_id: str
+) -> dict[str, dict[str, float | None]]:
+    """The outcomes with every split settled against one model: its own as not solved, the others' as solved."""
+    return {
+        arm: {task: float(arm != arm_id) if why[arm].get(task) == SPLIT else found for task, found in row.items()}
+        for arm, row in outcomes.items()
+    }
+
+
+def lean_sentence(people: Mapping[str, Any], names: Mapping[str, str], *, tied: bool = False) -> str:
+    """What to say right under a verdict that rests on leaving out the split tasks.
+
+    It compares with the model that has the fewest splits, as the rule does. A third model can have more.
+    """
+    arm, splits = people["splits_lean_to"], people["split_answers"]
+    fewest = min((other for other in splits if other != arm), key=splits.__getitem__)
     return (
         f"This rests on leaving out {people['tasks_split_evenly']:,} tasks on which people were split, and more of those "
-        f"splits are about {name}, the model that is ahead. If they were settled against it, this result wouldn't hold. "
+        f"splits are about {names[arm]}{'' if tied else ', which is ahead,'} than about {names[fewest]}. "
+        f"If they were settled against {names[arm]}, this result wouldn't hold. "
         f"Let {'a third' if people['people'] == 2 else 'one more'} person settle them before you rely on it."
     )
 

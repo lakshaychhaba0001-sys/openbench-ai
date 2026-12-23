@@ -860,6 +860,23 @@ difference is off by 14 points in the first setting.
 | 85% and 60% | 5% or 10% for both models | 100 | 86% to 90%, right | about 7 of 90 |
 | 80% and 65% | 10% for both models | 200 | 81%, right | 3 of 81 |
 
+  **The same sentence stands under a tie**, by the same limits, for the tied model with the most split answers. A
+  tie could break either way, but only that model's splits settled against it count. Counting both ways found
+  up to 9 more in 100 of the wrong ties, but stood beside up to 8 more in 100 of the right ones. 4,000 invented tests per row.
+  A tie is wrong if the models are the gap apart. That should happen in 5% of tests at most:
+
+| Solved | How people slip | Tasks, gap | "Tied", as it is | Of these, with that sentence |
+| --- | --- | --- | --- | --- |
+| 75% and 60% | Take 1 in 3 of the second model's wrong answers for right, 5% elsewhere | 200, 15 points | 14%, wrong | 9 in 10 |
+| 75% and 60% | Take 1 in 4 of them for right, 5% elsewhere | 200, 15 points | 24%, wrong | 8 in 10 |
+| 60% and 75% | Miss 12% of the second model's right answers, 5% elsewhere | 200, 15 points | 8%, wrong | 6 in 10 |
+| 70% and 60% | Take 1 in 3 of the second model's wrong answers for right, 5% elsewhere | 300, 10 points | 5%, wrong | nearly all |
+| 75% and 60% | 5% for both models | 200, 15 points | 5%, wrong | 1 in 7 |
+| 80% and 80% | 2% for both models | 200, 10 points | 57%, right | 1 in 6 |
+| 80% and 80% | 5% for both models | 200, 15 points | 93%, right | 1 in 7 |
+| 80% and 80% | 10% for both models | 200, 15 points | 91%, right | 1 in 14 |
+| Three times 80% | 5% for all models | 200, 15 points | 80%, right | 1 in 3 |
+
   **What open answers cost.** 400 invented tests per row, 60 tasks, one person, without slips. "Before" leaves
   open tasks out:
 

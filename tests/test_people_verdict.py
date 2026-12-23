@@ -15,10 +15,11 @@ from openbench import ExperimentManager
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.metrics import METRIC_REGISTRY
-from openbench.people_verdict import METRIC, _result, _uneven, not_asked
+from openbench.people_verdict import METRIC, _result, _uneven, leans_to, not_asked, settled_against
 from openbench.report_verdict import render_verdict, verdict_report
 from openbench.review import _people_results
 from openbench.stats import mcnemar_exact
+from openbench.verdict import LEFT_OPEN, SPLIT
 from openbench.verdict import decide as verdict_on
 
 RUNS = ["run_a1", "run_b1"]
@@ -764,9 +765,9 @@ def test_a_person_who_takes_wrong_answers_for_right_cant_crown_the_weaker_model(
 
 
 LEAN = (
-    "This rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, the model "
-    "that is ahead. If they were settled against it, this result wouldn't hold. Let a third person settle them before you "
-    "rely on it."
+    "This rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, which is "
+    "ahead, than about model-a. If they were settled against model-b, this result wouldn't hold. Let a third person settle "
+    "them before you rely on it."
 )
 
 
@@ -777,6 +778,7 @@ def test_a_winner_that_rests_on_the_splits_is_said_right_under_the_verdict(tmp_p
     payload = by_people(manager, split_report(report, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}))
     assert payload["outcome"] == "better" and payload["recommended"] == "run_b1"
     assert payload["people"]["rests_on_splits"] is True and payload["people"]["split_counts_as_open"] is False
+    assert payload["people"]["splits_lean_to"] == "run_b1"
     assert payload["sentences"][0] == "model-b solved more of these tasks: 74 of 80, against 58 for model-a."
     for style in ("markdown", "html"):
         page = render_verdict(payload, style).replace("&#x27;", "'")
@@ -796,6 +798,68 @@ def test_a_winner_that_does_not_rest_on_its_splits_gets_no_such_sentence(tmp_pat
     assert payload["outcome"] == "better" and payload["recommended"] == "run_b1"
     assert payload["people"]["rests_on_splits"] is False
     assert "This rests on leaving out" not in render_verdict(payload, "markdown")
+
+
+TIED_LEAN = (
+    "This rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b than about "
+    "model-a. If they were settled against model-b, this result wouldn't hold. Let a third person settle them before you "
+    "rely on it."
+)
+
+
+@pytest.mark.parametrize(("fails_b", "splits", "rests"), [
+    pytest.param(16, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}, True, id="mostly-on-one-model"),
+    pytest.param(16, {"run_b1": set(range(80, 91)), "run_a1": set(range(91, 100))}, False, id="nearly-even"),
+    pytest.param(16, {"run_b1": set(range(80, 84)), "run_a1": {93}}, False, id="fewer-than-five"),
+    pytest.param(4, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}, False, id="holds-anyway"),
+])
+def test_a_tie_that_rests_on_the_splits_is_said_right_under_the_verdict(tmp_path, fails_b, splits, rests):
+    """model-a fails 12 of the 80 settled tasks. The limits are those for a winner."""
+    manager = two_runs(tmp_path, 100, set(range(12)), set(range(20, 20 + fails_b)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--sample", "100")
+    payload = by_people(manager, split_report(report, splits), gap=0.2)
+    assert payload["outcome"] == "tied" and payload["people"]["split_counts_as_open"] is False
+    assert payload["people"]["rests_on_splits"] is rests
+    assert payload["people"]["splits_lean_to"] == ("run_b1" if rests else None)
+    for style in ("markdown", "html"):
+        page = render_verdict(payload, style).replace("&#x27;", "'")
+        assert (TIED_LEAN in page) is rests and "which is ahead" not in page
+        if rests:
+            assert page.index(payload["sentences"][0]) < page.index(TIED_LEAN) < page.index("80 tasks compared")
+
+
+@pytest.mark.parametrize(("fails_a", "outcome", "ahead"), [
+    pytest.param(12, "tied", "", id="tie"), pytest.param(34, "better", ", which is ahead,", id="winner"),
+])
+def test_with_three_models_the_sentence_compares_with_the_fewest_splits(tmp_path, fails_a, outcome, ahead):
+    """model-c is out and has the most splits, so "more of those splits are about model-b" alone would be wrong."""
+    wrong = {"a": set(range(fails_a)), "b": set(range(40, 54)), "c": set(range(50))}
+    manager, _ = runs_with_failures(tmp_path, 130, {k: dict.fromkeys(v, "action") for k, v in wrong.items()}, {})
+    runs = ["run_a1", "run_b1", "run_c1"]
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, runs, "--sample", "130")
+    splits = {"run_a1": set(range(60, 68)), "run_b1": set(range(70, 83)), "run_c1": set(range(85, 100))}
+    payload = by_people(manager, split_report(report, splits), runs, gap=0.2)
+    assert payload["outcome"] == outcome and payload["people"]["split_answers"] == {"run_a1": 8, "run_b1": 13, "run_c1": 15}
+    assert payload["people"]["splits_lean_to"] == "run_b1"
+    assert (
+        f"This rests on leaving out 36 tasks on which people were split, and more of those splits are about model-b{ahead} than "
+        "about model-a. If they were settled against model-b, this result wouldn't hold."
+    ) in render_verdict(payload, "markdown")
+
+
+def test_of_two_equally_split_models_the_one_that_breaks_the_tie_is_named():
+    splits = {"a": 9, "b": 9, "c": 5}
+    people = {"split_counts_as_open": False, "split_answers": splits}
+    assert leans_to(people, ["b", "a", "c"]) == ["b", "a"]
+    assert leans_to(people, ["c"]) == [] and leans_to({**people, "split_counts_as_open": True}, ["a", "b"]) == []
+
+
+def test_settling_the_splits_against_one_model_leaves_other_gaps_open():
+    outcomes = {"a": {"t1": None, "t2": 1.0, "t3": None}, "b": {"t1": None, "t2": None, "t3": 0.0}}
+    why = {"a": {"t1": SPLIT, "t3": LEFT_OPEN}, "b": {"t1": SPLIT, "t2": SPLIT}}
+    assert settled_against(outcomes, why, "b") == {
+        "a": {"t1": 1.0, "t2": 1.0, "t3": None}, "b": {"t1": 0.0, "t2": 0.0, "t3": 0.0}
+    }
 
 
 def test_a_split_beside_a_known_answer_uses_the_known_one(tmp_path):

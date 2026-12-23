@@ -481,17 +481,17 @@ def _asked(outcomes: Mapping[str, Mapping[str, float | None]], details: OutcomeD
     )
 
 
-def winner_holds(
+def result_holds(
     payload: Mapping[str, Any], outcomes: Mapping[str, Mapping[str, float | None]], details: OutcomeDetails
 ) -> bool:
-    """Whether the winner of a verdict stays the winner with these outcomes, however their gaps are filled.
+    """Whether a "better" or "tied" of a verdict stays the same with these outcomes, however their gaps are filled.
 
-    For outcomes that have more gaps than those of the verdict, and are the same otherwise.
+    For outcomes with more tasks than the verdict compared, or with more gaps, that are the same otherwise.
     """
     pairs = [dict(p) for p in payload["pairs"]]
     _hold_against_gaps(pairs, outcomes, _asked(outcomes, details), payload["gap"], payload["alpha"])
     outcome, candidates, _ = _conclude(sorted(outcomes), pairs)
-    return outcome == BETTER and candidates == [payload["recommended"]]
+    return outcome == payload["outcome"] and set(candidates) == {m["arm_id"] for m in payload["models"] if m["candidate"]}
 
 
 def _conclude(
