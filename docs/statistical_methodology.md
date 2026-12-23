@@ -677,7 +677,10 @@ the time. The figures are the smallest savings over models whose weaker side alo
 | 170 | 24.9% | 27.6% | 30.2% |
 | 450 | 28.1% | 31.3% | 32.9% |
 
-The smallest value found from 40 tasks up was 20.7% (41 tasks, 3 looks). Closer models save less.
+When the weaker model alone solves at least 1% of the tasks, the smallest value from 40 tasks up
+was 20.7%. When it solves nothing that the other one misses, which is common, the saving is lower:
+3 looks save about 19% up to about 85 tasks (18.8% at 41) and just under 20% up to about 110, and 4
+looks as little as 19.9% (42 tasks). Closer models save less.
 
 **What it costs.**
 
@@ -691,7 +694,9 @@ at 20 tasks and 15% at 50. On 20 or 30 tasks no valid method with 2 looks can re
 the range was cut to 3 to 5 looks and at least 30 tasks, after seeing those results, and
 tested on new task counts, gaps and shares of disagreement. All of those held, but a further check
 of every small size found 19.9% at 30 and at 32 tasks with 3 looks. The smallest test was
-therefore set at 40. The error rates held in every case, in and out of the range.
+therefore set at 40. That was a second cut, which the plan had ruled out, so read the savings as a
+description and not as a target that was passed. The error rates held in every case, in and out of
+the range.
 
 **Adding tasks after "not settled".** Testing again at the full 5% gives luck a second chance: with
 one extra round, a wrong result came up to about 7% of the time in simulations, and with five

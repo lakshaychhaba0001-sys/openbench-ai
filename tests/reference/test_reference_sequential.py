@@ -61,8 +61,17 @@ def test_clearly_better_is_found_with_at_least_a_fifth_fewer_tasks(tasks, looks,
 
 
 def test_the_misses_that_the_docs_name() -> None:
-    """Why 2 looks are refused and the smallest test has 40 tasks (section 24)."""
-    for tasks, looks, only_a, saving in ((30, 3, 0.01, 0.199), (32, 3, 0.01, 0.199), (20, 2, 0.02, 0.07), (50, 2, 0.02, 0.15)):
+    """Savings below a fifth: outside the range, and inside it when A solves nothing alone."""
+    cases = (
+        (30, 3, 0.01, 0.199),
+        (32, 3, 0.01, 0.199),
+        (20, 2, 0.02, 0.07),
+        (50, 2, 0.02, 0.15),
+        (41, 3, 0.0, 0.188),
+        (85, 3, 0.0, 0.199),
+        (42, 4, 0.0, 0.199),
+    )
+    for tasks, looks, only_a, saving in cases:
         gap = ref.clearly_better_gap(tasks, only_a)
         result = ref.better_by_paths(tasks, looks, only_a + gap, only_a)
         assert result["saving"] == pytest.approx(saving, abs=0.006)
