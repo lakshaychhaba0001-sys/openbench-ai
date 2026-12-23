@@ -85,7 +85,9 @@ openbench verdict --runs run_a1 run_b1 --gap 0.1 --review review/report.json --o
 The report then shows the solved rates that people's marks correct beside the judge's own rates. The
 verdict itself still uses the judge's marks. If people's marks no longer support it, for example
 because the lead could be chance after the correction, a notice at the top says so
-(`review.in_doubt` in the JSON). The review report must be about the same runs.
+(`review.in_doubt` in the JSON). If the lead is only vague because people left answers open, and the tasks that they
+settled support the verdict, the notice says that instead: "People left 8 answers open, so their marks can't confirm
+this result yet. Mark those answers first." (`review.not_confirmed_yet`). The review report must be about the same runs.
 
 ### Let people's marks decide, without a judge
 

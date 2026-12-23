@@ -499,6 +499,7 @@ def corrected_rates(
     goes from the lower end's interval to the upper end's, and ``corrected_rate`` or
     ``corrected_difference`` is the middle of the range. If the two ends put different models ahead,
     ``ahead_corrected`` and ``order_changed`` are ``None`` and ``open_answers_decide`` is true.
+    ``without_open_tasks`` says what comes out when the tasks with open answers are left out.
     """
     _check_settings(analysis_seed, confidence_level, resamples)
     if sampling != SIMPLE_RANDOM_TASKS:
@@ -588,6 +589,7 @@ def corrected_rates(
             "a": a, "b": b, "judge_difference": plain_difference, "corrected_difference": None, "interval": None,
             "ahead_by_judge": None if plain_difference is None else _leader(a, b, plain_difference),
             "corrected_range": None, "ahead_corrected": None, "order_changed": None, "open_answers_decide": False,
+            "without_open_tasks": None,
         }
         if reason is None:
             # The least that b can be ahead: its open answers not solved, and those of a solved.
@@ -605,6 +607,15 @@ def corrected_rates(
             else:
                 row["open_answers_decide"] = True
         pairs.append(row)
+
+    if left_open and reason is None:
+        # What the settled tasks say on their own: whether people's marks speak against a result, or only can't confirm it.
+        settled = corrected_rates(
+            judge_solved, people_solved, sampling=sampling, not_asked={*not_asked, *left_open},
+            analysis_seed=analysis_seed, confidence_level=confidence_level, resamples=resamples,
+        )
+        for row, alone in zip(pairs, settled["pairs"], strict=True):
+            row["without_open_tasks"] = {name: alone[name] for name in ("corrected_difference", "interval", "order_changed")}
 
     left_out = {
         "tasks_without_a_judge_result": len(known) - len(judged),
@@ -731,7 +742,7 @@ def _correction_sentences(
         else:
             other = pair["a"] if ahead == pair["b"] else pair["b"]
             lead = _points(pair["corrected_difference"])
-            if ends:
+            if ends and ends[0] != ends[1]:
                 lead = f"{100 * min(map(abs, ends)):.1f} to {_points(max(ends, key=abs))}"
             text = f"After the correction, {ahead} is {lead} ahead of {other}"
         # The sentence speaks about the model that is ahead, so its interval does too.

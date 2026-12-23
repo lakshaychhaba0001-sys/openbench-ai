@@ -18,8 +18,8 @@ from openbench.metrics import METRIC_REGISTRY
 from openbench.report_verdict import (
     FORMATS,
     JUDGE_NOT_CHECKED,
+    _doubt,
     _excerpt,
-    _in_doubt,
     render_verdict,
     verdict_report,
 )
@@ -481,6 +481,8 @@ def test_corrected_rates_stand_beside_the_plain_ones(sixty):
 def test_open_answers_show_both_ends_and_no_leader(sixty, tmp_path):
     def change(data):
         corrected = data["corrected_rates"]
+        settled = {name: corrected["pairs"][0][name] for name in ("corrected_difference", "interval", "order_changed")}
+        corrected["pairs"][0]["without_open_tasks"] = settled
         corrected["models"][1].update(corrected_range=[0.5, 0.75], open_answers=9)
         corrected["pairs"][0].update(
             corrected_range=[-0.05, 0.2], interval=[-0.12, 0.31], ahead_corrected=None, order_changed=None, open_answers_decide=True)
@@ -490,8 +492,11 @@ def test_open_answers_show_both_ends_and_no_leader(sixty, tmp_path):
     page = render_verdict(payload, "markdown")
     assert "| model-b | 80% | 50% to 75% | 62.3% to 84.7% |" in page
     assert "People left 9 answers of model-b open." in page
-    # The judge's marks still decide the verdict, and the page says at the top that people's marks don't carry it.
-    assert payload["outcome"] == "better" and payload["review"]["in_doubt"] is True and IN_DOUBT in page
+    # The judge's marks still decide the verdict. On the settled tasks people agree with it, so they don't doubt it.
+    assert payload["outcome"] == "better" and payload["review"]["not_confirmed_yet"] is True
+    assert payload["review"]["in_doubt"] is False and IN_DOUBT not in page
+    notice = "People left 9 answers open, so their marks can't confirm this result yet. Mark those answers first."
+    assert page.index(notice) < page.index("solved more of these tasks")
     assert "the answers that people left open decide whether model-a or model-b is ahead" in page
     assert "ahead of" not in page
 
@@ -511,8 +516,30 @@ def test_marks_that_put_the_result_in_doubt_are_said_at_the_top(sixty, tmp_path,
 def test_a_lead_that_only_people_see_is_doubt_too(interval, doubt):
     row = {"a": "run_a1", "b": "run_b1", "order_changed": False, "interval": interval}
     verdict = {"pairs": [{"a": "run_a1", "b": "run_b1", "result": "tied"}]}
-    assert _in_doubt({"tasks_marked": 50, "pairs": [row]}, verdict) is doubt
-    assert _in_doubt({"tasks_marked": 19, "pairs": [row]}, verdict) is False
+    assert _doubt({"tasks_marked": 50, "pairs": [row]}, verdict)["in_doubt"] is doubt
+    assert _doubt({"tasks_marked": 19, "pairs": [row]}, verdict)["in_doubt"] is False
+
+
+SURE, OTHER, OPEN = [0.02, 0.3], [-0.3, -0.02], [-0.1, 0.4]
+
+
+@pytest.mark.parametrize(("result", "both_ends", "settled", "expected"), [
+    pytest.param("better", (None, OPEN), (False, SURE), "not_confirmed_yet", id="only-the-open-answers-make-it-vague"),
+    pytest.param("better", (False, OPEN), (False, SURE), "not_confirmed_yet", id="the-same-with-one-leader"),
+    pytest.param("better", (False, OPEN), (False, OPEN), "in_doubt", id="chance-on-the-settled-tasks-too"),
+    pytest.param("better", (None, OPEN), (True, OTHER), "in_doubt", id="another-model-on-the-settled-tasks"),
+    pytest.param("better", (True, OTHER), (False, SURE), "in_doubt", id="another-model-at-both-ends"),
+    pytest.param("better", (False, SURE), (False, SURE), None, id="holds-at-both-ends"),
+    pytest.param("tied", (False, SURE), (False, OPEN), "in_doubt", id="a-lead-at-both-ends"),
+    pytest.param("tied", (None, OPEN), (False, OPEN), None, id="vague-and-no-lead"),
+])
+def test_open_answers_are_no_doubt_about_the_verdict(result, both_ends, settled, expected):
+    def row(changed, interval):
+        return {"order_changed": changed, "interval": interval}
+
+    pair = {"a": "run_a1", "b": "run_b1", **row(*both_ends), "without_open_tasks": row(*settled)}
+    found = _doubt({"tasks_marked": 50, "pairs": [pair]}, {"pairs": [{"a": "run_a1", "b": "run_b1", "result": result}]})
+    assert found == {name: name == expected for name in ("in_doubt", "not_confirmed_yet")}
 
 
 def test_below_20_marked_tasks_nothing_is_said_about_how_sure_it_is(sixty, tmp_path):

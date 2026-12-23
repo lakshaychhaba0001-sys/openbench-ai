@@ -152,7 +152,7 @@ def verdict_report(
         analysis_seed=analysis_seed, details=details,
     )
     if checked:
-        checked["in_doubt"] = _in_doubt(checked["corrected_rates"], payload)
+        checked.update(_doubt(checked["corrected_rates"], payload))
     order = [m["arm_id"] for m in payload["models"]]
     by_id = {a.arm_id: a for a in arms}
     parameters = {
@@ -534,39 +534,58 @@ def _load_review(
             "judge_check": check, "corrected_rates": corrected, "warnings": warnings,
         }
         # Everything the report prints is read once here, so that a damaged file fails now.
-        trial = {"judges": judges, "metric": metric, "review": {**review, "in_doubt": True}}
+        trial = {"judges": judges, "metric": metric, "review": {**review, "in_doubt": True, "not_confirmed_yet": False}}
         names = {arm_id: arm_id for arm_id in arm_ids}
         _judge_blocks(trial, names)
         _judge_details(trial, names)
         if corrected is not None:
             for a, b in combinations(sorted(here), 2):
-                _in_doubt(corrected, {"pairs": [{"a": a, "b": b, "result": ""}]})
+                _doubt(corrected, {"pairs": [{"a": a, "b": b, "result": ""}]})
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ConfigurationError(f"{target} is a damaged review report ({type(exc).__name__}: {exc}).") from exc
     return review
 
 
-def _in_doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> bool:
-    """Whether people's marks no longer support what the verdict says about some pair.
+def _doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> dict[str, bool]:
+    """Whether people's marks speak against what the verdict says about some pair, or only can't confirm it.
 
-    That is so when they put another model ahead, when a "better" could be chance after the
+    They speak against it when they put another model ahead, when a "better" could be chance after the
     correction, or when a pair that isn't "better" shows a lead that chance doesn't explain. With
     very few marked tasks nobody can say, and the judge section warns about that instead.
+
+    Answers that people left open make the correction vague. If a "better" could be chance only for that
+    reason, and not on the tasks that people settled, it is ``not_confirmed_yet`` and not ``in_doubt``.
     """
+    found = {"in_doubt": False, "not_confirmed_yet": False}
     if not corrected or corrected["tasks_marked"] < FEW_TASKS:
-        return False
+        return found
     after = {(q["a"], q["b"]): q for q in corrected["pairs"]}
     for pair in payload["pairs"]:
         if pair.get("gaps_decide"):
             continue  # held back for missing marks, which the correction doesn't have either
         row = after[pair["a"], pair["b"]]
-        if row["order_changed"]:
-            return True
-        if row["interval"] is not None:
-            low, high = row["interval"]
-            if (low > 0 or high < 0) != (pair["result"] == "better"):
-                return True
-    return False
+        better = pair["result"] == "better"
+        if not _contradicts(row, better):
+            continue
+        settled = row.get("without_open_tasks")
+        vague = settled is not None and better and not row["order_changed"] and not _contradicts(settled, better)
+        found["not_confirmed_yet" if vague else "in_doubt"] = True
+    return {**found, "not_confirmed_yet": found["not_confirmed_yet"] and not found["in_doubt"]}
+
+
+def _contradicts(row: Mapping[str, Any], better: bool) -> bool:
+    if row["order_changed"]:
+        return True
+    if row["interval"] is None:
+        return False
+    low, high = row["interval"]
+    return bool((low > 0 or high < 0) != better)
+
+
+def _not_confirmed_sentence(corrected: Mapping[str, Any]) -> str:
+    answers = sum(model["open_answers"] for model in corrected["models"])
+    count, those = ("1 answer", "that answer") if answers == 1 else (f"{answers:,} answers", "those answers")
+    return f"People left {count} open, so their marks can't confirm this result yet. Mark {those} first."
 
 
 def _mismatch(review: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> list[dict[str, str]]:
@@ -654,6 +673,8 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if p["review"] and p["review"]["in_doubt"]:
         out.append(("banner", "People checked the judge, and their marks put this result in doubt. Read "
                               "\"How the judge was checked\" before you rely on it."))
+    elif p["review"] and p["review"].get("not_confirmed_yet"):
+        out.append(("banner", _not_confirmed_sentence(p["review"]["corrected_rates"])))
     if p.get("people") and (unfinished := unfinished_sentence(p["people"])):
         out.append(("banner", unfinished))
     out.append(("verdict", *describe(p)))
@@ -929,7 +950,7 @@ def _judge_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
         out.append(("table", ["Model", "Solved, by the judge", "Solved, corrected",
                               f"{100 * corrected['confidence_level']:g}% interval"],
                     _corrected_rows(corrected, names), {1, 2, 3}))
-        if p["review"]["in_doubt"]:
+        if p["review"]["in_doubt"] or p["review"].get("not_confirmed_yet"):
             # The first sentences repeat the table, one for each model. The others compare the models.
             out.append(("text", " ".join(_with_names(corrected["sentences"][len(corrected["models"]):], names))))
         elif corrected["unavailable_reason"]:

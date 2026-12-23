@@ -746,7 +746,8 @@
           "corrected_range": null,
           "ahead_corrected": "run_b1",
           "order_changed": false,
-          "open_answers_decide": false
+          "open_answers_decide": false,
+          "without_open_tasks": null
         }
       ],
       "order_changed": false,
@@ -796,7 +797,8 @@
         "message": "People and the judge differ on only 3 marked task(s) for model-b, so its interval may be too narrow."
       }
     ],
-    "in_doubt": false
+    "in_doubt": false,
+    "not_confirmed_yet": false
   },
   "provenance": {
     "openbench_version": "0.6.0",

@@ -342,6 +342,9 @@ def test_open_answers_give_a_range_worked_out_by_hand():
     pair = result["pairs"][0]
     assert pair["corrected_range"] == pytest.approx([0.05 - 0.85, 0.3 - 0.85])
     assert pair["ahead_corrected"] == "a" and pair["open_answers_decide"] is False
+    settled = corrected_rates(judge, people, not_asked=["t3"], **RANDOM)["pairs"][0]
+    assert pair["without_open_tasks"] == {name: settled[name] for name in ("corrected_difference", "interval", "order_changed")}
+    assert settled["without_open_tasks"] is None
     assert (result["tasks_marked"], result["left_out"]["tasks_with_open_answers"]) == (3, 1)
     assert "b: 80.0% solved by the judge's marks, 5.0% to 30.0% after the correction" in result["sentences"][1]
     assert "After the correction, a is 55.0 to 80.0 percentage points ahead of b" in result["sentences"][2]
@@ -392,6 +395,27 @@ def test_open_answers_that_decide_who_is_ahead_name_no_leader():
                            "b minus a is between -10.0 and +10.0 percentage points (95% interval ")
     assert not any("ahead of b" in s and "a is" in s for s in result["sentences"])
     assert ac["ahead_corrected"] == "c"
+
+
+def test_a_range_only_where_the_two_models_have_open_answers():
+    """Only c has some, so the difference between a and b is one number."""
+    judge = {arm: judged(60, k) for k, arm in enumerate("abc")}
+    people = {arm: dict(list(row.items())[:30]) for arm, row in judge.items()}
+    people["a"]["t003"] = 1.0 - people["a"]["t003"]
+    people["c"]["t005"] = None
+    result = corrected_rates(judge, people, **RANDOM)
+    ab, ac = (next(s for s in result["sentences"] if f"ahead of {y}" in s and f"{x} is" in s or f"ahead of {x}" in s and f"{y} is" in s)
+              for x, y in ("ab", "ac"))
+    assert " to " not in ab.split(" percentage points")[0] and " to " in ac.split(" percentage points")[0]
+
+
+def test_open_answers_are_named_with_their_models():
+    judge = {arm: {f"t{i:03d}": float(i % 5 > 0) for i in range(100)} for arm in "abc"}
+    people = {arm: {t: v for t, v in list(row.items())[:50]} for arm, row in judge.items()}
+    for i in range(10, 20):
+        people["b"][f"t{i:03d}"] = None
+    people["c"]["t010"] = None
+    result = corrected_rates(judge, people, **RANDOM)
     message = next(w["message"] for w in result["warnings"] if w["code"] == "answers_left_open")
     assert message == ("People left 10 answers of b open and 1 of c. So the corrected rates are given as a range: with all "
                        "of these answers solved, and with none.")
