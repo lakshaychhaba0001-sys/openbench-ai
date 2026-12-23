@@ -145,12 +145,16 @@ set a limit in your account at the provider too.
   models with your key, which costs nothing. If a provider shows its list to anyone, the first task tells,
   and nothing more is sent.
 - **The same command again asks only for what is missing.** See the next section.
+- **Ctrl+C stops it and keeps the answers.** Press it once. Answers on their way are waited for, and the
+  command says what is stored and how to go on. That is the same command, or with `--repetitions` or
+  `--fresh` first an `openbench runs resume` line. A second Ctrl+C doesn't wait.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Every model answered every task, and there is a verdict. "Not settled yet" is a verdict too |
 | 1 | Something is incomplete: a model missed answers, or there is no verdict |
 | 2 | Refused before anything was sent |
+| 130 | You stopped it with Ctrl+C |
 
 Every run is stored as usual. At the end, the command prints the `openbench verdict` line that makes
 the same report again without asking a model.

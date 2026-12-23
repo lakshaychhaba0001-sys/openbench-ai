@@ -426,6 +426,33 @@ def test_openai_without_an_endpoint_is_openai(shop):
     assert "openai_compatible/m: the tasks, at https://api.openai.com/v1" in "\n".join(plan_suite(test).lines())
 
 
+def test_no_key_goes_to_another_service(shop, monkeypatch, capsys):
+    """Every model has its own key. OpenAI's usual key is only for OpenAI, or a server on this computer."""
+    from openbench.suite import make_provider
+
+    monkeypatch.setenv("OPENAI_API_KEY", "for-openai")
+    models = [
+        {"id": "o", "provider": "openai", "model": "m"},
+        {"id": "own", "provider": "openai_compatible", "model": "m2", "endpoint": "https://two.example/v1",
+         "api_key_env": "SECOND_KEY"},
+        {"id": "none", "provider": "openai_compatible", "model": "m3", "endpoint": "https://three.example/v1"},
+        {"id": "here", "provider": "openai_compatible", "model": "m4", "endpoint": "http://localhost:1234/v1"},
+    ]
+    judge = {"provider": "openai_compatible", "model": "j", "endpoint": "https://judge.example/v1"}
+    named = open_suite(suite_file(models=models, judge={**judge, "api_key_env": "JUDGE_KEY"}, baseline=None, pricing_file=None))
+    assert {m.id: getattr(make_provider(named, m), "_api_key_env") for m in named.models} == {  # noqa: B009
+        "o": "OPENAI_API_KEY", "own": "SECOND_KEY", "none": None, "here": "OPENAI_API_KEY",
+    }
+    assert named.suite.judge["api_key_env"] == "JUDGE_KEY"
+    notes = [line for line in plan_suite(named).warnings if "names none" in line]
+    assert len(notes) == 1 and notes[0].startswith("none gets no API key, because the file names none for three.example.")
+    suite_file(models=models, judge=judge, baseline=None, pricing_file=None)
+    code, err = run_suite(capsys, "--dry-run")
+    assert code == 2 and "the key in OPENAI_API_KEY would go to judge.example" in err
+    monkeypatch.delenv("OPENAI_API_KEY")
+    open_suite("s.json")  # without that key, nothing can go wrong
+
+
 def test_the_first_lines_name_the_test_and_no_fingerprint(shop, capsys):
     suite_file()
     _, err = run_suite(capsys)

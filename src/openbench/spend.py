@@ -128,9 +128,9 @@ def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
     known = complete and len(currencies) == 1
     return {
         "judge_calls": calls,
-        "judge_calls_cached": cached,
         "judge_cost": round(math.fsum(amounts), _MONEY_DECIMALS) if known else None,
         "judge_currency": currencies.pop() if known else None,
+        **({"judge_calls_cached": cached} if cached else {}),
     }
 
 

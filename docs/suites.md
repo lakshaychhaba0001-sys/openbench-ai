@@ -1,6 +1,6 @@
-# Tests you can repeat: the suite file
+# Tests you can repeat
 
-A **suite** is one test kept in a file: which tasks, which models, how the answers are marked and
+Keep a test in a file: which tasks, which models, how the answers are marked and
 which gap matters to you. Run the file today and again next month, and it is the same test both
 times.
 
@@ -12,11 +12,11 @@ To compare models just once, [`openbench pick`](pick.md) does the same without a
 
 ## Write the file
 
-Put the suite file next to your tasks:
+Put the test file next to your tasks:
 
 ```text
 support/
-  support.json          the suite file
+  support.json          the test file
   prices.json           your prices
   my_tasks/             the tasks, as text files
 ```
@@ -51,9 +51,14 @@ Each model has an `id` (your short name for it), a `provider` and a `model`. It 
 `model_version`, an `endpoint` and an `api_key_env`. A model of the provider `mock` can have a
 `mock_error_rate` from 0 to 1, the share of answers it gets wrong, to try out a suite for free.
 
-- **Paths are read from the suite file's folder**, wherever you start the command.
+- **Paths are read from the test file's folder**, wherever you start the command.
 - **A key never goes in the file.** `api_key_env` holds the name of the environment variable that
   has the key.
+- **`openai` without an `endpoint` is OpenAI itself**, for the models and for the judge.
+  `openai_compatible` without one is a server on your computer.
+- **Each service gets only its own key.** The key in `OPENAI_API_KEY` goes to OpenAI or to a server
+  on your computer, and nowhere else by itself. For another service, name its variable in
+  `api_key_env`. Without that, a model there gets no key, and a judge there is refused.
 - **A field that isn't in the table is an error**, so a typing mistake can't change the test
   without a word.
 - A setting that a provider would ignore, such as a system prompt for Ollama, is an error too.
@@ -71,12 +76,38 @@ openbench suite run support/support.json
 
 The dry run shows the number of requests and judge calls, the highest cost at your prices, and who
 gets your tasks. It sends nothing. A real run shows the same plan first, and stops before the first
-request if the cost could pass `max_cost`.
+request if the cost could pass `max_cost`. If a model or judge that isn't on your computer has no
+price, it asks "Go on? (y/n)" first. `--yes` skips the question, and a script is never asked.
+
+At the end, one line says what the run really cost at your prices, and how much of `max_cost` that
+is. Marks that come from the judge's cache aren't in it, because nothing was paid for them.
 
 If one model fails, the others still run. The command then names it and exits with code 1. You can
 finish its run with `openbench runs resume RUN`.
 
-**Every run asks the models again.** A stored answer can't show that a model has changed. While you
+### Stop it and go on later
+
+Press Ctrl+C once. No more requests are sent, answers that are on their way are waited for, and
+everything is stored:
+
+```text
+Stopped. What is stored: current (12 of 12 answered), candidate (7 of 12 answered, 0 marked).
+To go on without paying for them again: openbench suite run support/support.json
+```
+
+The same command then asks only for what is missing. It says so first, with the time of the stopped
+run. A run that reached `max_cost`, or whose judge or key failed, is finished the same way. For a
+higher `max_cost`, change it in the file. What was used before still counts.
+
+- `--restart` asks everything again instead. **Use it in scheduled jobs that keep their
+  `experiments/` folder**, so that a job never goes on with the answers of an older one.
+- Press Ctrl+C twice to stop without waiting. The answers on their way are then lost, and you may
+  still pay for them.
+- After a crash or a power cut, complete models are kept. The model that was being asked starts again.
+
+### Every run is a new test
+
+**A run that ended asks the models again next time.** A stored answer can't show that a model has changed. While you
 are still writing your tasks, `--use-cache` takes the answers that an earlier run with
 `--use-cache` stored. That works with one repetition only. The judge's marks are always taken from its own cache when it has marked the
 very same answer before, so equal answers get equal marks.
@@ -85,7 +116,8 @@ very same answer before, so equal answers get equal marks.
 | --- | --- |
 | 0 | Every model answered every task |
 | 1 | Some answers are missing |
-| 2 | Something is wrong with the file, the tasks or the limit. Nothing was sent |
+| 2 | Something is wrong with the file, the tasks, a key or the limit, or you said no. No task was sent |
+| 130 | You stopped it with Ctrl+C |
 
 ## Read the report
 
@@ -96,6 +128,9 @@ openbench suite report support/support.json --output report.html
 It is the report of [`openbench verdict`](verdict.md) for the models of the last run, with the gap
 from the file. It can also be Markdown or JSON. The runs are looked up in `experiments/` in the
 current folder, so start both commands in the same place or give both the same `--experiments-dir`.
+
+`--output` replaces a page that this command made. Any other file is refused, unless you add
+`--overwrite`. The test file, your prices and your tasks are never replaced.
 
 To add [people's marks](checking_the_judge.md), take the run IDs from the report and use
 `openbench verdict --review`.
@@ -209,3 +244,8 @@ print(" ".join(suite_report(test, manager)["sentences"]))
 `suite_runs(test, manager)` gives the run ID of each model in the last run (`arms`), the models that
 have none (`missing`) and the runs that don't match (`not_matching`). The JSON report has the same
 in its `suite` block. `suite_check(test, manager)` gives the result of the check as data.
+
+`stopped = stopped_suite(test, manager)` is the last run if it was stopped, or `None`. Give it to
+both `plan_suite(test, stopped=stopped)` and `run_suite(..., stopped=stopped)` to finish it. In
+Python, Ctrl+C raises `KeyboardInterrupt` as usual, unless the run is inside
+`with openbench.interrupt.finish_on_ctrl_c():`.

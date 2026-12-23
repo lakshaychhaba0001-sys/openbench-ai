@@ -285,7 +285,7 @@ def test_a_run_that_was_cut_short_can_be_finished(capsys):
 def test_a_comparison_within_its_limit_says_what_it_used(capsys):
     folder(3)
     assert limited(limit=100, models=["fake=good", "fake=bad"]) == 0
-    assert "\n0.66 of 100.0 USD used.\n" in capsys.readouterr().err  # 6 answers of 110 tokens
+    assert "\nThis run cost about 0.66 USD of your limit of 100.0 USD.\n" in capsys.readouterr().err  # 6 answers of 110 tokens
 
 
 def test_a_limit_in_the_execution_settings_counts_too():

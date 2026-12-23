@@ -282,7 +282,7 @@ def test_the_total_counts_only_what_is_asked_now(capsys):
     assert "Together now" in out
     # The limit is about the new money too. The stored answers of the others cost ten times that.
     assert pick(*FAST, *words, "--max-cost", "1", models=THREE) == 0
-    assert "0.9 of 1.0 USD used." in capsys.readouterr().err
+    assert "This run cost about 0.9 USD of your limit of 1.0 USD." in capsys.readouterr().err
     # With everything stored there is nothing to spend, whatever the limit is.
     assert pick(*FAST, *words, "--max-cost", "0", models=THREE) == 0
 

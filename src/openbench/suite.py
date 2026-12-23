@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -27,9 +28,16 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from openbench.exceptions import ConfigurationError
-from openbench.judging import CHECKLIST_METRICS, DEFAULT_JUDGE_PROVIDER, judge_metrics, with_judge
+from openbench.judging import (
+    CHECKLIST_METRICS,
+    DEFAULT_JUDGE_PROVIDER,
+    endpoint_for,
+    judge_metrics,
+    with_judge,
+)
 from openbench.lineage import record_content_hashes
 
 if TYPE_CHECKING:
@@ -291,17 +299,24 @@ def _parse_model(data: Any, place: str) -> SuiteModel:
     return SuiteModel(
         id=model_id, provider=provider, model=read.text("model"), mock_error_rate=error_rate,
         model_version=read.optional_text("model_version") or "1.0",
-        endpoint=read.optional_text("endpoint") or _endpoint_of(given),
+        endpoint=endpoint_for(given, read.optional_text("endpoint")),
         api_key_env=read.variable("api_key_env"),
     )
 
 
-def _endpoint_of(provider: str) -> str | None:
-    """``openai`` without an endpoint is OpenAI itself, as in ``openbench pick``. The other names of
-    that provider mean a server on this computer."""
-    from openbench.commands.pick import _OPENAI
+def _usual_key_goes_elsewhere(provider: str, endpoint: str | None) -> str | None:
+    """The provider's usual key variable, if ``endpoint`` is a service that this key isn't for."""
+    from openbench.cli import (
+        _DEFAULT_KEY_HOSTS_BY_PROVIDER,
+        _DEFAULT_KEY_VARIABLE_HOSTS,
+        _default_api_key_env,
+    )
 
-    return _OPENAI if provider.lower() == "openai" else None
+    variable = _default_api_key_env(provider)
+    host = (urlparse(endpoint).hostname or "").lower() if endpoint else ""
+    if not variable or not host or host in _DEFAULT_KEY_HOSTS_BY_PROVIDER.get(provider, _DEFAULT_KEY_VARIABLE_HOSTS):
+        return None
+    return variable
 
 
 def _provider_name(name: str, place: str) -> str:
@@ -355,11 +370,16 @@ def _parse_judge(value: Any, path: Path) -> dict[str, Any]:
     given = read.optional_text("provider") or DEFAULT_JUDGE_PROVIDER
     judge["provider"] = _provider_name(given, read.place)
     if "endpoint" in judge:
-        judge["endpoint"] = read.text("endpoint")
-    elif _endpoint_of(given):
-        judge["endpoint"] = _endpoint_of(given)
+        read.text("endpoint")
+    endpoint = endpoint_for(given, judge.get("endpoint"))
+    if endpoint:
+        judge["endpoint"] = endpoint
     if "api_key_env" in judge:
         judge["api_key_env"] = read.variable("api_key_env")
+    else:
+        usual = _usual_key_goes_elsewhere(judge["provider"], endpoint)
+        if usual and os.environ.get(usual):
+            read.fail("api_key_env", f"is needed: without it, the key in {usual} would go to {urlparse(str(endpoint)).hostname}")
     if "cache_dir" in judge:
         judge["cache_dir"] = str(path.parent / read.text("cache_dir"))
     return judge
@@ -647,7 +667,13 @@ def plan_suite(
         max_cost=suite.max_cost,
         earlier=stopped.models if stopped else (),
     )
-    return replace(plan, fresh_option="--restart")
+    without_key = tuple(
+        f"{model.id} gets no API key, because the file names none for {urlparse(str(model.endpoint)).hostname}. "
+        "If that service needs one, add api_key_env."
+        for model in suite.models
+        if not model.api_key_env and _usual_key_goes_elsewhere(model.provider, model.endpoint)
+    )
+    return replace(plan, fresh_option="--restart", warnings=(*plan.warnings, *without_key))
 
 
 def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float = 30.0) -> BaseModelAdapter:
@@ -661,6 +687,8 @@ def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float 
     from openbench.cli import _instantiate_provider_from_args_or_profile
 
     settings = {"api_key_env": model.api_key_env, "system_prompt": test.system_prompt}
+    # The usual key is for the provider's own service. Another address gets a key only if the file names it.
+    no_key = {"api_key_env": None} if _usual_key_goes_elsewhere(model.provider, model.endpoint) else {}
     provider: BaseModelAdapter = _instantiate_provider_from_args_or_profile(
         provider_name=model.provider, model_name=model.model, model_version=model.model_version,
         endpoint=model.endpoint,
@@ -668,7 +696,7 @@ def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float 
             temperature=test.suite.temperature, max_tokens=test.suite.max_tokens, seed=test.suite.seed
         ),
         timeout_seconds=timeout_seconds,
-        extra_prov_cfg={key: value for key, value in settings.items() if value is not None},
+        extra_prov_cfg={**no_key, **{key: value for key, value in settings.items() if value is not None}},
     )
     if model.mock_error_rate is not None and isinstance(provider, MockModelProvider):
         provider = MockModelProvider(

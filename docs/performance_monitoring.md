@@ -190,9 +190,18 @@ What the limit can't promise:
 - **The first requests of a model that counts far more prompt tokens than expected** can go over by the difference. Later ones allow for it.
 - **The prices are yours.** If one is too low, the limit is too high by as much.
 - **A judge without prices** in the run's currency [isn't limited](#the-judge-is-part-of-the-ceiling).
-- **A run that ends before it is stored** leaves no record of what it used. That happens with Ctrl+C, a crash, or a judge that fails on every answer. The same command starts counting at 0 again.
+- **A run that ends before it is stored** leaves no record of what it used. That happens with a crash, or a judge that fails on every answer. The same command starts counting at 0 again. After Ctrl+C a run is stored, with what it used.
+- **After a second Ctrl+C with parallel requests,** those on their way aren't counted.
 
 ### 3. Read the cost after the run
+
+`run`, `pick` and `suite run` end with one line, whenever there are prices:
+
+```text
+This run cost about 0.036 USD of your limit of 5 USD.
+```
+
+It counts what was really sent, for the model and the judge. Answers and marks from a cache aren't in it, because nothing was paid for them. Failed tries count at the most they can cost, and the line says how much of the amount that is.
 
 `openbench runs show RUN_ID` prints the token totals and the estimate the run recorded ([section 5](#5-viewing-tokens-and-cost-for-a-stored-run)):
 
