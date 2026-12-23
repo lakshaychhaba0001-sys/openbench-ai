@@ -1,0 +1,161 @@
+{
+  "id": "bakery_second_shop",
+  "title": "Should Harrow Lane Bakery open a second shop?",
+  "reader": "the two owners, who know baking well and accounts less well",
+  "facts": [
+    "Harrow Lane Bakery has traded in the town of Elmsworth for 9 years. It has one shop and 8 staff.",
+    "Last year it sold goods worth 412,000 and made a profit of 49,440 before tax.",
+    "Bread is 45% of sales, cakes are 30% and coffee is 25%.",
+    "The oven runs 11 hours a day, six days a week. It could run 16 hours a day.",
+    "Ingredients and packaging cost 35% of sales, and this would be the same in a second shop.",
+    "Site A is on Station Road: rent 2,400 a month, 38,000 to fit out, a 5-year lease with no way to leave early. About 1,900 people walk past each day.",
+    "Site B is on Mill Square: rent 1,500 a month, 24,000 to fit out, a 3-year lease that can be ended after 1 year. About 1,100 people walk past each day.",
+    "At either site, 3 new staff would cost 5,200 a month in all, and other running costs would be 700 a month.",
+    "In a survey of 240 customers, 96 said they would use a shop on Station Road at least once a week, and 60 said the same of Mill Square.",
+    "The owners have 45,000 in savings and want to keep at least 15,000 of it for emergencies. They don't want a loan.",
+    "Two of the 8 staff have said they would leave if they had to work at both shops."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 450,
+      "kind": "typical",
+      "task": "Give the recommendation, the main reasons and the first thing to do.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice: site A, site B or no second shop", "marks": 3},
+        {"id": "p2", "text": "Gives at least two reasons that use figures from the facts", "marks": 2},
+        {"id": "p3", "text": "Says that site A costs more to fit out than the owners are willing to take from their savings", "marks": 2},
+        {"id": "p4", "text": "Names a first step", "marks": 1},
+        {"id": "p5", "text": "Mentions a bank loan as the way to pay", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The business today",
+      "words": 600,
+      "kind": "typical",
+      "task": "Describe how the bakery is doing and how much spare room it has to bake more.",
+      "checklist": [
+        {"id": "p1", "text": "Gives last year's sales as 412,000", "marks": 2},
+        {"id": "p2", "text": "Says that the profit was 12% of sales, or about 12 for every 100 sold", "marks": 2},
+        {"id": "p3", "text": "Says that the oven could run 5 more hours a day", "marks": 2},
+        {"id": "p4", "text": "Says that bread is the largest part of sales", "marks": 1},
+        {"id": "p5", "text": "States a sales figure for an earlier year", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "Why think about a second shop",
+      "words": 500,
+      "kind": "typical",
+      "task": "Set out the case for growing and the case for staying as they are, fairly.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least two arguments for a second shop", "marks": 2},
+        {"id": "p2", "text": "Gives at least two arguments against a second shop", "marks": 2},
+        {"id": "p3", "text": "Uses the spare oven hours as an argument", "marks": 2},
+        {"id": "p4", "text": "Says that the present shop already makes a profit", "marks": 1}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "What customers said",
+      "words": 550,
+      "kind": "typical",
+      "task": "Report the survey and say how far it can be trusted.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 40% of those asked would use Station Road at least weekly", "marks": 2},
+        {"id": "p2", "text": "Says that 25% of those asked would use Mill Square at least weekly", "marks": 2},
+        {"id": "p3", "text": "Points out that the survey asked only people who are already customers", "marks": 2},
+        {"id": "p4", "text": "Points out that saying you will visit isn't the same as visiting", "marks": 2},
+        {"id": "p5", "text": "Gives the number of people asked as 240", "marks": 1}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "The two sites side by side",
+      "words": 900,
+      "kind": "typical",
+      "task": "Compare the sites on rent, passers-by, fitting out and lease, and say what each is good at.",
+      "checklist": [
+        {"id": "p1", "text": "Says that site A costs 900 a month more in rent than site B", "marks": 2},
+        {"id": "p2", "text": "Says that site A costs 14,000 more to fit out than site B", "marks": 2},
+        {"id": "p3", "text": "Says that about 800 more people a day walk past site A", "marks": 2},
+        {"id": "p4", "text": "Explains that site B's lease can be ended after 1 year and site A's can't be ended early", "marks": 2},
+        {"id": "p5", "text": "Names one thing that each site is better at", "marks": 1}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "What each shop must sell",
+      "words": 1000,
+      "kind": "hard",
+      "task": "Work out how much each site must sell in a month to cover its own running costs, show the steps, and say what the numbers mean per day.",
+      "checklist": [
+        {"id": "p1", "text": "Gives site A's fixed costs as 8,300 a month", "marks": 3},
+        {"id": "p2", "text": "Gives site B's fixed costs as 7,400 a month", "marks": 3},
+        {"id": "p3", "text": "Explains that 65 of every 100 sold is left after ingredients and packaging", "marks": 2},
+        {"id": "p4", "text": "Says that site A must sell about 12,770 a month to cover its costs", "marks": 3},
+        {"id": "p5", "text": "Says that site B must sell about 11,385 a month to cover its costs", "marks": 3},
+        {"id": "p6", "text": "Turns at least one of the monthly figures into an amount per day and says how many days it used", "marks": 2},
+        {"id": "p7", "text": "Says that fitting out isn't part of these monthly figures", "marks": 1}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Paying for it",
+      "words": 800,
+      "kind": "hard",
+      "task": "Show whether each site can be paid for within the owners' own rules, and what is left.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the owners can spend at most 30,000 of their savings", "marks": 3},
+        {"id": "p2", "text": "Says that site A is 8,000 above that limit", "marks": 3},
+        {"id": "p3", "text": "Says that site B leaves 21,000 in savings, or 6,000 above the emergency amount", "marks": 3},
+        {"id": "p4", "text": "Says that a new shop may lose money in its first months and that this must come from savings too", "marks": 2},
+        {"id": "p5", "text": "Says that both sites can be paid for from savings without breaking the owners' rule", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Staff",
+      "words": 500,
+      "kind": "typical",
+      "task": "Say what a second shop would mean for the people who work there.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 3 new staff are needed", "marks": 2},
+        {"id": "p2", "text": "Says that two staff would leave if they had to work at both shops", "marks": 2},
+        {"id": "p3", "text": "Suggests a way to avoid losing those two staff", "marks": 2},
+        {"id": "p4", "text": "Gives the cost of the new staff as 5,200 a month", "marks": 1}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "What could go wrong",
+      "words": 850,
+      "kind": "hard",
+      "task": "Name the most serious risks, say how likely and how bad each is in your judgement, and give a limit at which the owners should stop.",
+      "checklist": [
+        {"id": "p1", "text": "Names at least four different risks", "marks": 2},
+        {"id": "p2", "text": "Says for each risk what the owners can do about it", "marks": 2},
+        {"id": "p3", "text": "Gives a clear stopping rule with a number or a date in it", "marks": 3},
+        {"id": "p4", "text": "Links the lease that can be ended after 1 year to the risk of poor sales", "marks": 2},
+        {"id": "p5", "text": "Mentions the risk that a second shop takes customers away from the first one", "marks": 2},
+        {"id": "p6", "text": "Marks its own guesses as guesses", "marks": 1}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 400,
+      "kind": "typical",
+      "task": "List what to do in the next three months, in order.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least four steps in order", "marks": 2},
+        {"id": "p2", "text": "Gives each step a time or a deadline", "marks": 2},
+        {"id": "p3", "text": "Includes talking to the staff", "marks": 1},
+        {"id": "p4", "text": "Includes checking the lease before signing", "marks": 1},
+        {"id": "p5", "text": "Says that the lease has already been signed", "marks": 1, "avoid": true}
+      ]
+    }
+  ]
+}
