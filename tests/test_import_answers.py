@@ -107,6 +107,16 @@ def test_a_spreadsheet_export_reads_the_same(work, mark, newline) -> None:
     assert _answers(_read(work, text)) == {"a": {"refund": "yes"}}
 
 
+def test_old_mac_line_endings_and_a_very_long_header(work) -> None:
+    imported = _read(work, 'id;model;answer\rrefund;a;"one\rtwo"\rparcel;a;no\r')
+    assert _answers(imported) == {"a": {"refund": "one\rtwo", "parcel": "no"}}
+    assert "answers.csv, line 3: has 2 cells" in _problem(work, "id,model,answer\rrefund,a,x\rparcel,a\r")
+
+    assert _answers(_read(work, f"id,model,answer,{'x' * 200_000}\nrefund,a,yes,\n")) == {"a": {"refund": "yes"}}
+    too_long = f"id,model,answer,{'x' * (answer_import.MAX_ANSWER_CHARS + 1)}\nrefund,a,yes,\n"
+    assert "answers.csv, line 1: can't be read as CSV" in _problem(work, too_long)
+
+
 def test_columns_can_be_named_and_one_model_can_be_given(work) -> None:
     text = "nr,id,first,second\nrefund,1,A,B\nparcel,2,C,D\n"
     imported = _read(work, text, id_field="nr", answer_field="second", model_name="model-b")
@@ -229,6 +239,26 @@ def test_a_folder_and_a_missing_file_are_refused(work) -> None:
 # -- Promptfoo -----------------------------------------------------------------------------
 
 
+PROMPT_IDS = ("0123456789abcdef" * 4, "fedcba9876543210" * 4)
+
+
+def test_a_prompt_named_by_its_template_can_be_chosen(work) -> None:
+    """Without a label of its own, a prompt's label is the whole template, line breaks included."""
+    rows = [
+        _result(test, f"{number} {test}", prompt=label, promptId=PROMPT_IDS[number])
+        for test in range(3)
+        for number, label in enumerate(("Be kind.\n{{question}}", "{{question}}"))
+    ]
+    text = _export(*rows)
+    message = _problem(work, text, "promptfoo")
+    assert "'Be kind. {{question}}' (ID 0123456789ab), '{{question}}' (ID fedcba987654)" in message
+    assert message.count("a second answer") == 1, "one set-up mistake, one message"
+    for choice in ("Be kind. {{question}}", "Be kind.\n{{question}}", PROMPT_IDS[0], PROMPT_IDS[0][:12]):
+        imported = _read(work, text, "promptfoo", prompt_label=choice)
+        assert _answers(imported)["openai:chat:model-a"]["refund"] == "0 0"
+    assert "has no results for the prompt '0123'" in _problem(work, text, "promptfoo", prompt_label="0123")
+
+
 def _result(test: int, output, *, provider="openai:chat:model-a", label="", prompt="kind", question=None, **extra) -> dict:
     question = list(PROMPTS.values())[test] if question is None else question
     sent = json.dumps([{"role": "system", "content": "Be kind."}, {"role": "user", "content": question}])
@@ -262,6 +292,31 @@ def test_promptfoo_answers_are_matched_by_the_prompt(work, jsonl) -> None:
     assert item.latency_ms == 800
     assert item.token_usage == {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25}
     assert imported.response_sets[1].inference_config["import"]["provider_id"] == "ollama:chat:llama3.2:3b"
+
+
+@pytest.mark.parametrize("jsonl", [False, True])
+def test_a_file_shaped_like_a_real_export(work, jsonl) -> None:
+    """Invented content in the shape that Promptfoo 0.128.0 writes, with a failed check and a failed request."""
+    text = (Path(__file__).parent / "data/promptfoo/results.json").read_text(encoding="utf-8")
+    if jsonl:
+        text = _lines(*json.loads(text)["results"]["results"])
+    imported = _read(work, text, "promptfoo")
+    assert _answers(imported) == {
+        "own tool": {"refund": "Please contact your bank.", "shoes": '{"returns": true, "days": 30}'},
+        "example:shop-model": {
+            "refund": "Sorry! We will return the second payment.",
+            "parcel": "It left our warehouse on Monday.",
+            "shoes": "Yes, within 30 days.",
+        },
+    }
+    assert len(imported.notes) == 1 and "'own tool': 1 task(s) without an answer in the file: 'parcel'" in imported.notes[0]
+    item = imported.response_sets[1].response_item_map["refund"]
+    assert (item.latency_ms, item.token_usage["prompt_tokens"], item.token_usage["completion_tokens"]) == (640, 24, 9)
+
+
+def test_repeated_promptfoo_tests_are_refused_with_the_reason(work) -> None:
+    text = _export(_result(0, "x", repeatIndex=0), _result(1, "y", repeatIndex=1, question=PROMPTS["refund"]))
+    assert "run Promptfoo without --repeat" in _problem(work, text, "promptfoo")
 
 
 def test_a_jsonl_export_with_one_row(work) -> None:
@@ -304,7 +359,8 @@ def test_failed_and_cached_promptfoo_rows(work) -> None:
 
 def test_one_of_several_promptfoo_prompts(work) -> None:
     text = _export(_result(0, "x"), _result(0, "y", prompt="strict"))
-    assert "Choose one with --prompt: 'kind', 'strict'" in _problem(work, text, "promptfoo")
+    message = _problem(work, text, "promptfoo")
+    assert "Choose one with --prompt, by its label or its ID: 'kind', 'strict'" in message
     assert _answers(_read(work, text, "promptfoo", prompt_label="strict")) == {"openai:chat:model-a": {"refund": "y"}}
     assert "It has: 'kind', 'strict'" in _problem(work, text, "promptfoo", prompt_label="none")
 

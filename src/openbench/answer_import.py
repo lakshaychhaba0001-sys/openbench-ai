@@ -53,6 +53,8 @@ MODEL_FIELDS = ("model", "model_name")
 ANSWER_FIELDS = ("answer", "response", "output")
 
 _MAX_SHOWN = 5
+#: Promptfoo's prompt IDs are long hashes. This many characters are shown and enough to name one.
+_PROMPT_ID_CHARS = 12
 _MAX_PROBLEMS = 10
 
 
@@ -69,8 +71,10 @@ class _Row:
     named: str = ""
     #: Texts that should hold the task's prompt, if the file has any.
     prompts: tuple[str, ...] = ()
-    #: Which of the file's prompts was used (Promptfoo only).
-    prompt_label: str | None = None
+    #: Which of the file's prompts was used, as it can be given to ``--prompt`` (Promptfoo only).
+    prompt_name: str | None = None
+    #: From a test that Promptfoo ran more than once (``--repeat``).
+    repeated: bool = False
     latency_ms: float | None = None
     token_usage: dict[str, int] | None = None
     details: dict[str, str] = field(default_factory=dict)
@@ -171,8 +175,9 @@ def _json_lines(text: str, problems: _Problems) -> Iterator[tuple[str, dict[str,
         yield where, row
 
 
-def _delimiter(header: str, id_field: str | None) -> str:
+def _delimiter(text: str, id_field: str | None) -> str:
     """The mark between the cells: the one with which the header has the column of task IDs."""
+    header = io.StringIO(text.lstrip("\r\n"), newline="").readline().rstrip("\r\n")
     for mark in ",;\t":
         cells = [cell.strip() for cell in next(csv.reader([header], delimiter=mark), [])]
         if id_field in cells if id_field is not None else any(_field_key(cell) in ID_FIELDS for cell in cells):
@@ -182,16 +187,16 @@ def _delimiter(header: str, id_field: str | None) -> str:
 
 def _csv_rows(text: str, path: Path, id_field: str | None) -> tuple[list[str], list[tuple[str, dict[str, Any]]]]:
     """Return the header and the rows. Commas, semicolons and tabs are told apart by the header."""
-    delimiter = _delimiter(text.lstrip("\r\n").split("\n", 1)[0], id_field)
     rows: list[tuple[str, dict[str, Any]]] = []
     problems = _Problems(path)
     # The csv module has one limit for the whole program, so it is put back afterwards.
     old_limit = csv.field_size_limit(MAX_ANSWER_CHARS)
     try:
-        reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
         header: list[str] = []
         start = 1
         try:
+            delimiter = _delimiter(text, id_field)
+            reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
             for cells in reader:
                 where, start = f"line {start}", reader.line_num + 1
                 if not any(cell.strip() for cell in cells):
@@ -410,6 +415,26 @@ def _promptfoo_task(
     return (matches.pop() if len(matches) == 1 else None), named
 
 
+def _prompt_name(row: dict[str, Any]) -> str | None:
+    """The label and the start of the ID. A label is often the whole template, with line breaks."""
+    label, prompt_id = _object(row.get("prompt")).get("label"), row.get("promptId")
+    parts = []
+    if isinstance(label, str) and label.strip():
+        parts.append(_shown(_squeezed(label)))
+    if isinstance(prompt_id, str) and prompt_id.strip():
+        parts.append(f"(ID {prompt_id[:_PROMPT_ID_CHARS]})" if parts else _shown(prompt_id))
+    return " ".join(parts) or None
+
+
+def _is_prompt(row: dict[str, Any], wanted: str) -> bool:
+    label, prompt_id = _object(row.get("prompt")).get("label"), row.get("promptId")
+    if isinstance(label, str) and _squeezed(label) == _squeezed(wanted):
+        return True
+    return isinstance(prompt_id, str) and (
+        prompt_id == wanted or (len(wanted) >= _PROMPT_ID_CHARS and prompt_id.startswith(wanted))
+    )
+
+
 def _promptfoo_rows(
     path: Path,
     text: str,
@@ -429,14 +454,13 @@ def _promptfoo_rows(
         by_prompt[key] = None if key in by_prompt else known_id  # two tasks with one prompt: unclear
 
     rows = []
-    labels: list[str] = []
+    names: list[str] = []
     for where, row in table:
         prompt = _object(row.get("prompt"))
-        label = next((v for v in (prompt.get("label"), row.get("promptId"), prompt.get("raw"))
-                      if isinstance(v, str) and v.strip()), None)
-        if label is not None:
-            labels.append(label)
-        if prompt_label is not None and prompt_label not in (prompt.get("label"), row.get("promptId")):
+        prompt_name = _prompt_name(row)
+        if prompt_name is not None:
+            names.append(prompt_name)
+        if prompt_label is not None and not _is_prompt(row, prompt_label):
             continue
         provider = row.get("provider")
         provider_id = provider if isinstance(provider, str) else _object(provider).get("id")
@@ -472,7 +496,8 @@ def _promptfoo_rows(
                 task_id=task_id,
                 named=named,
                 prompts=tuple(t for t in texts if isinstance(t, str)) if prompt.get("raw") else (),
-                prompt_label=label,
+                prompt_name=prompt_name,
+                repeated=bool(_count(row.get("repeatIndex"))),
                 latency_ms=latency,
                 token_usage=usage,
                 details={"provider_id": provider_id} if isinstance(provider_id, str) else {},
@@ -481,7 +506,7 @@ def _promptfoo_rows(
     if prompt_label is not None and not rows:
         problems.raise_if_any()
         raise ResponseValidationError(
-            f"{path.name} has no results for the prompt {_shown(prompt_label)}. It has: {_listed(map(_shown, labels))}"
+            f"{path.name} has no results for the prompt {_shown(prompt_label)}. It has: {_listed(names)}"
         )
     return rows
 
@@ -544,7 +569,8 @@ def read_answers(
             continue
         answers = models.setdefault(row.model, {})
         earlier = answers.setdefault(row.task_id, row)
-        if earlier is not row:
+        # One mistake in a Promptfoo set-up doubles every task, so the first one says it all.
+        if earlier is not row and not (fmt == "promptfoo" and problems.found):
             problems.add(row.where, _twice(row, earlier, fmt, named=model_name is not None))
     problems.raise_if_any()
 
@@ -592,12 +618,14 @@ def _twice(row: _Row, earlier: _Row, fmt: str, *, named: bool) -> str:
         message += ". Leave out --model-name if the file has the answers of several models"
     if fmt != "promptfoo":
         return message
-    if row.prompt_label != earlier.prompt_label:
+    if row.prompt_name != earlier.prompt_name:
         return (
-            f"{message}, from another prompt. Choose one with --prompt: "
-            f"{_listed((_shown(earlier.prompt_label), _shown(row.prompt_label)))}"
+            f"{message}, from another prompt. Choose one with --prompt, by its label or its ID: "
+            f"{_listed(sorted((str(earlier.prompt_name), str(row.prompt_name))))}"
         )
-    return f"{message}. Give each provider its own label in Promptfoo, and export without --repeat."
+    if row.repeated or earlier.repeated:
+        return f"{message}. The tests were repeated, and that can't be read yet: run Promptfoo without --repeat."
+    return f"{message}. Give each provider its own label in Promptfoo."
 
 
 def _notes(rows: list[_Row], models: dict[str, dict[str, _Row]], known: dict[str, str], fmt: str) -> list[str]:

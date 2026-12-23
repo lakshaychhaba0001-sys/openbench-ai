@@ -68,16 +68,17 @@ Both `.json` and `.jsonl` work. Promptfoo's CSV, HTML and YAML files don't.
 and the time and token counts of answers that didn't come from Promptfoo's cache. **Promptfoo's own
 grades and costs aren't read.** A request that failed is a task without an answer.
 
-- **Several prompts in the file?** Choose one with `--prompt LABEL`. Import another one with
-  another `--model-name` if you want to compare prompts.
+- **Several prompts in the file?** Choose one with `--prompt`, by its label or by the first 12
+  characters of its ID. Without a label of its own, a prompt's label is its template. The message
+  lists both. Import another one with another `--model-name` if you want to compare prompts.
 - **The same provider twice**, for example with two temperatures, needs a label for each in
   Promptfoo.
-- **Repeated tests** (`--repeat`) can't be read yet. Export without it.
+- **Repeated tests** (`--repeat`) can't be read yet. Run Promptfoo without it.
 
 This follows Promptfoo's documentation of its [output file](https://www.promptfoo.dev/docs/configuration/outputs/)
 and its [fields](https://www.promptfoo.dev/docs/configuration/reference/) as read on
-23 December 2026, when 0.128.0 was the newest release. OpenBench reads version 3 of the output and
-refuses other versions.
+23 December 2026, and was tried on files written by Promptfoo 0.128.0. OpenBench reads version 3 of
+the output and refuses other versions.
 
 ## Who marks the answers
 
