@@ -117,6 +117,8 @@ LINES = {
 }
 WIDEST_RANGE = 1.6
 WITHIN = 1.1
+#: ``--dry-run`` says so when one model is expected to cost this many times as much as the other.
+FAR_APART = 2.0
 MARKS_GAP = 0.1
 FEWEST_JOBS_THAT_COUNT = 6
 
@@ -308,6 +310,25 @@ def often_enough(calls: Sequence[bool], right: int, of: int) -> str:
     return PASS if sum(calls) * of >= right * len(calls) else FAIL
 
 
+def spread(rows: Sequence[Mapping[str, Any]], field: str) -> float | None:
+    """How much ``field`` per word varies between sections, as a share: 0.1 is about 10%.
+
+    Sections are compared with those of the same kind in the same report, because an estimate only
+    carries over from one to the other. This is the standard deviation of the logarithm of the
+    amount per word, pooled over the groups. It isn't a line of the test. It explains a result.
+    """
+    groups: dict[tuple[str, str], list[float]] = {}
+    for row in rows:
+        if row[field] > 0:
+            groups.setdefault((row["job"], row["kind"]), []).append(math.log(row[field] / row["words_asked"]))
+    squares = freedom = 0.0
+    for values in groups.values():
+        middle = math.fsum(values) / len(values)
+        squares += math.fsum((value - middle) ** 2 for value in values)
+        freedom += len(values) - 1
+    return math.sqrt(squares / freedom) if freedom else None
+
+
 def _overall(results: Sequence[str]) -> str:
     return FAIL if FAIL in results else OPEN if OPEN in results else PASS
 
@@ -346,10 +367,11 @@ def read_lines(replays: Mapping[str, Sequence[Replay]]) -> dict[str, Any]:
             "; ".join(f"{model}: {ours:.3f} times off, against {blind:.3f} for the guess"
                       for model, (ours, blind) in errors.items()))
         if field == "cost":
-            calls = []
+            calls, dearer = [], []
             for a, b in zip(model_a, model_b, strict=True):
                 low, high = sorted((a.job.actual_cost, b.job.actual_cost))
                 if high > WITHIN * low:
+                    dearer.append(name_a if a.job.actual_cost == high else name_b)
                     calls.append((a.job.predicted_cost - b.job.predicted_cost)
                                  * (a.job.actual_cost - b.job.actual_cost) > 0)
             add("Cost: which model is dearer", often_enough(calls, 5, 6),
@@ -373,6 +395,7 @@ def read_lines(replays: Mapping[str, Sequence[Replay]]) -> dict[str, Any]:
     return {
         "models": [name_a, name_b], "jobs": count, "lines": lines, "summary": summary,
         "conclusion": conclusion(summary),
+        "always_dearer": dearer[0] if len(set(dearer)) == 1 else None,
         "check_of_the_code": {"inside_their_range": code_check, "expected": conformal_rank(count - 1)},
     }
 
@@ -545,6 +568,11 @@ def run_trial(
         "prices": {model.name: model.pricing.to_dict() for model in (*models, judge)},
         "test": outcome, "warnings": warnings_for(outcome, marking, cut_off, judge, models),
         "marking": marking, "answers_cut_off": cut_off,
+        "varies_per_word": {
+            model.name: {field: spread([row for row in rows if row["model"] == model.name], field)
+                         for field in ("output_tokens", "seconds")}
+            for model in models
+        },
         "reports": [
             {"model": name, "job": replay.job.job_id, "tested_sections": list(replay.tested),
              "share_tested": replay.job.share_tested,
@@ -593,6 +621,10 @@ def warnings_for(
 # --- the report -------------------------------------------------------------------------------
 
 
+def _percent(share: float | None) -> str:
+    return "an unknown amount" if share is None else f"{100 * share:.0f}%"
+
+
 def render(results: Mapping[str, Any]) -> str:
     """The report in Markdown. It is also what the script prints."""
     test = results["test"]
@@ -612,6 +644,13 @@ def render(results: Mapping[str, Any]) -> str:
             "totals must be inside their own range, however good or bad the estimates are."]
     out += [f"- {label}: " + ", ".join(f"{model} {n}" for model, n in check["inside_their_range"][field].items())
             for label, field in (("Cost", "cost"), ("Time", "seconds"))]
+    out += ["", "How much sections of the same kind in the same report vary, for each word asked. The more they "
+            "vary, the less two of them can say about the rest:"]
+    out += [f"- {model}: output tokens by about {_percent(by['output_tokens'])}, time by about "
+            f"{_percent(by['seconds'])}" for model, by in results["varies_per_word"].items()]
+    if test["always_dearer"]:
+        out += ["", f"{test['always_dearer']} was dearer in every report that counts. Poor estimates can get that "
+                "right too, so look at the other cost lines first."]
     if results["warnings"]:
         out += ["", "## Warnings", ""] + [f"- {warning}" for warning in results["warnings"]]
     out += ["", "## Each report", "",
@@ -675,6 +714,11 @@ def print_dry_run(jobs: Sequence[Job], model: Need, judge: Need, models: Sequenc
     if models:
         expected, most = trial_cost(model, judge, models, most=False), trial_cost(model, judge, models, most=True)
         print(f"Cost: about {expected:.2f} {models[0].pricing.currency}, at most {most:.2f}")
+        one, other = (model.cost(each.pricing, most=False) for each in models[:2])
+        print(f"The answers of {models[0].name}: about {one:.2f}. Those of {models[1].name}: about {other:.2f}")
+        if max(one, other) >= FAR_APART * min(one, other):
+            print("One of the two costs at least twice as much. Poor estimates can then also tell which model is "
+                  "dearer, so two models with closer prices make a better test.")
     else:
         print("Cost: give --model-a, --model-b, --judge and --pricing-file to see it")
     print("Tokens are estimated from words, at 1.3 a word. Models that think before they answer use more. "

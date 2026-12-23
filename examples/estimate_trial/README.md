@@ -22,11 +22,19 @@ python scripts/estimate_trial.py --dry-run
 This shows the requests and tokens. With both models, the judge and a price file, it also shows the cost. A real run needs all of these and `--max-cost`. `python scripts/estimate_trial.py --help` lists the options.
 
 - Every answer is saved as it arrives. If the run stops, the same command carries on and doesn't pay for a saved answer again.
+- Pick two models with prices that aren't far apart. If one always costs twice as much, poor estimates can tell which is dearer too. `--dry-run` shows what each is expected to cost.
+- Pick two models whose quality differs clearly. If their marks are close in most reports, the marks line ends in "can't tell".
 - Pick a judge that isn't one of the two models.
 - Leave `--concurrency` at 1 if you can, because time is part of the test.
 - Set `--max-tokens` high enough for models that think before they answer. Answers that are cut off spoil the test, and the report warns about them.
 
+## Read the result
+
+The report also shows how much the sections vary in tokens and time for each word asked. Two sections can only stand for the rest if the others are like them. That number isn't a line of the test, but it explains why a line failed.
+
 ## Add a report
+
+Give the sections clearly different lengths. If they are all alike, a plain guess is nearly as good as an estimate.
 
 Put another file in `briefs/` with the same fields. The script reads every `.json` file there, and refuses fewer than 12. Decide on the number before the first real run, not after it.
 

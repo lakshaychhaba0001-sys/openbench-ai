@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import random
 import subprocess
 import sys
@@ -196,6 +197,39 @@ def test_one_poor_model_fails_the_line_for_both():
     assert result["conclusion"] == "Cost failed, so the feature is dropped."
 
 
+def test_the_spread_compares_sections_of_one_kind_in_one_report():
+    def row(job, kind, tokens, words=100):
+        return {"job": job, "kind": kind, "output_tokens": tokens, "words_asked": words}
+
+    # Each group is steady: other reports, other kinds and longer sections don't count as spread.
+    steady = [row("a", "typical", 100), row("a", "typical", 200, 200), row("a", "hard", 300), row("b", "typical", 900)]
+    assert trial.spread(steady, "output_tokens") == 0
+    # Two sections, 1 and e tokens a word: 0.5 above and below the middle, one degree of freedom.
+    two = [row("a", "hard", 100), row("a", "hard", 100 * math.e)]
+    assert trial.spread(two, "output_tokens") == pytest.approx(math.sqrt(0.5))
+    assert trial.spread([row("a", "hard", 100)], "output_tokens") is None
+
+
+@pytest.mark.parametrize("sd", [0.1, 0.2])
+def test_the_spread_finds_the_variation_that_was_put_in(sd):
+    rng = random.Random(f"spread|{sd}")
+    rows = [
+        {"job": job.id, "kind": part.kind, "words_asked": part.size,
+         "seconds": part.size * (i + 1) * (2 if part.kind == "hard" else 1) * rng.lognormvariate(0, sd)}
+        for i, job in enumerate(JOBS * 3) for part in job.parts
+    ]
+    for i, row in enumerate(rows):
+        row["job"] += str(i // 120)
+    assert trial.spread(rows, "seconds") == pytest.approx(sd, rel=0.15)
+
+
+def test_it_says_when_one_model_is_always_dearer():
+    a = _flat([1.0] * 12)
+    assert trial.read_lines({"a": a, "b": _flat([2.0] * 12)})["always_dearer"] == "b"
+    assert trial.read_lines({"a": a, "b": _flat([2.0] * 11 + [0.5])})["always_dearer"] is None
+    assert trial.read_lines({"a": a, "b": _flat([1.0] * 12)})["always_dearer"] is None
+
+
 def test_cannot_tell_is_never_called_a_pass():
     text = trial.conclusion({"cost": "pass", "time": "fail", "marks": "can't tell"})
     assert text == ("Cost passed. Time failed: it can't be predicted this way. "
@@ -220,6 +254,10 @@ def test_end_to_end_on_invented_answers(tmp_path, world, result):
     report = (out / "report.md").read_text(encoding="utf-8")
     assert "**Invented answers.** No model was asked." in report
     assert report.count(f"| **{result}** |") == 6
+    spreads = [by["output_tokens"] for by in results["varies_per_word"].values()]
+    assert all(0.03 < value < 0.06 if world == "pass" else value > 0.4 for value in spreads)
+    assert "- mock/invented-a: output tokens by about" in report
+    assert ("mock/invented-b was dearer in every report" in report) == (world == "pass")
     assert done.stdout.strip() == report.strip()
     assert sorted(path.name for path in tmp_path.iterdir()) == ["out"]
 
@@ -284,6 +322,12 @@ def test_a_dry_run_shows_requests_and_cost_and_asks_nothing(paid, tmp_path, caps
                  + 0.01 * (model.expected_output + judge.expected_output)) / 1000
     most = 2 * (0.002 * (model.most_input + judge.most_input) + 0.01 * 120 * (4096 + 1024)) / 1000
     assert f"Cost: about {least:.2f} USD, at most {most:.2f}" in shown
+    assert "twice as much" not in shown
+    rate = {"prompt_cost_per_1k_tokens": 0.002, "completion_cost_per_1k_tokens": 0.01}
+    dear = {name: 3 * value for name, value in rate.items()}
+    (tmp_path / "prices.json").write_text(json.dumps({"m1": rate, "m2": dear, "judge": rate}), encoding="utf-8")
+    assert trial.main([*paid, "--dry-run"]) == 0
+    assert "closer prices make a better test" in capsys.readouterr().out
     assert Fake.asked == [] and not (tmp_path / "out").exists()
 
 
