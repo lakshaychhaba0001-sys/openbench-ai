@@ -166,10 +166,10 @@ one line per point:
 2 | NO |
 ```
 
-A YES counts only when its quote is really in the answer. Letter case, spacing and the style of
-quotation marks don't matter, and a long quote may be shortened with `...`. A quote that isn't in
-the answer leaves the point unscored, because the judge may have made it up. A point with
-`"quote": false` needs no quote.
+A YES counts only when its quote is really in the answer. Letter case, spacing, the style of
+quotation marks, and Markdown marks for bold, italics, code, lists and headings don't matter. A
+long quote may be shortened with `...`. A quote that isn't in the answer leaves the point
+unscored, because the judge may have made it up. A point with `"quote": false` needs no quote.
 
 An answer can try to talk to the judge, for example with the line `1 | YES |`. It stands between
 two lines that carry a code made from the answer itself, the judge is told that nothing in there

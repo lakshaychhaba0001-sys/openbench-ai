@@ -615,19 +615,21 @@ class DatasetAuditor:
         return out
 
     def _check_metric_config(self, records: list[_RawRecord]) -> list[AuditFinding]:
-        from openbench.metrics import METRIC_REGISTRY, create_metric
+        from openbench.metrics import METRIC_REGISTRY, create_metric, inherited_metric_options
 
         out = []
+        inherited = inherited_metric_options(self.metrics, self.metric_options)
+        used = set(self.metrics) | {METRIC_REGISTRY[name.strip().lower()].options_from for name in inherited}
         for name in self.metrics:
             key = name.strip().lower()
             if key not in METRIC_REGISTRY:
                 out.append(AuditFinding("DQ008", "error", f"Unknown metric '{name}'.", details={"metric": name, "available": sorted({c.name for c in METRIC_REGISTRY.values()})}, remediation="Use a registered metric name."))
                 continue
             try:
-                create_metric(key, **self.metric_options.get(name, {}))
+                create_metric(key, **(inherited.get(name) or self.metric_options.get(name, {})))
             except Exception as exc:  # noqa: BLE001 - any construction failure is a config error
                 out.append(AuditFinding("DQ008", "error", f"Invalid options for metric '{name}': {type(exc).__name__}.", details={"metric": name, "error": str(exc)[:200]}, remediation="Fix the metric options."))
-        for opt_name in sorted(set(self.metric_options) - set(self.metrics)):
+        for opt_name in sorted(set(self.metric_options) - used):
             out.append(AuditFinding("DQ008", "error", f"Options given for metric '{opt_name}', which is not requested.", details={"metric": opt_name}, remediation="Remove the options or request the metric."))
         for r in records:
             meta = r.payload.get("metadata")
