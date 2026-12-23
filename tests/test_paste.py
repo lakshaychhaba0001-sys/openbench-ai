@@ -18,6 +18,7 @@ from openbench.exceptions import ConfigurationError
 from openbench.experiments import ExperimentManager
 from openbench.paired import ComparisonArm
 from openbench.paste import AnswerFile, PasteSession
+from openbench.shell import command_line
 from openbench.spend import NOT_MEASURED, arm_spend
 
 LONG = "Dear customer, we are sorry. We return the second payment today."
@@ -329,7 +330,125 @@ def test_files_of_another_model_or_other_tasks_are_refused(tasks, paste) -> None
     assert "holds the answers of 'Model A'" in paste("", "--answers", str(FILE_A), model="Model B", code=2)
     assert "holds the answers of 'Model A'" in paste("", model="model a", code=2)  # the same file name
     write_tasks(Path("more"), {"one": "1"})
-    assert "holds answers to the tasks 'my_tasks'" in paste("", "--answers", str(FILE_A), folder="more", code=2)
+    assert "holds answers to other tasks, from the test 'my_tasks'" in paste("", "--answers", str(FILE_A), folder="more", code=2)
+
+
+# -- two tests in folders of the same name -------------------------------------------------------
+
+
+def two_tests(first: dict[str, str], second: dict[str, str]) -> None:
+    """``one/my_tasks`` and ``two/my_tasks``, with these prompts. ``init`` gives every folder this name."""
+    for place, prompts in (("one", first), ("two", second)):
+        write_tasks(Path(place, "my_tasks"), dict.fromkeys(prompts, "1"))
+        for name, prompt in prompts.items():
+            Path(place, "my_tasks", f"{name}.md").write_text(prompt, encoding="utf-8")
+
+
+def without_the_test(path: Path) -> None:
+    """Make the file look as it did before it knew its test."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["paste"]["test"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+GARDEN = {"q1": "When do I plant tulips?", "q2": "When do I cut roses?"}
+WORK = {"q1": "Write a mail to a late supplier.", "q2": "Sum up the meeting."}
+FILE_2 = Path("pasted_answers/my_tasks_2/model_a.json")
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    for place in ("one", "two"):
+        Path(place).mkdir()
+    return tmp_path
+
+
+@pytest.mark.parametrize("old_file", [False, True])
+def test_two_tests_with_the_same_folder_name_keep_their_answers(folder, paste, old_file) -> None:
+    two_tests(GARDEN, WORK)
+    paste("in autumn\n/end\n/stop\n", folder="one/my_tasks")
+    if old_file:
+        without_the_test(FILE_A)
+    before = FILE_A.read_bytes()
+    output = paste("Dear supplier\n/end\n/stop\n", folder="two/my_tasks")
+    assert "Another test has a folder with the name 'my_tasks'. Its answers stay as they are" in output
+    assert "asked again" not in output and FILE_A.read_bytes() == before
+    assert (saved(), saved(FILE_2)) == ({"q1": "in autumn"}, {"q1": "Dear supplier"})
+    # Both go on where they stopped, and another model lands beside the first one.
+    assert asked(paste("/stop\n", folder="one/my_tasks")) == ["q2"]
+    assert asked(paste("in spring\n/end\n\n", folder="one/my_tasks")) == ["q2"]
+    assert asked(paste("Summary\n/end\n\n", folder="two/my_tasks")) == ["q2"]
+    assert saved() == {"q1": "in autumn", "q2": "in spring"}
+    output = paste(answers("a", "b"), folder="two/my_tasks", model="Model B")
+    assert FILE_2.with_name("model_b.json").exists() and not FILE_A.with_name("model_b.json").exists()
+    command = next(line.split() for line in output.splitlines() if "openbench verdict" in line)
+    stored = {path: json.loads(path.read_text(encoding="utf-8"))["paste"]["stored"]["run_id"]
+              for path in (FILE_2, FILE_2.with_name("model_b.json"))}
+    assert command[command.index("--runs") + 1 : command.index("--metric")] == list(stored.values())
+
+
+def test_the_same_tasks_in_two_folders(folder, paste) -> None:
+    """A copied test starts with the answers there are. After that, each folder has its own."""
+    two_tests(GARDEN, GARDEN)
+    paste("in autumn\n/end\n/stop\n", folder="one/my_tasks")
+    output = paste("/stop\n", folder="two/my_tasks")
+    assert "These answers are copied to" in output and asked(output) == ["q2"]
+    assert saved(FILE_2) == saved() == {"q1": "in autumn"}
+    before = FILE_A.read_bytes()
+    Path("two/my_tasks/q1.md").write_text("When do I plant garlic?", encoding="utf-8")
+    assert "asked again: q1." in paste("in October\n/end\n/stop\n", folder="two/my_tasks")
+    assert FILE_A.read_bytes() == before and saved(FILE_2) == {"q1": "in October"}
+
+
+def test_a_finished_copy_is_written_at_once(folder, paste) -> None:
+    two_tests(GARDEN, GARDEN)
+    paste(answers("a", "b"), folder="one/my_tasks")
+    assert "already stored" in paste("", folder="two/my_tasks") and saved(FILE_2) == saved()
+
+
+def test_a_copied_and_changed_test_is_another_test(folder, paste) -> None:
+    two_tests(GARDEN, {**GARDEN, "q2": "When do I cut the hedge?"})
+    paste("in autumn\n/end\n/stop\n", folder="one/my_tasks")  # only a task that both have
+    before = FILE_A.read_bytes()
+    assert asked(paste("in May\n/end\nin June\n/end\n\n", folder="two/my_tasks")) == ["q1", "q2"]
+    assert FILE_A.read_bytes() == before
+
+
+def test_a_test_stays_the_same_when_everything_moves(folder, paste, monkeypatch) -> None:
+    two_tests(GARDEN, WORK)
+    monkeypatch.chdir(folder / "one")
+    paste("in autumn\n/end\n/stop\n")
+    monkeypatch.chdir(folder)
+    (folder / "one").rename(folder / "moved")
+    monkeypatch.chdir(folder / "moved")
+    Path("my_tasks/q2.md").write_text("When do I prune roses?", encoding="utf-8")
+    assert asked(paste("/stop\n", folder=str(folder / "moved" / "my_tasks"))) == ["q2"]
+    assert not FILE_2.parent.exists()
+
+
+def test_an_old_file_goes_on_after_a_change(tasks, paste) -> None:
+    paste("11\n/end\n33\n/end\n/stop\n")
+    without_the_test(FILE_A)
+    (tasks / "three.md").write_text("A new question.", encoding="utf-8")
+    assert asked(paste("new 33\n/end\n/stop\n")) == ["three", "two"]
+    assert saved() == {"one": "11", "three": "new 33"}
+
+
+def test_a_new_test_in_the_same_folder_gets_its_own_file(folder, paste) -> None:
+    two_tests(GARDEN, WORK)
+    paste("in autumn\n/end\n/stop\n", folder="one/my_tasks")
+    for name, prompt in WORK.items():
+        Path("one/my_tasks", f"{name}.md").write_text(prompt, encoding="utf-8")
+    paste("Dear supplier\n/end\n/stop\n", folder="one/my_tasks")
+    assert (saved(), saved(FILE_2)) == ({"q1": "in autumn"}, {"q1": "Dear supplier"})
+
+
+def test_a_named_file_of_another_test_is_refused(folder, paste) -> None:
+    two_tests(GARDEN, WORK)
+    paste("in autumn\n/end\n/stop\n", "--answers", "mine.json", folder="one/my_tasks")
+    assert "from the test 'my_tasks'. Name another" in paste("", "--answers", "mine.json", folder="two/my_tasks", code=2)
+    assert "one" not in Path("mine.json").read_text(encoding="utf-8")  # no path, which can hold a person's name
 
 
 # -- scoring ----------------------------------------------------------------------------------
@@ -343,6 +462,8 @@ def test_files_of_another_model_or_other_tasks_are_refused(tasks, paste) -> None
         (["--judge-model", "x"], "need a metric that uses a judge model"),
         (["--metrics", "checklist_solved"], "needs a judge model"),
         (["--pricing-file", "p.json"], "no selected metric uses a judge"),
+        (["--max-cost", "1"], "none is used here"),
+        (["--max-cost", "-1"], "--max-cost must be a number of 0 or more"),
     ],
 )
 def test_wrong_options_stop_before_the_first_task(tasks, paste, options, message) -> None:
@@ -359,7 +480,7 @@ def test_a_metric_that_cannot_score_stops_before_the_first_task(tmp_path, monkey
 
 def test_mixed_tasks_are_refused(tasks, paste) -> None:
     write_tasks(tasks, {"four": "Says sorry"}, checklist=True)
-    assert "1 of 4 tasks have a checklist and 3 have an expected answer" in paste("", code=2)
+    assert "1 of 4 tasks have a checklist and 3 have a sample answer" in paste("", code=2)
 
 
 @pytest.fixture
@@ -368,27 +489,30 @@ def checklist_tasks(tmp_path, monkeypatch) -> None:
     write_tasks(tmp_path / "my_tasks", {name: "Says sorry" for name in ("a", "b", "c")}, checklist=True)
 
 
-def test_people_can_mark_pasted_answers_and_get_a_verdict(checklist_tasks, paste, capsys) -> None:
+def test_people_can_mark_pasted_answers_and_get_a_verdict(checklist_tasks, paste, capsys, monkeypatch) -> None:
+    """Only with the commands that ``paste`` prints."""
     first = paste(answers("Sorry 1", "Sorry 2", "No"))
     assert "Next: run the same command" in first
     output = paste(answers("No", "Sorry 4", "Never"), model="Model B")
     assert all(run["aggregate_scores"] == {} for run in runs().values())
-    command = next(line.split() for line in output.splitlines() if "openbench review create" in line)
     # Someone who asks for the verdict too early is sent to the same step.
     assert main(["verdict", "--runs", *runs(), "--gap", "0.1"]) == 1
     err = capsys.readouterr().err
     assert "Nobody has marked these answers yet" in err
     advice = next(line.split() for line in err.splitlines() if "openbench review create" in line)
-    assert advice[:4] == command[:4] and set(advice[4:6]) == set(runs())
-    assert main(command[1:]) == 0
-    sheet = Path("review/marks-me.jsonl")
-    lines = [json.loads(line) for line in sheet.read_text(encoding="utf-8").splitlines()]
-    text = {t["task_id"]: t["answer"] for t in map(json.loads, Path("review/tasks.jsonl").read_text(encoding="utf-8").splitlines())}
-    for line in lines:
-        line["points"] = {"p1": "yes" if "Sorry" in text[line["task_id"]] else "no", "p2": "no"}
-    sheet.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
-    assert "openbench review report review/" in output
-    assert main(["review", "report", "review/"]) == 0
+    assert advice[:4] == ["openbench", "review", "create", "--runs"] and set(advice[4:6]) == set(runs())
+
+    def follow(text: str, start: str) -> None:
+        command = next(line.split() for line in text.splitlines() if start in line)
+        assert main(command[1:]) == 0
+
+    follow(output, "openbench review create")
+    shown = [json.loads(line)["answer"] for line in Path("review/tasks.jsonl").read_text(encoding="utf-8").splitlines()]
+    typed = iter([mark for answer in shown for mark in ("y" if "Sorry" in answer else "n", "n")])
+    with monkeypatch.context() as patch:
+        patch.setattr("builtins.input", lambda *_: next(typed))
+        follow(output, "openbench review mark")
+    follow(output, "openbench review report")
     report = json.loads(Path("review/report.json").read_text(encoding="utf-8"))
     names = {m["arm_id"]: m["label"] for m in report["models"]}
     rates = {names[row["arm_id"]]: row["solved_rate"] for row in report["people_rates"]}
@@ -398,6 +522,125 @@ def test_people_can_mark_pasted_answers_and_get_a_verdict(checklist_tasks, paste
     assert main([*command[1:], "--resamples", "100"]) == 0
     page = capsys.readouterr().out
     assert "Model A solved 1 more of 3 tasks" in page and "Marked by 1 person, without a judge" in page
+
+    # A second round with a new task: a new folder, and the marks that still fit are taken over.
+    write_tasks(Path("my_tasks"), {"d": "Says sorry"}, checklist=True)
+    paste(answers("Sorry 9"))
+    output = paste(answers("No 9"), model="Model B")
+    assert "--output review_2/ --marks-from review/" in output
+    follow(output, "openbench review create")
+    assert "6 of 8 answers are the same" in capsys.readouterr().out
+
+
+# -- what these tasks can show ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("count", "text"),
+    [
+        (1, "1 task is too few to show that a model is better: with 2 models it takes at least 6"),
+        (5, "5 tasks are too few to show that a model is better: with 2 models it takes at least 6"),
+        (6, "With 6 tasks, only a large difference between two models can show."),
+        (30, None),
+    ],
+)
+def test_too_few_tasks_are_said_before_the_first_one(tmp_path, monkeypatch, paste, count, text) -> None:
+    monkeypatch.chdir(tmp_path)
+    write_tasks(tmp_path / "my_tasks", {f"q{n}": str(n) for n in range(count)})
+    output = paste("/stop\n")
+    before = output[: output.index("Task 1 of")]
+    if text is None:
+        assert "too few" not in before and "large difference" not in before
+    else:
+        assert text in before and "The answers you have pasted are kept." in before
+
+
+def test_a_third_model_needs_more_tasks(tasks, paste) -> None:
+    paste(answers("11", "33", "22"))
+    paste(answers("11", "33", "22"), model="Model B")
+    assert "with 3 models it takes at least 7" in paste("/stop\n", model="Model C")
+
+
+def test_printed_commands_work_with_a_folder_that_has_a_space(tasks, paste) -> None:
+    paste(answers("11", "33", "22"), "--experiments-dir", "my runs")
+    output = paste(answers("11", "33", "0"), "--experiments-dir", "my runs", model="Model B")
+    line = next(line.strip() for line in output.splitlines() if "openbench verdict" in line)
+    words = [*line.split()[:-2], "my runs"]
+    assert words[-2] == "--experiments-dir" and line == command_line(words)
+    assert main([*words[1:], "--resamples", "100"]) == 0
+
+
+def test_one_task_is_no_failure(tmp_path, monkeypatch, paste) -> None:
+    monkeypatch.chdir(tmp_path)
+    write_tasks(tmp_path / "my_tasks", {"weekly": "Says sorry"}, checklist=True)
+    paste(answers("Sorry"))
+    output = paste(answers("No"), model="Model B")
+    assert "One task can't show which model is better, but it can show what each one kept and missed." in output
+
+
+def test_numbered_tasks_from_a_folder_come_in_reading_order(tmp_path, monkeypatch, paste) -> None:
+    monkeypatch.chdir(tmp_path)
+    names = ["q10", "q1", "q2", "a", "q2b"]
+    write_tasks(tmp_path / "my_tasks", {name: "1" for name in names})
+    output = paste(answers(*("1" for _ in names)))
+    assert asked(output) == ["a", "q1", "q2", "q2b", "q10"]
+    assert "5 of 5 tasks answered" in output
+
+
+def test_capitals_in_commands(tasks, paste) -> None:
+    output = paste("11\n/END\n/Skip\n22 /End\n/end\ny\n\n")
+    assert saved() == {"one": "11", "two": "22"} and "Skipped \"three\"" in output
+
+
+@pytest.mark.parametrize("content", ["{", "\xff", '{"model_name": "X", "paste": 5}'])
+def test_a_damaged_file_of_another_model_stops_nobody(tasks, paste, content) -> None:
+    paste(answers("11", "33", "22"))
+    FILE_A.write_bytes(content.encode("latin-1"))
+    output = paste(answers("11", "33", "22"), model="Model B")
+    assert "model_a.json can't be read, so it is passed over. It belongs to another model" in output
+    assert "Stored as run_" in output
+    assert FILE_A.read_bytes() == content.encode("latin-1")
+
+
+def test_a_foreign_file_is_passed_over_without_a_word(tasks, paste) -> None:
+    FILE_A.parent.mkdir(parents=True)
+    FILE_A.with_name("other.json").write_text("[]", encoding="utf-8")
+    assert "can't be read" not in paste("/stop\n")
+
+
+# -- a judge model ------------------------------------------------------------------------------
+
+
+def test_who_marks_and_the_cost_are_said_before_the_first_task(checklist_tasks, paste) -> None:
+    def before(endpoint: str) -> str:
+        output = paste("/stop\n", "--judge-model", "openai=judge-x", "--judge-endpoint", endpoint)
+        return output[: output.index("Task 1 of")]
+
+    hosted = before("https://judge.example/v1")
+    assert "judge-x at https://judge.example/v1 gets the tasks and the answers to mark them: up to 3 call(s)" in hosted
+    assert "The cost isn't known, because no prices were given" in hosted
+    assert "Note: " in hosted and "--judge-api-key-env" in hosted  # no key goes to an address nobody named one for
+    local = before("http://localhost:9/v1")
+    assert "judge-x at http://localhost:9/v1 (this computer) gets the tasks" in local
+    assert "cost" not in local and "Note: " not in local
+
+
+def test_a_cost_limit_for_the_judge(checklist_tasks, paste, monkeypatch) -> None:
+    class Judge(BaseModelAdapter):
+        provider_name = "fake_judge"
+
+        def generate_one(self, record) -> ResponseItem:
+            raise AssertionError("must not be called")
+
+    monkeypatch.setitem(PROVIDER_REGISTRY, "fake_judge", Judge)
+    Path("prices.json").write_text(
+        json.dumps({"judge-x": {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}}), encoding="utf-8"
+    )
+    judge = ("--judge-model", "fake_judge=judge-x", "--max-cost", "0.01")
+    assert "needs the judge's prices" in paste("", *judge, code=2)
+    output = paste(answers("a", "b", "c"), *judge, "--pricing-file", "prices.json", code=2)
+    assert "more than --max-cost" in output and "Your answers stay saved." in output
+    assert len(saved()) == 3 and runs() == {}
 
 
 def test_a_judge_can_mark_pasted_answers_later(checklist_tasks, paste, monkeypatch, capsys) -> None:
@@ -424,7 +667,7 @@ def test_a_judge_can_mark_pasted_answers_later(checklist_tasks, paste, monkeypat
     assert len(runs()) == 1 and len(saved()) == 3
     Judge.broken = False
     output = paste("", *judge, "--pricing-file", "prices.json")
-    assert "up to 3 call(s) with fake_judge/judge-x, at most about" in output
+    assert "3 with fake_judge/judge-x" in output and "at most about" in output
     assert asked(output) == [] and len(runs()) == 2
     count = len(calls)
     assert "already stored" in paste("", *judge, "--pricing-file", "prices.json") and len(calls) == count

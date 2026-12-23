@@ -20,6 +20,17 @@ Full documentation: [OpenBench AI docs](https://lakshaychhaba0001-sys.github.io/
 
 </div>
 
+## Start here
+
+| You want to | Command |
+| --- | --- |
+| Try it: a small example test, free and without a key | [`openbench init`](docs/installation.md#your-first-test) |
+| Compare models once on your own tasks | [`openbench pick`](docs/pick.md) |
+| Compare without a key: paste the answers from a chat window | [`openbench paste`](docs/paste_answers.md) |
+| Keep a test that you repeat: the same tasks every time | [`openbench suite`](docs/suites.md) |
+
+These four are new in v0.6.0 and not yet on PyPI. To use them now, install from a clone, as shown below.
+
 ## Why OpenBench AI?
 
 Most model comparisons report two averages and pick the higher one. On a benchmark of 20 to 200 questions, a gap of a few points is often within run-to-run noise. Re-running a model can also return cached answers and look more stable than it really is. OpenBench AI answers the question behind the leaderboard:
