@@ -53,6 +53,10 @@ A price only decides between tied models, and only if the whole cost of each is 
 answers have no price or no token counts, the table shows what is known and no model is called
 cheaper.
 
+If the runs were stored without prices, or with old ones, add `--pricing-file prices.json`. The report
+then uses these prices for every model and says so. If the answers are from different days, a warning
+names the days, because a hosted model can change behind the same name.
+
 ### Add people's marks
 
 If people marked some of the answers blind, as described in
