@@ -1,0 +1,153 @@
+# Which model for your work? One command
+
+`openbench pick` gives your own tasks to two or more models, scores the answers, and says which
+model did better, that they are tied, or that it isn't settled yet. It shows what it will do and
+what that could cost before it sends anything.
+
+*New in v0.6.0, not yet on PyPI.*
+
+## Try it without a model
+
+Put a few tasks in a folder, as described in [Your own tasks as text files](task_folders.md):
+
+```text
+my_tasks/
+  capital.md               What is the capital of France? Reply with the name only.
+  capital.answer.md        Paris
+  river.md                 Which river flows through Vienna? Reply with the name only.
+  river.answer.md          Danube
+```
+
+The `mock` provider stands in for a model. It runs on your computer, costs nothing and copies the
+sample answers, so its verdict means nothing. It shows you how the command works:
+
+```bash
+openbench pick --tasks my_tasks/ --models mock=first mock=second --gap 0.2
+```
+
+## Compare real models
+
+```bash
+openbench pick --tasks my_tasks/ --models ollama=llama3.2:3b openai_compatible=MODEL-A \
+  --gap 0.2 --pricing-file prices.json --max-cost 2 --output verdict.html
+```
+
+- **`--models`** takes `PROVIDER=NAME` for each model. If all models use one provider, write the
+  names alone and add `--provider`. `--endpoint` and `--api-key-env` work only then, so that a key
+  never goes to a provider it doesn't belong to.
+- **`--gap`** is the smallest difference that would matter to you: 0.2 is 20 points, such as 60%
+  against 80% solved. [Choose it before you look at the results](verdict.md#choose-the-gap-first).
+- **`--output`** decides the format: a web page (`.html`), Markdown (`.md`) or data (`.json`).
+  [The verdict page](verdict.md) explains what the report shows.
+
+Every model gets the same tasks, the same settings and the same scoring. Two settings to know:
+
+- A reply is cut off after `--max-tokens`, which is 256 unless you change it. Raise it for long
+  answers, and for models that reason before they answer.
+- Each task is asked once. `--repetitions 3` asks three times, but the same money spent on more
+  tasks usually teaches you more.
+
+## What counts as solved
+
+| Your tasks have | A task is solved when | Metric |
+| --- | --- | --- |
+| A checklist | A judge model finds enough of the checklist in the answer | `checklist_solved` |
+| Only an answer | The expected answer appears in the reply | `accuracy` |
+
+`accuracy` only looks for the text: "It is not Paris" contains "Paris" too. If all your answers are
+numbers, `--metric number_match` compares them by value. Any metric that says solved or not solved
+can be named with `--metric`.
+
+Tasks with a checklist need a judge. Name one with `--judge-model`, best a model that isn't one of
+those you compare. `--judge-endpoint`, `--judge-api-key-env` and `--pass-mark` work as they do in
+[`openbench run`](checklists.md#let-a-judge-model-mark-the-points). A judge makes mistakes too, so
+[check it against people](checking_the_judge.md) before you rely on the result.
+
+If some tasks have a checklist and others don't, the command stops and says so. One result needs one
+way of scoring.
+
+## See the plan first
+
+`--dry-run` shows the plan and stops. Nothing is sent, and no file is written:
+
+```text
+Plan: 2 models on 20 tasks
+Solved means: a judge model finds enough of the checklist in the answer (checklist_solved)
+Smallest difference that matters to you: 20 points
+  openai_compatible/model-a           20 requests  up to 0.0106 USD
+  openai_compatible/model-b           20 requests  up to 0.0053 USD
+  openai_compatible/judge (judge)  up to 40 calls  up to 0.68196 USD
+  Together                               80 calls  up to 0.69786 USD
+...
+Who gets your tasks:
+  openai_compatible/model-a: the tasks, at https://api.example.com/v1
+  ...
+```
+
+The prices here are invented. Notice the judge: it reads every answer and may write long replies, so
+it often costs more than the models.
+
+A real run prints the same plan on standard error before its first request, and then goes on without
+a question. With `--dry-run --format json` you get the plan as data.
+
+## Set a limit
+
+With `--max-cost`, nothing is sent if all models and the judge **together** could cost more than
+that. It needs a [pricing file](performance_monitoring.md#prices-for-several-models-in-one-file) with
+an entry for every model and for the judge, all in one currency. Give a model that costs you nothing
+prices of 0. OpenBench has no prices built in.
+
+The limit is checked once, against the estimate, before the first request. It is not a guarantee:
+
+- Every reply is counted at its longest, so the real cost is usually lower.
+- Prompts are counted roughly, by their words. For languages written without spaces, such as Chinese
+  or Japanese, the count is much too low.
+- A request that fails is tried up to three times, and the estimate counts one. Some providers charge
+  for failed requests.
+
+For a hard limit, set one in your account at the provider.
+
+## When something fails
+
+- **A model that fails on some or all tasks doesn't stop the others.** It is named at the end, with
+  the first error. A model with no answers at all isn't in the verdict. One that misses some tasks is,
+  and then only the tasks that every model answered count. If that leaves too few, the command prints
+  a second line that compares only the complete models.
+- **A judge that fails on every call stops the comparison**, before the next model is paid for.
+- **Answers are kept in the cache.** Run the same command again, and only the missing answers are
+  asked for. This also means that adding a third model later doesn't pay for the first two again. It
+  doesn't work with `--repetitions` above 1 or `--no-cache`.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every model answered every task, and there is a verdict. "Not settled yet" is a verdict too |
+| 1 | Something is incomplete: a model missed answers, or there is no verdict |
+| 2 | Refused before anything was sent |
+
+Every run is stored as usual. At the end, the command prints the `openbench verdict` line that makes
+the same report again without asking a model.
+
+## Use it from Python
+
+```python
+from openbench import DatasetLoader, EvaluationConfig, ExperimentManager, PricingConfig, create_provider
+from openbench.pick import PickModel, choose_metric, plan_pick, run_pick
+
+dataset = DatasetLoader.load("my_tasks/")
+metric, metrics = choose_metric(dataset)
+plan = plan_pick(
+    dataset,
+    [PickModel(create_provider("mock", model_name=name), PricingConfig(0.001, 0.002)) for name in ("first", "second")],
+    EvaluationConfig(metric_names=metrics),
+    metric=metric,
+    gap=0.2,
+    max_cost=1.0,
+)
+print("\n".join(plan.lines()))
+if not plan.blockers():
+    result = run_pick(plan, ExperimentManager())
+    print(" ".join(result.report["sentences"]) if result.report else result.problems)
+```
+
+`plan_pick` sends nothing. `plan.total` is the estimate for everything together, or `None` if a price
+is missing. `run_pick` refuses a plan that has `blockers()`.

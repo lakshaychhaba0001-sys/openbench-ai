@@ -48,7 +48,7 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
-from openbench.experiments import ExperimentManager, JudgeKeyVariableError
+from openbench.experiments import ExperimentManager, JudgeKeyVariableError, first_run_error
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
@@ -2376,6 +2376,22 @@ def _plan_run_judges(
     )
 
 
+def _read_system_prompt_file(path: str) -> str:
+    """Return the text of a system prompt file without its last line break, for `run` and `pick`."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise ConfigurationError(f"system prompt file not found: {path}") from None
+    except UnicodeDecodeError:
+        raise ConfigurationError(f"system prompt file is not valid UTF-8: {path}") from None
+    except OSError as exc:
+        raise ConfigurationError(f"cannot read system prompt file {path}: {exc}") from exc
+    text = text[:-2] if text.endswith("\r\n") else text.removesuffix("\n")
+    if not text.strip():
+        raise ConfigurationError(f"system prompt file is empty: {path}")
+    return text
+
+
 def _handle_run(args: argparse.Namespace) -> int:
     """Execute `openbench run` via ExecutionEngine and ExperimentManager."""
     temperature = getattr(args, "temperature", None)
@@ -2470,36 +2486,10 @@ def _handle_run(args: argparse.Namespace) -> int:
             )
             return 2
         try:
-            prompt_text = Path(system_prompt_file).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            print(
-                f"Error: system prompt file not found: {system_prompt_file}",
-                file=sys.stderr,
-            )
+            prov_cfg["system_prompt"] = _read_system_prompt_file(system_prompt_file)
+        except ConfigurationError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
             return 2
-        except UnicodeDecodeError:
-            print(
-                f"Error: system prompt file is not valid UTF-8: {system_prompt_file}",
-                file=sys.stderr,
-            )
-            return 2
-        except OSError as exc:
-            print(
-                f"Error: cannot read system prompt file {system_prompt_file}: {exc}",
-                file=sys.stderr,
-            )
-            return 2
-        if prompt_text.endswith("\r\n"):
-            prompt_text = prompt_text[:-2]
-        elif prompt_text.endswith("\n"):
-            prompt_text = prompt_text[:-1]
-        if not prompt_text.strip():
-            print(
-                f"Error: system prompt file is empty: {system_prompt_file}",
-                file=sys.stderr,
-            )
-            return 2
-        prov_cfg["system_prompt"] = prompt_text
 
     model_name = args.model or prov_cfg.get("model")
     if not model_name:
@@ -2694,18 +2684,6 @@ def _handle_run(args: argparse.Namespace) -> int:
 
     base_seed = args.seed if getattr(args, "seed", None) is not None else gen_cfg.seed
 
-    def _first_error(rec) -> str | None:
-        """v0.5.0: the first failure reason recorded in the run's logs, for the console."""
-        logs = Path(rec.run_dir) / "logs.jsonl"
-        try:
-            for line in logs.read_text(encoding="utf-8").split("\n"):
-                entry = json.loads(line) if line.strip() else {}
-                if entry.get("event") == "failed":
-                    return f"[{entry.get('error_type')}] {entry.get('error_message')}"
-        except (OSError, json.JSONDecodeError):
-            return None
-        return None
-
     def _report(rec) -> None:
         group_note = (
             f" [group {rec.repeat_group_id} repetition {rec.repetition_index + 1}/{repeat_count}]"
@@ -2717,7 +2695,7 @@ def _handle_run(args: argparse.Namespace) -> int:
             f"(provider={rec.model_provider}, model={rec.model_name}, scores={rec.aggregate_scores}) -> {rec.run_dir}"
         )
         if rec.failed_items:
-            reason = _first_error(rec)
+            reason = first_run_error(rec)
             if reason:
                 print(f"  {rec.failed_items} item(s) failed. First error: {reason}", file=sys.stderr)
 

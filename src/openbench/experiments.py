@@ -1269,6 +1269,19 @@ class ExperimentManager:
         )
 
 
+def first_run_error(record: ExperimentRecord) -> str | None:
+    """Return the first failed request in a stored run's logs as ``[type] message``, or ``None``."""
+    logs = Path(record.run_dir) / "logs.jsonl"
+    try:
+        for line in logs.read_text(encoding="utf-8").split("\n"):
+            entry = json.loads(line) if line.strip() else {}
+            if entry.get("event") == "failed":
+                return f"[{entry.get('error_type')}] {entry.get('error_message')}"
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None
+
+
 class JudgeKeyVariableError(ConfigurationError):
     """A stored run can't say which environment variable holds its judge's API key (v0.6.0)."""
 

@@ -52,15 +52,18 @@ def judge_metrics(names: Sequence[str]) -> list[str]:
     return [name for name in names if _key(name) in JUDGE_METRICS]
 
 
-def parse_judge_model(value: str) -> tuple[str | None, str]:
-    """Read ``NAME`` or ``PROVIDER=NAME``, split at the first ``=``, as ``(provider, model)``."""
+def parse_judge_model(value: str, *, option: str = "--judge-model") -> tuple[str | None, str]:
+    """Read ``NAME`` or ``PROVIDER=NAME``, split at the first ``=``, as ``(provider, model)``.
+
+    ``option`` is where the value came from, for the error.
+    """
     provider, separator, model = value.partition("=")
     if not separator:
         provider, model = "", value
     provider, model = provider.strip(), model.strip()
     if not model or (separator and not provider):
         raise JudgeOptionError(
-            f"--judge-model must be NAME or PROVIDER=NAME, got {value!r}. Write a model name that "
+            f"{option} must be NAME or PROVIDER=NAME, got {value!r}. Write a model name that "
             f"has '=' in it as PROVIDER=NAME, for example {DEFAULT_JUDGE_PROVIDER}=NAME."
         )
     return provider or None, model

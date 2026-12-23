@@ -551,6 +551,43 @@ Analyse validated annotations (win rates, agreement, optional Elo).
 | `--output` |  |  |  | Write the report to this file instead of stdout. |
 | `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. If omitted, infer it from --output (.md, .markdown, .csv, .json, .html or .htm). Stdout and filenames without a recognized extension default to JSON. v0.6.0: HTML writes a self-contained, unblinded report. |
 
+## `openbench pick`
+
+v0.6.0: Ask two or more models your own tasks and say which one did better, in one go.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or anything that `openbench run --dataset` takes. |
+| `--models` | yes |  |  | v0.6.0: Two or more models. A NAME alone uses --provider. Split at the first '='. |
+| `--provider` |  |  |  | v0.6.0: Provider of the models that name none. |
+| `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. Needed, except with --dry-run; there is no default. |
+| `--metric` |  |  |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved when every task has a checklist, accuracy when none has). |
+| `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
+| `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own). |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
+| `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--pricing-file` |  |  |  | v0.6.0: JSON file with the token prices of every model, and of the judge, keyed by model name. |
+| `--max-cost` |  |  |  | v0.6.0: Start nothing if all models and the judge together could cost more than this. Needs prices. |
+| `--dry-run` |  |  |  | v0.6.0: Show the plan and stop. Nothing is sent and no file is written. |
+| `--repetitions` |  | `1` |  | v0.6.0: How often each model gets each task (default: 1). More tasks teach more than more repetitions. |
+| `--temperature` |  |  |  | v0.6.0: Generation temperature for every model (default: 0). |
+| `--max-tokens` |  |  |  | v0.6.0: Longest reply of every model, in tokens (default: 256). Longer replies are cut off. |
+| `--system-prompt-file` |  |  |  | v0.6.0: UTF-8 file with a system prompt for every model (openai_compatible, anthropic and gemini only). |
+| `--endpoint` |  |  |  | v0.6.0: Endpoint of the models, if they all use one provider. |
+| `--api-key-env` |  |  |  | v0.6.0: Environment variable with the models' API key, if they all use one provider. The key itself is never stored. |
+| `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
+| `--max-requests-per-minute` |  |  |  | v0.6.0: Limit on the requests to each model. |
+| `--timeout` |  |  |  | v0.6.0: Seconds to wait for a reply (default: 30). |
+| `--generation-seed` |  |  |  | v0.6.0: Seed sent to models that accept one (repetition i uses seed + i). |
+| `--no-cache` |  |  |  | v0.6.0: Ask again, even for answers that are in the cache. |
+| `--cache-dir` |  |  |  | v0.6.0: Directory of the answer cache (default: .openbench_cache). |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory for the stored runs (default: experiments). |
+| `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the verdict's tests (default: 0.05). |
+| `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the verdict's intervals (default: 10000). |
+| `--seed` |  | `0` |  | v0.6.0: Seed for the resampling (default: 0). |
+| `--output` |  |  |  | v0.6.0: Write the verdict to this file instead of stdout. |
+| `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Format of the verdict. Default: chosen from the --output extension, otherwise markdown. With --dry-run, json gives the plan as data. |
+
 ## `openbench review`
 
 v0.6.0: let people mark checklist answers without knowing which model wrote them, and check the judge against them.
