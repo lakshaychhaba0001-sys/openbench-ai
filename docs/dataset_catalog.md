@@ -57,6 +57,17 @@ policy doesn't allow. Each task also has an `expected_answer`. It is one good ex
 never decides the marks. For the same reason `exact_match` and the text overlap metrics say little
 about these tasks, because a good reply can be worded in many ways.
 
+To see a whole test from start to finish, run this from a checkout. It needs no network and no key:
+
+```bash
+python examples/support_test.py demo
+```
+
+Two invented models answer the 20 tasks, a stand-in for the judge gives marks that were prepared
+beforehand, and the last lines are the [verdict](verdict.md): not settled yet, although one model solved
+18 tasks and the other 15. For a real test, put your own provider and judge in the two places that
+the script marks.
+
 When you write your own checklists, let someone else mark a few answers with them, without
 seeing your marks. Where the two of you differ, the wording is usually the cause. These points
 were reworded after a second, blind marking of this set:
