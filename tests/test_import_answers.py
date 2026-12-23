@@ -195,8 +195,10 @@ def test_csv_problems_say_where_and_what(work, text, expected) -> None:
         ('{"id": true, "model": "a", "answer": "x"}\n', "line 1: 'id' is missing or empty"),
         ('{"id": "refund", "model": 5, "answer": "x"}\n', "line 1: the model has no name"),
         ('\n{"id": "refund", "model": "a", "answer": "\\ud800"}\n', "line 2: the answer has a broken character"),
-        ("[" * 200_000 + "\n", "line 1: not valid JSON"),
-        ('{"id": ' + "9" * 5_000 + ', "model": "a", "answer": "x"}\n', "line 1: not valid JSON"),
+        pytest.param("[" * 200_000 + "\n", "line 1: not valid JSON", id="nested-too-deeply"),
+        pytest.param(
+            '{"id": ' + "9" * 5_000 + ', "model": "a", "answer": "x"}\n', "line 1: not valid JSON", id="number-too-long"
+        ),
     ],
 )
 def test_jsonl_problems_say_where_and_what(work, text, expected) -> None:
