@@ -540,6 +540,20 @@ Analyse validated annotations (win rates, agreement, optional Elo).
 | `--output` |  |  |  | Write the report to this file instead of stdout. |
 | `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. If omitted, infer it from --output (.md, .markdown, .csv, .json, .html or .htm). Stdout and filenames without a recognized extension default to JSON. v0.6.0: HTML writes a self-contained, unblinded report. |
 
+## `openbench leaderboard`
+
+v0.6.0: Build a folder of web pages with what your stored runs showed, ready to share.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--runs` | yes |  |  | v0.6.0: Run IDs (run_...) or repeat group IDs (grp_...), on one or more datasets. |
+| `--out, --output` | yes |  |  | v0.6.0: Folder for the pages. Open index.html in it. Building again replaces the pages. |
+| `--metric` |  |  |  | v0.6.0: Show only these metrics (default: every metric that the runs have). |
+| `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the tests in each table (default: 0.05). |
+| `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the intervals (default: 10000). |
+| `--seed` |  | `0` |  | v0.6.0: Seed for the resampling (default: 0). |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+
 ## `openbench review`
 
 v0.6.0: let people mark checklist answers without knowing which model wrote them, and check the judge against them.
