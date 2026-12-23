@@ -301,6 +301,11 @@ class CostCeiling:
         return lines
 
 
+def why_not_limited(plan: JudgeCallPlan) -> str:
+    """Why a cost limit can't count these judge calls, as half a sentence."""
+    return "it has no prices" if plan.pricing is None else f"its prices are in {plan.pricing.currency}"
+
+
 def judge_cost(plan: JudgeCallPlan) -> float:
     """The most the planned calls can cost, in the currency of the plan's prices."""
     if plan.pricing is None:

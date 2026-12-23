@@ -16,7 +16,7 @@ from openbench.exceptions import (
     IncompatibleComparisonError,
 )
 from openbench.itemscores import collect_item_scores, metric_higher_is_better, metric_score_kind
-from openbench.paired import ComparisonArm, check_compatibility
+from openbench.paired import ComparisonArm, check_compatibility, settings_differences
 from openbench.provenance import provenance_block
 from openbench.stats.ranking import rank_models
 
@@ -118,12 +118,14 @@ def rank_arms(
     }
     if baseline_arm is not None:
         parameters["baseline"] = baseline_arm.arm_id
+    settings = settings_differences(arms)
     return {
         "schema_version": "0.5.0",
         "analysis": "model_ranking",
         "analysis_mode": "exploratory" if hard else "inferential",
         "banner": ("EXPLORATORY: some inputs failed hard compatibility checks; treat this ranking as descriptive." if hard else None),
         "arms": [a.summary() for a in arms],
+        **({"settings_differences": settings} if settings else {}),
         "items_shared": len(universe),
         "items_excluded_incomplete": excluded,
         "compatibility": compat,

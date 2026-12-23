@@ -191,6 +191,16 @@ def test_the_highest_cost_comes_before_the_request(folder, fake, tmp_path, capsy
     assert draft(folder, *priced, "--max-cost", "1") == 0
 
 
+def test_the_highest_cost_counts_the_prompt_from_above(folder, fake, tmp_path, capsys) -> None:
+    # One long "word": counted by words it is a token or two, but a model reads it in thousands.
+    (folder / "refund.md").write_text("7" * 10_000, encoding="utf-8")
+    prices = {"writer": {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 0.0}}
+    (tmp_path / "prices.json").write_text(json.dumps(prices), encoding="utf-8")
+    assert draft(folder, "--pricing-file", "prices.json", "--max-cost", "9.9") == 2
+    assert "Nothing was sent" in capsys.readouterr().err
+    assert fake.prompts == []
+
+
 def test_a_warning_when_the_drafting_model_is_compared_too(folder, fake, capsys) -> None:
     assert draft(folder, "--compared-models", "other", "Writer:latest", "--dry-run") == 0
     assert "Warning: writer is also one of the models you compare" in capsys.readouterr().err

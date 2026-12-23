@@ -308,6 +308,15 @@ def test_comparison_shows_each_model_side_by_side(tmp_path) -> None:
     assert models[0]["checklist_points"]["not_solved"] == 2 and "checklist_points" not in models[2]
 
 
+def test_a_saved_comparison_keeps_its_points_when_exported(tmp_path) -> None:
+    _, a = _evaluated(tmp_path, {"t": "x"}, {"t": FEW}, model="model-a")
+    _, b = _evaluated(tmp_path, {"t": "x"}, {"t": SOLVED}, model="model-b")
+    saved, out = tmp_path / "saved.json", tmp_path / "out.md"
+    ReportGenerator.save_json(ModelComparator.compare([a, b]), saved)
+    assert main(["export", "--input", str(saved), "--format", "markdown", "--output", str(out)]) == 0
+    assert "| Says the extra payment will be returned | 1 of 1 | 0 of 1 | t |" in out.read_text(encoding="utf-8")
+
+
 def test_comparison_warns_about_different_judges_and_numbers_equal_names(tmp_path) -> None:
     _, a = _evaluated(tmp_path, {"t": "x"}, {"t": FEW})
     _, b = _evaluated(tmp_path, {"t": "x"}, {"t": SOLVED}, judge="judge-y")

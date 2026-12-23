@@ -32,6 +32,7 @@ from openbench.metrics.llm_judge import JUDGE_CACHE_DIR
 
 if TYPE_CHECKING:
     from openbench.performance import PricingConfig
+    from openbench.spend_guard import SpendGuard
 
 JUDGE_PROMPT_VERSION = "checklist-v1"
 
@@ -358,7 +359,9 @@ class ChecklistJudge:
         calls *= repetitions
         return calls, prompt_tokens * repetitions, calls * int(self.model.generation_config.max_tokens)
 
-    def prepare(self, items: Sequence[tuple[DatasetRecord, str]], reader: Any) -> None:
+    def prepare(
+        self, items: Sequence[tuple[DatasetRecord, str]], reader: Any, spend_guard: SpendGuard | None = None
+    ) -> None:
         """Judge ``items``, unless this was just done for another ``reader`` of the same judge.
 
         A failed call isn't cached, so asking again for the second metric would pay for it twice
@@ -400,6 +403,7 @@ class ChecklistJudge:
                 self.model,
                 self._execution_config,
                 ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True),
+                spend_guard=spend_guard if spend_guard is not None and spend_guard.covers(self.pricing) else None,
             ).execute_dataset(
                 Dataset(
                     name=f"openbench-checklist-judge/{self.model.model_name}",
@@ -445,7 +449,8 @@ class ChecklistJudge:
             usage = (item.token_usage if item is not None else None) or {}
             prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens += int(usage.get("completion_tokens", 0) or 0)
-        if failed_calls == len(calls):
+        # A run that its cost limit stopped keeps its answers. They can be judged after a resume.
+        if failed_calls == len(calls) and outcome.stopped_by_limit is None:
             errors = [log["error_message"] for log in outcome.execution_logs if log.get("error_message")]
             raise ConfigurationError(
                 f"checklist: the judge failed on all {len(calls)} call(s) (failed requests or replies "
@@ -582,7 +587,7 @@ class ChecklistMetric(BaseMetric):
 
     def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
         self._unscored = {}
-        self.checklist_judge.prepare(items, self)
+        self.checklist_judge.prepare(items, self, self.spend_guard)
 
     def _score(self, marks: dict[str, Any]) -> float | None:
         return marks["marks_share"]
