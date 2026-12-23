@@ -260,7 +260,7 @@ print(spend["cost_per_task"], spend["cost_per_solved"], spend["currency"], spend
 | `cost_per_task` | Average cost of an answer with a price and token counts |
 | `cost_total` | Cost of all answers |
 | `cost_per_solved` | `cost_total` divided by `solved_answers` |
-| `cost_note`, `cost_per_solved_note` | Why a cost is missing, for example `no prices` or `none solved`; `None` when nothing is missing |
+| `cost_note`, `cost_per_solved_note` | Why a cost is missing, for example `no prices`, `none solved`, or `not measured` for answers that were [pasted in](paste_answers.md) or imported without token counts; `None` when nothing is missing |
 | `currency` | Currency of the three costs |
 | `tokens_in_per_task`, `tokens_out_per_task` | Average prompt and completion tokens per answer |
 | `token_source` | `provider_reported`, `locally_estimated`, `mixed_provider_and_estimated` or `unavailable` ([section 2](#2-strict-token-usage-provenance)) |
