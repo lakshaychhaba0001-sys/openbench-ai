@@ -20,6 +20,7 @@ from openbench.dataset import DatasetLoader
 from openbench.evaluator import EvaluationConfig
 from openbench.exceptions import DatasetValidationError, EmptyDatasetError
 from openbench.experiments import ExperimentManager
+from openbench.lineage import record_content_hashes
 from openbench.quality import DatasetAuditor
 from openbench.taskfolder import (
     checklist_to_text,
@@ -125,7 +126,7 @@ def test_names_that_lose_a_letter_get_their_own_stable_id(tmp_path) -> None:
     with pytest.raises(DatasetValidationError, match="already exists in प्रश्न"):
         write_task(folder, "task-e973ff27", "Q", answer="A")
     (folder / "उत्तर.answer.md").unlink()
-    assert "उत्तर.md has no answer and no checklist; add उत्तर.answer.md" in _error(folder)
+    assert "उत्तर.md has no sample answer and no checklist; add उत्तर.answer.md" in _error(folder)
 
 
 @pytest.mark.parametrize("form", ["NFC", "NFD"])
@@ -190,7 +191,7 @@ def test_the_name_of_the_current_folder(tmp_path, monkeypatch) -> None:
     ({"a.md": " \n\n", "a.answer.md": "A"}, ["a.md is empty"]),
     ({"a.md": "Q", "a.answer.md": "\n"}, ["a.answer.md is empty"]),
     ({"a.md": "Q", "a.checklist.md": ""}, ["a.checklist.md is empty"]),
-    ({"a.md": "Q"}, ["a.md has no answer and no checklist", "a.answer.md", "a.checklist.md"]),
+    ({"a.md": "Q"}, ["a.md has no sample answer and no checklist", "a.answer.md", "a.checklist.md"]),
     ({"a.answer.md": "A"}, ["a.answer.md is the answer of a task that isn't there", "a.md"]),
     ({"a.checklist.txt": "- x"}, ["a.checklist.txt is the checklist of a task that isn't there"]),
     ({"Refund.md": "Q", "Refund.answer.md": "A", "refunds.answer.md": "A"}, ["refunds.answer.md", "isn't there"]),
@@ -261,6 +262,135 @@ def test_checklist_text_allows_small_differences_in_typing() -> None:
     assert [(p.text, p.marks, p.must_pass, p.avoid) for p in points] == [
         ("Three", 3, False, False), ("Never", 0, True, True), ("Two", 2, False, True),
         ("[Name] is replaced", 1, False, False), ("a [3] b", 1, False, False), ("# x", 1, False, False)]
+
+
+@pytest.mark.parametrize(("line", "bracket"), [
+    ("- Mentions the reset link [3]", "[3]"),
+    ("- Mentions the reset link [3].", "[3]"),
+    ("- Is polite [1, overall]", "[1, overall]"),
+    ("- Promises a refund (must not)", "(must not)"),
+    ("- Gives the price (2 marks)", "(2 marks)"),
+    ("- (3) Mentions the reset link", "(3)"),
+    ("- (must) Is polite", "(must)"),
+])
+def test_marks_in_the_wrong_place_are_not_taken_as_text(line, bracket) -> None:
+    with pytest.raises(DatasetValidationError, match=re.escape(f"{bracket} looks like marks")) as caught:
+        parse_checklist_text(f"- fine\n{line}")
+    assert caught.value.line_number == 2
+    # The way out that the message names.
+    text = line.removeprefix("- ")
+    (point,) = parse_checklist_text(f"- [1] {text}")
+    assert (point.text, point.marks) == (text, 1)
+    assert parse_checklist_text(checklist_to_text([point])) == (point,)
+
+
+def test_other_brackets_are_text() -> None:
+    lines = ["Names the year (2024)", "Names the tool (Excel)", "(Optional) greets", "Quotes [the rule]", "Says f(x) = 3"]
+    assert [p.text for p in parse_checklist_text("".join(f"- {line}\n" for line in lines))] == lines
+
+
+@pytest.mark.parametrize("word", ["must-not", "mustn't", "mustn\u2019t", "Must-Not"])
+def test_other_ways_to_write_must_not(word) -> None:
+    assert parse_checklist_text(f"- ok\n- [{word}, 2] Lies")[1] == ChecklistPoint(
+        "p2", "Lies", marks=2, must_pass=True, avoid=True)
+
+
+# -- one checklist for all -----------------------------------------------------------------
+
+
+SHARED = {"a.md": "Q1", "b.txt": "Q2", "c.md": "Q3", "c.checklist.md": "- [2] Own", "d.md": "Q4", "d.answer.md": "A",
+          "ALL.checklist.md": "- [3] Shared\n- [1, overall] Polite\n"}
+
+
+def test_the_shared_checklist_is_for_tasks_with_nothing_of_their_own(tmp_path) -> None:
+    records = DatasetLoader.load(_folder(tmp_path / "t", SHARED)).record_map
+    shared = (ChecklistPoint("p1", "Shared", marks=3), ChecklistPoint("p2", "Polite", quote=False))
+    assert records["a"].checklist == records["b"].checklist == shared
+    assert records["c"].checklist == (ChecklistPoint("p1", "Own", marks=2),)
+    assert records["d"].checklist == () and records["d"].expected_answer == "A"
+    assert set(records) == {"a", "b", "c", "d"}
+
+
+def test_the_shared_checklist_is_part_of_what_a_task_is(tmp_path) -> None:
+    """Results are matched by content, so a changed shared checklist must change those tasks and no others."""
+    folder = _folder(tmp_path / "t", SHARED)
+    before = record_content_hashes(DatasetLoader.load(folder).records)
+    checksum = DatasetLoader.load(folder).checksum
+    _folder(folder, {"ALL.checklist.md": "- [2] Shared\n- [1, overall] Polite\n"})
+    after = record_content_hashes(DatasetLoader.load(folder).records)
+    assert {task for task in before if before[task] != after[task]} == {"a", "b"}
+    assert DatasetLoader.load(folder).checksum != checksum
+    # The same points in a file of the task's own are the same task.
+    _folder(folder, {"a.checklist.md": "- [2] Shared\n- [1, overall] Polite\n"})
+    assert record_content_hashes(DatasetLoader.load(folder).records) == after
+
+
+@pytest.mark.parametrize(("files", "part"), [
+    ({"ALL.checklist.md": "- [msut] x"}, "line 1"),
+    ({"ALL.checklist.md": "# nothing yet"}, "at least one point"),
+    ({"all.checklist.txt": "- x"}, "ALL.checklist.md and all.checklist.txt are both the checklist for all tasks"),
+    ({"All.md": "Q"}, "no task can be called 'All'; rename All.md"),
+])
+def test_errors_of_the_shared_checklist(tmp_path, files, part) -> None:
+    message = _error(_folder(tmp_path / "t", {**SHARED, **files}))
+    assert part in message.replace("(file=", "(").replace("line=", "line ")
+
+
+def test_one_message_names_every_task_without_a_checklist(tmp_path) -> None:
+    files = {f"q{n:02}.md": "Q" for n in range(1, 16)}
+    message = _error(_folder(tmp_path / "t", files))
+    assert "15 tasks have no sample answer and no checklist" in message and "ALL.checklist.md" in message
+    assert all(name in message for name in files)
+    many = _error(_folder(tmp_path / "many", {f"q{n:03}.md": "Q" for n in range(100)}))
+    assert "100 tasks" in many and "and 70 more" in many
+
+
+def test_one_message_names_every_problem(tmp_path) -> None:
+    folder = _folder(tmp_path / "t", {
+        "a.md": "", "b.md": "Q", "c.md": "Q", "c.checklist.md": "- ok\n- Names it [3]", "d.answer.md": "A", "e.md": "Q", "e.txt": "Q",
+        "e.answer.md": "A"})
+    message = _error(folder)
+    assert "has 5 problems" in message
+    for part in ("a.md is empty", "2 tasks have no sample answer", "c.checklist.md, line 2:", "d.answer.md is the answer of",
+                 "e.md and e.txt are both the prompt"):
+        assert part in message
+
+
+def test_validate_dataset_shows_what_it_read(tmp_path, capsys) -> None:
+    folder = _folder(tmp_path / "t", {**SHARED, "extra.docx": "x", "README.md": "x", ".hidden": "x", "a.checklist.draft.md": "- x",
+                                      "c.checklist.md": "- [must not, 2] Lies\n- [1, not] Rambles\n- Ends"})
+    (folder / "old").mkdir()
+    assert main(["validate-dataset", str(folder)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Dataset valid: 't' (4 records; categories: tasks: 4)",
+        "ALL.checklist.md is the checklist of 2 tasks: a, b",
+        "  p1   3 marks          Shared",
+        "  p2   1 mark, overall  Polite",
+        "Checklist of c:",
+        "  p1   must not, 2 marks  Lies",
+        "  p2   1 mark, not        Rambles",
+        "  p3   1 mark             Ends",
+        "Only a sample answer: 1 task: d",
+        "Note: a comparison scores all tasks in one way, by checklist or by sample answer, and these tasks don't all have "
+        "the same.",
+        "Not read: a.checklist.draft.md, extra.docx, old/. Only .md and .txt files directly in the folder are tasks, and a "
+        "checklist draft counts once you rename it.",
+    ]
+    for name in ("a.md", "b.txt", "extra.docx", "a.checklist.draft.md"):
+        (folder / name).unlink()
+    main(["validate-dataset", str(folder)])
+    assert "ALL.checklist.md isn't used" in capsys.readouterr().out
+    many = _folder(tmp_path / "many", {f"q{n}{end}": "- x" for n in range(12) for end in (".md", ".checklist.md")})
+    main(["validate-dataset", str(many)])
+    assert "And 2 more tasks with a checklist of their own." in capsys.readouterr().out
+
+
+def test_validate_dataset_says_nothing_new_about_jsonl(tmp_path, capsys) -> None:
+    row = {"id": "j1", "category": "maths", "prompt": "2+2?", "expected_answer": "4"}
+    folder = _folder(tmp_path / "t", {"tasks.jsonl": json.dumps(row) + "\n", "ALL.checklist.md": "- x"})
+    for path in (folder, folder / "tasks.jsonl"):
+        assert main(["validate-dataset", str(path)]) == 0
+        assert len(capsys.readouterr().out.splitlines()) == 1
 
 
 def test_overall_and_marks_on_a_must_point() -> None:
@@ -336,7 +466,7 @@ def test_reading_gives_back_what_was_written(tmp_path, prompt) -> None:
 
 @pytest.mark.parametrize("task_id", [
     "", ".hidden", "a b", "a/b", "../a", "a\\b", "a:b", "é", "readme", "README", "x.answer", "x.Checklist",
-    "x.checklist.draft", "con", "NUL.x", "com1", "a" * 201, "a\n", "a\0",
+    "x.checklist.draft", "all", "ALL", "con", "NUL.x", "com1", "a" * 201, "a\n", "a\0",
 ])
 def test_ids_that_would_not_read_back_everywhere_are_refused(tmp_path, task_id) -> None:
     with pytest.raises(DatasetValidationError, match="can't be the name of a task file"):
