@@ -63,7 +63,8 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 ```
 
 - The run uses the entry whose key matches `--model` exactly. `currency` is optional and defaults to `USD`.
-- The two cost flags win over the file, and the file wins over `performance.pricing` in a profile. When both cost flags are given, the file is not read at all.
+- A [judge model](llm_judge.md#name-the-judge-on-the-command-line) takes its prices from the same file, by its own name. A judge named with `--judge-model` needs an entry; a profile's judge without one keeps the prices in its `metric_options`, if it has any.
+- The two cost flags win over the file, and the file wins over `performance.pricing` in a profile. When both cost flags are given, the file is read only for a judge's prices.
 - The file affects `--dry-run` too, so the cost ceiling uses the file's prices.
 - The run stops with exit code 2, before any request, when the file is missing, is not valid JSON, is not an object of objects, has no entry for the run's model (the message lists the keys the file does have), has a rate that is missing, not a number, negative, NaN or infinite, has an unknown key inside an entry (so a typo such as `currncy` fails instead of being ignored), repeats a model name or a field, or has an empty `currency`.
 - The currency comes from the file's entry. `--currency` works only with the two cost flags, so to use another currency, change the entry or pass both cost flags.
@@ -100,9 +101,25 @@ No model requests were made. Cached answers are not looked up, so the real numbe
 
 The figure is a **ceiling**, not a forecast. Prompt tokens are estimated locally from the dataset text, and every completion is counted at `max_tokens` — the most the provider is allowed to return, not what it usually returns. A model that answers in twenty tokens costs a small fraction of this.
 
+#### The judge is part of the ceiling
+
+When a metric uses a [judge model](llm_judge.md) that has prices, the judge's calls are counted too. This run asks for 2 repetitions of 2 items with at most 100 tokens per answer:
+
+```text
+Judge calls (llm_judge): up to 4 (openai_compatible/judge-x)
+Estimated model cost ceiling: 0.49 USD
+Estimated judge cost ceiling: 0.72 USD (llm_judge: up to 4 call(s) with openai_compatible/judge-x)
+Estimated cost ceiling: 1.21 USD (model and judge; prompt tokens estimated locally; completions counted at max_tokens)
+```
+
+The judge's prompts are counted as if every answer were as long as the run's `max_tokens` allows, and its replies at the judge's own `max_tokens`. `--max-cost` checks the last line, the total. What the total can't include is said:
+
+- **A judge without prices:** the line says "judge calls not included". With `--max-cost`, a judge named with `--judge-model` or used by the checklist metrics must have prices, or the run is refused. A profile's `llm_judge` without prices still runs, and a note says that the limit doesn't cover it.
+- **A judge with prices in another currency:** its ceiling has a line of its own and isn't added. With `--max-cost`, a note says so.
+
 ### 2. Run it
 
-Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way. Pass `--max-cost LIMIT` to refuse the run before any model request if that estimated cost ceiling exceeds `LIMIT` (in the run's pricing currency):
+Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way. A run with prices prints the same ceiling on standard error before its first request. Pass `--max-cost LIMIT` to refuse the run before any model request if that estimated cost ceiling, judge included, exceeds `LIMIT` (in the run's pricing currency):
 
 ```bash
 openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model m \
@@ -110,6 +127,7 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 ```
 
 ```text
+Estimated cost ceiling: 8.0095 USD (prompt tokens estimated locally; completions counted at max_tokens)
 Run 'run_82741eeb833f' [completed]: 20/20 completed (provider=mock, model=m, scores={'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}) -> .../experiments/run_82741eeb833f
 ```
 
