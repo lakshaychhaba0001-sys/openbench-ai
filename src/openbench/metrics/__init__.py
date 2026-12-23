@@ -18,9 +18,11 @@ from openbench.metrics.bleu import BleuMetric
 from openbench.metrics.checklist_judge import ChecklistMetric, ChecklistSolvedMetric
 from openbench.metrics.exact_match import ExactMatchMetric
 from openbench.metrics.f1 import F1Metric
+from openbench.metrics.field_match import FieldMatchMetric
 from openbench.metrics.keyword_match import KeywordCoverageMetric
 from openbench.metrics.llm_judge import LLMJudgeMetric
 from openbench.metrics.normalization import NormalizationConfig, normalize_text
+from openbench.metrics.number_match import NumberMatchMetric
 from openbench.metrics.precision import PrecisionMetric
 from openbench.metrics.recall import RecallMetric
 from openbench.metrics.regex_match import RegexMatchMetric
@@ -40,6 +42,7 @@ METRIC_REGISTRY: dict[str, type[BaseMetric]] = {
     # v0.1.0 core metrics
     ExactMatchMetric.name: ExactMatchMetric,
     AccuracyMetric.name: AccuracyMetric,
+    NumberMatchMetric.name: NumberMatchMetric,
     KeywordCoverageMetric.name: KeywordCoverageMetric,
     "keyword_match": KeywordCoverageMetric,
     # v0.2.0 & v0.3.1 advanced metrics
@@ -53,6 +56,7 @@ METRIC_REGISTRY: dict[str, type[BaseMetric]] = {
     SemanticSimilarityMetric.name: SemanticSimilarityMetric,
     LexicalSimilarityMetric.name: LexicalSimilarityMetric,
     StructuredOutputMetric.name: StructuredOutputMetric,
+    FieldMatchMetric.name: FieldMatchMetric,
     RegexMatchMetric.name: RegexMatchMetric,
     # v0.6.0
     LLMJudgeMetric.name: LLMJudgeMetric,
@@ -138,6 +142,7 @@ __all__ = [
     "EmbeddingProvider",
     "ExactMatchMetric",
     "F1Metric",
+    "FieldMatchMetric",
     "HuggingFaceEmbeddingProvider",
     "KeywordCoverageMetric",
     "LLMJudgeMetric",
@@ -147,6 +152,7 @@ __all__ = [
     "MetricMetadata",
     "MetricResult",
     "NormalizationConfig",
+    "NumberMatchMetric",
     "PrecisionMetric",
     "RecallMetric",
     "RegexMatchMetric",
