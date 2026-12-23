@@ -606,7 +606,7 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))
     if p.get("suite"):  # added by openbench.suite
         when = p["suite"]["started_at"][:16].replace("T", " ")
-        out.append(("text", f"Test: the suite {p['suite']['name']}, last run on {when} UTC."))
+        out.append(("text", f"Test: {p['suite']['name']}, last run on {when} UTC."))
     if p["outcome"] == BETTER:
         out.append(("text", "To be surer, run the models once more on new tasks and see whether the lead holds."))
     if p["task_by_task"]:

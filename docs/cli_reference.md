@@ -704,6 +704,9 @@ v0.6.0: Ask every model of the test all of its tasks, and say which did better.
 | :--- | :---: | :--- | :--- | :--- |
 | `suite_file` | yes |  |  | v0.6.0: The test file (JSON, or YAML with the config extra). |
 | `--dry-run` |  |  |  | v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then stop. Nothing is sent. |
+| `--yes` |  |  |  | v0.6.0: Don't ask "Go on?" when the cost isn't known. |
+| `--go-on` |  |  |  | v0.6.0: Finish a run that didn't say how it ended, for example because the computer went off. Make sure that it isn't still running in another window: both would then be paid for. |
+| `--restart` |  |  |  | v0.6.0: Ask every model everything again, also if the last run was stopped. Without it, a stopped run is finished, and its answers aren't asked for again. |
 | `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
 | `--timeout` |  | `30.0` |  | v0.6.0: Seconds to wait for one answer (default: 30). |
 | `--max-requests-per-minute` |  |  |  | v0.6.0: Upper limit on requests per minute, for each model. |
@@ -720,6 +723,7 @@ v0.6.0: Compare the models of the test's last run. Calls no model.
 | `suite_file` | yes |  |  | v0.6.0: The test file. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
+| `--overwrite` |  |  |  | v0.6.0: Replace the --output file even if this command didn't make it. Files that the command reads are never replaced. |
 | `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |
 
 ## `openbench suite check`

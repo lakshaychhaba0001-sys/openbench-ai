@@ -247,10 +247,8 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
     from openbench.exceptions import ConfigurationError
     from openbench.execution import ExecutionConfig
     from openbench.judging import (
-        endpoint_for,
         judge_metrics,
         judge_options,
-        parse_judge_model,
         with_judge,
     )
     from openbench.pick import choose_metric, plan_pick

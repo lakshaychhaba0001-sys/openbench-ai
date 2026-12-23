@@ -20,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -28,7 +27,6 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 from openbench.exceptions import ConfigurationError
 from openbench.judging import (
@@ -36,6 +34,8 @@ from openbench.judging import (
     DEFAULT_JUDGE_PROVIDER,
     endpoint_for,
     judge_metrics,
+    key_variable_for,
+    takes_key_variable,
     with_judge,
 )
 from openbench.lineage import record_content_hashes
@@ -304,21 +304,6 @@ def _parse_model(data: Any, place: str) -> SuiteModel:
     )
 
 
-def _usual_key_goes_elsewhere(provider: str, endpoint: str | None) -> str | None:
-    """The provider's usual key variable, if ``endpoint`` is a service that this key isn't for."""
-    from openbench.cli import (
-        _DEFAULT_KEY_HOSTS_BY_PROVIDER,
-        _DEFAULT_KEY_VARIABLE_HOSTS,
-        _default_api_key_env,
-    )
-
-    variable = _default_api_key_env(provider)
-    host = (urlparse(endpoint).hostname or "").lower() if endpoint else ""
-    if not variable or not host or host in _DEFAULT_KEY_HOSTS_BY_PROVIDER.get(provider, _DEFAULT_KEY_VARIABLE_HOSTS):
-        return None
-    return variable
-
-
 def _provider_name(name: str, place: str) -> str:
     """The provider's own name, as stored in a run, also when the file uses an alias."""
     from openbench.adapters import PROVIDER_REGISTRY
@@ -376,10 +361,6 @@ def _parse_judge(value: Any, path: Path) -> dict[str, Any]:
         judge["endpoint"] = endpoint
     if "api_key_env" in judge:
         judge["api_key_env"] = read.variable("api_key_env")
-    else:
-        usual = _usual_key_goes_elsewhere(judge["provider"], endpoint)
-        if usual and os.environ.get(usual):
-            read.fail("api_key_env", f"is needed: without it, the key in {usual} would go to {urlparse(str(endpoint)).hostname}")
     if "cache_dir" in judge:
         judge["cache_dir"] = str(path.parent / read.text("cache_dir"))
     return judge
@@ -689,13 +670,7 @@ def plan_suite(
         max_cost=suite.max_cost,
         earlier=stopped.models if stopped else (),
     )
-    without_key = tuple(
-        f"{model.id} gets no API key, because the file names none for {urlparse(str(model.endpoint)).hostname}. "
-        "If that service needs one, add api_key_env."
-        for model in suite.models
-        if not model.api_key_env and _usual_key_goes_elsewhere(model.provider, model.endpoint)
-    )
-    return replace(plan, fresh_option="--restart", warnings=(*plan.warnings, *without_key))
+    return replace(plan, fresh_option="--restart")
 
 
 def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float = 30.0) -> BaseModelAdapter:
@@ -708,9 +683,11 @@ def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float 
     from openbench.adapters.mock import MockModelProvider
     from openbench.cli import _instantiate_provider_from_args_or_profile
 
-    settings = {"api_key_env": model.api_key_env, "system_prompt": test.system_prompt}
-    # The usual key is for the provider's own service. Another address gets a key only if the file names it.
-    no_key = {"api_key_env": None} if _usual_key_goes_elsewhere(model.provider, model.endpoint) else {}
+    settings: dict[str, Any] = {"api_key_env": model.api_key_env, "system_prompt": test.system_prompt}
+    settings = {key: value for key, value in settings.items() if value is not None}
+    if takes_key_variable(model.provider):
+        # Also when it is None: without it, the adapter would send its usual key anywhere.
+        settings["api_key_env"] = key_variable_for(model.provider, model.endpoint, model.api_key_env)
     provider: BaseModelAdapter = _instantiate_provider_from_args_or_profile(
         provider_name=model.provider, model_name=model.model, model_version=model.model_version,
         endpoint=model.endpoint,
@@ -718,7 +695,7 @@ def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float 
             temperature=test.suite.temperature, max_tokens=test.suite.max_tokens, seed=test.suite.seed
         ),
         timeout_seconds=timeout_seconds,
-        extra_prov_cfg={**no_key, **{key: value for key, value in settings.items() if value is not None}},
+        extra_prov_cfg=settings,
     )
     if model.mock_error_rate is not None and isinstance(provider, MockModelProvider):
         provider = MockModelProvider(

@@ -534,7 +534,7 @@ def test_openai_without_an_endpoint_is_openai(shop):
 
 
 def test_no_key_goes_to_another_service(shop, monkeypatch, capsys):
-    """Every model has its own key. OpenAI's usual key is only for OpenAI, or a server on this computer."""
+    """Every model has its own key. OpenAI's usual key is only for OpenAI."""
     from openbench.suite import make_provider
 
     monkeypatch.setenv("OPENAI_API_KEY", "for-openai")
@@ -548,16 +548,17 @@ def test_no_key_goes_to_another_service(shop, monkeypatch, capsys):
     judge = {"provider": "openai_compatible", "model": "j", "endpoint": "https://judge.example/v1"}
     named = open_suite(suite_file(models=models, judge={**judge, "api_key_env": "JUDGE_KEY"}, baseline=None, pricing_file=None))
     assert {m.id: getattr(make_provider(named, m), "_api_key_env") for m in named.models} == {  # noqa: B009
-        "o": "OPENAI_API_KEY", "own": "SECOND_KEY", "none": None, "here": "OPENAI_API_KEY",
+        "o": "OPENAI_API_KEY", "own": "SECOND_KEY", "none": None, "here": None,
     }
     assert named.suite.judge["api_key_env"] == "JUDGE_KEY"
-    notes = [line for line in plan_suite(named).warnings if "names none" in line]
-    assert len(notes) == 1 and notes[0].startswith("none gets no API key, because the file names none for three.example.")
-    suite_file(models=models, judge=judge, baseline=None, pricing_file=None)
-    code, err = run_suite(capsys, "--dry-run")
-    assert code == 2 and "the key in OPENAI_API_KEY would go to judge.example" in err
-    monkeypatch.delenv("OPENAI_API_KEY")
-    open_suite("s.json")  # without that key, nothing can go wrong
+
+    def notes(**changes) -> list[str]:
+        test = open_suite(suite_file(models=models, baseline=None, pricing_file=None, **changes))
+        return [line for line in plan_suite(test).warnings if "gets no API key. If it needs one" in line]
+
+    note, = notes(judge={**judge, "api_key_env": "JUDGE_KEY"})
+    assert "three.example" in note and "api_key_env in a test file" in note
+    assert ["judge.example" in line for line in notes(judge=judge)] == [False, True]
 
 
 def test_the_first_lines_name_the_test_and_no_fingerprint(shop, capsys):

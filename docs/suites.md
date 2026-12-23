@@ -56,9 +56,10 @@ Each model has an `id` (your short name for it), a `provider` and a `model`. It 
   has the key.
 - **`openai` without an `endpoint` is OpenAI itself**, for the models and for the judge.
   `openai_compatible` without one is a server on your computer.
-- **Each service gets only its own key.** The key in `OPENAI_API_KEY` goes to OpenAI or to a server
-  on your computer, and nowhere else by itself. For another service, name its variable in
-  `api_key_env`. Without that, a model there gets no key, and a judge there is refused.
+- **Each service gets only its own key.** By itself, the key in `OPENAI_API_KEY` goes to OpenAI and
+  nowhere else. For any other address, also one on your computer, name the variable in
+  `api_key_env`. Without that, a model or judge there gets no key, and the plan says so. More under
+  [providers](providers.md).
 - **A field that isn't in the table is an error**, so a typing mistake can't change the test
   without a word.
 - A setting that a provider would ignore, such as a system prompt for Ollama, is an error too.
