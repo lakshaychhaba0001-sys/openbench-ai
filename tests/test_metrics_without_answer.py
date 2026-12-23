@@ -11,12 +11,16 @@ import pytest
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import EvaluationConfig, Evaluator, ModelResponseSet, ResponseItem
 
+ELEMENTS = {"expected_elements": ["red", "green"]}
 SCHEMA = {"type": "object", "required": ["city"]}
 
 CASES = [
     ("exact_match", {"accepted_answers": ["CO2", "carbon dioxide"]}, "co2", "oxygen", 0.0),
     ("keyword_coverage", {"keywords": ["refund", "5 days"]}, "A refund in 5 days.", "A refund.", 0.5),
     ("regex_match", {"answer_pattern": r"\b\d{4}\b"}, "It was 1998.", "It was long ago.", 0.0),
+    ("precision", ELEMENTS, "green, red", "red, blue, pink, grey", 0.25),
+    ("recall", ELEMENTS, "green, red", "red, blue, pink, grey", 0.5),
+    ("f1", ELEMENTS, "green, red", "red, blue, pink, grey", 1 / 3),
     ("structured_output", {"required_keys": ["city", "zip"]}, '{"city": "Oslo", "zip": 1}', '{"city": "Oslo"}', 0.5),
     ("structured_output", {"field_types": {"age": "int"}}, '{"age": 4}', '{"age": "four"}', 0.0),
     ("structured_output", {"expected_schema": SCHEMA}, '{"city": "Oslo"}', "not JSON", 0.0),

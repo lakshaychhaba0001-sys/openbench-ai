@@ -253,6 +253,8 @@ def test_a_mixed_dataset_is_refused_with_the_right_count(tmp_path) -> None:
 @pytest.mark.parametrize(("metric", "field"), [
     ("exact_match", {"accepted_answers": ["yes"]}), ("keyword_coverage", {"keywords": ["yes"]}),
     ("regex_match", {"answer_pattern": "yes"}), ("structured_output", {"required_keys": ["yes"]}),
+    ("precision", {"expected_elements": ["yes"]}), ("recall", {"expected_elements": ["yes"]}),
+    ("f1", {"expected_elements": ["yes"]}),
 ])
 def test_a_metric_with_its_own_field_accepts_the_task_and_counts_only_the_others(tmp_path, metric, field) -> None:
     own = _task("own", metadata={"checklist": CHECKLIST, **field})
@@ -261,6 +263,18 @@ def test_a_metric_with_its_own_field_accepts_the_task_and_counts_only_the_others
         create_metric(metric).check_records(_load(tmp_path, own, TASK, _plain("m1")).records)
     with pytest.raises(ConfigurationError, match="'accuracy' needs an expected answer"):
         create_metric("accuracy").check_records(_load(tmp_path, own).records)
+
+
+@pytest.mark.parametrize("field", [
+    {"task_type": "binary_classification"},
+    {"task_type": "binary_classification", "expected_elements": ["yes"]},
+    {"expected_elements": [" "]},
+])
+def test_fields_that_do_not_say_what_is_right_are_no_reference(tmp_path, field) -> None:
+    records = _load(tmp_path, _task(metadata={"checklist": CHECKLIST, **field})).records
+    for name in ("precision", "recall", "f1"):
+        with pytest.raises(ConfigurationError, match="needs an expected answer"):
+            create_metric(name).check_records(records)
 
 
 def test_tasks_that_are_filtered_out_do_not_count(tmp_path) -> None:

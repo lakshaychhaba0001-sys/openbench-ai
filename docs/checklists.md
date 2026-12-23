@@ -59,13 +59,14 @@ dataset where only some of the tasks have no answer: the message says how many. 
 metrics are `exact_match`, `accuracy` and `keyword_coverage`, so choose the metrics yourself for
 these tasks.
 
-Four metrics can also work from a field of their own in `metadata`, and then accept the task:
+Some metrics can also work from a field of their own in `metadata`, and then accept the task:
 
 | Metric | Field |
 | --- | --- |
 | `exact_match` | `accepted_answers` |
 | `keyword_coverage` | `keywords` |
 | `regex_match` | `answer_pattern` |
+| `precision`, `recall`, `f1` | `expected_elements` |
 | `structured_output` | `required_keys`, `field_types` or `expected_schema` |
 
 [`llm_judge`](llm_judge.md) needs no expected answer. It gives one overall score and doesn't read
