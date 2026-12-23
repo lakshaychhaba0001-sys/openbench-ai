@@ -41,7 +41,13 @@ from openbench.checklist import (
     score_checklist,
 )
 from openbench.exceptions import ConfigurationError, DatasetValidationError
-from openbench.judge_check import SIMPLE_RANDOM_TASKS, PointMark, corrected_rates, judge_check
+from openbench.judge_check import (
+    SIMPLE_RANDOM_TASKS,
+    PointMark,
+    corrected_rates,
+    judge_check,
+    recommended_marked_tasks,
+)
 from openbench.paired import ComparisonArm
 from openbench.preferences import (
     ANNOTATOR_ID_RE,
@@ -349,7 +355,7 @@ def task_id(seed: int, record_id: str, arm_id: str, repetition_index: int) -> st
 def build_review(
     arms: Sequence[ComparisonArm],
     *,
-    tasks: int,
+    tasks: int | None = None,
     seed: int | None = None,
     dataset_path: str | Path | None = None,
 ) -> ReviewSet:
@@ -359,14 +365,15 @@ def build_review(
     answer isn't shown to people: there is nothing to mark, and it counts as not solved, as it
     does for the judge. The key lists it.
 
-    Without a ``seed`` a secret one is drawn. It is stored in the key only. With it, someone who
+    Without ``tasks``, :func:`openbench.judge_check.recommended_marked_tasks` gives the number,
+    from how many can be drawn. Without a ``seed`` a secret one is drawn. It is stored in the key only. With it, someone who
     marks could work out which answers stood next to each other before the shuffle.
     """
     if seed is None:
         seed = secrets.randbits(64)  # too many to try one by one
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ConfigurationError("The seed must be a whole number")
-    if isinstance(tasks, bool) or not isinstance(tasks, int) or tasks < 1:
+    if tasks is not None and (isinstance(tasks, bool) or not isinstance(tasks, int) or tasks < 1):
         raise ConfigurationError("The number of tasks must be a whole number of at least 1")
     if not arms:
         raise ConfigurationError("At least one run is needed")
@@ -395,6 +402,8 @@ def build_review(
         raise ConfigurationError(_nothing_to_mark(left_out, finder))
 
     available = sorted(checklists)
+    if tasks is None:
+        tasks = recommended_marked_tasks(len(available))
     picked = random.Random(_seed_int(f"{seed}|review_tasks")).sample(available, min(tasks, len(available)))
     answers: list[_Answer] = []
     not_shown: list[dict[str, Any]] = []
