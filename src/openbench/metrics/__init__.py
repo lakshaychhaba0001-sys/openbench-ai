@@ -21,6 +21,7 @@ from openbench.metrics.f1 import F1Metric
 from openbench.metrics.keyword_match import KeywordCoverageMetric
 from openbench.metrics.llm_judge import LLMJudgeMetric
 from openbench.metrics.normalization import NormalizationConfig, normalize_text
+from openbench.metrics.number_match import NumberMatchMetric
 from openbench.metrics.precision import PrecisionMetric
 from openbench.metrics.recall import RecallMetric
 from openbench.metrics.regex_match import RegexMatchMetric
@@ -40,6 +41,7 @@ METRIC_REGISTRY: dict[str, type[BaseMetric]] = {
     # v0.1.0 core metrics
     ExactMatchMetric.name: ExactMatchMetric,
     AccuracyMetric.name: AccuracyMetric,
+    NumberMatchMetric.name: NumberMatchMetric,
     KeywordCoverageMetric.name: KeywordCoverageMetric,
     "keyword_match": KeywordCoverageMetric,
     # v0.2.0 & v0.3.1 advanced metrics
@@ -147,6 +149,7 @@ __all__ = [
     "MetricMetadata",
     "MetricResult",
     "NormalizationConfig",
+    "NumberMatchMetric",
     "PrecisionMetric",
     "RecallMetric",
     "RegexMatchMetric",
