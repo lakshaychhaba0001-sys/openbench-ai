@@ -206,7 +206,8 @@ def test_built_in_records_are_stored_and_hashed_exactly_as_before() -> None:
             hasher.update(json.dumps(expected, sort_keys=True, ensure_ascii=False).encode("utf-8") + b"\n")
         dataset = DatasetLoader.load_file(path)
         assert dataset.checksum == hasher.hexdigest(), path
-        assert all(record.has_reference and not record.checklist for record in dataset)
+        assert all(record.has_reference for record in dataset)
+        assert all(bool(record.checklist) == (record.category == "customer_support") for record in dataset)
 
 
 # -- which metrics can score which records -------------------------------------------------

@@ -29,7 +29,8 @@ to read.
 ```
 
 `openbench validate-dataset` checks the file, and names the line, the task and the point when
-something is wrong.
+something is wrong. The [customer support starter set](dataset_catalog.md#the-customer-support-starter-set)
+has 20 complete tasks to copy.
 
 ## The fields of a point
 
