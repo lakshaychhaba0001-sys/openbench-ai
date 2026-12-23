@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shlex
 import sys
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NoReturn
 
 if TYPE_CHECKING:
     from openbench.suite import SuiteTest
 
 NAME = "suite"
+_MADE_BY = "openbench suite report"
+_ACTIONS = ("run", "report", "check")
 
 
 def register(subparsers: Any) -> None:
+    from openbench.confirm import YES_HELP
+    from openbench.output_file import OVERWRITE_HELP
+
     parser = subparsers.add_parser(
         NAME,
         help="v0.6.0: Keep a test in a file, run it the same way every time and compare its models.",
@@ -27,6 +35,7 @@ def register(subparsers: Any) -> None:
         ),
     )
     actions = parser.add_subparsers(dest="suite_command", required=True, metavar="ACTION")
+    _suggest_run(parser)
 
     run = actions.add_parser(
         "run", help="v0.6.0: Ask every model of the suite all of its tasks, and say which did better.",
@@ -35,6 +44,10 @@ def register(subparsers: Any) -> None:
     run.add_argument("--dry-run", action="store_true",
                      help="v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then "
                           "stop. Nothing is sent.")
+    run.add_argument("--yes", action="store_true", help=YES_HELP)
+    run.add_argument("--restart", action="store_true",
+                     help="v0.6.0: Ask every model everything again, also if the last run was stopped. Without it, a "
+                          "stopped run is finished, and its answers aren't asked for again.")
     run.add_argument("--concurrency", type=int, default=1, help="v0.6.0: Requests at the same time (default: 1).")
     run.add_argument("--timeout", type=float, default=30.0,
                      help="v0.6.0: Seconds to wait for one answer (default: 30).")
@@ -54,6 +67,7 @@ def register(subparsers: Any) -> None:
     report.add_argument("--experiments-dir", default=None,
                         help="v0.6.0: Directory of the stored runs (default: experiments).")
     report.add_argument("--output", default=None, help="v0.6.0: Write the report to this file instead of stdout.")
+    report.add_argument("--overwrite", action="store_true", help=OVERWRITE_HELP)
     report.add_argument("--format", choices=["markdown", "json", "html"], default=None,
                         help="v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), "
                              "otherwise markdown.")
@@ -76,6 +90,22 @@ def register(subparsers: Any) -> None:
     check.add_argument("--experiments-dir", default=None,
                        help="v0.6.0: Directory of the stored runs (default: experiments).")
     check.add_argument("--format", choices=["text", "json"], default="text", help="v0.6.0: Output format.")
+
+
+def _suggest_run(parser: argparse.ArgumentParser) -> None:
+    """Say what is missing when the file comes right after ``openbench suite``."""
+    usual = parser.error
+
+    def error(message: str) -> NoReturn:
+        wrong = re.search(r"invalid choice: '(.+?)'", message)
+        if wrong and (Path(wrong[1]).suffix.lower() in (".json", ".yaml", ".yml") or Path(wrong[1]).is_file()):
+            message = (
+                f"say what to do with {wrong[1]}: {', '.join(_ACTIONS[:-1])} or {_ACTIONS[-1]}. For example: "
+                f"{shlex.join(['openbench', 'suite', 'run', wrong[1]])}"
+            )
+        usual(message)
+
+    parser.error = error  # type: ignore[method-assign]
 
 
 def handle(args: argparse.Namespace) -> int:
@@ -104,23 +134,35 @@ def _tell(message: str) -> None:
 def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.cache import ResponseCache
     from openbench.commands.pick import _check_can_write
+    from openbench.confirm import go_on
     from openbench.exceptions import ConfigurationError, OpenBenchError
     from openbench.experiments import ExperimentManager
+    from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
+    from openbench.pick import refused_keys
     from openbench.security import sanitize_error_message
-    from openbench.suite import plan_suite, run_suite, suite_report
+    from openbench.suite import plan_suite, run_suite, stopped_suite, suite_report
 
+    manager = ExperimentManager(experiments_root=args.experiments_dir)
     try:
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
+        stopped = None if args.restart else stopped_suite(test, manager)
         plan = plan_suite(
             test, concurrency=args.concurrency, timeout_seconds=args.timeout,
-            max_requests_per_minute=args.max_requests_per_minute, use_cache=args.use_cache,
+            max_requests_per_minute=args.max_requests_per_minute, use_cache=args.use_cache, stopped=stopped,
         )
     except OpenBenchError as exc:
         return _stop(exc)
     blockers = plan.blockers()
     # A real run shows its plan on standard error, before anything is sent.
     out = sys.stdout if args.dry_run else sys.stderr
-    print(f"Suite: {test.suite.name} (fingerprint {test.fingerprint})", file=out)
+    print(f"Test: {test.suite.name}", file=out)
+    if stopped:
+        when = stopped.started_at.strftime("%Y-%m-%d %H:%M")
+        print(
+            f"Going on with the run of {when} UTC, which was stopped. {stopped.answers} of its "
+            f"{sum(model.answers for model in plan.models)} answers are stored. To start again from the beginning, "
+            "add --restart.", file=out,
+        )
     for line in plan.lines():
         print(line, file=out)
     if args.dry_run:
@@ -132,38 +174,65 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
         for blocker in blockers:
             _stop(blocker)
         return 2
-    manager = ExperimentManager(experiments_root=args.experiments_dir)
-    result = run_suite(
-        test, plan, manager, cache=ResponseCache(cache_dir=args.cache_dir, enabled=args.use_cache), on_progress=_tell
-    )
-    unfinished = [
-        f"{model.id} ({run.answered} of {run.expected} answered)"
-        for model, run in zip(test.models, result.runs, strict=True) if not run.is_complete
-    ]
+    if not go_on(plan, yes=args.yes):
+        return 2
+    refused = refused_keys(plan)
+    if refused:
+        for sentence in refused:
+            _stop(sentence)
+        _tell("No task was sent.")
+        return 2
+    with finish_on_ctrl_c():
+        result = run_suite(
+            test, plan, manager, cache=ResponseCache(cache_dir=args.cache_dir, enabled=args.use_cache),
+            on_progress=_tell, stopped=stopped,
+        )
+    ids = [model.id for model in test.models]
+    place = ["--experiments-dir", args.experiments_dir] if args.experiments_dir else []
+    again = shlex.join(["openbench", "suite", "run", args.suite_file, *place])
+    if result.interrupted:
+        kept = ", ".join(f"{model} {run.answered} of {run.expected}" for model, run in zip(ids, result.runs, strict=True))
+        _tell(f"Stopped. These answers are stored: {kept}.")
+        _tell(f"To go on without paying for them again: {again}")
+        return EXIT_CODE
     for problem in result.problems:
         _tell(problem)
+    unfinished = [
+        f"{model} ({run.how_far})" for model, run in zip(ids, result.runs, strict=True) if not run.is_complete
+    ]
     if unfinished:
         _tell(f"Not complete: {', '.join(unfinished)}")
+    if result.stopped and any(run.answered and run.identifier for run in result.runs):
+        cut = any(run.cut_short for run in result.runs)
+        raised = f"raise max_cost in {args.suite_file}, which counts what was used, and use " if cut else ""
+        _tell(f"To go on without paying for these answers again: {raised}{again}")
     try:
         sentences = suite_report(test, manager)["sentences"]
     except ConfigurationError as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 1
     print(" ".join(sentences))
-    place = f" --experiments-dir {args.experiments_dir}" if args.experiments_dir else ""
-    print(f"Full report: openbench suite report {args.suite_file}{place} --output report.html")
+    page = ["openbench", "suite", "report", args.suite_file, *place, "--output", "report.html"]
+    print(f"Full report: {shlex.join(page)}")
     return 0 if result.is_complete else 1
 
 
 def _report(args: argparse.Namespace, test: SuiteTest) -> int:
-    from openbench.cli import _format_from_output_extension, _write_or_print
+    from openbench.cli import _format_from_output_extension
     from openbench.experiments import ExperimentManager
+    from openbench.output_file import check_output, write_or_print
     from openbench.report_verdict import FORMATS, render_verdict
     from openbench.suite import suite_report
 
+    suite = test.suite
+    protected = [args.suite_file, suite.tasks, suite.pricing_file, suite.system_prompt_file]
+    check_output(args.output, _MADE_BY, overwrite=args.overwrite, protected=protected)
     payload = suite_report(test, ExperimentManager(experiments_root=args.experiments_dir))
     report_format = args.format or _format_from_output_extension(args.output, FORMATS)
-    _write_or_print(render_verdict(payload, report_format), args.output, f"Suite report ({report_format})")
+    write_or_print(
+        render_verdict(payload, report_format), args.output, _MADE_BY, label=f"Report ({report_format})",
+        overwrite=args.overwrite, protected=protected,
+    )
     if args.output:
         print(" ".join(payload["sentences"]))
     return 0

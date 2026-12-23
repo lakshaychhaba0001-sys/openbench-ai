@@ -24,9 +24,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from openbench.evaluator import EvaluationConfig, Evaluator
+from openbench.evaluator import EvaluationConfig, EvaluationResult, Evaluator
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig
+from openbench.interrupt import stop_requested
 from openbench.judging import (
     CHECKLIST_METRICS,
     CostCeiling,
@@ -37,7 +38,7 @@ from openbench.judging import (
 )
 from openbench.lineage import validate_variant, variant_label
 from openbench.performance import PricingConfig, format_cost_amount
-from openbench.reuse import AnswerDays, StoredAnswers, StoredRuns, days_of
+from openbench.reuse import AnswerDays, StartedRun, StoredAnswers, StoredRuns, days_of
 from openbench.security import sanitize_error_message
 from openbench.spend_guard import SpendGuard
 from openbench.stats import BINARY_EXACT_MAX_N, mcnemar_exact
@@ -91,6 +92,9 @@ class ModelPlan:
     #: Answers that the cache already has, and from when. The judge still marks them.
     cached: int = 0
     cached_days: AnswerDays | None = None
+    #: A stopped run of this model that is finished instead of starting a new one. Then ``cached``
+    #: is the number of answers that it has.
+    started: StartedRun | None = None
 
     @property
     def requests(self) -> int:
@@ -123,6 +127,8 @@ class PickPlan:
     warnings: tuple[str, ...] = field(default_factory=tuple)
     #: What stops a real run apart from the cost limit, such as a missing API key.
     missing: tuple[str, ...] = field(default_factory=tuple)
+    #: The command-line option that asks every model again.
+    fresh_option: str = "--fresh"
 
     @property
     def requests(self) -> int:
@@ -307,7 +313,9 @@ class PickPlan:
         elif self.requests or self.judge_calls:
             lines.append("The cost isn't known, because no prices were given (--pricing-file).")
         for m in self.models:
-            if m.cached:
+            if m.started:
+                lines.append(f"{m.model.label}: {m.cached} of {m.answers} answers are there from before the stop.")
+            elif m.cached:
                 lines.append(
                     f"{m.model.label}: {m.cached} of {m.answers} answers are in the cache, from {m.cached_days}. They "
                     "aren't asked for again."
@@ -315,7 +323,7 @@ class PickPlan:
             if m.not_stored_because and m.requests:
                 lines.append(f"{m.model.label}: stored answers aren't used, because {m.not_stored_because}.")
         if self.reuses_answers:
-            lines.append("A hosted model can change behind the same name. --fresh asks every model again.")
+            lines.append(f"A hosted model can change behind the same name. {self.fresh_option} asks every model again.")
         lines.append("Who gets your tasks:" if self.destinations else "Nobody gets your tasks: everything is stored.")
         lines += [f"  {who}: {gets}, at {where}" for who, where, gets in self.destinations]
         lines += [f"Note: {warning}" for warning in self.warnings]
@@ -376,6 +384,7 @@ def plan_pick(
     analysis_seed: int = 0,
     reuse_from: ExperimentManager | None = None,
     cache: ResponseCache | None = None,
+    earlier: Sequence[StoredAnswers | StartedRun | None] = (),
 ) -> PickPlan:
     """Check a comparison and work out its requests, judge calls and cost, without sending anything.
 
@@ -386,6 +395,7 @@ def plan_pick(
 
     ``reuse_from`` is where complete stored answers may be taken from; without it, every model is
     asked. ``cache`` is the answer cache that the run will use, to leave out what it already has.
+    ``earlier`` is what a stopped run already has, one entry for each model: it is used or finished.
 
     Raises :class:`ConfigurationError` for a comparison that can't give a verdict. A cost above
     ``max_cost`` doesn't raise here, so that the plan can be shown: see :meth:`PickPlan.blockers`.
@@ -454,10 +464,12 @@ def plan_pick(
     # The cache keeps the answers of each repeat group apart, so it only helps a single run.
     use_cache = cache is not None and execution.use_cache and repetitions == 1
     plans = []
-    for model in models:
+    for number, model in enumerate(models):
         provider = model.provider
         answers = len(records) * repetitions
-        stored, why_not = stored_runs.find(
+        before = earlier[number] if earlier else None
+        started = before if isinstance(before, StartedRun) else None
+        stored, why_not = (before, None) if isinstance(before, StoredAnswers) else stored_runs.find(
             provider, evaluator=evaluator, tasks=records, repetitions=repetitions,
             generation_base_seed=generation_base_seed, variant=model.variant,
         ) if stored_runs else (None, None)
@@ -465,12 +477,15 @@ def plan_pick(
             plans.append(ModelPlan(model, answers, CostCeiling(None), stored=stored))
             continue
         cached = _in_cache(records, provider, cache, generation_base_seed) if cache is not None and use_cache else {}
-        to_ask = replace(records, records=[r for r in records if r.id not in cached])
+        to_ask = [r for r in records if r.id not in cached] * repetitions
+        if started:
+            done = (*started.answered, *[frozenset[str]()] * (repetitions - len(started.answered)))
+            to_ask = [r for seen in done for r in records if r.id not in seen]
         max_tokens = int(provider.generation_config.max_tokens)
         cost, note = None, ""
         if model.pricing is not None:
             cost, note = _estimate_model_cost(
-                to_ask, pricing=model.pricing, repeat_count=repetitions, max_tokens=max_tokens,
+                to_ask, pricing=model.pricing, repeat_count=1, max_tokens=max_tokens,
                 provider_name=provider.provider_name,
                 prov_cfg={"system_prompt": getattr(provider, "system_prompt", None)},
             )
@@ -479,7 +494,7 @@ def plan_pick(
         )
         plans.append(ModelPlan(
             model, answers, CostCeiling(cost, note, tuple(judges)), not_stored_because=why_not,
-            cached=len(cached), cached_days=days_of(cached.values()),
+            cached=answers - len(to_ask), cached_days=days_of(cached.values()), started=started,
         ))
 
     judge_adapters = _judge_adapters(evaluator)
@@ -649,10 +664,15 @@ class PickResult:
     report: dict[str, Any] | None
     #: What went wrong apart from single requests, in sentences.
     problems: tuple[str, ...] = ()
+    #: Something ended it before every model was asked everything: Ctrl+C, the cost limit, a refused
+    #: key, or a judge that failed on every call. Failed requests alone don't.
+    stopped: bool = False
+    #: It was Ctrl+C. Then there is no verdict, and no problem to explain.
+    interrupted: bool = False
 
     @property
     def is_complete(self) -> bool:
-        return self.report is not None and not self.problems and all(run.is_complete for run in self.runs)
+        return self.report is not None and not self.stopped and not self.problems and all(run.is_complete for run in self.runs)
 
     @property
     def compared(self) -> list[str]:
@@ -673,6 +693,7 @@ def run_pick(
     cache: ResponseCache | None = None,
     experiment_id: str | None = None,
     on_progress: Callable[[str], None] | None = None,
+    spend_guard: SpendGuard | None = None,
 ) -> PickResult:
     """Ask every model of ``plan``, one after another, and return the verdict.
 
@@ -684,7 +705,11 @@ def run_pick(
 
     ``plan.max_cost`` is one limit for all models and the judge. It is checked again before every
     request (:mod:`openbench.spend_guard`). When it is reached, nothing more is sent, and the
-    verdict is made from the answers that are there.
+    verdict is made from the answers that are there. ``spend_guard`` is one that already knows what
+    an earlier part of the run cost (:func:`spend_guard_for`).
+
+    Inside :func:`openbench.interrupt.finish_on_ctrl_c`, Ctrl+C ends it early, and what was answered
+    is stored.
     """
     from openbench.report_verdict import verdict_report
 
@@ -698,9 +723,8 @@ def run_pick(
 
     runs: list[ModelRun] = []
     problems: list[str] = []
-    # The blockers made sure that every price is in one currency, so the guard covers them all.
-    # Without a price there is nothing to ask: every answer is stored.
-    guard = SpendGuard(plan.max_cost, plan.currencies[0]) if plan.max_cost is not None and plan.currencies else None
+    guard = spend_guard or spend_guard_for(plan)
+    before = guard.spent if guard is not None else 0.0
     not_asked: list[str] = []
     for number, step in enumerate(plan.models, start=1):
         head = f"Model {number} of {len(plan.models)}: {step.model.label}"
@@ -708,7 +732,7 @@ def run_pick(
             tell(f"{head}, {step.stored.answers} stored answers from {step.stored.days} -> {step.stored.identifier}")
             runs.append(ModelRun(step.model.label, step.stored.identifier, step.answers, step.answers))
             continue
-        if problems:
+        if problems or stop_requested():
             not_asked.append(step.model.label)
             runs.append(ModelRun(step.model.label, None, 0, step.answers, "not asked"))
             continue
@@ -725,12 +749,17 @@ def run_pick(
             )
         elif failure is not None:
             problems.append(f"Stopped at {run.label}: {failure}")
-    if not_asked:
+    if not_asked and problems:
         problems[0] += f" Not asked: {', '.join(not_asked)}."
+    interrupted = stop_requested() and not problems and not all(run.is_complete for run in runs)
     if guard is not None and not guard.stopped:
-        tell(guard.message())
+        tell(guard.cost_line(before=before, without=plan.unknown_costs))
 
-    result = PickResult(experiment_id, tuple(runs), None, tuple(problems))
+    result = PickResult(
+        experiment_id, tuple(runs), None, tuple(problems), stopped=bool(problems) or interrupted, interrupted=interrupted
+    )
+    if interrupted:
+        return result
     if len(result.compared) < 2:
         problems.append("No verdict: fewer than two models gave answers that could be scored.")
         return replace(result, problems=tuple(problems))
@@ -747,6 +776,21 @@ def run_pick(
         problems.append(f"No verdict: {sanitize_error_message(str(exc))}")
         return replace(result, problems=tuple(problems))
     return replace(result, report=report)
+
+
+def spend_guard_for(
+    plan: PickPlan, *, spent: float = 0.0, assumed: float = 0.0, budget_id: str | None = None
+) -> SpendGuard | None:
+    """What counts the money of ``plan``, and stops it at its limit if it has one.
+
+    ``None`` when nothing has a price, or when prices are in more than one currency: those are never
+    added. With a limit, the blockers of the plan have made sure that every price is covered.
+    """
+    if len(plan.currencies) != 1:
+        return None
+    return SpendGuard(
+        plan.max_cost, plan.currencies[0], already_spent=spent, already_assumed=assumed, budget_id=budget_id
+    )
 
 
 def _arms(manager: ExperimentManager, identifiers: Sequence[str]) -> list[Any]:
@@ -807,22 +851,25 @@ def _ask(
     failure: str | None = None
     unmarked = 0
     try:
-        group = manager.execute_repeated(
-            plan.dataset,
-            step.model.provider,
-            plan.repetitions,
-            generation_base_seed=plan.generation_base_seed,
-            evaluation_config=plan.evaluation,
-            execution_config=replace(plan.execution, pricing=step.model.pricing, max_cost=plan.max_cost),
-            cache=cache,
-            experiment_id=experiment_id,
-            on_repetition=stored.append,
-            spend_guard=guard,
-            variant=step.model.variant,
-        )
+        if step.started:
+            stored, evaluations = _finish(step.started, step, plan, manager, cache, guard)
+        else:
+            evaluations = manager.execute_repeated(
+                plan.dataset,
+                step.model.provider,
+                plan.repetitions,
+                generation_base_seed=plan.generation_base_seed,
+                evaluation_config=plan.evaluation,
+                execution_config=replace(plan.execution, pricing=step.model.pricing, max_cost=plan.max_cost),
+                cache=cache,
+                experiment_id=experiment_id,
+                on_repetition=stored.append,
+                spend_guard=guard,
+                variant=step.model.variant,
+            ).evaluations
         unmarked = sum(
             item.status == "evaluated" and item.is_valid_response and plan.metric not in item.metrics
-            for evaluation in group.evaluations for item in evaluation.individual_results
+            for evaluation in evaluations for item in evaluation.individual_results
         )
     except (OpenBenchError, OSError) as exc:
         failure = sanitize_error_message(str(exc)).rstrip(".") + "."
@@ -838,7 +885,7 @@ def _ask(
         step.model.label, identifier, answered, step.answers, error, cut_short, unmarked,
         key_refused=any(map(_key_was_refused, stored)),
     )
-    if failure is None:
+    if failure is None and not stop_requested():
         tell(f"  {answered} of {step.answers} answered -> {identifier}")
         if error and not run.is_complete:
             tell(f"  {step.answers - answered} not answered. First error: {error}")
@@ -847,3 +894,27 @@ def _ask(
         elif unmarked:
             tell(f"  {unmarked} answered but not scored: the judge gave no clear result.")
     return run, failure
+
+
+def _finish(
+    started: StartedRun,
+    step: ModelPlan,
+    plan: PickPlan,
+    manager: ExperimentManager,
+    cache: ResponseCache | None,
+    guard: SpendGuard | None,
+) -> tuple[list[ExperimentRecord], list[EvaluationResult]]:
+    """Ask only for what a stopped run doesn't have yet."""
+    options = (plan.evaluation.metric_options or {}).values()
+    judge_key = next((str(o["api_key_env"]) for o in options if o.get("api_key_env")), None)
+    if started.identifier.startswith("grp_"):
+        group = manager.resume_group(
+            started.identifier, step.model.provider, cache=cache, judge_api_key_env=judge_key,
+            max_cost=plan.max_cost, spend_guard=guard,
+        )
+        return group.records, group.evaluations
+    record, evaluation, _ = manager.resume_run(
+        started.identifier, step.model.provider, cache=cache, judge_api_key_env=judge_key,
+        max_cost=plan.max_cost, spend_guard=guard,
+    )
+    return [record], [evaluation]

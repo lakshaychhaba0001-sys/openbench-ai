@@ -6,7 +6,7 @@ A suite names the tasks, the models, how the answers are marked and the gap that
 * :func:`open_suite` also reads what the file points to, and works out the test's **fingerprint**:
   a hash of everything that can change an answer or its mark.
 * :func:`plan_suite` hands the test to :func:`openbench.pick.plan_pick`, which has the only cost
-  estimate, and :func:`run_suite` runs it.
+  estimate, and :func:`run_suite` runs it. :func:`stopped_suite` finds one that can be finished.
 * :func:`suite_runs` finds the stored runs of a test again, and :func:`suite_report` compares the
   models of the last one. :func:`suite_check` asks whether a model is worse than the baseline.
 
@@ -22,8 +22,8 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager, ExperimentRecord
     from openbench.paired import ComparisonArm
     from openbench.pick import PickPlan, PickResult
+    from openbench.reuse import StartedRun, StoredAnswers
 
 SUITE_VERSION = 1
 
@@ -278,7 +279,8 @@ def _parse_model(data: Any, place: str) -> SuiteModel:
     model_id = read.text("id")
     if not _ID.fullmatch(model_id):
         read.fail("id", "must be 1 to 64 letters, digits, dots, dashes or underscores")
-    provider = _provider_name(read.text("provider"), place)
+    given = read.text("provider")
+    provider = _provider_name(given, place)
     error_rate = None
     if data.get("mock_error_rate") is not None:
         if provider != "mock":
@@ -288,9 +290,18 @@ def _parse_model(data: Any, place: str) -> SuiteModel:
             read.fail("mock_error_rate", "must be a number from 0 to 1")
     return SuiteModel(
         id=model_id, provider=provider, model=read.text("model"), mock_error_rate=error_rate,
-        model_version=read.optional_text("model_version") or "1.0", endpoint=read.optional_text("endpoint"),
+        model_version=read.optional_text("model_version") or "1.0",
+        endpoint=read.optional_text("endpoint") or _endpoint_of(given),
         api_key_env=read.variable("api_key_env"),
     )
+
+
+def _endpoint_of(provider: str) -> str | None:
+    """``openai`` without an endpoint is OpenAI itself, as in ``openbench pick``. The other names of
+    that provider mean a server on this computer."""
+    from openbench.commands.pick import _OPENAI
+
+    return _OPENAI if provider.lower() == "openai" else None
 
 
 def _provider_name(name: str, place: str) -> str:
@@ -345,6 +356,8 @@ def _parse_judge(value: Any, path: Path) -> dict[str, Any]:
     judge["provider"] = _provider_name(given, read.place)
     if "endpoint" in judge:
         judge["endpoint"] = read.text("endpoint")
+    elif _endpoint_of(given):
+        judge["endpoint"] = _endpoint_of(given)
     if "api_key_env" in judge:
         judge["api_key_env"] = read.variable("api_key_env")
     if "cache_dir" in judge:
@@ -460,38 +473,119 @@ def new_experiment_id(test: SuiteTest) -> str:
     return f"suite:{suite_slug(test.suite.name)}:{test.fingerprint}:{now}-{uuid.uuid4().hex[:4]}"
 
 
-#: Folder in the experiments root with one small file for every start of a suite.
+#: Folder in the experiments root with one small file for every ``suite run``.
 _STARTS = "suite_starts"
 
 
-def _store_start(manager: ExperimentManager, experiment_id: str) -> None:
-    """Note that a suite run begins, before its first request.
+@dataclass(frozen=True)
+class SuiteStart:
+    """What is noted about a ``suite run`` from before its first request.
 
     If it stops before any answer is stored, this note is all that is left of it. Without it, the run
-    before would look like the last one.
+    before would look like the last one, and nobody would know that this one can be finished.
     """
-    path = manager.root / _STARTS / f"{experiment_id.rpartition(':')[2]}.json"
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps({"schema_version": "0.6.0", "experiment_id": experiment_id}, indent=2) + "\n", encoding="utf-8"
-        )
-    except OSError as exc:
-        raise ConfigurationError(f"cannot write to {path.parent}: {exc}") from None
+
+    experiment_id: str
+    #: Every model was asked everything. Requests that failed don't change that.
+    finished: bool = False
+    #: What it cost so far, by its own count, and the part of it that no provider reported.
+    spent: float = 0.0
+    assumed: float = 0.0
+    currency: str | None = None
+    budget_id: str | None = None
+
+    @property
+    def batch(self) -> str:
+        return self.experiment_id.rpartition(":")[2]
+
+    def store(self, manager: ExperimentManager) -> None:
+        path = manager.root / _STARTS / f"{self.batch}.json"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"schema_version": "0.6.0", **asdict(self)}, indent=2) + "\n", encoding="utf-8")
+        except OSError as exc:
+            raise ConfigurationError(f"cannot write to {path.parent}: {exc}") from None
 
 
-def _starts(test: SuiteTest, manager: ExperimentManager) -> dict[str, str]:
-    """``experiment_id`` of every noted start of this test, by its last part (time and number)."""
+def _starts(test: SuiteTest, manager: ExperimentManager) -> dict[str, SuiteStart]:
+    """Every noted start of this test, by the last part of its ID (time and number)."""
     found = {}
     for path in (manager.root / _STARTS).glob("*.json"):
         try:
             stored = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            start = SuiteStart(
+                str(stored["experiment_id"]), stored.get("finished", True) is not False,
+                float(stored.get("spent") or 0.0), float(stored.get("assumed") or 0.0), stored.get("currency"),
+                stored.get("budget_id"),
+            )
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
             continue
-        link = _EXPERIMENT_ID.fullmatch(str(stored.get("experiment_id"))) if isinstance(stored, dict) else None
+        link = _EXPERIMENT_ID.fullmatch(start.experiment_id)
         if link and (link["name"], link["fingerprint"]) == (suite_slug(test.suite.name), test.fingerprint):
-            found[link["batch"]] = link[0]
+            found[start.batch] = start
     return found
+
+
+@dataclass(frozen=True)
+class StoppedSuite:
+    """A ``suite run`` that was stopped, with the answers that it has. Made by :func:`stopped_suite`."""
+
+    start: SuiteStart
+    started_at: datetime
+    #: For each model of the suite: its complete run, the run to finish, or ``None``.
+    models: tuple[StoredAnswers | StartedRun | None, ...]
+
+    @property
+    def answers(self) -> int:
+        return sum(model.answers for model in self.models if model is not None)
+
+
+def stopped_suite(test: SuiteTest, manager: ExperimentManager) -> StoppedSuite | None:
+    """The last ``suite run`` of this test, if it was stopped and has answers that can be kept.
+
+    ``None`` when it ran to its end, also if some requests failed: then the next ``suite run`` asks
+    every model again, because only new answers can show that a model has changed.
+    """
+    from openbench.experiments import _is_finished
+    from openbench.reuse import StartedRun, describe_stored
+
+    starts = _starts(test, manager)
+    if not starts or starts[max(starts)].finished:
+        return None
+    start = starts[max(starts)]
+    records = [r for r in manager.list_runs() if r.lineage.get("experiment_id") == start.experiment_id]
+    models: list[StoredAnswers | StartedRun | None] = []
+    for model in test.models:
+        runs = sorted(_runs_of(model, records), key=lambda r: r.repetition_index)
+        if not runs or any(r.lineage.get("record_content_sha256") != test.task_hashes for r in runs):
+            models.append(None)
+            continue
+        identifier = runs[0].repeat_group_id or runs[0].run_id
+        if len(runs) == test.suite.repetitions and all(map(_is_finished, runs)):
+            models.append(describe_stored(manager, identifier, runs, metric=test.metric))
+        else:
+            by_repetition = {r.repetition_index: _answered(manager, r) for r in runs}
+            models.append(StartedRun(
+                identifier, tuple(by_repetition.get(i, frozenset()) for i in range(test.suite.repetitions))
+            ))
+    stopped = StoppedSuite(start, _started_at(start.batch), tuple(models))
+    if not stopped.answers or all(isinstance(model, StoredAnswers) for model in models):
+        return None  # nothing to keep, or it was finished with `runs resume`
+    return stopped
+
+
+def _answered(manager: ExperimentManager, record: ExperimentRecord) -> frozenset[str]:
+    return frozenset(
+        item.id for item in manager.load_evaluation(record.run_id).individual_results if item.status == "evaluated"
+    )
+
+
+def _runs_of(model: SuiteModel, records: Iterable[ExperimentRecord]) -> list[ExperimentRecord]:
+    return [r for r in records if (r.model_provider, r.model_name, r.model_version) == _identity(model)]
+
+
+def _started_at(batch: str) -> datetime:
+    return datetime.strptime(batch.partition("-")[0], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
 
 
 # ---------------------------------------------------------------------------
@@ -506,11 +600,12 @@ def plan_suite(
     timeout_seconds: float = 30.0,
     max_requests_per_minute: float | None = None,
     use_cache: bool = False,
+    stopped: StoppedSuite | None = None,
 ) -> PickPlan:
     """Return the checked plan of a suite, with its cost. Nothing is sent or written.
 
     The models are asked again on every run unless ``use_cache`` is set: a stored answer can't show
-    that a model has changed.
+    that a model has changed. With ``stopped``, only what that run doesn't have yet is asked for.
     """
     from openbench.evaluator import EvaluationConfig, Evaluator
     from openbench.execution import ExecutionConfig
@@ -531,7 +626,7 @@ def plan_suite(
         Evaluator(config=evaluation)
     except (TypeError, ValueError) as exc:  # a judge option of the wrong type, such as "ten"
         raise SuiteError(f"{suite.path}, judge: {exc}") from exc
-    return plan_pick(
+    plan = plan_pick(
         test.dataset,
         [
             PickModel(
@@ -550,7 +645,9 @@ def plan_suite(
         ),
         generation_base_seed=suite.seed,
         max_cost=suite.max_cost,
+        earlier=stopped.models if stopped else (),
     )
+    return replace(plan, fresh_option="--restart")
 
 
 def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float = 30.0) -> BaseModelAdapter:
@@ -596,18 +693,47 @@ def run_suite(
     *,
     cache: ResponseCache | None = None,
     on_progress: Callable[[str], None] | None = None,
+    stopped: StoppedSuite | None = None,
 ) -> PickResult:
     """Run the plan with :func:`openbench.pick.run_pick`, and link the runs to the suite.
+
+    ``stopped`` is the run to finish, the same as for :func:`plan_suite`. Without it, a new one starts.
 
     Raises :class:`ConfigurationError` before the first request when the plan can't start. For the
     comparison with the suite's own names, see :func:`suite_report`.
     """
-    from openbench.pick import run_pick
+    from openbench.pick import run_pick, spend_guard_for
 
-    experiment_id = new_experiment_id(test)
-    if not plan.blockers():  # otherwise run_pick refuses it, and nothing began
-        _store_start(manager, experiment_id)
-    return run_pick(plan, manager, cache=cache, experiment_id=experiment_id, on_progress=on_progress)
+    blockers = plan.blockers()
+    if blockers:  # nothing began, so nothing is noted
+        raise ConfigurationError(" ".join(blockers))
+    start = stopped.start if stopped else SuiteStart(new_experiment_id(test))
+    known = bool(plan.currencies) and start.currency == plan.currencies[0]
+    guard = spend_guard_for(
+        plan, spent=start.spent if known else 0.0, assumed=start.assumed if known else 0.0,
+        budget_id=start.budget_id if known else None,
+    )
+
+    def note(*, finished: bool = False) -> None:
+        nonlocal start
+        if guard is not None:
+            start = replace(
+                start, spent=guard.spent, assumed=guard.assumed, currency=guard.currency, budget_id=guard.budget_id
+            )
+        start = replace(start, finished=finished)
+        start.store(manager)
+
+    def tell(message: str) -> None:
+        note()  # after each model, so that a crash doesn't lose the count
+        if on_progress is not None:
+            on_progress(message)
+
+    note()
+    result = run_pick(
+        plan, manager, cache=cache, experiment_id=start.experiment_id, on_progress=tell, spend_guard=guard
+    )
+    note(finished=not result.stopped)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -634,6 +760,8 @@ class SuiteRuns:
     not_matching: tuple[tuple[str, str], ...]
     #: ``experiment_id`` of earlier runs of the same test, oldest first.
     earlier: tuple[str, ...]
+    #: The last ``suite run`` was stopped before every model was asked everything.
+    stopped: bool = False
 
 
 _CHANGED = "the suite file or its tasks have changed since"
@@ -674,10 +802,7 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
     missing: dict[str, str] = {}
     short: dict[str, int] = {}
     for model in test.models:
-        runs = [
-            record for record in stored
-            if (record.model_provider, record.model_name, record.model_version) == _identity(model)
-        ]
+        runs = _runs_of(model, stored)
         # A repeat group is read as a whole, so one such run rules out all of it.
         if any(record.lineage.get("record_content_sha256") != test.task_hashes for record in runs):
             not_matching += [(record.run_id, _OTHER_TASKS) for record in runs]
@@ -691,10 +816,11 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
             if len(runs) < test.suite.repetitions:
                 short[model.id] = len(runs)
     return SuiteRuns(
-        experiment_id=str(stored[0].lineage["experiment_id"]) if stored else starts[last],
-        started_at=datetime.strptime(last.partition("-")[0], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc),
+        experiment_id=str(stored[0].lineage["experiment_id"]) if stored else starts[last].experiment_id,
+        started_at=_started_at(last),
         arms=arms, missing=missing, short=short, not_matching=tuple(sorted(not_matching)),
         earlier=tuple(str(batches[b][0].lineage["experiment_id"]) for b in sorted(batches) if b != last),
+        stopped=last in starts and not starts[last].finished,
     )
 
 
@@ -825,10 +951,13 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     for model_id, arm in arms.items():
         failed = sum(int(record["failed_items"]) for record in arm.run_records)
         if failed:
-            what = "1 answer, because the request" if failed == 1 else f"{failed} answers, because the requests"
-            problems.append(f"{model_id} is missing {what} failed")
+            answers = "1 answer" if failed == 1 else f"{failed} answers"
+            why = "the run was stopped" if runs.stopped else f"the request{'s' if failed > 1 else ''} failed"
+            problems.append(f"{model_id} is missing {answers}, because {why}")
         elif any(record["status"] != "completed" for record in arm.run_records):
             problems.append(f"{model_id} has a run that didn't finish")
+    if problems and runs.stopped:
+        problems.append(f"the last run was stopped. Finish it with: openbench suite run {test.suite.path}")
     warnings: list[dict[str, str]] = _suite_warnings(test, runs)
     by_arm: Mapping[str, Mapping[str, float | None]] = {}
     if len(arms) >= 2:

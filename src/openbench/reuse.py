@@ -119,6 +119,19 @@ class StoredAnswers:
     judge_currency: str | None
 
 
+@dataclass(frozen=True)
+class StartedRun:
+    """A stored run or repeat group that was stopped. The rest of it can be asked for."""
+
+    identifier: str
+    #: The tasks that have an answer, for each repetition.
+    answered: tuple[frozenset[str], ...]
+
+    @property
+    def answers(self) -> int:
+        return sum(map(len, self.answered))
+
+
 class StoredRuns:
     """The stored runs of one experiments folder, read once."""
 
@@ -171,19 +184,25 @@ class StoredRuns:
     def _describe(
         self, identifier: str, members: Sequence[ExperimentRecord], evaluator: Evaluator
     ) -> StoredAnswers:
-        from openbench.paired import ComparisonArm
+        return describe_stored(self.manager, identifier, members, metric=evaluator.metrics[0].name)
 
-        arm = ComparisonArm.from_experiments(self.manager, identifier)
-        spend = arm_spend(arm, self.manager, metric=evaluator.metrics[0].name)
-        return StoredAnswers(
-            identifier=identifier,
-            answers=sum(r.completed_items for r in members),
-            days=answer_days([r.to_dict() for r in members]),
-            cost=spend["cost_total"],
-            currency=spend["currency"],
-            judge_cost=spend["judge_cost"],
-            judge_currency=spend["judge_currency"],
-        )
+
+def describe_stored(
+    manager: ExperimentManager, identifier: str, members: Sequence[ExperimentRecord], *, metric: str
+) -> StoredAnswers:
+    """A complete stored run or repeat group, with its days and what it cost then."""
+    from openbench.paired import ComparisonArm
+
+    spend = arm_spend(ComparisonArm.from_experiments(manager, identifier), manager, metric=metric)
+    return StoredAnswers(
+        identifier=identifier,
+        answers=sum(r.completed_items for r in members),
+        days=answer_days([r.to_dict() for r in members]),
+        cost=spend["cost_total"],
+        currency=spend["currency"],
+        judge_cost=spend["judge_cost"],
+        judge_currency=spend["judge_currency"],
+    )
 
 
 def _plain(value: Any) -> Any:
