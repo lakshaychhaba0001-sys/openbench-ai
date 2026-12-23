@@ -571,3 +571,52 @@ def test_the_examples_in_the_docs_work(tmp_path, monkeypatch, capsys) -> None:
     assert parse_checklist_text("- [1] [Name] is replaced by a real name")[0].text == "[Name] is replaced by a real name"
     exec(compile(text.split("```python\n")[1].split("```")[0], "docs/task_folders.md", "exec"), {})  # noqa: S102
     assert capsys.readouterr().out == "['capital', 'refund']\n"
+
+
+# -- links in a folder from someone else -----------------------------------------------------------
+
+
+def _link(path: Path, target: Path) -> None:
+    try:
+        path.symlink_to(target)
+    except OSError:
+        pytest.skip("this system doesn't let us make links")
+
+
+def test_a_link_that_leads_outside_is_not_a_task(tmp_path, capsys) -> None:
+    (tmp_path / "private.txt").write_text("my private notes", encoding="utf-8")
+    folder = _folder(tmp_path / "t", {"a.md": "Capital of France?", "a.answer.md": "Paris", "x.answer.md": "left alone"})
+    _link(folder / "x.md", tmp_path / "private.txt")
+    _link(folder / "y.txt", Path("..") / "private.txt")
+    dataset = load_task_folder(folder)
+    assert [record.id for record in dataset.records] == ["a"]
+    assert main(["validate-dataset", str(folder)]) == 0
+    out = capsys.readouterr().out
+    assert "Not read: x.answer.md. Only .md" in out
+    assert "Not read: x.md, y.txt are links to a place outside the folder." in out and "private notes" not in out
+    (folder / "a.md").unlink()
+    (folder / "a.answer.md").unlink()
+    assert "Not read: x.md, y.txt are links" in _error(folder)
+
+
+@pytest.mark.parametrize("name", ["a.answer.md", "a.checklist.md", "ALL.checklist.md"])
+def test_an_answer_or_a_checklist_that_leads_outside_is_an_error(tmp_path, name) -> None:
+    (tmp_path / "outside.md").write_text("- Kind", encoding="utf-8")
+    files = {"a.md": "Hello", "ALL.checklist.md": "- Short"}
+    files.pop(name, None)
+    folder = _folder(tmp_path / "t", files)
+    _link(folder / name, tmp_path / "outside.md")
+    assert f"{name} is a link to a place outside this folder" in _error(folder)
+
+
+def test_links_inside_the_folder_are_read(tmp_path) -> None:
+    folder = _folder(tmp_path / "t", {"a.md": "Hello", "b.md": "Bye", "a.checklist.md": "- Kind"})
+    (folder / "more").mkdir()
+    (folder / "more" / "c.md").write_text("Third", encoding="utf-8")
+    _link(folder / "b.checklist.md", Path("a.checklist.md"))
+    _link(folder / "c.md", folder / "more" / "c.md")
+    _link(folder / "c.checklist.md", folder / "b.checklist.md")
+    assert [record.prompt for record in load_task_folder(folder).records] == ["Hello", "Bye", "Third"]
+    # The folder itself may be a link: the person who runs the command chose it.
+    _link(tmp_path / "other", folder)
+    assert len(load_task_folder(tmp_path / "other").records) == 3
