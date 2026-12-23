@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +32,33 @@ def compute_percentile(sorted_values: list[float], percentile: float) -> float:
 def estimate_local_tokens(text: str) -> int:
     """Estimate token count locally from whitespace-separated words."""
     return max(1, int(round(len(text.split()) * 1.3)))
+
+
+#: Dashes, curly quotation marks, bullets and the ellipsis: ordinary signs in English text.
+_TYPOGRAPHIC_SIGNS = re.compile("[\u2010-\u2027]")
+#: Longer than nearly every English word, and shorter than most links, keys and packed data.
+_LONGEST_PLAIN_WORD = 20
+
+
+def ceiling_tokens(text: str) -> int:
+    """Count tokens for a cost ceiling: an upper estimate, also without spaces (v0.6.0).
+
+    Counting words fails badly for text that a tokenizer splits finely: a whole Chinese paragraph
+    is one word, and a Hindi word can be ten tokens or more. A token of a byte-level tokenizer
+    never holds less than one byte. So each piece between two spaces that isn't plain ASCII, or
+    that is longer than any ordinary word, counts one token for each byte, and one for the space.
+
+    All other words count as in :func:`estimate_local_tokens`, so plain English gives the same
+    number. Use that function to estimate what was used, and this one for what a limit must hold.
+    """
+    words = 0
+    tokens = 0
+    for piece in text.split():
+        if len(piece) <= _LONGEST_PLAIN_WORD and _TYPOGRAPHIC_SIGNS.sub("-", piece).isascii():
+            words += 1
+        else:
+            tokens += len(piece.encode("utf-8", "surrogatepass")) + 1
+    return max(1, int(round(words * 1.3)) + tokens)
 
 
 def token_source_of(token_usage: dict[str, Any] | None, token_source: str | None) -> str:
