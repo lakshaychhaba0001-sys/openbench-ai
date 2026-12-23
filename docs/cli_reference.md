@@ -552,6 +552,29 @@ Analyse validated annotations (win rates, agreement, optional Elo).
 | `--output` |  |  |  | Write the report to this file instead of stdout. |
 | `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. If omitted, infer it from --output (.md, .markdown, .csv, .json, .html or .htm). Stdout and filenames without a recognized extension default to JSON. v0.6.0: HTML writes a self-contained, unblinded report. |
 
+## `openbench checklist`
+
+v0.6.0: draft a checklist for a task, for you to change and approve.
+
+## `openbench checklist draft`
+
+v0.6.0: let a model propose a checklist. Nothing uses it until you rename the file.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `task` | yes |  |  | v0.6.0: the task's file, NAME.md or NAME.txt. The draft goes next to it. |
+| `--provider` | yes |  |  | v0.6.0: provider of the model that writes the draft. |
+| `--model` | yes |  |  | v0.6.0: model that writes the draft. Take one that you won't compare. |
+| `--reference` |  |  |  | v0.6.0: text file that shows what a good answer needs, such as a policy, a sample answer or your own notes. It's sent to the model too. |
+| `--compared-models` |  | `[]` |  | v0.6.0: models you will compare with this checklist; warns if the drafting model is one of them. |
+| `--endpoint` |  |  |  | v0.6.0: override the provider's default endpoint URL. |
+| `--api-key-env` |  |  |  | v0.6.0: environment variable that holds the provider's API key. |
+| `--max-tokens` |  | `4096` |  | v0.6.0: longest reply, with the model's reasoning included (default: 4096). |
+| `--timeout` |  | `120.0` |  | v0.6.0: timeout in seconds for the request (default: 120). |
+| `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices by model name, to show the highest cost before the request. |
+| `--max-cost` |  |  |  | v0.6.0: don't send the request if it could cost more than this; needs --pricing-file. |
+| `--dry-run` |  |  |  | v0.6.0: show what would be sent and what it could cost, without a request or a file. |
+
 ## `openbench import-answers`
 
 v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and store a run per model.
