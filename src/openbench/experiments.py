@@ -1434,19 +1434,6 @@ class ExperimentManager:
         )
 
 
-def first_run_error(record: ExperimentRecord) -> str | None:
-    """Return the first failed request in a stored run's logs as ``[type] message``, or ``None``."""
-    logs = Path(record.run_dir) / "logs.jsonl"
-    try:
-        for line in logs.read_text(encoding="utf-8").split("\n"):
-            entry = json.loads(line) if line.strip() else {}
-            if entry.get("event") == "failed":
-                return f"[{entry.get('error_type')}] {entry.get('error_message')}"
-    except (OSError, json.JSONDecodeError):
-        return None
-    return None
-
-
 def _guard_from_config(
     config: ExecutionConfig,
     *,
@@ -1659,3 +1646,16 @@ def execution_config_from_record(
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ConfigurationError(f"Stored execution configuration is invalid: {exc}") from exc
+
+
+def first_run_error(record: ExperimentRecord) -> str | None:
+    """Return the first failed request in a stored run's logs as ``[type] message``, or ``None``."""
+    logs = Path(record.run_dir) / "logs.jsonl"
+    try:
+        for line in logs.read_text(encoding="utf-8").split("\n"):
+            entry = json.loads(line) if line.strip() else {}
+            if entry.get("event") == "failed":
+                return f"[{entry.get('error_type')}] {entry.get('error_message')}"
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None

@@ -56,12 +56,7 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
-from openbench.experiments import (
-    ExperimentManager,
-    JudgeKeyVariableError,
-    JudgeNotLimitedError,
-    first_run_error,
-)
+from openbench.experiments import ExperimentManager, JudgeKeyVariableError, JudgeNotLimitedError
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
@@ -2787,6 +2782,8 @@ def _handle_run(args: argparse.Namespace) -> int:
             f"(provider={rec.model_provider}, model={rec.model_label}, scores={rec.aggregate_scores}) -> {rec.run_dir}"
         )
         if rec.failed_items:
+            from openbench.experiments import first_run_error
+
             reason = first_run_error(rec)
             if reason:
                 print(f"  {rec.failed_items} item(s) failed. First error: {reason}", file=sys.stderr)
