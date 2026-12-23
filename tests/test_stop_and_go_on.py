@@ -9,13 +9,16 @@ from __future__ import annotations
 import json
 import math
 import re
+import shutil
 import signal
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
 import pytest
 
-from openbench import interrupt
+from openbench import interrupt, suite
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.cli import main
 from openbench.dataset import DatasetLoader
@@ -71,7 +74,7 @@ def shop(monkeypatch, tmp_path) -> Shop:
     monkeypatch.setitem(PROVIDER_REGISTRY, "shop", Model)
     lines = [
         json.dumps({"id": f"t{i:02d}", "category": "math", "prompt": f"This is task {i}",
-                    "metadata": {"checklist": [{"id": "p1", "text": "It is right", "marks": 1}]}})
+                    "expected_answer": "right", "metadata": {"checklist": [{"id": "p1", "text": "It is right", "marks": 1}]}})
         for i in range(TASKS)
     ]
     Path("tasks.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -121,6 +124,75 @@ def test_a_stopped_suite_run_goes_on_and_asks_only_for_the_rest(shop, capsys):
     assert run_suite(capsys)[0] == 0
     asked = shop.count()
     assert asked["a"] == asked["b"] == TASKS and len(manager.list_runs()) == 4
+
+
+def test_a_run_that_is_still_going_is_never_taken_for_a_stopped_one(shop, capsys, monkeypatch):
+    """A second start, while the first one is at its second model, must not pay for that model too."""
+    path, second = suite_file(), []
+    asked = shop.request
+
+    def request(model: str) -> None:
+        if model == "b" and not second:
+            second.append(None)
+            for options in ([], ["--yes"], ["--dry-run"]):
+                second.append(main(["suite", "run", path, *options]))
+            second.append(main(["suite", "check", path]))
+        asked(model)
+
+    monkeypatch.setattr(shop, "request", request)
+    code, err = run_suite(capsys)
+    assert code == 0 and second[1:] == [2, 2, 2, 2]
+    assert "it may still be running in another window, or the computer went off" in err
+    assert "If it isn't running any more, finish it with: openbench suite run s.json --go-on" in err
+    assert "To ask every model everything again: openbench suite run s.json --restart" in err
+    assert "Going on" not in err
+    assert shop.count() == {"a": TASKS, "b": TASKS, "judge": 2 * TASKS}
+    assert len(ExperimentManager().list_runs()) == 2
+
+
+@pytest.mark.parametrize("option, asked", [("--go-on", {"b"}), ("--restart", {"a", "b"})])
+def test_after_a_power_cut_the_user_says_what_to_do(shop, capsys, monkeypatch, option, asked):
+    suite_file()
+    with monkeypatch.context() as patch:  # nothing more is written once the power is gone
+        patch.setattr("openbench.suite.STOPPED", "open")
+        shop.press_at = {2 * TASKS + 4: 1}
+        run_suite(capsys)
+    shutil.rmtree(next(r for r in ExperimentManager().list_runs() if r.model_name == "b").run_dir)
+    shop.count()
+    code, err = run_suite(capsys)
+    assert code == 2 and "didn't say how it ended" in err and shop.count() == {}
+    code, err = run_suite(capsys, option)
+    assert code == 0 and {m: n for m, n in shop.count().items() if m != "judge"} == dict.fromkeys(asked, TASKS)
+    assert ("Going on" in err) == (option == "--go-on")
+    code, err = run_suite(capsys, "--go-on")
+    assert code == 2 and "No run of the test 'slow' is waiting to be finished" in err and shop.count() == {}
+
+
+def test_a_start_in_another_window_during_the_question_stops_this_one(shop, capsys, monkeypatch):
+    path, codes = suite_file(), []
+
+    def question(plan, *, yes: bool) -> bool:
+        if not codes:
+            shop.press_at = {TASKS + 1: 1}
+            codes.append(None)
+            codes.append(main(["suite", "run", path]))
+        return True
+
+    monkeypatch.setattr("openbench.confirm.go_on", question)
+    code, err = run_suite(capsys)
+    assert (code, codes[1]) == (2, 130) and "was started in another window in the meantime" in err
+
+
+def test_an_error_during_a_run_leaves_one_to_finish(shop, monkeypatch):
+    test, manager = open_suite(suite_file()), ExperimentManager()
+
+    def fails(*args, **options):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("openbench.pick.run_pick", fails)
+    with pytest.raises(OSError):
+        suite.run_suite(test, plan_suite(test), manager)
+    assert stopped_suite(test, manager) is None  # it is over, and there is nothing to keep
 
 
 def test_restart_asks_everything_again(shop, capsys):
@@ -251,6 +323,40 @@ def test_a_second_ctrl_c_doesnt_wait_for_the_answer(shop, capsys):
     assert "Stopped. 4 of 12 answers are stored" in err
     # Nobody knows whether the fifth is billed, so it is counted at the most it can cost.
     assert "is counted at the most it can be" in err
+
+
+def test_the_program_ends_after_a_second_ctrl_c_although_requests_are_open(shop, tmp_path):
+    """Two requests at once hang for a minute. The first answers are stored, and nobody waits."""
+    program = '''
+import signal, sys, threading, time
+from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
+from openbench.cli import main
+from openbench.evaluator import ResponseItem
+
+numbers, lock = iter(range(100)), threading.Lock()
+
+class Slow(BaseModelAdapter):
+    provider_name = "slow"
+
+    def generate_one(self, record):
+        with lock:
+            number = next(numbers)
+        if number < 4:
+            return ResponseItem(record.id, "right", 1.0)
+        if number == 5:
+            for _ in range(2):
+                time.sleep(0.5)
+                signal.raise_signal(signal.SIGINT)
+        time.sleep(60)
+
+PROVIDER_REGISTRY["slow"] = Slow
+sys.exit(main())
+'''
+    command = [sys.executable, "-c", program, "run", "--dataset", "tasks.jsonl", "--provider", "slow", "--model", "a",
+               "--metrics", "exact_match", "--no-cache", "--concurrency", "2"]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=45)
+    assert done.returncode == 130 and "Stopped. 4 of 12 answers are stored" in done.stderr
+    assert "Traceback" not in done.stderr
 
 
 def test_a_run_without_any_answer_can_be_resumed(shop, capsys):

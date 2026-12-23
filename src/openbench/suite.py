@@ -497,6 +497,16 @@ def new_experiment_id(test: SuiteTest) -> str:
 _STARTS = "suite_starts"
 
 
+#: States of a ``suite run``. ``open`` is one that didn't say how it ended: it is still going, or the
+#: computer went off. ``stopped`` is only written by the command itself, when it ends a run early.
+OPEN, STOPPED, FINISHED = "open", "stopped", "finished"
+_MAYBE_RUNNING = "it may still be running in another window, or the computer went off"
+
+
+class SuiteStillOpenError(ConfigurationError):
+    """The last ``suite run`` didn't say how it ended, so it may still be going."""
+
+
 @dataclass(frozen=True)
 class SuiteStart:
     """What is noted about a ``suite run`` from before its first request.
@@ -506,8 +516,9 @@ class SuiteStart:
     """
 
     experiment_id: str
-    #: Every model was asked everything. Requests that failed don't change that.
-    finished: bool = False
+    #: ``open``, ``stopped`` or ``finished``. Finished means that every model was asked everything;
+    #: requests that failed don't change that.
+    state: str = OPEN
     #: What it cost so far, by its own count, and the part of it that no provider reported.
     spent: float = 0.0
     assumed: float = 0.0
@@ -534,7 +545,7 @@ def _starts(test: SuiteTest, manager: ExperimentManager) -> dict[str, SuiteStart
         try:
             stored = json.loads(path.read_text(encoding="utf-8"))
             start = SuiteStart(
-                str(stored["experiment_id"]), stored.get("finished", True) is not False,
+                str(stored["experiment_id"]), str(stored.get("state", FINISHED)),
                 float(stored.get("spent") or 0.0), float(stored.get("assumed") or 0.0), stored.get("currency"),
                 stored.get("budget_id"),
             )
@@ -560,19 +571,25 @@ class StoppedSuite:
         return sum(model.answers for model in self.models if model is not None)
 
 
-def stopped_suite(test: SuiteTest, manager: ExperimentManager) -> StoppedSuite | None:
+def stopped_suite(test: SuiteTest, manager: ExperimentManager, *, go_on: bool = False) -> StoppedSuite | None:
     """The last ``suite run`` of this test, if it was stopped and has answers that can be kept.
 
     ``None`` when it ran to its end, also if some requests failed: then the next ``suite run`` asks
     every model again, because only new answers can show that a model has changed.
+
+    Raises :class:`SuiteStillOpenError` when the last run didn't say how it ended, because it may still
+    be going, and the same answers would be paid for twice. ``go_on`` says that it isn't. Then such a
+    run is finished like one that was stopped, and it is an error if there is none to finish.
     """
     from openbench.experiments import _is_finished
     from openbench.reuse import StartedRun, StoredAnswers, describe_stored
 
     starts = _starts(test, manager)
-    if not starts or starts[max(starts)].finished:
+    start = starts[max(starts)] if starts else None
+    if start is None or start.state not in (OPEN, STOPPED):
+        if go_on:
+            raise ConfigurationError(f"No run of the test '{test.suite.name}' is waiting to be finished.")
         return None
-    start = starts[max(starts)]
     records = [r for r in manager.list_runs() if r.lineage.get("experiment_id") == start.experiment_id]
     models: list[StoredAnswers | StartedRun | None] = []
     for model in test.models:
@@ -589,9 +606,14 @@ def stopped_suite(test: SuiteTest, manager: ExperimentManager) -> StoppedSuite |
                 identifier, tuple(by_repetition.get(i, frozenset()) for i in range(test.suite.repetitions))
             ))
     stopped = StoppedSuite(start, _started_at(start.batch), tuple(models))
-    if not stopped.answers or all(isinstance(model, StoredAnswers) for model in models):
-        return None  # nothing to keep, or it was finished with `runs resume`
-    return stopped
+    if all(isinstance(model, StoredAnswers) for model in models):
+        return None  # it was finished with `runs resume`
+    if start.state == OPEN and not go_on:
+        raise SuiteStillOpenError(
+            f"The last run of this test, of {stopped.started_at:%Y-%m-%d %H:%M} UTC, didn't say how it ended: "
+            f"{_MAYBE_RUNNING}."
+        )
+    return stopped if stopped.answers else None
 
 
 def _answered(manager: ExperimentManager, record: ExperimentRecord) -> frozenset[str]:
@@ -742,13 +764,13 @@ def run_suite(
         budget_id=start.budget_id if known else None,
     )
 
-    def note(*, finished: bool = False) -> None:
+    def note(state: str = OPEN) -> None:
         nonlocal start
         if guard is not None:
             start = replace(
                 start, spent=guard.spent, assumed=guard.assumed, currency=guard.currency, budget_id=guard.budget_id
             )
-        start = replace(start, finished=finished)
+        start = replace(start, state=state)
         start.store(manager)
 
     def tell(message: str) -> None:
@@ -757,10 +779,14 @@ def run_suite(
             on_progress(message)
 
     note()
-    result = run_pick(
-        plan, manager, cache=cache, experiment_id=start.experiment_id, on_progress=tell, spend_guard=guard
-    )
-    note(finished=not result.stopped)
+    try:
+        result = run_pick(
+            plan, manager, cache=cache, experiment_id=start.experiment_id, on_progress=tell, spend_guard=guard
+        )
+    except BaseException:  # also Ctrl+C: this run is over, and the next one may go on with it
+        note(STOPPED)
+        raise
+    note(STOPPED if result.stopped else FINISHED)
     return result
 
 
@@ -790,6 +816,8 @@ class SuiteRuns:
     earlier: tuple[str, ...]
     #: The last ``suite run`` was stopped before every model was asked everything.
     stopped: bool = False
+    #: It didn't say how it ended: it is still going, or the computer went off.
+    still_open: bool = False
 
 
 _CHANGED = "the test file or its tasks have changed since"
@@ -836,7 +864,11 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
             not_matching += [(record.run_id, _OTHER_TASKS) for record in runs]
             runs = []
         if not runs:
-            missing[model.id] = "it has no matching run" if stored else "the last run stopped before it stored any answers"
+            missing[model.id] = (
+                "it has no matching run" if stored
+                else "the last run hasn't stored any answers yet" if last in starts and starts[last].state == OPEN
+                else "the last run stopped before it stored any answers"
+            )
         elif not any(record.completed_items for record in runs):
             missing[model.id] = "every request failed"
         else:
@@ -848,7 +880,8 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
         started_at=_started_at(last),
         arms=arms, missing=missing, short=short, not_matching=tuple(sorted(not_matching)),
         earlier=tuple(str(batches[b][0].lineage["experiment_id"]) for b in sorted(batches) if b != last),
-        stopped=last in starts and not starts[last].finished,
+        stopped=last in starts and starts[last].state == STOPPED,
+        still_open=last in starts and starts[last].state == OPEN,
     )
 
 
@@ -980,12 +1013,17 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
         failed = sum(int(record["failed_items"]) for record in arm.run_records)
         if failed:
             answers = "1 answer" if failed == 1 else f"{failed} answers"
-            why = "the run was stopped" if runs.stopped else f"the request{'s' if failed > 1 else ''} failed"
+            why = "the run was stopped" if runs.stopped else "the run hasn't ended" if runs.still_open else f"the request{'s' if failed > 1 else ''} failed"
             problems.append(f"{model_id} is missing {answers}, because {why}")
         elif any(record["status"] != "completed" for record in arm.run_records):
             problems.append(f"{model_id} has a run that didn't finish")
     if problems and runs.stopped:
         problems.append(f"the last run was stopped. Finish it with: openbench suite run {test.suite.path}")
+    elif problems and runs.still_open:
+        problems.append(
+            f"the last run didn't say how it ended: {_MAYBE_RUNNING}. If it isn't running, finish it with: "
+            f"openbench suite run {test.suite.path} --go-on"
+        )
     warnings: list[dict[str, str]] = _suite_warnings(test, runs)
     by_arm: Mapping[str, Mapping[str, float | None]] = {}
     if len(arms) >= 2:

@@ -64,7 +64,7 @@ from openbench.experiments import (
     ResumeSettingsError,
 )
 from openbench.history import ResultHistoryStore
-from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
+from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
     CHECKLIST_METRICS,
@@ -4704,6 +4704,13 @@ def _exit_quietly_after_closed_stdout() -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Main entry point for the `openbench` CLI."""
+    code = _main(argv)
+    if argv is None:  # the program itself, not a call from Python
+        end_program(code)
+    return code
+
+
+def _main(argv: Sequence[str] | None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 

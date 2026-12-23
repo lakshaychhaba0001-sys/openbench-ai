@@ -100,10 +100,17 @@ run. A run that reached `max_cost`, or whose judge or key failed, is finished th
 higher `max_cost`, change it in the file. What was used before still counts.
 
 - `--restart` asks everything again instead. **Use it in scheduled jobs that keep their
-  `experiments/` folder**, so that a job never goes on with the answers of an older one.
+  `experiments/` folder.** A job then never goes on with the answers of an older one, and never waits
+  for someone to say what happened to it.
 - Press Ctrl+C twice to stop without waiting. The answers on their way are then lost, and you may
   still pay for them.
-- After a crash or a power cut, complete models are kept. The model that was being asked starts again.
+
+**If a run didn't say how it ended,** it may still be running in another window, or the computer went
+off. Then `suite run` sends nothing, says so and ends with exit code 2, because going on with a run
+that is still going would pay for the same answers twice. Once you know that it isn't running:
+
+- `--go-on` finishes it. Models that were complete are kept. The one that was being asked starts again.
+- `--restart` starts over.
 
 ### Every run is a new test
 
@@ -116,7 +123,7 @@ very same answer before, so equal answers get equal marks.
 | --- | --- |
 | 0 | Every model answered every task |
 | 1 | Some answers are missing |
-| 2 | Something is wrong with the file, the tasks, a key or the limit, or you said no. No task was sent |
+| 2 | Something is wrong with the file, the tasks, a key or the limit, you said no, or the last run may still be going. No task was sent |
 | 130 | You stopped it with Ctrl+C |
 
 ## Read the report
@@ -246,6 +253,7 @@ have none (`missing`) and the runs that don't match (`not_matching`). The JSON r
 in its `suite` block. `suite_check(test, manager)` gives the result of the check as data.
 
 `stopped = stopped_suite(test, manager)` is the last run if it was stopped, or `None`. Give it to
-both `plan_suite(test, stopped=stopped)` and `run_suite(..., stopped=stopped)` to finish it. In
+both `plan_suite(test, stopped=stopped)` and `run_suite(..., stopped=stopped)` to finish it. It raises
+`SuiteStillOpenError` if the last run may still be going; `go_on=True` says that it isn't. In
 Python, Ctrl+C raises `KeyboardInterrupt` as usual, unless the run is inside
 `with openbench.interrupt.finish_on_ctrl_c():`.

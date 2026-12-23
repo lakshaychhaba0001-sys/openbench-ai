@@ -15,7 +15,7 @@ from openbench.cache import ResponseCache
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError, ProviderRateLimitError
-from openbench.interrupt import active_event
+from openbench.interrupt import active_event, leave_open_requests
 from openbench.performance import (
     PerformanceMonitor,
     PerformanceReport,
@@ -580,6 +580,7 @@ class ExecutionEngine:
                 if not _stopped_at_once():
                     raise
                 was_cancelled, wait = True, False
+                leave_open_requests()
                 for fut, rec in future_to_rec.items():
                     if rec.id not in telemetry_by_id and fut.done() and not fut.cancelled():
                         _keep(rec, fut.result())

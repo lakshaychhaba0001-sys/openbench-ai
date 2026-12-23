@@ -15,6 +15,7 @@ Ctrl+C raises ``KeyboardInterrupt`` as always.
 
 from __future__ import annotations
 
+import os
 import signal
 import sys
 import threading
@@ -39,6 +40,28 @@ class StopRequest:
 
 #: The block that is running now. A signal is for the whole program, so there is only one.
 _active: StopRequest | None = None
+
+
+#: Whether requests were left behind that a thread is still waiting for.
+_left_open = False
+
+
+def leave_open_requests() -> None:
+    """Note that nobody waits for some requests any more, although their threads still do."""
+    global _left_open
+    _left_open = True
+
+
+def end_program(code: int) -> None:
+    """End a program whose work is done and written, if only requests that were left behind keep it.
+
+    Python would wait for their threads first, up to their timeout. Does nothing otherwise.
+    """
+    if _left_open:
+        for stream in (sys.stdout, sys.stderr):
+            with suppress(OSError, ValueError):
+                stream.flush()
+        os._exit(code)
 
 
 def active_event() -> threading.Event | None:

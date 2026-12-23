@@ -45,7 +45,11 @@ def register(subparsers: Any) -> None:
                      help="v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then "
                           "stop. Nothing is sent.")
     run.add_argument("--yes", action="store_true", help=YES_HELP)
-    run.add_argument("--restart", action="store_true",
+    again = run.add_mutually_exclusive_group()
+    again.add_argument("--go-on", action="store_true",
+                       help="v0.6.0: Finish a run that didn't say how it ended, for example because the computer went "
+                            "off. Make sure that it isn't still running in another window: both would then be paid for.")
+    again.add_argument("--restart", action="store_true",
                      help="v0.6.0: Ask every model everything again, also if the last run was stopped. Without it, a "
                           "stopped run is finished, and its answers aren't asked for again.")
     run.add_argument("--concurrency", type=int, default=1, help="v0.6.0: Requests at the same time (default: 1).")
@@ -140,16 +144,30 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
     from openbench.pick import refused_keys
     from openbench.security import sanitize_error_message
-    from openbench.suite import plan_suite, run_suite, stopped_suite, suite_report
+    from openbench.suite import (
+        SuiteStillOpenError,
+        plan_suite,
+        run_suite,
+        stopped_suite,
+        suite_report,
+    )
 
     manager = ExperimentManager(experiments_root=args.experiments_dir)
+    place = ["--experiments-dir", args.experiments_dir] if args.experiments_dir else []
+    again = shlex.join(["openbench", "suite", "run", args.suite_file, *place])
     try:
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
-        stopped = None if args.restart else stopped_suite(test, manager)
+        stopped = None if args.restart else stopped_suite(test, manager, go_on=args.go_on)
         plan = plan_suite(
             test, concurrency=args.concurrency, timeout_seconds=args.timeout,
             max_requests_per_minute=args.max_requests_per_minute, use_cache=args.use_cache, stopped=stopped,
         )
+    except SuiteStillOpenError as exc:
+        _stop(exc)
+        _tell("Nothing was sent.")
+        _tell(f"If it isn't running any more, finish it with: {again} --go-on")
+        _tell(f"To ask every model everything again: {again} --restart")
+        return 2
     except OpenBenchError as exc:
         return _stop(exc)
     blockers = plan.blockers()
@@ -182,14 +200,21 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
             _stop(sentence)
         _tell("No task was sent.")
         return 2
+    # The plan can wait at a question for long. In that time, another window may have started this test.
+    try:
+        unchanged = args.restart or stopped_suite(test, manager, go_on=args.go_on) == stopped
+    except OpenBenchError:
+        unchanged = False
+    if not unchanged:
+        _stop("this test was started in another window in the meantime")
+        _tell("Nothing was sent.")
+        return 2
     with finish_on_ctrl_c():
         result = run_suite(
             test, plan, manager, cache=ResponseCache(cache_dir=args.cache_dir, enabled=args.use_cache),
             on_progress=_tell, stopped=stopped,
         )
     ids = [model.id for model in test.models]
-    place = ["--experiments-dir", args.experiments_dir] if args.experiments_dir else []
-    again = shlex.join(["openbench", "suite", "run", args.suite_file, *place])
     if result.interrupted:
         kept = ", ".join(f"{model} ({run.how_far})" for model, run in zip(ids, result.runs, strict=True))
         _tell(f"Stopped. What is stored: {kept}.")
