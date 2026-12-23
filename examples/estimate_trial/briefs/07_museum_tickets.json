@@ -1,0 +1,158 @@
+{
+  "id": "museum_tickets",
+  "title": "Should the Saltmarsh Museum change its ticket prices?",
+  "reader": "the museum's board, five people with different views on free entry",
+  "facts": [
+    "The Saltmarsh Museum shows the history of fishing on the coast. It is open 300 days a year.",
+    "Last year it had 36,000 visitors: 60% adults at 8, 25% children at 4 and 15% with a free ticket.",
+    "Running the museum costs 395,000 a year. The town gives 150,000. The shop and cafe bring in 41,000.",
+    "The town has said that its money will fall by 30,000 next year.",
+    "When the adult price went from 7 to 8 three years ago, adult visits fell by 5% in the following year.",
+    "Idea 1: raise the adult price to 10 and keep the children's price.",
+    "Idea 2: free entry for people who live in the town, who make up 30% of paying adults and 30% of paying children.",
+    "Idea 3: a yearly ticket for 22. In a survey of 400 visitors, 48 said they would buy one. Of those 48, 40 live in the town.",
+    "Visitors spend 1.15 each on average in the shop and cafe.",
+    "A museum 12 kilometres away charges adults 11.",
+    "On the busiest 20 days the museum is full, with 400 visitors a day."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 450,
+      "kind": "typical",
+      "task": "Tell the board what to do about prices and why.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear set of prices", "marks": 3},
+        {"id": "p2", "text": "Says that 30,000 less from the town must be made up for", "marks": 2},
+        {"id": "p3", "text": "Gives an estimate of the income that the choice brings, as a figure", "marks": 2},
+        {"id": "p4", "text": "Says who could be hurt by the choice", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The museum's money today",
+      "words": 700,
+      "kind": "typical",
+      "task": "Explain where the money comes from and where the museum stands.",
+      "checklist": [
+        {"id": "p1", "text": "Gives ticket income as 208,800", "marks": 2},
+        {"id": "p2", "text": "Gives total income as 399,800", "marks": 2},
+        {"id": "p3", "text": "Says that the museum had 4,800 left last year", "marks": 2},
+        {"id": "p4", "text": "Says that tickets are about 52% of income", "marks": 2},
+        {"id": "p5", "text": "Says that 36,000 people came", "marks": 1}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "The gap next year",
+      "words": 500,
+      "kind": "hard",
+      "task": "Work out next year's gap if nothing changes, and how much more each paying visitor would have to pay to close it.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the gap as 25,200", "marks": 3},
+        {"id": "p2", "text": "Says that there are 30,600 paying visitors", "marks": 3},
+        {"id": "p3", "text": "Says that the gap is about 0.82 per paying visitor", "marks": 3},
+        {"id": "p4", "text": "Says that this assumes the same number of visitors and the same costs", "marks": 1}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "Raising the adult price",
+      "words": 1000,
+      "kind": "hard",
+      "task": "Estimate what idea 1 brings in. Use the earlier price rise as a guide, show the steps, and give a low and a high estimate.",
+      "checklist": [
+        {"id": "p1", "text": "Says that there were 21,600 adult visits", "marks": 3},
+        {"id": "p2", "text": "Says that the rise would bring 43,200 if nobody stayed away", "marks": 3},
+        {"id": "p3", "text": "Uses the earlier fall of 5% for a rise of 1 as a guide to a fall of about 10% for a rise of 2", "marks": 3},
+        {"id": "p4", "text": "Says that with 10% fewer adults the rise brings 21,600 more", "marks": 3},
+        {"id": "p5", "text": "Says that one earlier price rise is weak evidence", "marks": 2},
+        {"id": "p6", "text": "Gives both a low and a high estimate", "marks": 2},
+        {"id": "p7", "text": "Says that fewer visitors also means less money in the shop and cafe", "marks": 1}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "Free entry for the town",
+      "words": 850,
+      "kind": "hard",
+      "task": "Work out what idea 2 would cost and what the museum could get for it.",
+      "checklist": [
+        {"id": "p1", "text": "Says that paying adults from the town bring 51,840 a year", "marks": 3},
+        {"id": "p2", "text": "Says that paying children from the town bring 10,800 a year", "marks": 3},
+        {"id": "p3", "text": "Gives the lost income as 62,640 a year", "marks": 3},
+        {"id": "p4", "text": "Says that this comes on top of the gap that the museum already has", "marks": 2},
+        {"id": "p5", "text": "Names a reason for free entry that isn't about money", "marks": 2},
+        {"id": "p6", "text": "Suggests asking the town to pay for it", "marks": 1}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "A yearly ticket",
+      "words": 750,
+      "kind": "typical",
+      "task": "Describe idea 3 and what the survey can tell us.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 12% of those asked would buy a yearly ticket", "marks": 2},
+        {"id": "p2", "text": "Says that 22 is less than the price of three adult visits", "marks": 2},
+        {"id": "p3", "text": "Points out that people who come often would pay less than now", "marks": 2},
+        {"id": "p4", "text": "Says that people often say yes in a survey and then don't buy", "marks": 2},
+        {"id": "p5", "text": "Says that most of those interested live in the town", "marks": 1}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "What others charge",
+      "words": 450,
+      "kind": "typical",
+      "task": "Compare the prices with the other museum and say how useful that is.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the other museum charges adults 11, which is 3 more than now", "marks": 2},
+        {"id": "p2", "text": "Says that one museum is a thin comparison", "marks": 2},
+        {"id": "p3", "text": "Says what would need to be known about the other museum to compare fairly", "marks": 2},
+        {"id": "p4", "text": "Gives the other museum's visitor numbers", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Busy days and quiet days",
+      "words": 550,
+      "kind": "typical",
+      "task": "Say what the busy days mean for prices.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the 20 busiest days bring 8,000 visitors", "marks": 2},
+        {"id": "p2", "text": "Says that this is about 22% of the year's visitors", "marks": 2},
+        {"id": "p3", "text": "Suggests a price or a ticket that moves people to quiet days", "marks": 2},
+        {"id": "p4", "text": "Says that people are turned away or can't be let in when the museum is full", "marks": 1}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "Fairness",
+      "words": 600,
+      "kind": "typical",
+      "task": "Set out the argument about who should pay, giving both sides.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the view that a museum of the town's history should be open to everyone in it", "marks": 2},
+        {"id": "p2", "text": "Gives the view that those who use the museum should help to pay for it", "marks": 2},
+        {"id": "p3", "text": "Suggests a way to protect people with little money", "marks": 2},
+        {"id": "p4", "text": "Is fair to both views", "marks": 1, "quote": false},
+        {"id": "p5", "text": "Says that one group of visitors deserves the museum less", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 350,
+      "kind": "typical",
+      "task": "List what the board should do and when.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least three steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes a date or a number of months to look at the results", "marks": 2},
+        {"id": "p3", "text": "Includes telling visitors before prices change", "marks": 1},
+        {"id": "p4", "text": "Includes talking to the town", "marks": 1}
+      ]
+    }
+  ]
+}
