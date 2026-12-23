@@ -520,7 +520,7 @@ v0.6.0: Build a folder of web pages with what your stored runs showed, ready to 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--runs` | yes |  |  | v0.6.0: Run IDs (run_...) or repeat group IDs (grp_...), on one or more datasets. |
-| `--out, --output` | yes |  |  | v0.6.0: Folder for the pages. Open index.html in it. Building again replaces the pages. |
+| `--output, --out` | yes |  |  | v0.6.0: Folder for the pages. Open index.html in it. Building again replaces the pages. |
 | `--metric` |  |  |  | v0.6.0: Show only these metrics (default: every metric that the runs have). |
 | `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the tests in each table (default: 0.05). |
 | `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the intervals (default: 10000). |
