@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import itertools
 import json
 import random
 import re
@@ -96,7 +97,7 @@ def test_payload_has_exactly_the_agreed_fields():
     assert list(payload) == [
         "schema_version", "analysis", "outcome", "headline", "sentences", "metric", "gap", "alpha",
         "tasks_compared", "left_out", "models", "pairs", "recommended", "recommended_because",
-        "more_tasks", "warnings",
+        "more_tasks", "missing", "warnings",
     ]
     assert (payload["schema_version"], payload["analysis"]) == ("0.6.0", "verdict")
     assert payload["models"][1] == {
@@ -105,7 +106,9 @@ def test_payload_has_exactly_the_agreed_fields():
     }
     assert set(payload["pairs"][0]) == {
         "a", "b", "only_a", "only_b", "difference", "interval", "p_difference", "p_tie", "result",
+        "open_tasks", "p_difference_worst", "gaps_decide",
     }
+    assert payload["missing"] is None
     low, high = payload["pairs"][0]["interval"]
     assert low < 0.15 < high
     assert payload["more_tasks"] == {
@@ -153,7 +156,7 @@ def test_wording_tied_and_costs(costs, recommended, ending):
         details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
     )
     assert text(payload) == (
-        "A and B are tied on these tasks: the difference is smaller than the 10 points you chose. "
+        "A and B are tied on these tasks: the difference is smaller than the 10 percentage points you chose. "
         f"{ending} {CLOSING_SENTENCE}"
     )
     assert payload["recommended"] == recommended
@@ -180,7 +183,7 @@ def test_wording_not_settled_recommends_nothing_even_when_one_is_much_cheaper():
     )
     assert text(payload) == (
         "Not settled yet. B solved 3 more of 20 tasks, which could still be luck. Roughly 220 more "
-        "tasks would be needed to settle a gap of 10 points. " + CLOSING_SENTENCE
+        "tasks would be needed to settle a gap of 10 percentage points. " + CLOSING_SENTENCE
     )
     assert payload["recommended"] is payload["recommended_because"] is None
 
@@ -192,15 +195,35 @@ def test_wording_not_settled_when_both_solved_as_many():
 
 @pytest.mark.parametrize("shared", [0, 1])
 def test_fewer_than_two_shared_tasks(shared):
-    outcomes = {"a": {"t0": 1.0, "t1": None}, "b": {"t0": 0.0 if shared else None, "t1": 1.0}}
+    outcomes = {"a": {"t0": 1.0, "t1": 1.0}, "b": {"t0" if shared else "t2": 0.0, "t3": 1.0}}
     payload = decide(outcomes, gap=0.1, costs={"a": (1.0, "USD"), "b": (2.0, "USD")})
     assert payload["outcome"] == "no_comparison"
     assert payload["tasks_compared"] == shared
     assert payload["pairs"] == [] and payload["recommended"] is payload["more_tasks"] is None
     assert not any(m["candidate"] for m in payload["models"])
-    assert payload["sentences"] == [
-        "These runs can't be compared: they share fewer than two tasks.", CLOSING_SENTENCE,
-    ]
+    assert payload["sentences"] == ([
+        "a solved this task, and b didn't.", "One task can't show which model is better.",
+        "Add similar ones, such as last week's and next week's version of it: from 6 tasks on, a large difference can show.",
+    ] if shared else ["These runs can't be compared: there is no task that every model has a result for."])
+    assert payload["headline"] == payload["sentences"][0]
+
+
+@pytest.mark.parametrize(
+    ("solved", "sentence", "fewest"),
+    [
+        ((1, 1), "Both models solved this task.", 6), ((0, 0), "Neither of the models solved this task.", 6),
+        ((1, 1, 1), "All models solved this task.", 7), ((0, 0, 0), "None of the models solved this task.", 7),
+        ((1, 0, 0), "a solved this task, and b and c didn't.", 7),
+    ],
+)
+def test_one_task_says_who_solved_it_and_how_many_a_comparison_needs(solved, sentence, fewest):
+    payload = decide({arm: {"t0": float(yes)} for arm, yes in zip("abc", solved, strict=False)}, gap=0.1)
+    assert payload["sentences"][0] == sentence
+    assert f"from {fewest} tasks on" in payload["sentences"][-1]
+    # That number is true: with it a clear win can be found, and with one task less it can't.
+    for tasks, outcome in ((fewest, "better"), (fewest - 1, "not_settled")):
+        clear = {arm: {f"t{i}": float(arm == "a") for i in range(tasks)} for arm in "abc"[:len(solved)]}
+        assert decide(clear, gap=0.1, **FAST)["outcome"] == outcome
 
 
 def test_the_words_equal_and_the_same_never_appear():
@@ -211,16 +234,17 @@ def test_the_words_equal_and_the_same_never_appear():
         for gap in (0.2, 0.3)
         for costs in (None, {"a": (1.0, "USD"), "b": (1.0, "USD")}, {"a": (1.0, "USD"), "b": (1.0, "EUR")})
     ]
-    cases += [decide(columns(50, a, b, b, set()), gap=0.3, **FAST), decide({"a": {}, "b": {}}, gap=0.1)]
+    cases += [decide(columns(50, a, b, b, set()), gap=0.3, **FAST)]
+    cases += [decide({"a": tasks, "b": tasks}, gap=0.1) for tasks in ({}, {"t0": 1.0})]
     for payload in cases:
         words = " ".join([payload["headline"], *payload["sentences"], *(w["message"] for w in payload["warnings"])])
         assert "equal" not in words.lower() and "the same" not in words.lower()
-        assert payload["sentences"][-1] == CLOSING_SENTENCE
+        assert (payload["sentences"][-1] == CLOSING_SENTENCE) == (payload["outcome"] != "no_comparison")
 
 
 @pytest.mark.parametrize(
     ("gap", "words"),
-    [(0.01, "1 point"), (0.07, "7 points"), (0.125, "12.5 points"), (0.29, "29 points")],
+    [(0.01, "1 percentage point"), (0.07, "7 percentage points"), (0.125, "12.5 percentage points"), (0.29, "29 percentage points")],
 )
 def test_gap_in_points(gap, words):
     payload = decide(pair(20, 4, 1), gap=gap, **FAST)
@@ -266,7 +290,7 @@ def test_three_tied_models_use_costs_least():
     costs = {"a": (2.0, "USD"), "b": (1.0, "USD"), "c": (1.0, "USD")}
     payload = decide(columns(200, solved, solved, solved), gap=0.1, costs=costs, **FAST)
     assert payload["sentences"][:2] == [
-        "a, b and c are tied on these tasks: the differences are smaller than the 10 points you chose.",
+        "a, b and c are tied on these tasks: the differences are smaller than the 10 percentage points you chose.",
         "b and c cost as much as each other, so cost doesn't decide it.",
     ]
     assert payload["recommended"] is None
@@ -370,7 +394,7 @@ def test_above_500_tasks_a_tie_is_never_claimed():
 def test_above_500_tasks_only_a_difference_is_planned():
     payload = decide(pair(600, 90, 80), gap=0.02, resamples=1)
     assert payload["more_tasks"]["for"] == "difference"
-    assert "Finding a gap of 2 points would take roughly" in text(payload)
+    assert "Finding a gap of 2 percentage points would take roughly" in text(payload)
 
 
 def test_a_tie_that_needs_more_than_500_tasks_is_flagged():
@@ -386,7 +410,7 @@ def test_a_tie_out_of_reach_is_not_promised():
     needed = verdict._tasks_needed(34 / 102, 0.05, 0.05)
     about = verdict._round_up(needed["difference"] - 100)
     assert payload["sentences"][2:4] == [
-        f"Finding a gap of 5 points would take roughly {about:,} more tasks.",
+        f"Finding a gap of 5 percentage points would take roughly {about:,} more tasks.",
         "A tie that close can't be confirmed, because the tie test covers up to 500 tasks.",
     ]
     assert payload["more_tasks"] == {
@@ -396,7 +420,7 @@ def test_a_tie_out_of_reach_is_not_promised():
 
 
 def test_a_better_model_with_a_lead_inside_the_gap_says_so():
-    lead = "The lead seen here is smaller than the 10 points you chose."
+    lead = "The lead seen here is smaller than the 10 percentage points you chose."
     payload = decide(pair(120, 12, 3), gap=0.1, **FAST)
     assert (payload["outcome"], payload["recommended"]) == ("better", "b")
     assert payload["sentences"][1:3] == ["That is more than luck would explain.", lead]
@@ -410,7 +434,7 @@ def test_enough_tasks_but_still_open_doesnt_promise_one_more_task():
     assert payload["outcome"] == "not_settled"
     assert payload["more_tasks"]["about"] == 1
     assert "Roughly" not in text(payload)
-    assert "This many tasks usually settles a gap of 15 points" in text(payload)
+    assert "This many tasks usually settles a gap of 15 percentage points" in text(payload)
 
 
 def test_numerical_failure_of_the_tie_test_is_not_a_tie(monkeypatch):
@@ -513,11 +537,13 @@ def test_repetitions_count_by_majority(make_arm):
     assert outcomes["two"]["item_001"] == 0.0  # 1 of 2
     (note,) = [w for w in details.warnings if w["code"] == "repetitions_by_majority"]
     assert "exactly half counts as not solved" in note["message"] and "odd number" in note["message"]
-    # A repetition without a result isn't counted: 1 of 1 is a majority, none of none is no result.
+    # 1 solved and 1 missing of 2 can go either way. None of none is no result either.
     gappy = make_arm("gappy", good, correct_answers(8, missing=(1, 2)))
     gone = make_arm("gone", correct_answers(8, missing=(2,)), correct_answers(8, missing=(2,)))
     outcomes, details = outcomes_from_arms([gappy, gone], "exact_match")
-    assert outcomes["gappy"]["item_001"] == 1.0
+    assert outcomes["gappy"]["item_001"] is None
+    assert details.reasons["gappy"] == {"item_001": "request_failed", "item_002": "request_failed"}
+    assert details.answers["gappy"] == {"answers": 16, "no_mark": 0, "request_failed": 2}
     assert outcomes["gone"]["item_002"] is None
     assert details.reasons["gone"] == {"item_002": "request_failed"}
 
@@ -589,6 +615,211 @@ def test_compatibility_warnings_are_passed_on_once(make_arm):
     assert len(messages) == 3 == len(set(messages))
 
 
+# --- missing marks ----------------------------------------------------------------------------
+
+
+def with_gaps(outcomes: dict, arm: str, tasks) -> dict:
+    """The same outcomes, with no result for these task numbers of one model."""
+    gaps = {f"t{t:04d}" for t in tasks}
+    return {a: {t: None if a == arm and t in gaps else v for t, v in row.items()} for a, row in outcomes.items()}
+
+
+#: a gets 8 of 60 tasks wrong, and b gets 20 others wrong.
+A_IS_BETTER = columns(60, set(range(60)) - set(range(8)), set(range(60)) - set(range(8, 28)))
+
+
+def test_unmarked_wrong_answers_cant_make_a_winner():
+    assert decide(A_IS_BETTER, gap=0.1, **FAST)["recommended"] == "a"
+    costs = {"a": (2.0, "USD"), "b": (1.0, "USD")}
+    payload = decide(with_gaps(A_IS_BETTER, "b", range(8, 28)), gap=0.1, costs=costs, **FAST)
+    assert payload["outcome"] == "not_settled"
+    assert payload["recommended"] is payload["recommended_because"] is payload["more_tasks"] is None
+    assert payload["sentences"] == [
+        "Not settled yet.",
+        "20 of b's 60 answers have no mark, and that could change the result.",
+        "What helps: have those answers marked by another judge or by people.",
+        CLOSING_SENTENCE,
+    ]
+    assert payload["missing"] == {
+        "by_model": {"b": {"answers": 60, "no_mark": 20, "request_failed": 0, "tasks_open": 20}},
+        "could_change_result": True, "result_without_them": "better",
+    }
+    (compared,) = payload["pairs"]
+    assert compared["gaps_decide"] and compared["open_tasks"] == 20
+    assert compared["p_difference"] <= 0.05 < compared["p_difference_worst"]
+    assert describe(json.loads(json.dumps(payload))) == payload["sentences"]
+
+
+def test_unmarked_wrong_answers_cant_make_a_tie():
+    better = columns(60, range(60), range(6, 60))
+    assert decide(better, gap=0.1, **FAST)["outcome"] == "better"
+    costs = {"a": (2.0, "USD"), "b": (1.0, "USD")}
+    payload = decide(with_gaps(better, "b", range(5)), gap=0.1, costs=costs, **FAST)
+    assert payload["missing"]["result_without_them"] == "tied"
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+
+
+def test_a_few_missing_marks_that_change_nothing_get_a_plain_note():
+    payload = decide(with_gaps(columns(60, range(50), range(20)), "b", [55, 56, 57]), gap=0.1, **FAST)
+    assert (payload["outcome"], payload["recommended"]) == ("better", "a")
+    assert payload["sentences"][-2] == "3 of b's 60 answers have no mark. That can't change the result."
+    assert not payload["missing"]["could_change_result"]
+    # The same for a tie, and for a single one.
+    payload = decide(with_gaps(columns(200, range(150), range(150)), "a", [3]), gap=0.1, **FAST)
+    assert payload["outcome"] == "tied"
+    assert "1 of a's 200 answers has no mark. That can't change the result." in payload["sentences"]
+
+
+def test_an_open_result_just_names_the_gaps():
+    payload = decide(with_gaps(pair(20, 4, 1), "a", [19]), gap=0.1, **FAST)
+    assert payload["sentences"][1:3] == [
+        "b solved 3 more of 19 tasks, which could still be luck.", "1 of a's 20 answers has no mark.",
+    ]
+    assert payload["more_tasks"] and not payload["missing"]["could_change_result"]
+
+
+def test_failed_requests_follow_the_same_rule():
+    outcomes = with_gaps(with_gaps(A_IS_BETTER, "b", range(8, 28)), "a", [59])
+    details = OutcomeDetails(reasons={"b": {f"t{t:04d}": "request_failed" for t in range(8, 28)}})
+    payload = decide(outcomes, gap=0.1, details=details, **FAST)
+    assert payload["sentences"][1:3] == [
+        "1 of a's 60 answers has no mark and 20 of b's 60 answers are missing, and that could change the result.",
+        "What helps: have those answers marked by another judge or by people and get the missing answers, for "
+        "example by sending failed requests again.",
+    ]
+
+
+def test_too_few_results_to_compare():
+    payload = decide(with_gaps(pair(20, 4, 1), "a", range(19)), gap=0.1, **FAST)
+    assert payload["outcome"] == "no_comparison"
+    assert payload["sentences"][:2] == [
+        "Only one task has a result for every model, and one task can't show which model is better.",
+        "19 of a's 20 answers have no mark.",
+    ]
+    payload = decide(with_gaps(pair(20, 4, 1), "a", range(20)), gap=0.1, **FAST)
+    assert payload["sentences"][:2] == [
+        "These runs can't be compared: there is no task that every model has a result for.",
+        "20 of a's 20 answers have no mark.",
+    ]
+
+
+def test_tasks_nobody_was_asked_to_mark_are_no_gaps():
+    """People marked a random part, or were split on a task: that says nothing about a model."""
+    outcomes = with_gaps(with_gaps(A_IS_BETTER, "a", range(40, 60)), "b", range(40, 60))
+    skipped = {f"t{t:04d}": "not_asked" for t in range(40, 60)}
+    details = OutcomeDetails(reasons={"a": skipped, "b": skipped})
+    payload = decide(outcomes, gap=0.1, details=details, **FAST)
+    asked = decide({a: {t: v for t, v in row.items() if v is not None} for a, row in outcomes.items()}, gap=0.1, **FAST)
+    assert payload["missing"] is None
+    assert (payload["outcome"], payload["pairs"]) == (asked["outcome"], asked["pairs"])
+    # Tasks that one run never had aren't gaps either.
+    del outcomes["a"]["t0040"]
+    assert decide(outcomes, gap=0.1, details=details, **FAST)["missing"] is None
+
+
+def test_three_models_only_the_pairs_that_matter_hold_the_result_back():
+    # a leads clearly. c's gaps can't bring it up to a, but they could bring it past b.
+    outcomes = columns(60, range(58), range(30), range(20))
+    payload = decide(with_gaps(outcomes, "c", range(30, 42)), gap=0.1, **FAST)
+    assert (payload["outcome"], payload["recommended"]) == ("better", "a")
+    # a's own gaps leave the lead over c open. b is out all the same.
+    outcomes = columns(60, range(60), range(0, 60, 2), range(48))
+    payload = decide(with_gaps(outcomes, "a", range(8)), gap=0.1, **FAST)
+    assert payload["missing"]["result_without_them"] == "better"
+    assert payload["outcome"] == "not_settled"
+    assert {m["arm_id"] for m in payload["models"] if m["candidate"]} == {"a", "c"}
+
+
+def test_every_way_to_fill_the_gaps_agrees_with_the_rule(monkeypatch):
+    """The rule looks at three cases for each pair. Here all of them are tried."""
+    monkeypatch.setattr(verdict, "_more_tasks", lambda *args: (None, False))
+    rng = random.Random(3)
+    kept = held_back = 0
+
+    def conclusion(payload):
+        return payload["outcome"], payload["recommended"], [m["candidate"] for m in sorted(payload["models"], key=lambda m: m["arm_id"])]
+
+    for number in range(45):
+        n, arms = rng.choice([10, 16]), "ab" if number % 3 else "abc"
+        rates = [rng.choice([0.1, 0.5, 0.9, 1.0]) for _ in arms]
+        full = {a: {f"t{t}": float(rng.random() < rate) for t in range(n)} for a, rate in zip(arms, rates, strict=True)}
+        cells = rng.sample([(a, t) for a in arms for t in full[a]], rng.randint(1, 4))
+        costs = {a: (float(i), "USD") for i, a in enumerate(arms)}
+        run = functools.partial(decide, gap=0.5, costs=costs, resamples=1)
+        payload = run({a: {t: None if (a, t) in cells else v for t, v in full[a].items()} for a in arms})
+        fillings = set()
+        for values in itertools.product((0.0, 1.0), repeat=len(cells)):
+            filled = {a: dict(full[a]) for a in arms}
+            for (a, t), value in zip(cells, values, strict=True):
+                filled[a][t] = value
+            fillings.add(json.dumps(conclusion(run(filled))))
+        if payload["outcome"] in ("better", "tied"):
+            kept += 1
+            assert fillings == {json.dumps(conclusion(payload))}
+        elif payload["missing"]["could_change_result"] and len(arms) == 2:
+            held_back += 1
+            assert len(fillings) > 1
+    assert kept >= 5 and held_back >= 5
+
+
+def test_pair_counts_are_the_extremes_over_every_filling():
+    values = (1.0, 0.0, None)
+    a = {f"t{i}": x for i, (x, _) in enumerate(itertools.product(values, repeat=2))}
+    b = {f"t{i}": y for i, (_, y) in enumerate(itertools.product(values, repeat=2))}
+    counts = verdict.pair_counts(a, {**b, "extra": 1.0})
+    # a only: known for (1, 0); possible for (1, 0), (1, None), (None, 0) and (None, None).
+    assert counts == verdict.PairCounts(tasks=9, open_tasks=5, only_a=(1, 4), only_b=(1, 4))
+    assert verdict.pair_counts(a, b, ["t0", "t1"]) == verdict.PairCounts(2, 0, (1, 1), (0, 0))
+
+
+def test_repetitions_without_a_mark_are_never_dropped_silently(make_arm):
+    good, bad = correct_answers(8), correct_answers(8, wrong=(1, 2, 3, 4))
+    unmarked = drop_scores("exact_match", *(f"item_00{i}" for i in (1, 2, 3, 4)))
+    # model b solves tasks 1 to 4 once in three times, and the two wrong answers have no mark.
+    first, *rest = (make_arm("b", x, edit=e).evaluations[0] for x, e in ((good, None), (bad, unmarked), (bad, unmarked)))
+    b = ComparisonArm(arm_id="b", label="b", evaluations=[first, *rest])
+    a = make_arm("a", good, good, good)
+    outcomes, details = outcomes_from_arms([a, b], "exact_match")
+    assert [outcomes["b"][f"item_00{i}"] for i in (1, 4, 5)] == [None, None, 1.0]
+    assert details.reasons["b"]["item_001"] == "no_result"
+    payload = decide(outcomes, gap=0.4, details=details, **FAST)
+    assert payload["missing"]["by_model"] == {
+        "b": {"answers": 24, "no_mark": 8, "request_failed": 0, "tasks_open": 4},
+    }
+    # One gap in three can't change two solved ones, but it is still named.
+    once = make_arm("b", good, edit=drop_scores("exact_match", "item_001")).evaluations[0]
+    b = ComparisonArm(arm_id="b", label="b", evaluations=[first, first, once])
+    outcomes, details = outcomes_from_arms([a, b], "exact_match")
+    assert outcomes["b"]["item_001"] == 1.0
+    payload = decide(outcomes, gap=0.4, details=details, **FAST)
+    assert "1 of b's 24 answers has no mark" in text(payload)
+    assert payload["missing"]["by_model"]["b"]["tasks_open"] == 0
+
+
+def test_answers_made_elsewhere_that_leave_out_a_task_for_every_model(make_arm):
+    """A file with answers to some of the tasks only: nobody asked the others."""
+    arms = [make_arm("a", correct_answers(8, missing=(1, 2))), make_arm("b", correct_answers(8, missing=(1, 2, 3)))]
+    outcomes, details = outcomes_from_arms(arms, "exact_match")
+    assert details.reasons == {
+        "a": {"item_001": "not_asked", "item_002": "not_asked"},
+        "b": {"item_001": "not_asked", "item_002": "not_asked", "item_003": "request_failed"},
+    }
+    assert decide(outcomes, gap=0.4, details=details, **FAST)["missing"]["by_model"] == {
+        "b": {"answers": 6, "no_mark": 0, "request_failed": 1, "tasks_open": 1},
+    }
+    # In runs that OpenBench made, the same gaps are failed requests.
+    for arm in arms:
+        arm.run_records = [{"execution_origin": "provider_executed"}]
+    assert outcomes_from_arms(arms, "exact_match")[1].reasons["a"]["item_001"] == "request_failed"
+
+
+def test_not_asked_tasks_from_stored_runs(make_arm):
+    arms = [make_arm(x, correct_answers(8), edit=drop_scores("exact_match", "item_001", "item_002")) for x in "ab"]
+    outcomes, details = outcomes_from_arms(arms, "exact_match", not_asked={"item_001"})
+    assert outcomes["a"]["item_001"] is None and details.reasons["a"]["item_001"] == "not_asked"
+    assert details.answers["a"] == {"answers": 7, "no_mark": 1, "request_failed": 0}
+
+
 # --- the docs page ----------------------------------------------------------------------------
 
 
@@ -602,8 +833,11 @@ def test_docs_page_quotes_what_the_code_says():
         (pair(200, 17, 14), costs),
         (pair(20, 4, 1), None),
         ({"a": {}, "b": {}}, None),
+        ({"a": {"t": 0.0}, "b": {"t": 1.0}}, None),
     ]:
         assert text(decide(outcomes, gap=0.1, details=names, costs=prices, **FAST)) in quotes
+    unmarked = decide(with_gaps(A_IS_BETTER, "b", range(8, 28)), gap=0.1, details=names, **FAST)
+    assert text(unmarked) in quotes
     ahead = decide(pair(300, 16, 3), gap=0.1, details=names, **FAST)["sentences"][1]
     assert ahead in quotes
     lead = decide(pair(120, 12, 3), gap=0.1, **FAST)["sentences"][2]
@@ -614,7 +848,7 @@ def test_docs_table_of_tasks_needed():
     page = (Path(__file__).resolve().parents[1] / "docs" / "verdict.md").read_text(encoding="utf-8")
     for gap, row in ((0.2, [None, 43, 65, 86]), (0.1, [86, 172, 257, 343]), (0.05, [343, 686, 1028, 1371])):
         cells = ["-" if v is None else f"{v:,}" for v in row]
-        assert f"| {100 * gap:g} points | {' | '.join(cells)} |" in page
+        assert f"| {100 * gap:g} percentage points | {' | '.join(cells)} |" in page
         for share, expected in zip((10, 20, 30, 40), row, strict=True):
             if expected is not None:
                 assert max(verdict._tasks_needed(share / 100, gap, 0.05).values()) == expected

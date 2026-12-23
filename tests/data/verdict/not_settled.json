@@ -6,7 +6,7 @@
   "sentences": [
     "Not settled yet.",
     "model-b solved 3 more of 20 tasks, which could still be luck.",
-    "Roughly 220 more tasks would be needed to settle a gap of 10 points.",
+    "Roughly 220 more tasks would be needed to settle a gap of 10 percentage points.",
     "This is about these tasks. Other tasks can come out differently."
   ],
   "metric": "checklist_solved",
@@ -51,7 +51,10 @@
       ],
       "p_difference": 0.375,
       "p_tie": 0.7486689923566865,
-      "result": "not_settled"
+      "result": "not_settled",
+      "open_tasks": 0,
+      "p_difference_worst": 0.375,
+      "gaps_decide": false
     }
   ],
   "recommended": null,
@@ -61,6 +64,7 @@
     "for": "tie",
     "assumes_disagreement": 0.2727272727272727
   },
+  "missing": null,
   "warnings": [
     {
       "code": "few_tasks",
@@ -88,7 +92,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_b1/evaluation.json"
+        "run_b1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -115,7 +119,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_a1/evaluation.json"
+        "run_a1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -210,6 +214,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -218,6 +223,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days",
@@ -236,6 +242,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -244,6 +251,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Says what the shop will do next"
@@ -261,6 +269,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -269,6 +278,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days"
@@ -286,6 +296,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -294,6 +305,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days"
@@ -311,6 +323,7 @@
             "solved": false,
             "solved_repetitions": 0,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [
               "Gives the time as 5 to 7 working days",
@@ -322,6 +335,7 @@
             "solved": true,
             "solved_repetitions": 1,
             "repetitions": 1,
+            "repetitions_without_result": 0,
             "unusable_reply": false,
             "missed": [],
             "did_but_must_not": []
@@ -330,6 +344,7 @@
       }
     ]
   },
+  "task_by_task": [],
   "judges": [
     "example/judge-1"
   ],
@@ -347,13 +362,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_a1/evaluation.json",
+            "path": "run_a1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_2/tasks",
+            "tasks",
             "0.1.0",
             "1ae2b187e9c2069ed41975c3589c6b8e6b3de2d16146351563d58c0ce2b91811"
           ]
@@ -394,13 +409,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_b1/evaluation.json",
+            "path": "run_b1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_2/tasks",
+            "tasks",
             "0.1.0",
             "1ae2b187e9c2069ed41975c3589c6b8e6b3de2d16146351563d58c0ce2b91811"
           ]

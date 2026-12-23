@@ -1,0 +1,145 @@
+# Answers from other tools
+
+You already have answers: from another tool, from your own script, or from the product you run.
+`openbench import-answers` reads them and stores one run for each model. After that they are like
+any other run: a judge can mark them, people can check the judge, and `openbench verdict` can
+compare the models. No model is asked again.
+
+```bash
+openbench import-answers answers.csv --format csv --tasks my_tasks/ --judge-model ollama=JUDGE
+```
+
+You need two things:
+
+- **Your tasks**, as a [folder of text files](task_folders.md) or a JSONL dataset. This is where the
+  questions and [checklists](checklists.md) come from.
+- **The file with the answers.** It is only read, never changed.
+
+## A CSV or JSONL file
+
+One answer in each row, with three columns:
+
+```text
+task_id,model,answer
+refund,model-a,"Sorry! We will return the second payment in 5 to 7 working days."
+refund,model-b,"Please contact your bank."
+```
+
+As JSONL, that is one object on each line:
+
+```json
+{"task_id": "refund", "model": "model-a", "answer": "Sorry! We will return the second payment in 5 to 7 working days."}
+```
+
+| Column | Also found as | Another name |
+| --- | --- | --- |
+| The task's ID | `id` | `--id-field NAME` |
+| The model's name | `model_name` | `--model-field NAME`, or `--model-name` if all answers come from one model |
+| The answer | `response`, `output` | `--answer-field NAME` |
+
+- **One column for each model?** Run the command once for each:
+  `--answer-field "GPT answer" --model-name gpt`.
+- Other columns are ignored, except `prompt`. If the file has it, OpenBench tells you when a prompt
+  isn't the one of the task, because numbered tasks are easily mixed up.
+- In a CSV file, commas, semicolons and tabs all work. Save it as UTF-8 ("CSV UTF-8" in Excel).
+- **An empty cell means "no answer".** If the model really replied with nothing, use JSONL and
+  write `""`. An empty reply scores 0. A missing answer doesn't: a verdict leaves that task out for
+  every model.
+
+## A Promptfoo file
+
+Write Promptfoo's results to a file, then import it:
+
+```bash
+promptfoo eval --output results.json
+openbench import-answers results.json --format promptfoo --tasks my_tasks/
+```
+
+Both `.json` and `.jsonl` work. Promptfoo's CSV, HTML and YAML files don't.
+
+**How a result finds its task.** The first of these that fits is used:
+
+1. the ID of a task, in a variable or metadata field called `task_id` or `id`, or as the test's
+   `description`. `--id-field` names another variable, and then only that one counts;
+2. the text of the task, as the whole prompt or as one of the variables. Spaces and line breaks
+   don't matter. If two tasks have the same text, neither is used.
+
+**What is read:** the answer as Promptfoo saved it, the provider's label (or its ID),
+and the time and token counts of answers that didn't come from Promptfoo's cache. **Promptfoo's own
+grades and costs aren't read.** A request that failed is a task without an answer.
+
+- **Several prompts in the file?** Choose one with `--prompt`, by its label or by the first 12
+  characters of its ID. Without a label of its own, a prompt's label is its template. The message
+  lists both. Import another one with another `--model-name` if you want to compare prompts.
+- **The same provider twice**, for example with two temperatures, needs a label for each in
+  Promptfoo.
+- **Repeated tests** (`--repeat`) can't be read yet. Run Promptfoo without it.
+
+This follows Promptfoo's documentation of its [output file](https://www.promptfoo.dev/docs/configuration/outputs/)
+and its [fields](https://www.promptfoo.dev/docs/configuration/reference/) as read on
+23 December 2026, and was tried on files written by Promptfoo 0.128.0. OpenBench reads version 3 of
+the output and refuses other versions.
+
+## Who marks the answers
+
+| Your tasks | Without further options | With `--judge-model` |
+| --- | --- | --- |
+| All have a checklist | Stored without marks, for people | `checklist_solved` and `checklist` |
+| All have an answer, none a checklist | `exact_match`, `accuracy`, `keyword_coverage` | Say which metrics, for example `--metrics llm_judge` |
+| A mix | Stored without marks | Say which metrics |
+
+`--metrics` chooses others. The judge's options are those of `openbench run`: see
+[LLM judge](llm_judge.md). A judge can cost money, so look first:
+
+- `--dry-run` reads and matches everything and counts the judge calls. It calls and stores nothing.
+- `--pricing-file prices.json` adds the most they can cost, and `--max-cost 2` stops before the first
+  call if that is more than 2.
+
+If the judge fails, nothing is stored. What it did mark is kept in its cache, so running the
+command again doesn't pay for it twice.
+
+### Check a judge on answers you already have
+
+This works for answers that OpenBench never made:
+
+```bash
+openbench import-answers answers.csv --format csv --tasks my_tasks/ --judge-model ollama=JUDGE
+openbench review create --runs run_a1 run_b1 --output review/
+```
+
+People then fill in the files in `review/`, and `openbench review report review/` says how often
+they agree with the judge. [Checking the judge](checking_the_judge.md) has the steps.
+
+Without a judge, people can mark first. A judge that comes later needs a new import, which makes
+new runs, and the marks people made for the old ones don't carry over.
+
+## Good to know
+
+- **The run says that it was imported.** Its origin is `manually_imported`, and it stores the file's
+  name and SHA-256. OpenBench can't know how the answers were made, or that they came from the model
+  the file names.
+- **Provider and version** are `unspecified`. Costs are unknown, and so are times and tokens
+  unless a Promptfoo file has them. They are never shown as 0.
+- **Compare like with like.** Import every model against the same version of the tasks. If the
+  tasks changed in between, a verdict doesn't compare them.
+- **The file is untrusted.** Nothing in it is run or opened. The limits are 50 MB for the file,
+  1,000,000 characters for an answer and 50 models. A problem is reported with its line (or the
+  number of the result, in a Promptfoo JSON file), and then nothing is stored.
+
+## In Python
+
+```python
+from openbench.answer_import import answer_evaluator, read_answers, store_answers
+from openbench.dataset import DatasetLoader
+from openbench.experiments import ExperimentManager
+
+tasks = DatasetLoader.load("my_tasks/")
+imported = read_answers("answers.csv", "csv", tasks)
+print(imported.notes)
+
+evaluator = answer_evaluator(tasks, None)  # or an EvaluationConfig with metrics
+manager = ExperimentManager("experiments")
+for answers in imported.response_sets:
+    run = store_answers(manager, tasks, answers, evaluator.evaluate(tasks, answers))
+    print(run.run_id, run.model_name)
+```
