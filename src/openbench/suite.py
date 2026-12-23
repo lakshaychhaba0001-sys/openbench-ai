@@ -1,0 +1,747 @@
+"""The suite file: one test, kept in a file and repeated the same way every time (v0.6.0).
+
+A suite names the tasks, the models, how the answers are marked and the gap that matters.
+
+* :func:`load_suite` reads and checks the file. It is JSON; YAML works with the ``config`` extra.
+* :func:`open_suite` also reads what the file points to, and works out the test's **fingerprint**:
+  a hash of everything that can change an answer or its mark.
+* :func:`plan_suite` hands the test to :func:`openbench.pick.plan_pick`, which has the only cost
+  estimate, and :func:`run_suite` runs it.
+* :func:`suite_runs` finds the stored runs of a test again, and :func:`suite_report` compares the
+  models of the last one.
+
+The link between a run and its suite is the run's ``experiment_id``:
+``suite:<name>:<fingerprint>:<when>``. All runs of one ``suite run`` share it. A run whose
+fingerprint is another one was a different test, so it is listed and never compared.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.judging import CHECKLIST_METRICS, judge_metrics, with_judge
+from openbench.lineage import record_content_hashes
+from openbench.security import sanitize_error_message
+
+if TYPE_CHECKING:
+    from openbench.adapters.base import BaseModelAdapter
+    from openbench.cache import ResponseCache
+    from openbench.dataset import Dataset
+    from openbench.experiments import ExperimentManager, ExperimentRecord
+    from openbench.paired import ComparisonArm
+    from openbench.pick import PickPlan
+
+SUITE_VERSION = 1
+
+_FIELDS = (
+    "suite_version", "name", "tasks", "repetitions", "gap", "models", "metrics", "judge", "pricing_file",
+    "max_cost", "baseline", "temperature", "max_tokens", "seed", "system_prompt_file",
+)
+_REQUIRED = ("suite_version", "name", "tasks", "gap", "models")
+_MODEL_FIELDS = ("id", "provider", "model", "model_version", "endpoint", "api_key_env")
+_JUDGE_FIELDS = (
+    "provider", "model", "model_version", "endpoint", "api_key_env", "pass_mark", "per_point", "cache_dir",
+    "concurrency", "timeout_seconds", "max_requests_per_minute", "max_tokens", "prompt_cost_per_1k_tokens",
+    "completion_cost_per_1k_tokens", "currency",
+)
+#: Judge options that change how long the marking takes, or what it costs, and no mark.
+_JUDGE_FIELDS_WITHOUT_EFFECT = frozenset((
+    "api_key_env", "cache_dir", "concurrency", "timeout_seconds", "max_requests_per_minute",
+    "prompt_cost_per_1k_tokens", "completion_cost_per_1k_tokens", "currency",
+))
+_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_EXPERIMENT_ID = re.compile(r"suite:(?P<name>[^:]+):(?P<fingerprint>[0-9a-f]{16}):(?P<batch>[0-9TZ]+-[0-9a-f]{4})")
+
+
+class SuiteError(ConfigurationError):
+    """A suite file, or something it points to, is wrong. Commands exit with code 2."""
+
+
+# ---------------------------------------------------------------------------
+# The file
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SuiteModel:
+    """One model of a suite. ``id`` is the user's own short name for it."""
+
+    id: str
+    provider: str
+    model: str
+    model_version: str = "1.0"
+    endpoint: str | None = None
+    api_key_env: str | None = None
+
+    @property
+    def label(self) -> str:
+        return self.id if self.id == self.model else f"{self.id} ({self.model})"
+
+
+@dataclass(frozen=True)
+class Suite:
+    """The checked content of a suite file. Paths are already read from the file's folder."""
+
+    path: Path
+    name: str
+    tasks: str
+    gap: float
+    models: tuple[SuiteModel, ...]
+    repetitions: int = 1
+    metrics: tuple[str, ...] | None = None
+    judge: Mapping[str, Any] = field(default_factory=dict)
+    pricing_file: Path | None = None
+    max_cost: float | None = None
+    baseline: str | None = None
+    temperature: float = 0.0
+    max_tokens: int = 256
+    seed: int | None = None
+    system_prompt_file: Path | None = None
+
+
+def load_suite(path: str | Path) -> Suite:
+    """Read and check a suite file. Raises :class:`SuiteError` with the file and the field."""
+    target = Path(path)
+    try:
+        text = target.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raise SuiteError(f"suite file not found: {target}") from None
+    except UnicodeDecodeError:
+        raise SuiteError(f"{target} is not valid UTF-8") from None
+    except OSError as exc:
+        raise SuiteError(f"cannot read the suite file {target}: {exc.strerror or exc}") from exc
+    if target.suffix.lower() in (".yaml", ".yml"):
+        return parse_suite(_read_yaml(text, target), target)
+    try:
+        return parse_suite(json.loads(text, object_pairs_hook=_no_duplicates), target)
+    except json.JSONDecodeError as exc:
+        raise SuiteError(f"{target} is not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})") from None
+    except _DuplicateFieldError as exc:
+        raise SuiteError(f"{target}: the field '{exc}' is there twice") from None
+
+
+class _DuplicateFieldError(Exception):
+    pass
+
+
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateFieldError(key)
+        result[key] = value
+    return result
+
+
+def _read_yaml(text: str, target: Path) -> Any:
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ImportError:
+        raise SuiteError(
+            f"reading {target} needs the optional YAML support: pip install 'openbench-ai[config]'. "
+            "A suite file in JSON needs nothing extra."
+        ) from None
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise SuiteError(f"{target} is not valid YAML: {' '.join(str(exc).split())}") from None
+
+
+def parse_suite(data: Any, path: str | Path) -> Suite:
+    """Check the content of a suite file. ``path`` is where it is, or will be, stored."""
+    path = Path(path)
+    read = _Fields(data, str(path), _FIELDS, _REQUIRED)
+    version = data["suite_version"]
+    if isinstance(version, bool) or version != SUITE_VERSION:
+        read.fail("suite_version", f"must be {SUITE_VERSION}, the only version there is")
+    name = read.text("name")
+    if len(name) > 100 or not name.isprintable():
+        read.fail("name", "must be one line of at most 100 characters")
+    if not isinstance(data["models"], list) or len(data["models"]) < 2:
+        read.fail("models", "must be a list of at least two models")
+    models = tuple(_parse_model(m, f"{path}, model {i}") for i, m in enumerate(data["models"], 1))
+    _check_models(models, read)
+    baseline = read.optional_text("baseline")
+    if baseline is not None and baseline not in {m.id for m in models}:
+        read.fail("baseline", f"must be the id of a model in this file ({', '.join(m.id for m in models)})")
+    folder = path.parent
+    tasks = read.text("tasks")
+    prompt_file = read.optional_text("system_prompt_file")
+    pricing_file = read.optional_text("pricing_file")
+    return Suite(
+        path=path,
+        name=name,
+        tasks=tasks if tasks.startswith("plugin:") else str(folder / tasks),
+        gap=read.number("gap", above=0.0, below=1.0, hint=", for example 0.1 for 10 points"),
+        models=models,
+        repetitions=read.whole("repetitions", 1, at_least=1),
+        metrics=_parse_metrics(data.get("metrics"), read),
+        judge=_parse_judge(data.get("judge"), path),
+        pricing_file=folder / pricing_file if pricing_file else None,
+        max_cost=None if data.get("max_cost") is None else read.number("max_cost", at_least=0.0),
+        baseline=baseline,
+        temperature=0.0 if data.get("temperature") is None else read.number("temperature", at_least=0.0),
+        max_tokens=read.whole("max_tokens", 256, at_least=1),
+        seed=None if data.get("seed") is None else read.whole("seed", 0),
+        system_prompt_file=folder / prompt_file if prompt_file else None,
+    )
+
+
+class _Fields:
+    """Reads the fields of one JSON object. Every message names the place and the field."""
+
+    def __init__(self, data: Any, place: str, allowed: Sequence[str], required: Sequence[str]) -> None:
+        self.data, self.place = data, place
+        if not isinstance(data, dict):
+            raise SuiteError(f"{place}: expected an object with the fields {', '.join(required)}")
+        unknown = [str(key) for key in data if key not in allowed]
+        if unknown:
+            hint = " A key never goes in the file: name its environment variable in api_key_env." if any(
+                "key" in key.lower() or "token" in key.lower() for key in unknown
+            ) else ""
+            raise SuiteError(
+                f"{place}: unknown field{'s' if len(unknown) > 1 else ''} {', '.join(sorted(unknown))}.{hint} "
+                f"Allowed: {', '.join(allowed)}"
+            )
+        missing = [key for key in required if data.get(key) is None]
+        if missing:
+            raise SuiteError(f"{place}: missing {' and '.join(missing)}.{_WHY.get(missing[0], '')}")
+
+    def fail(self, key: str, problem: str) -> None:
+        raise SuiteError(f"{self.place}: {key} {problem}")
+
+    def text(self, key: str) -> str:
+        value = self.data[key]
+        if not isinstance(value, str) or not value.strip():
+            self.fail(key, "must be text, and not empty")
+        return str(value).strip()
+
+    def optional_text(self, key: str) -> str | None:
+        return None if self.data.get(key) is None else self.text(key)
+
+    def variable(self, key: str) -> str | None:
+        value = self.optional_text(key)
+        if value is not None and not _VARIABLE.fullmatch(value):
+            # The value isn't shown: it may be the key itself.
+            self.fail(key, "must be the name of an environment variable, such as MY_API_KEY. The key itself never goes in the file")
+        return value
+
+    def whole(self, key: str, default: int, *, at_least: int | None = None) -> int:
+        value = self.data.get(key)
+        if value is None:
+            return default
+        if isinstance(value, bool) or not isinstance(value, int) or (at_least is not None and value < at_least):
+            self.fail(key, "must be a whole number" + (f", {at_least} or more" if at_least is not None else ""))
+        return int(value)
+
+    def number(
+        self, key: str, *, above: float | None = None, below: float | None = None, at_least: float | None = None,
+        hint: str = "",
+    ) -> float:
+        value = self.data[key]
+        good = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        good = good and (above is None or value > above) and (below is None or value < below)
+        good = good and (at_least is None or value >= at_least)
+        if not good:
+            limits = f"{at_least:g} or more" if at_least is not None else f"above {above:g} and below {below:g}"
+            self.fail(key, f"must be a number, {limits}{hint}")
+        return float(value)
+
+
+_WHY = {
+    "gap": " It is the smallest difference in solved tasks that would matter to you: 0.1 means 10 points, such as "
+           "70% against 80% solved. There is no default, and it should be chosen before you see results.",
+}
+
+
+def _parse_model(data: Any, place: str) -> SuiteModel:
+    read = _Fields(data, place, _MODEL_FIELDS, ("id", "provider", "model"))
+    model_id = read.text("id")
+    if not _ID.fullmatch(model_id):
+        read.fail("id", "must be 1 to 64 letters, digits, dots, dashes or underscores")
+    return SuiteModel(
+        id=model_id, provider=_provider_name(read.text("provider"), place), model=read.text("model"),
+        model_version=read.optional_text("model_version") or "1.0", endpoint=read.optional_text("endpoint"),
+        api_key_env=read.variable("api_key_env"),
+    )
+
+
+def _provider_name(name: str, place: str) -> str:
+    """The provider's own name, as stored in a run, also when the file uses an alias."""
+    from openbench.adapters import PROVIDER_REGISTRY
+    from openbench.adapters.base import format_registered_providers
+    from openbench.plugins import load_plugins
+
+    key = name.lower()
+    if key not in PROVIDER_REGISTRY:
+        load_plugins("providers")
+    if key not in PROVIDER_REGISTRY:
+        raise SuiteError(f"{place}: unknown provider '{name}'. There are: {format_registered_providers()}")
+    return str(PROVIDER_REGISTRY[key].provider_name)
+
+
+def _check_models(models: Sequence[SuiteModel], read: _Fields) -> None:
+    ids = [m.id for m in models]
+    for model_id in ids:
+        if ids.count(model_id) > 1:
+            read.fail("models", f"has the id '{model_id}' twice")
+    seen: dict[tuple[str, str, str], str] = {}
+    for m in models:
+        first = seen.setdefault(_identity(m), m.id)
+        if first != m.id:
+            read.fail("models", f"names the same model twice, as '{first}' and '{m.id}'. If they do differ, for "
+                                "example because they run on two servers, give each its own model_version")
+
+
+def _identity(model: SuiteModel) -> tuple[str, str, str]:
+    return model.provider, model.model, model.model_version
+
+
+def _parse_metrics(value: Any, read: _Fields) -> tuple[str, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value or not all(isinstance(m, str) and m.strip() for m in value):
+        read.fail("metrics", "must be a list of metric names, such as [\"accuracy\"]")
+    names = tuple(m.strip().lower() for m in value)
+    if len(set(names)) != len(names):
+        read.fail("metrics", "names a metric twice")
+    return names
+
+
+def _parse_judge(value: Any, path: Path) -> dict[str, Any]:
+    if value is None:
+        return {}
+    read = _Fields(value, f"{path}, judge", _JUDGE_FIELDS, ("model",))
+    judge = {key: option for key, option in value.items() if option is not None}
+    judge["model"] = read.text("model")
+    if "provider" in judge:
+        judge["provider"] = _provider_name(read.text("provider"), read.place)
+    if "endpoint" in judge:
+        judge["endpoint"] = read.text("endpoint")
+    if "api_key_env" in judge:
+        judge["api_key_env"] = read.variable("api_key_env")
+    if "cache_dir" in judge:
+        judge["cache_dir"] = str(path.parent / read.text("cache_dir"))
+    return judge
+
+
+# ---------------------------------------------------------------------------
+# The test: the file and what it points to
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SuiteTest:
+    """A suite with its tasks and prompt as they are now. Made by :func:`open_suite`."""
+
+    suite: Suite
+    dataset: Dataset
+    #: The metric that says solved or not solved, and all metrics to compute.
+    metric: str
+    metrics: tuple[str, ...]
+    system_prompt: str | None
+    #: Content hash of every task, by task ID.
+    task_hashes: Mapping[str, str]
+    fingerprint: str
+
+    @property
+    def models(self) -> tuple[SuiteModel, ...]:
+        return self.suite.models
+
+
+def open_suite(suite: Suite | str | Path) -> SuiteTest:
+    """Read the tasks and the system prompt of a suite and work out its fingerprint.
+
+    The fingerprint covers the content of the tasks, the models with their version and endpoint, the
+    metrics, the judge, the repetitions, the generation settings and the system prompt. It leaves out
+    what changes no answer and no mark: the suite's name, the models' IDs and their order, the gap,
+    the baseline, prices, the cost limit, names of key variables and the layout of the file.
+    """
+    from openbench.dataset import DatasetLoader
+    from openbench.pick import choose_metric
+    from openbench.verdict import _is_solved_or_not
+
+    if not isinstance(suite, Suite):
+        suite = load_suite(suite)
+    try:
+        dataset = DatasetLoader.load(suite.tasks)
+    except FileNotFoundError:
+        raise SuiteError(
+            f"{suite.path}: tasks not found at {suite.tasks}. Paths are read from the suite file's folder."
+        ) from None
+    if suite.metrics is None:
+        metric, metrics = choose_metric(dataset)
+    else:
+        metrics = list(suite.metrics)
+        metric = next((name for name in metrics if _is_solved_or_not(name)), metrics[0])
+    marked = judge_metrics(metrics)
+    if marked and not suite.judge:
+        raise SuiteError(f'{suite.path}: the metric {marked[0]} needs a judge model. Add "judge": {{"provider": "...", '
+                         '"model": "..."}.')
+    if suite.judge and not marked:
+        raise SuiteError(f"{suite.path}: there is a judge, but none of the metrics uses one ({', '.join(metrics)}).")
+    system_prompt = _read_prompt(suite.system_prompt_file)
+    task_hashes = record_content_hashes(dataset.records)
+    content = {
+        "tasks": task_hashes,
+        "models": sorted([*_identity(m), (m.endpoint or "").rstrip("/")] for m in suite.models),
+        "metrics": [metric, *sorted(set(metrics) - {metric})],
+        "judge": {k: v for k, v in suite.judge.items() if k not in _JUDGE_FIELDS_WITHOUT_EFFECT},
+        "repetitions": suite.repetitions,
+        "temperature": suite.temperature,
+        "max_tokens": suite.max_tokens,
+        "seed": suite.seed,
+        "system_prompt": system_prompt,
+    }
+    canonical = json.dumps(content, sort_keys=True, ensure_ascii=True)
+    return SuiteTest(
+        suite=suite, dataset=dataset, metric=metric, metrics=tuple(metrics), system_prompt=system_prompt,
+        task_hashes=task_hashes, fingerprint=hashlib.sha256(canonical.encode("ascii")).hexdigest()[:16],
+    )
+
+
+def _read_prompt(path: Path | None) -> str | None:
+    if path is None:
+        return None
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SuiteError(f"cannot read the system prompt file {path}: {exc}") from None
+    text = text.removesuffix("\n")
+    if not text.strip():
+        raise SuiteError(f"the system prompt file {path} is empty")
+    return text
+
+
+def suite_slug(name: str) -> str:
+    """The suite's name as it stands in an ``experiment_id``, with a short hash if letters were lost."""
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", name).strip("-")[:40]
+    if re.sub(r"[\s-]+", "-", name).strip("-") == slug:
+        return slug
+    return f"{slug}-{hashlib.sha256(name.encode('utf-8')).hexdigest()[:8]}".lstrip("-")
+
+
+def new_experiment_id(test: SuiteTest) -> str:
+    """The ID that all runs of one ``suite run`` share. Later ones sort after earlier ones."""
+    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"suite:{suite_slug(test.suite.name)}:{test.fingerprint}:{now}-{uuid.uuid4().hex[:4]}"
+
+
+# ---------------------------------------------------------------------------
+# Plan and run
+# ---------------------------------------------------------------------------
+
+
+def plan_suite(
+    test: SuiteTest,
+    *,
+    concurrency: int = 1,
+    timeout_seconds: float = 30.0,
+    max_requests_per_minute: float | None = None,
+    use_cache: bool = False,
+) -> PickPlan:
+    """Return the checked plan of a suite, with its cost. Nothing is sent or written.
+
+    The models are asked again on every run unless ``use_cache`` is set: a stored answer can't show
+    that a model has changed.
+    """
+    from openbench.evaluator import EvaluationConfig, Evaluator
+    from openbench.execution import ExecutionConfig
+    from openbench.performance import load_pricing_file
+    from openbench.pick import PickModel, plan_pick
+
+    suite = test.suite
+    options: dict[str, dict[str, Any]] = {}
+    for name in judge_metrics(test.metrics):
+        options[name] = dict(suite.judge)
+        if name not in CHECKLIST_METRICS:
+            for key in ("pass_mark", "per_point"):
+                options[name].pop(key, None)
+    evaluation = with_judge(
+        EvaluationConfig(metric_names=list(test.metrics), metric_options=options), pricing_file=suite.pricing_file
+    )
+    try:
+        Evaluator(config=evaluation)
+    except (TypeError, ValueError) as exc:  # a judge option of the wrong type, such as "ten"
+        raise SuiteError(f"{suite.path}, judge: {exc}") from exc
+    return plan_pick(
+        test.dataset,
+        [
+            PickModel(
+                make_provider(test, model, timeout_seconds=timeout_seconds),
+                load_pricing_file(suite.pricing_file, model.model) if suite.pricing_file else None,
+            )
+            for model in suite.models
+        ],
+        evaluation,
+        metric=test.metric,
+        gap=suite.gap,
+        repetitions=suite.repetitions,
+        execution=ExecutionConfig(
+            timeout_seconds=timeout_seconds, concurrency=concurrency, use_cache=use_cache,
+            max_requests_per_minute=max_requests_per_minute,
+        ),
+        generation_base_seed=suite.seed,
+        max_cost=suite.max_cost,
+    )
+
+
+def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float = 30.0) -> BaseModelAdapter:
+    """Make the provider of one model with the suite's settings. Sends nothing.
+
+    A setting that the provider would ignore is refused, because the models would then not take
+    the same test.
+    """
+    from openbench.adapters.base import GenerationConfig
+    from openbench.cli import _instantiate_provider_from_args_or_profile
+
+    settings = {"api_key_env": model.api_key_env, "system_prompt": test.system_prompt}
+    provider: BaseModelAdapter = _instantiate_provider_from_args_or_profile(
+        provider_name=model.provider, model_name=model.model, model_version=model.model_version,
+        endpoint=model.endpoint,
+        gen_cfg=GenerationConfig(
+            temperature=test.suite.temperature, max_tokens=test.suite.max_tokens, seed=test.suite.seed
+        ),
+        timeout_seconds=timeout_seconds,
+        extra_prov_cfg={key: value for key, value in settings.items() if value is not None},
+    )
+    for given, attribute, what in (
+        (model.endpoint, "endpoint", "endpoint"),
+        (model.api_key_env, "_api_key_env", "api_key_env"),
+        (test.system_prompt, "system_prompt", "system_prompt_file"),
+    ):
+        if given is not None and getattr(provider, attribute, None) is None:
+            raise SuiteError(f"{test.suite.path}, model {model.id}: the provider {model.provider} has no use for {what}")
+    return provider
+
+
+def run_suite(
+    test: SuiteTest,
+    plan: PickPlan,
+    manager: ExperimentManager,
+    *,
+    cache: ResponseCache | None = None,
+    on_run: Callable[[ExperimentRecord], None] | None = None,
+) -> SuiteOutcome:
+    """Ask one model after another, as planned, and store the runs under one ``experiment_id``.
+
+    One model that fails doesn't stop the others. Raises :class:`SuiteError`, before the first
+    request, when :meth:`openbench.pick.PickPlan.blockers` says that the plan can't start.
+    """
+    blockers = plan.blockers()
+    if blockers:
+        raise SuiteError(" ".join(blockers))
+    experiment_id = new_experiment_id(test)
+    incomplete: dict[str, str] = {}
+    for model, planned in zip(test.models, plan.models, strict=True):
+        try:
+            group = manager.execute_repeated(
+                dataset=plan.dataset,
+                provider=planned.model.provider,
+                repetitions=plan.repetitions,
+                generation_base_seed=plan.generation_base_seed,
+                evaluation_config=plan.evaluation,
+                execution_config=replace(plan.execution, pricing=planned.model.pricing),
+                cache=cache,
+                experiment_id=experiment_id,
+                on_repetition=on_run,
+            )
+        except OpenBenchError as exc:
+            incomplete[model.id] = sanitize_error_message(str(exc))
+            continue
+        failed = sum(record.failed_items for record in group.records)
+        if not group.is_complete:
+            incomplete[model.id] = f"{failed} of {planned.requests} requests failed"
+    return SuiteOutcome(experiment_id, incomplete)
+
+
+@dataclass(frozen=True)
+class SuiteOutcome:
+    """What :func:`run_suite` left behind."""
+
+    experiment_id: str
+    #: Models whose answers aren't complete, by ID, with the reason.
+    incomplete: Mapping[str, str]
+
+
+# ---------------------------------------------------------------------------
+# Find the runs again
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SuiteRuns:
+    """The stored runs of a suite: those of the last ``suite run``, and those left out."""
+
+    #: The ``experiment_id`` that the runs of the last ``suite run`` share.
+    experiment_id: str
+    #: When that ``suite run`` started, in UTC.
+    started_at: datetime
+    #: Run ID (``run_...``) or repeat group ID (``grp_...``) by the model's ID in the suite.
+    #: Models without a single answer aren't in it.
+    arms: Mapping[str, str]
+    #: Models of the suite that can't be compared, by ID, with the reason.
+    missing: Mapping[str, str]
+    #: Models with fewer finished repetitions than the suite asks for, by ID.
+    short: Mapping[str, int]
+    #: ``(run ID, reason)`` of runs that carry this suite's name but not this test.
+    not_matching: tuple[tuple[str, str], ...]
+    #: ``experiment_id`` of earlier runs of the same test, oldest first.
+    earlier: tuple[str, ...]
+
+
+_CHANGED = "the suite file or its tasks have changed since"
+_OTHER_TASKS = "the tasks had changed when they were finished"
+#: How many runs that don't match are named in a warning. The JSON report names all.
+_SHOWN_RUNS = 5
+
+
+def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
+    """Find the runs of the last ``suite run`` that match the suite as it is now.
+
+    Runs with the suite's name and another fingerprint are listed in ``not_matching``. So is a run
+    that was resumed after its tasks had changed. Raises :class:`ConfigurationError` when no run
+    matches.
+    """
+    slug = suite_slug(test.suite.name)
+    batches: dict[str, list[ExperimentRecord]] = {}
+    not_matching: list[tuple[str, str]] = []
+    for record in manager.list_runs():
+        link = _EXPERIMENT_ID.fullmatch(str(record.lineage.get("experiment_id") or ""))
+        if link is None or link["name"] != slug:
+            continue
+        if link["fingerprint"] != test.fingerprint:
+            not_matching.append((record.run_id, _CHANGED))
+        else:
+            batches.setdefault(link["batch"], []).append(record)
+    if not batches:
+        raise ConfigurationError(
+            f"No stored run in {manager.root} matches the suite '{test.suite.name}' as it is now."
+            + (f" {_runs(len(not_matching))} left out: {_CHANGED}." if not_matching else "")
+            + f" Run it with: openbench suite run {test.suite.path}"
+        )
+    last = max(batches)
+    arms: dict[str, str] = {}
+    missing: dict[str, str] = {}
+    short: dict[str, int] = {}
+    for model in test.models:
+        runs = [
+            record for record in batches[last]
+            if (record.model_provider, record.model_name, record.model_version) == _identity(model)
+        ]
+        # A repeat group is read as a whole, so one such run rules out all of it.
+        if any(record.lineage.get("record_content_sha256") != test.task_hashes for record in runs):
+            not_matching += [(record.run_id, _OTHER_TASKS) for record in runs]
+            runs = []
+        if not runs:
+            missing[model.id] = "it has no matching run"
+        elif not any(record.completed_items for record in runs):
+            missing[model.id] = "every request failed"
+        else:
+            arms[model.id] = runs[0].repeat_group_id or runs[0].run_id
+            if len(runs) < test.suite.repetitions:
+                short[model.id] = len(runs)
+    return SuiteRuns(
+        experiment_id=str(batches[last][0].lineage["experiment_id"]),
+        started_at=datetime.strptime(last.partition("-")[0], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc),
+        arms=arms, missing=missing, short=short, not_matching=tuple(sorted(not_matching)),
+        earlier=tuple(str(batches[b][0].lineage["experiment_id"]) for b in sorted(batches) if b != last),
+    )
+
+
+def _runs(number: int) -> str:
+    return f"{number} stored run{'s were' if number != 1 else ' was'}"
+
+
+# ---------------------------------------------------------------------------
+# The report
+# ---------------------------------------------------------------------------
+
+
+def suite_arms(test: SuiteTest, manager: ExperimentManager, runs: SuiteRuns) -> dict[str, ComparisonArm]:
+    """Load the runs of ``runs.arms``, by model ID. Each carries the model's name in the suite."""
+    from openbench.paired import ComparisonArm
+
+    labels = {model.id: model.label for model in test.models}
+    return {
+        model_id: replace(ComparisonArm.from_experiments(manager, arm_id), label=labels[model_id])
+        for model_id, arm_id in runs.arms.items()
+    }
+
+
+def suite_report(
+    test: SuiteTest,
+    manager: ExperimentManager,
+    *,
+    alpha: float = 0.05,
+    resamples: int = 10_000,
+    analysis_seed: int = 0,
+) -> dict[str, Any]:
+    """Compare the models of the last ``suite run`` with the gap of the suite.
+
+    The result is that of :func:`openbench.report_verdict.verdict_report`, for
+    :func:`~openbench.report_verdict.render_verdict`, with a ``suite`` block that says which runs were
+    used and which were left out. What was left out is also in ``warnings``, so every format shows it.
+    """
+    from openbench.report_verdict import verdict_report
+
+    runs = suite_runs(test, manager)
+    if len(runs.arms) < 2:
+        raise ConfigurationError(
+            f"The last run of the suite '{test.suite.name}' has answers from {len(runs.arms)} of "
+            f"{len(test.models)} models, and a comparison needs two. "
+            + " ".join(f"{model_id}: {why}." for model_id, why in runs.missing.items())
+            + f" Run it again with: openbench suite run {test.suite.path}"
+        )
+    payload = verdict_report(
+        list(suite_arms(test, manager, runs).values()), manager, gap=test.suite.gap, metric=test.metric, alpha=alpha,
+        resamples=resamples, analysis_seed=analysis_seed,
+    )
+    payload["warnings"] += _suite_warnings(test, runs)
+    payload["suite"] = {
+        "name": test.suite.name,
+        "file": str(test.suite.path),
+        "fingerprint": test.fingerprint,
+        "experiment_id": runs.experiment_id,
+        "started_at": runs.started_at.isoformat(),
+        "baseline": test.suite.baseline,
+        "models": [
+            {"id": m.id, "provider": m.provider, "model": m.model, "model_version": m.model_version,
+             "arm_id": runs.arms.get(m.id), "missing_because": runs.missing.get(m.id)}
+            for m in test.models
+        ],
+        "earlier_runs": list(runs.earlier),
+        "not_matching": [{"run_id": run_id, "reason": why} for run_id, why in runs.not_matching],
+    }
+    return payload
+
+
+def _suite_warnings(test: SuiteTest, runs: SuiteRuns) -> list[dict[str, str]]:
+    found = [
+        ("model_not_compared", f"The model {model_id} of this suite isn't compared, because {why}.")
+        for model_id, why in runs.missing.items()
+    ]
+    found += [
+        ("repetitions_missing",
+         f"The model {model_id} has {number} of {test.suite.repetitions} repetitions of the tasks.")
+        for model_id, number in runs.short.items()
+    ]
+    for reason in (_CHANGED, _OTHER_TASKS):
+        ids = [run_id for run_id, why in runs.not_matching if why == reason]
+        if ids:
+            shown = ", ".join(ids[:_SHOWN_RUNS]) + (f" and {len(ids) - _SHOWN_RUNS} more" if len(ids) > _SHOWN_RUNS else "")
+            found.append((
+                "runs_do_not_match", f"{_runs(len(ids))} left out ({shown}): {reason}."
+            ))
+    return [{"code": code, "message": message} for code, message in found]
