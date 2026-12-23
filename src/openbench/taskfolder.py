@@ -14,6 +14,7 @@ rules are described in ``docs/task_folders.md``.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import unicodedata
@@ -34,12 +35,43 @@ _PROMPT, _ANSWER, _CHECKLIST = "prompt", "answer", "checklist"
 _NOT_IN_ID = re.compile(r"[^A-Za-z0-9._:-]+")
 _BULLET = re.compile(r"[-*]\s+(.*)")
 _BRACKET = re.compile(r"\[([^\[\]]*)\]\s*(.*)")
-_MARKS = re.compile(r"([0-9]{1,9})( ?, ?not)?")
+_MARKS = re.compile(r"[0-9]{1,9}")
+_WORDS = ("must", "must not", "not", "overall")
+_DEFAULTS = {"must_pass": False, "avoid": False, "quote": True}
 # Windows keeps these names for devices, with any extension.
 _WINDOWS_DEVICES = {"con", "prn", "aux", "nul"} | {f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10)}
 
 
 # -- checklist files -------------------------------------------------------------------------
+
+
+def _parse_bracket(content: str) -> dict[str, Any]:
+    """Return the fields that the bracket at the start of a point sets. Raises ``ChecklistError``."""
+    parts = [" ".join(part.split()).lower() for part in content.split(",")]
+    shown = f"[{', '.join(parts)[:40]}]"
+    marks = [part for part in parts if _MARKS.fullmatch(part)]
+    for part in parts:
+        if part not in _WORDS and part not in marks:
+            raise ChecklistError(
+                f"'{part[:40]}' in {shown} isn't allowed; a bracket can hold a number of marks, 'must', "
+                "'must not', 'not' and 'overall', with commas between them. If the point itself starts "
+                "with a bracket, put its marks first, as in '- [1] [...'"
+            )
+    if len(marks) > 1 or len(set(parts)) < len(parts):
+        raise ChecklistError(f"{shown} says the same thing twice")
+    must_pass = "must" in parts or "must not" in parts
+    if must_pass and ("not" in parts or {"must", "must not"} <= set(parts)):
+        raise ChecklistError(f"{shown} isn't clear; write [must] or [must not]")
+    if not must_pass and not marks:
+        raise ChecklistError(f"{shown} needs the marks too, as in [1, {parts[0]}]")
+    if marks and not 1 <= int(marks[0]) <= MAX_MARKS:
+        raise ChecklistError(f"marks go from 1 to {MAX_MARKS}, got {shown}")
+    return {
+        "marks": int(marks[0]) if marks else 0,
+        "must_pass": must_pass,
+        "avoid": "not" in parts or "must not" in parts,
+        "quote": "overall" not in parts,
+    }
 
 
 def _parse_line(line: str, number: int) -> dict[str, Any]:
@@ -57,24 +89,8 @@ def _parse_line(line: str, number: int) -> dict[str, Any]:
         bracket = _BRACKET.fullmatch(text)
         if bracket is None:
             raise ChecklistError("the bracket at the start isn't closed")
-        tag = " ".join(bracket.group(1).split()).lower()
+        point.update(_parse_bracket(bracket.group(1)))
         text = bracket.group(2)
-        marks = _MARKS.fullmatch(tag)
-        if tag in ("must", "must not"):
-            point.update(marks=0, must_pass=True)
-            if tag == "must not":
-                point["avoid"] = True
-        elif marks:
-            point["marks"] = int(marks.group(1))
-            if not 1 <= point["marks"] <= MAX_MARKS:
-                raise ChecklistError(f"marks go from 1 to {MAX_MARKS}, got [{tag}]")
-            if marks.group(2):
-                point["avoid"] = True
-        else:
-            raise ChecklistError(
-                f"[{tag[:40]}] isn't one of [3], [must], [must not] or [3, not]; if the point itself "
-                "starts with a bracket, put its marks first, as in '- [1] [...'"
-            )
     if not text:
         raise ChecklistError("the point has no text")
     point["text"] = text
@@ -111,26 +127,21 @@ def checklist_to_text(points: Sequence[ChecklistPoint]) -> str:
     """Write points as checklist text that ``parse_checklist_text`` reads back unchanged.
 
     Raises ``ChecklistError`` for a point that the text format can't hold: an ID other than its
-    position (``p1``, ``p2`` ...), marks on a must-pass point, ``quote=False``, or a text with line
-    breaks or with spaces at either end.
+    position (``p1``, ``p2`` ...), or a text with line breaks or with spaces at either end.
     """
     lines = []
     for number, point in enumerate(points, start=1):
         if point.id != f"p{number}":
             raise ChecklistError(f"a checklist file can't keep this ID; the ID here must be 'p{number}'", point.id)
-        if not point.quote:
-            raise ChecklistError("a checklist file can't say that a point needs no quote", point.id)
-        if point.must_pass and point.marks:
-            raise ChecklistError("a checklist file can't give marks to a must-pass point", point.id)
+        tag = [str(point.marks)] if point.marks or not point.must_pass else []
         if point.must_pass:
-            tag = "[must not] " if point.avoid else "[must] "
+            tag.insert(0, "must not" if point.avoid else "must")
         elif point.avoid:
-            tag = f"[{point.marks}, not] "
-        elif point.marks != 1 or point.text.startswith("["):
-            tag = f"[{point.marks}] "
-        else:
-            tag = ""
-        lines.append(f"- {tag}{point.text}\n")
+            tag.append("not")
+        if not point.quote:
+            tag.append("overall")
+        bracket = "" if tag == ["1"] and not point.text.startswith("[") else f"[{', '.join(tag)}] "
+        lines.append(f"- {bracket}{point.text}\n")
     text = "".join(lines)
     try:
         read_back = parse_checklist_text(text)
@@ -163,7 +174,11 @@ def _classify(name: str) -> tuple[str, str] | None:
 
 
 def _record_id(task_name: str) -> str:
-    return _NOT_IN_ID.sub("-", task_name)
+    record_id = _NOT_IN_ID.sub("-", task_name)
+    if record_id != task_name and not re.search(r"[A-Za-z0-9]", record_id):
+        # Nothing of a name in Hindi, for example, is left, so every such task would be '-'.
+        return f"task-{hashlib.sha256(task_name.encode('utf-8', 'surrogatepass')).hexdigest()[:8]}"
+    return record_id
 
 
 def _decode(data: bytes) -> str:
@@ -229,7 +244,7 @@ def _load_record(task_name: str, roles: dict[str, Path]) -> DatasetRecord:
                 {
                     name: value
                     for name, value in point.to_dict().items()
-                    if name in ("id", "text", "marks") or (name in ("must_pass", "avoid") and value)
+                    if name in ("id", "text", "marks") or value != _DEFAULTS[name]
                 }
                 for point in parse_checklist_text(_read(path), path)
             ]
@@ -349,9 +364,12 @@ def write_task(
             "This folder has .jsonl files, so text files in it are not read as tasks", file_path=target
         )
     # Windows and macOS don't tell 'Refund.md' from 'refund.md', so neither does this check.
-    taken = {_record_id(name).lower() for name in _find_files(target)}
-    if task_id.lower() in taken:
-        raise DatasetValidationError(f"Task '{task_id}' already exists; nothing was written", file_path=target)
+    for task_name, roles in _find_files(target).items():
+        if _record_id(task_name).lower() == task_id.lower():
+            existing = next(iter(roles.values()))
+            raise DatasetValidationError(
+                f"Task '{task_id}' already exists in {existing.name}; nothing was written", file_path=existing
+            )
 
     written = []
     for name, data in contents.items():

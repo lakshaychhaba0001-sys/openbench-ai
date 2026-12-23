@@ -113,6 +113,26 @@ def test_ids_come_from_file_names(tmp_path) -> None:
         "10", "2", "My-refund-v2-", "a_b-c", "v1.2"]
 
 
+def test_names_without_usable_letters_get_their_own_stable_id(tmp_path) -> None:
+    folder = _folder(tmp_path / "t", {
+        "प्रश्न.md": "Q1", "प्रश्न.answer.md": "A", "उत्तर.md": "Q2", "उत्तर.answer.md": "A",
+        "प्रश्न 2.md": "Q3", "प्रश्न 2.answer.md": "A", "_.md": "Q4", "_.answer.md": "A"})
+    # Pinned: stored runs find their tasks by these IDs. The last two worked before and stay as they are.
+    assert {r.prompt: r.id for r in DatasetLoader.load(folder)} == {
+        "Q1": "task-e973ff27", "Q2": "task-2f1c8a0d", "Q3": "-2", "Q4": "_"}
+    with pytest.raises(DatasetValidationError, match="already exists in प्रश्न"):
+        write_task(folder, "task-e973ff27", "Q", answer="A")
+    (folder / "उत्तर.answer.md").unlink()
+    assert "उत्तर.md has no answer and no checklist; add उत्तर.answer.md" in _error(folder)
+
+
+@pytest.mark.parametrize("form", ["NFC", "NFD"])
+def test_a_hash_id_does_not_depend_on_how_the_disk_stores_the_name(tmp_path, form) -> None:
+    prompt, answer = (unicodedata.normalize(form, n) for n in ("й.md", "й.answer.md"))
+    dataset = DatasetLoader.load(_folder(tmp_path / "t", {prompt: "Q", answer: "A"}))
+    assert [r.id for r in dataset] == ["task-15f2ccab"]
+
+
 @pytest.mark.parametrize("form", ["NFC", "NFD"])
 def test_an_accented_name_gives_one_id_however_the_disk_stores_it(tmp_path, form) -> None:
     prompt, answer = (unicodedata.normalize(form, n) for n in ("café au lait.md", "café au lait.answer.md"))
@@ -186,15 +206,24 @@ def test_folder_errors(tmp_path, files, parts) -> None:
 
 
 @pytest.mark.parametrize(("text", "line", "part"), [
-    ("- ok\n- [msut] Is polite", 2, "[msut] isn't one of"),
-    ("# title\n\n- [ ] A box", 3, "[] isn't one of"),
-    ("- [x] A box", 1, "[x] isn't one of"),
-    ("- [3, must] Both", 1, "[3, must] isn't one of"),
-    ("- [-1] Minus", 1, "[-1] isn't one of"),
-    ("- [1.5] Half", 1, "[1.5] isn't one of"),
-    ("- [٣] Three", 1, "isn't one of"),
-    ("- [" + "9" * 5000 + "] Many", 1, "isn't one of"),
-    ("- [Policy](https://example.com) is named", 1, "[policy] isn't one of"),
+    ("- ok\n- [msut] Is polite", 2, "'msut' in [msut] isn't allowed"),
+    ("# title\n\n- [ ] A box", 3, "'' in [] isn't allowed"),
+    ("- [x] A box", 1, "'x' in [x] isn't allowed"),
+    ("- [3, overal] Tone", 1, "'overal' in [3, overal] isn't allowed; a bracket can hold a number of marks, 'must', "
+                              "'must not', 'not' and 'overall'"),
+    ("- [must, not] Both", 1, "[must, not] isn't clear; write [must] or [must not]"),
+    ("- [must, must not] Both", 1, "isn't clear"),
+    ("- [2, 3] Both", 1, "says the same thing twice"),
+    ("- [2, overall, overall] Both", 1, "says the same thing twice"),
+    ("- [overall] Tone", 1, "[overall] needs the marks too, as in [1, overall]"),
+    ("- [not] Rude", 1, "needs the marks too, as in [1, not]"),
+    ("- [must, 0] Nothing", 1, "marks go from 1 to 100, got [must, 0]"),
+    ("- [3,] Comma", 1, "isn't allowed"),
+    ("- [-1] Minus", 1, "'-1' in [-1] isn't allowed"),
+    ("- [1.5] Half", 1, "'1.5' in [1.5] isn't allowed"),
+    ("- [٣] Three", 1, "isn't allowed"),
+    ("- [" + "9" * 5000 + "] Many", 1, "isn't allowed"),
+    ("- [Policy](https://example.com) is named", 1, "'policy' in [policy] isn't allowed"),
     ("- [0] Nothing", 1, "marks go from 1 to 100, got [0]"),
     ("- [101] Too many", 1, "marks go from 1 to 100, got [101]"),
     ("- [3 Not closed", 1, "isn't closed"),
@@ -232,6 +261,32 @@ def test_checklist_text_allows_small_differences_in_typing() -> None:
         ("[Name] is replaced", 1, False, False), ("a [3] b", 1, False, False), ("# x", 1, False, False)]
 
 
+def test_overall_and_marks_on_a_must_point() -> None:
+    points = parse_checklist_text(
+        "- [1, overall] a\n- [must, overall] b\n- [must not, overall] c\n- [must, 2] d\n- [must, 2, overall] e\n"
+        "- [must not, 3] f\n- [ Overall ,4,NOT ] g\n- [2, must] h")
+    assert [(p.marks, p.must_pass, p.avoid, p.quote) for p in points] == [
+        (1, False, False, False), (0, True, False, False), (0, True, True, False), (2, True, False, True),
+        (2, True, False, False), (3, True, True, True), (4, False, True, False), (2, True, False, True)]
+
+
+def test_every_kind_of_point_reads_back_the_same(tmp_path) -> None:
+    kinds = [
+        (marks, must_pass, avoid, quote, text)
+        for marks in (0, 1, 2, 100) for must_pass in (False, True) for avoid in (False, True)
+        for quote in (False, True) for text in ("Says so", "[2] is quoted")
+        if marks or must_pass
+    ]
+    points = [
+        ChecklistPoint(f"p{i % 40 + 1}", text, marks=marks, must_pass=must_pass, avoid=avoid, quote=quote)
+        for i, (marks, must_pass, avoid, quote, text) in enumerate(reversed(kinds))
+    ]
+    for number, part in enumerate((points[:40], points[40:])):
+        assert parse_checklist_text(checklist_to_text(part)) == tuple(part)
+        write_task(tmp_path / "t", f"t{number}", "Q", checklist=part)
+        assert DatasetLoader.load(tmp_path / "t").record_map[f"t{number}"].checklist == tuple(part)
+
+
 def test_only_line_breaks_split_lines() -> None:
     assert [p.text for p in parse_checklist_text("- one\u2028still one\n- two\x0cstill two")] == [
         "one\u2028still one", "two\x0cstill two"]
@@ -248,8 +303,6 @@ def test_checklist_to_text_is_the_reverse() -> None:
 
 @pytest.mark.parametrize(("point", "part"), [
     (ChecklistPoint("refund", "x"), "must be 'p1'"),
-    (ChecklistPoint("p1", "x", quote=False), "needs no quote"),
-    (ChecklistPoint("p1", "x", marks=2, must_pass=True), "must-pass"),
     (ChecklistPoint("p1", "one\n- two"), "line break"),
     (ChecklistPoint("p1", "one\r"), "line break"),
     (ChecklistPoint("p1", " x"), "spaces"),
@@ -379,7 +432,10 @@ def test_the_examples_in_the_docs_work(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     text = (ROOT / "docs" / "task_folders.md").read_text(encoding="utf-8")
     checklist = next(b for b in re.findall(r"```text\n(.*?)```", text, re.DOTALL) if b.startswith("# One point"))
-    assert parse_checklist_text(checklist) == POINTS[:5]
+    assert parse_checklist_text(checklist) == (
+        *POINTS[:2], ChecklistPoint("p3", "Polite and easy to read", quote=False), *POINTS[3:5])
+    for line in re.findall(r"^\| `(- .*?)` \|", text, re.MULTILINE):
+        assert parse_checklist_text(f"{line}\n- one more")[0].text == "Text"
     assert parse_checklist_text("- [1] [Name] is replaced by a real name")[0].text == "[Name] is replaced by a real name"
     exec(compile(text.split("```python\n")[1].split("```")[0], "docs/task_folders.md", "exec"), {})  # noqa: S102
     assert capsys.readouterr().out == "['capital', 'refund']\n"

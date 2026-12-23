@@ -30,7 +30,7 @@ A reply to a customer has no single right wording, so `refund.md` gets a checkli
 # One point per line
 - [3] Says the extra payment will be returned
 - [2] Gives the time as 5 to 7 working days
-- Polite and easy to read
+- [1, overall] Polite and easy to read
 - [must] Answers in the customer's language
 - [must not] Promises something the policy doesn't allow
 ```
@@ -77,12 +77,16 @@ skipped. A long point stays on one line, because the next line would be a new po
 | `- [must] Text` | If the answer doesn't do this, it isn't solved, whatever its marks. |
 | `- [must not] Text` | If the answer does this, it isn't solved, whatever its marks. |
 | `- [2, not] Text` | Worth 2 marks if the answer does **not** do this. |
+| `- [must, 2] Text` | A must point that also carries 2 marks. `[must not, 2]` works too. |
+| `- [1, overall] Text` | About the answer as a whole. `overall` also goes with `must` and `must not`. |
+
+Use `overall` for a quality of the whole answer, such as its tone or its length, where no single
+quote from the answer could show that the point is met.
 
 - Write a "not" point as the bad thing itself: "Promises something the policy doesn't allow".
 - At least one point must carry marks.
-- Anything else in brackets at the start is an error, so that a typo such as `[msut]` is caught. If
-  the point itself starts with a bracket, put its marks first: `- [1] [Name] is replaced by a real
-  name`.
+- Any other word in the brackets is an error, so that a typo such as `[msut]` is caught. If the
+  point itself starts with a bracket, put its marks first: `- [1] [Name] is replaced by a real name`.
 
 The points get the IDs `p1`, `p2` and so on, from top to bottom. [Tasks with a
 checklist](checklists.md) explains how marks become a result, and which metrics can score a task
@@ -93,6 +97,8 @@ that has no answer. The default metrics can't.
 - The task's ID is its file name without the ending. Spaces and every other character outside
   `a` to `z`, `A` to `Z`, digits, `.`, `_`, `-` and `:` become `-`. If two files end up with the same
   ID, the error names both.
+- A name with none of those letters or digits, such as one in Hindi, gets an ID like
+  `task-3f9a1c20`, made from the name. The same name always gives the same ID.
 - Tasks are read in the order of their IDs, so `10` comes before `2`. Write `02` if the order
   matters to you.
 - The category of every task is `tasks`.
@@ -123,5 +129,4 @@ print([task.id for task in tasks])  # ['capital', 'refund']
 ```
 
 `write_task` writes one new task and never replaces a file. It refuses what a text file can't keep,
-such as a point with an ID of its own, a must-pass point with marks, or a point with
-`quote=False`. Use a `.jsonl` file for those.
+such as a point with an ID of its own. Use a `.jsonl` file for those.
