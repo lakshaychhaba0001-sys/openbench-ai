@@ -146,6 +146,19 @@ def extract_decision_elements(
     )
 
 
+def has_expected_elements(record: DatasetRecord) -> bool:
+    """Whether ``metadata.expected_elements`` can stand in for an empty ``expected_answer``.
+
+    A binary classification record ignores that field: it needs its expected label.
+    """
+    elements = record.metadata.get("expected_elements")
+    return (
+        record.metadata.get("task_type") != "binary_classification"
+        and isinstance(elements, list)
+        and any(str(element).strip() for element in elements)
+    )
+
+
 class PrecisionMetric(BaseMetric):
     r"""Calculates precision for binary correctness decisions and element-set predictions.
 
@@ -175,6 +188,9 @@ class PrecisionMetric(BaseMetric):
     ) -> None:
         self.normalization = normalization or NormalizationConfig()
         self.pass_threshold = pass_threshold
+
+    def has_own_reference(self, record: DatasetRecord) -> bool:
+        return has_expected_elements(record)
 
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         mode, tp, fp, fn, tn, extra = extract_decision_elements(

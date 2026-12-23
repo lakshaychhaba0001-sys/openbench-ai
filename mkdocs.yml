@@ -67,6 +67,7 @@ nav:
       - Plugins: plugins.md
   - Datasets and metrics:
       - Dataset catalog: dataset_catalog.md
+      - Tasks with a checklist: checklists.md
       - Benchmark tools: benchmark_tools.md
       - Quality audits: quality_audits.md
       - Core metrics: metrics.md

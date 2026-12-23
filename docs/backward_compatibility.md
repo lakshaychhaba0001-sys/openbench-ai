@@ -36,7 +36,7 @@ Every `v0.1.0` command works with its exact `v0.1.0` syntax and exit code semant
 
 ## 3. Preserved Input Schemas & Built-in Datasets
 
-- **Dataset JSONL Schema**: Only `id`, `category`, `prompt`, and `expected_answer` are required. All `v0.2.0` metadata fields (`language`, `source`, `version`, `rationale`, `required_keys`, `field_types`, `expected_schema`) are optional.
+- **Dataset JSONL Schema**: Only `id`, `category`, `prompt`, and `expected_answer` are required, and since v0.6.0 a record with a [checklist](checklists.md) can leave out `expected_answer`. All `v0.2.0` metadata fields (`language`, `source`, `version`, `rationale`, `required_keys`, `field_types`, `expected_schema`) are optional.
 - **Original 48 Examples**: All 48 evaluation examples from `v0.1.0` (`reasoning_001`–`012`, `coding_001`–`012`, `instruction_001`–`012`, `safety_001`–`012`) are preserved verbatim in their original files.
 - **Response JSON Schema**: `model_name`, `model_version`, and `responses: [{"id": ..., "response": ...}]` work unchanged. New telemetry fields (`latency_ms`, `token_usage`, `model_provider`, `inference_config`) are strictly optional.
 

@@ -79,6 +79,7 @@ class LLMJudgeMetric(BaseMetric):
     )
     score_kind = "bounded_continuous"
     allows_missing_item_result = True
+    needs_reference = False
 
     def __init__(
         self,

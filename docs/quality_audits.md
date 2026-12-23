@@ -23,7 +23,7 @@ Each finding has a stable check ID, a severity (`error`, `warning` or `info`), a
 | DQ002 | warning | Exact duplicate prompt after normalisation. |
 | DQ003 | warning | Possible near-duplicate prompt (lexical heuristic). |
 | DQ004 | error | Prompt missing, empty or not a string. |
-| DQ005 | error | `expected_answer` missing or not a string. |
+| DQ005 | error | `expected_answer` missing or not a string. It may be missing when the record has a valid [checklist](checklists.md). |
 | DQ006 | warning | Reference empty or a placeholder (`todo`, `tbd`, `n/a`, `none`, `...`). Short answers such as `2` are fine. |
 | DQ007 | warning | A `metadata.keywords` entry does not appear in the reference, so the reference itself does not score 1.0 on `keyword_coverage`. |
 | DQ008 | error | Invalid metric configuration (with `--metrics`), or an `expected_schema` that is not an object. |

@@ -97,6 +97,11 @@ class StructuredOutputMetric(BaseMetric):
         self.use_jsonschema = use_jsonschema
         self.strip_markdown_fence = strip_markdown_fence
 
+    def has_own_reference(self, record: DatasetRecord) -> bool:
+        return any(
+            record.metadata.get(key) for key in ("required_keys", "field_types", "expected_schema")
+        )
+
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         candidate_text = response_text.strip()
         fence_stripped = False
