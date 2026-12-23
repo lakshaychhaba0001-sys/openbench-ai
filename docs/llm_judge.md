@@ -107,16 +107,17 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider ollama --mode
 
 | Option | Meaning |
 | --- | --- |
-| `--judge-model NAME` or `PROVIDER=NAME` | The judge. Without a provider it is `openai_compatible`, or the profile's. The text is split at the first `=`, so a name that has one needs its provider in front. |
+| `--judge-model NAME` or `PROVIDER=NAME` | The judge. Without a provider it is `openai_compatible`, or the profile's. The text is split at the first `=`, so a name that has one needs its provider in front. `openai=NAME` is a model at OpenAI itself. |
 | `--judge-endpoint URL` | Where the judge is, if not at its provider's usual address. |
-| `--judge-api-key-env NAME` | The name of the variable that holds the judge's key, never the key itself. |
+| `--judge-api-key-env NAME` | The name of the variable that holds the judge's key, never the key itself. Without it, the provider's own variable is used, but only [at the provider's own address or on this computer](providers.md#which-key-goes-where-v060). |
 | `--pass-mark SHARE` | Only for the [checklist metrics](checklists.md). |
 | `--pricing-file FILE` | The same [file of prices](performance_monitoring.md#prices-for-several-models-in-one-file) as for the models. The judge needs an entry in it. |
 
 The options apply to `llm_judge`, `checklist_solved` and `checklist`, and they win over
 `metric_options` in a profile. When you name another judge than the profile's, the profile's
 prices and `model_version` are left out, because they belong to its own judge. When you name
-another provider, so are its endpoint and its key variable.
+another provider, so are its endpoint and its key variable. When you name another address, so is
+its key variable.
 
 - **Parsing is `strict`** (the only mode for now): the first non-empty line must contain exactly
   one number, an integer within the scale. `4/5`, `3 or 4` and `4.5` are unparsed.
@@ -143,7 +144,8 @@ another provider, so are its endpoint and its key variable.
   changes no score, so it doesn't stand in the way of a comparison.
 - **Resuming.** A run doesn't store the name of the judge's key variable. If you gave one and the
   judge isn't on this machine, `openbench runs resume` asks for it before any request:
-  `openbench runs resume run_<id> --judge-api-key-env JUDGE_API_KEY`.
+  `openbench runs resume run_<id> --judge-api-key-env JUDGE_API_KEY`. You can also name one for a
+  judge that got no key.
 
 ## Limits
 
