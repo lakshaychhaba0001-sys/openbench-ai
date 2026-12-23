@@ -228,7 +228,7 @@ def test_whose_marks(root: Path, tmp_path: Path, mark) -> None:
     two = tmp_path / "two"
     create(root, two, "--reviewers", "ana", "ben")
     screen = mark(at=two, code=2)
-    assert "This review is for ana and ben." in screen and "--reviewer ana" in screen
+    assert "There are marks files for ana and ben. Say who you are" in screen and "--reviewer ana" in screen
     mark("y", "s", at=two, options=("--reviewer", "BEN"))  # the same file on some systems, so the same person
     assert reviewers_of(two) == ["ana", "ben"]
     assert marks(two, "ben")[0][0] == "yes" and marks(two, "ana")[0][0] == ""
@@ -257,11 +257,11 @@ def test_a_terminal_that_cant_show_every_character(monkeypatch) -> None:
     import io
     import sys
 
-    from openbench.commands.review import _show
+    from openbench.commands._ask import show
 
     out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "stdout", out)
-    _show("  | price: 5 \u20ac \U0001f600")
+    show("  | price: 5 \u20ac \U0001f600")
     out.flush()
     assert out.buffer.getvalue().decode("cp1252").replace(os.linesep, "\n") == "  | price: 5 \u20ac ?\n"
 

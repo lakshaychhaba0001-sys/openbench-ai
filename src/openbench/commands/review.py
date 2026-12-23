@@ -9,6 +9,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from openbench.commands._ask import UsageError as _UsageError
+from openbench.commands._ask import check_numbers, whose
+from openbench.commands._ask import shell as _shell
+from openbench.commands._ask import show as _show
+
 NAME = "review"
 #: Two, because one person's marks can't show how far people agree with each other.
 DEFAULT_REVIEWERS = ("reviewer_1", "reviewer_2")
@@ -227,13 +232,6 @@ def _create(args: argparse.Namespace) -> int:
     return 0
 
 
-def _shell(*words: Any) -> str:
-    """Write words, such as a path, the way they can be pasted into this computer's terminal."""
-    from openbench.shell import command_line
-
-    return command_line([str(word) for word in words])
-
-
 def _mark_command(folder: Any, reviewer: str, *, alone: bool = False) -> str:
     return _shell("openbench", "review", "mark", folder, *([] if alone else ["--reviewer", reviewer]))
 
@@ -294,14 +292,14 @@ def _mark(args: argparse.Namespace) -> int:
     if not Path(args.folder).is_dir():
         raise FileNotFoundError(f"Folder does not exist: {args.folder}")
     try:
-        reviewer = _whose_marks(args)
+        reviewer = whose(
+            args.reviewer, reviewers_of(args.folder), option="--reviewer", files="marks files",
+            command=lambda name: _mark_command(args.folder, name),
+        )
         check_reviewers([reviewer])
         sheet = MarkSheet(args.folder, reviewer)
         total = len(sheet.tasks)
-        for option, numbers in (("--redo", args.redo), ("--only", args.only or [])):
-            wrong = [number for number in numbers if not 1 <= number <= total]
-            if wrong:
-                raise _UsageError(f"{option} takes numbers from 1 to {total}, not {', '.join(map(str, wrong))}.")
+        check_numbers(total, redo=args.redo, only=args.only)
     except _UsageError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -333,50 +331,6 @@ def _mark(args: argparse.Namespace) -> int:
     else:
         _show(f"Next: send {sheet.path.name} to the person who made this review.")
     return 0
-
-
-class _UsageError(ValueError):
-    """A wrong option. The command exits with code 2."""
-
-
-def _whose_marks(args: argparse.Namespace) -> str:
-    """Return the person's name: the one given, or the only one there is."""
-    from openbench.marking import reviewers_of
-
-    names = reviewers_of(args.folder)
-    if args.reviewer is None:
-        if len(names) == 1:
-            return names[0]
-        if not names:
-            raise _UsageError(f"There is no marks file in {args.folder} yet. Say who you are with --reviewer NAME.")
-        raise _UsageError(
-            f"This review is for {' and '.join(names)}. Say who you are, for example: "
-            f"{_mark_command(args.folder, names[0])}"
-        )
-    # On some systems marks-Ana and marks-ana are one file, so upper and lower case are the same person.
-    return next((name for name in names if name.lower() == args.reviewer.lower()), None) or _new_person(args, names)
-
-
-def _new_person(args: argparse.Namespace, names: list[str]) -> str:
-    """Let someone join a review later, but not by a slip of the keyboard."""
-    if names:
-        _show(f"There are marks files for {' and '.join(names)}, but none for {args.reviewer!r}.")
-        try:
-            answer = input(f"Start a new one for {args.reviewer!r}? (y/n): ")
-        except (EOFError, KeyboardInterrupt):
-            answer = ""
-        if answer.strip().lower() not in ("y", "yes"):
-            raise _UsageError(f"Nothing was changed. Use --reviewer with one of: {', '.join(names)}.")
-    return str(args.reviewer)
-
-
-def _show(text: str) -> None:
-    """Print a line, also where the terminal can't show every character of an answer."""
-    try:
-        print(text)
-    except UnicodeEncodeError:
-        encoding = sys.stdout.encoding or "ascii"
-        print(text.encode(encoding, "replace").decode(encoding))
 
 
 def _marks_files(args: argparse.Namespace) -> list[Path]:

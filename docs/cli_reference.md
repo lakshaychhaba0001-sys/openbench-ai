@@ -452,13 +452,24 @@ Create blind A/B tasks (tasks.jsonl) and a separate key file.
 | `--runs` |  |  |  | Two run IDs to pair, looked up under --experiments-dir. |
 | `--results` |  |  |  | Two evaluation result files to compare. |
 | `--experiments-dir` |  |  |  | Directory holding the runs named by --runs (default: experiments). |
-| `--seed` |  | `0` |  | Preference-order seed (default 0). |
+| `--seed` |  |  |  | Seed for the order of the two answers (default: a random one that only the key file holds, or the seed of the key that --overwrite replaces). Anyone who knows the seed can work out the order. |
 | `--output` | yes |  |  | Output directory for tasks.jsonl. |
 | `--key-output` |  |  |  | Key file path (default OUTPUT/tasks.key.json). |
 | `--rubric` |  |  |  | JSON rubric file. |
 | `--show-reference` |  |  |  | Include reference answers in tasks. |
 | `--csv` |  |  |  | Also write tasks.csv. |
 | `--overwrite` |  |  |  | Allow overwriting existing task files. |
+
+## `openbench preferences mark`
+
+v0.6.0: choose the better of two answers, one pair at a time in the terminal. Every choice is saved at once.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `folder` | yes |  |  | v0.6.0: folder with the tasks.jsonl that 'preferences create' wrote. |
+| `--annotator` |  |  |  | v0.6.0: a short name for the person who chooses. Not needed again while the folder has the choices of one person only. |
+| `--redo` |  | `[]` |  | v0.6.0: ask for these pairs again, by their number, to correct a choice. |
+| `--only` |  |  |  | v0.6.0: ask only for these pairs, by their number. |
 
 ## `openbench preferences validate` *(v0.4.0)*
 

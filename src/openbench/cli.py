@@ -43,6 +43,7 @@ from openbench.adapters.openai_compatible import check_reasoning_effort_endpoint
 from openbench.analytics import BenchmarkAnalytics
 from openbench.cache import ResponseCache
 from openbench.catalog import DatasetCatalog
+from openbench.commands import _preferences_mark
 from openbench.commands._overview import OverviewFormatter, group_commands
 from openbench.comparison import ComparisonResult, ModelComparator
 from openbench.configuration import ProfileLoader
@@ -1496,7 +1497,7 @@ def build_parser() -> argparse.ArgumentParser:
         ".csv, or .json). Other extensions and stdout default to JSON.",
     )
 
-    # 14. preferences (v0.4.0 new: create, validate, analyze)
+    # 14. preferences (v0.4.0 new: create, validate, analyze; mark is in commands/_preferences_mark.py)
     pref_parser = subparsers.add_parser(
         "preferences",
         help="v0.4.0: local blinded pairwise human preference evaluation.",
@@ -1524,13 +1525,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--experiments-dir", type=str, default=None,
         help="Directory holding the runs named by --runs (default: experiments).",
     )
-    pc.add_argument("--seed", type=int, default=0, help="Preference-order seed (default 0).")
+    pc.add_argument(
+        "--seed", type=int, default=None,
+        help="Seed for the order of the two answers (default: a random one that only the key file holds, or the seed "
+        "of the key that --overwrite replaces). Anyone who knows the seed can work out the order.",
+    )
     pc.add_argument("--output", required=True, type=str, help="Output directory for tasks.jsonl.")
     pc.add_argument("--key-output", type=str, default=None, help="Key file path (default OUTPUT/tasks.key.json).")
     pc.add_argument("--rubric", type=str, default=None, help="JSON rubric file.")
     pc.add_argument("--show-reference", action="store_true", help="Include reference answers in tasks.")
     pc.add_argument("--csv", action="store_true", help="Also write tasks.csv.")
     pc.add_argument("--overwrite", action="store_true", help="Allow overwriting existing task files.")
+    _preferences_mark.register(pref_sub)
     pv = pref_sub.add_parser(
         "validate",
         help="Validate completed annotation files against a task key.",
@@ -3676,15 +3682,17 @@ def _metric_human_agreement(args: argparse.Namespace, keys: list[dict[str, Any]]
 
 
 def _handle_preferences(args: argparse.Namespace) -> int:
-    """`openbench preferences create|validate|analyze` (v0.4.0)."""
+    """`openbench preferences create|mark|validate|analyze` (v0.4.0; mark in v0.6.0)."""
     from openbench import preferences as prefs
     from openbench.reporting_v040 import render_preferences
     from openbench.security import validate_safe_output_path
 
     action = getattr(args, "preferences_action", None)
     if not action:
-        print("Error: Specify a preferences subcommand (create, validate, analyze).", file=sys.stderr)
+        print("Error: Specify a preferences subcommand (create, mark, validate, analyze).", file=sys.stderr)
         return 2
+    if action == "mark":
+        return _preferences_mark.handle(args)
     if action == "create":
         sources = []
         if args.runs:
@@ -3709,11 +3717,16 @@ def _handle_preferences(args: argparse.Namespace) -> int:
         rubric, instructions = ([], None)
         if args.rubric:
             rubric, instructions = prefs.load_rubric(args.rubric)
-        builder = prefs.PreferenceTaskBuilder(args.seed, rubric, instructions, args.show_reference)
+        seed = args.seed
+        if seed is None:
+            seed = prefs.choose_seed(args.key_output or Path(args.output) / prefs.KEY_FILE, overwrite=args.overwrite)
+        builder = prefs.PreferenceTaskBuilder(seed, rubric, instructions, args.show_reference)
         task_set = builder.build(sources[0], sources[1])
         written = prefs.write_task_set(task_set, args.output, args.key_output, write_csv=args.csv, overwrite=args.overwrite)
         print(f"Created {len(task_set.tasks)} blind task(s): {written['tasks']}")
         print(f"Unblinded key (keep away from annotators): {written['key']}")
+        print("Next, each person chooses the better answer of every pair, under a short name of their own:")
+        print(f"  {_preferences_mark.command(args.output, 'me')}")
         for w in task_set.leakage_warnings:
             print(f"Warning: possible identity leak in task text ({len(w['task_ids'])} task(s)): {', '.join(w['task_ids'][:10])}", file=sys.stderr)
         return 0

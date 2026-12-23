@@ -13,9 +13,11 @@ Workflow:
    * ``tasks.key.json``: the unblinded key (model identities, record IDs and each task's
      display order). Keep it away from annotators.
 
-   The display order is reproducible from ``preference_order_seed``.
+   The display order is reproducible from ``preference_order_seed``. So annotators must not know
+   it: the command line uses a random one unless told otherwise (:func:`choose_seed`).
 
-2. :class:`AnnotationImporter` validates completed annotations (JSONL or CSV) as untrusted
+2. People choose with ``openbench preferences mark`` (:mod:`openbench.choosing`) or write the file by hand.
+   :class:`AnnotationImporter` validates completed annotations (JSONL or CSV) as untrusted
    input: unknown fields, unknown task IDs, duplicates, invalid outcomes and rubric scores
    are errors; nothing is evaluated or executed.
 
@@ -39,6 +41,7 @@ import json
 import math
 import random
 import re
+import secrets
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -56,6 +59,7 @@ ANNOTATOR_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 ANNOTATION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_RATIONALE_CHARS = 5_000
+KEY_FILE = "tasks.key.json"
 MAX_IMPORT_BYTES = 50 * 1024 * 1024
 MAX_METADATA_KEYS = 32
 MAX_METADATA_VALUE_CHARS = 1_000
@@ -98,6 +102,41 @@ def csv_safe(value: Any) -> str:
     from openbench.security import csv_safe as _safe
 
     return "" if value is None else str(_safe(value) if isinstance(value, str) else value)
+
+
+def annotations_name(annotator_id: str) -> str:
+    """The file that ``preferences mark`` keeps for one person, beside ``tasks.jsonl``."""
+    return f"annotations-{annotator_id}.jsonl"
+
+
+def annotation_files(folder: str | Path) -> list[Path]:
+    """Return the files that ``preferences mark`` wrote in a folder, sorted by name."""
+    return sorted(Path(folder).glob(annotations_name("*")), key=lambda path: path.name)
+
+
+def annotator_problem(value: str) -> str | None:
+    """Say why a name can't stand for a person, or return None."""
+    if "@" in value:
+        return "The name must not be an email address. Use a short one such as 'lc'."
+    if not ANNOTATOR_ID_RE.fullmatch(value):
+        return f"The name can have 1 to 64 letters, digits, dots, hyphens and underscores, not {value[:80]!r}."
+    return None
+
+
+def choose_seed(key_path: str | Path, *, overwrite: bool) -> int:
+    """Return a seed for the order of the answers when the person named none.
+
+    It is random and only the key holds it, because anyone could work out the order from a seed
+    that they know. Tasks that are made again over their own key keep the seed, and so their IDs.
+    """
+    if overwrite and Path(key_path).is_file():
+        try:
+            seed = load_key(key_path).get("preference_order_seed")
+        except ConfigurationError:
+            seed = None
+        if isinstance(seed, int) and not isinstance(seed, bool):
+            return seed
+    return secrets.randbits(64)
 
 
 def _seed_int(text: str) -> int:
@@ -362,7 +401,7 @@ def write_task_set(
     out_dir = validate_safe_output_path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     tasks_path = out_dir / "tasks.jsonl"
-    key_file = validate_safe_output_path(key_path) if key_path else out_dir / "tasks.key.json"
+    key_file = validate_safe_output_path(key_path) if key_path else out_dir / KEY_FILE
     if key_file.resolve() == tasks_path.resolve():
         raise ConfigurationError("The key file must be separate from tasks.jsonl")
     targets = [tasks_path, key_file] + ([out_dir / "tasks.csv"] if write_csv else [])
@@ -370,6 +409,12 @@ def write_task_set(
         existing = [str(p) for p in targets if p.exists()]
         if existing:
             raise ConfigurationError(f"Refusing to overwrite existing files: {existing}")
+    chosen = [str(path) for path in annotation_files(out_dir) if path.stat().st_size]
+    if chosen and tasks_path.exists() and tasks_path.read_text(encoding="utf-8") != task_set.tasks_jsonl():
+        raise ConfigurationError(
+            f"{', '.join(chosen)} has choices for the tasks that are in {out_dir} now, and they don't fit other "
+            "tasks. Use another folder for the new tasks."
+        )
     tasks_path.write_text(task_set.tasks_jsonl(), encoding="utf-8")
     key_file.parent.mkdir(parents=True, exist_ok=True)
     key_file.write_text(json.dumps(task_set.key, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
