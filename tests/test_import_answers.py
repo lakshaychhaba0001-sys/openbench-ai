@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import shlex
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from openbench.dataset import DatasetLoader
 from openbench.evaluator import ResponseItem
 from openbench.exceptions import ConfigurationError, ResponseValidationError
 from openbench.experiments import ExperimentManager
+from openbench.shell import command_line
 from openbench.taskfolder import write_task
 
 POINTS = [
@@ -119,7 +121,7 @@ def test_old_mac_line_endings_and_a_very_long_header(work) -> None:
 
 def test_columns_can_be_named_and_one_model_can_be_given(work) -> None:
     text = "nr,id,first,second\nrefund,1,A,B\nparcel,2,C,D\n"
-    imported = _read(work, text, id_field="nr", answer_field="second", model_name="model-b")
+    imported = _read(work, text, id_field="nr", answer_fields=["second"], model_names=["model-b"])
     assert _answers(imported) == {"model-b": {"refund": "B", "parcel": "D"}}
 
 
@@ -154,7 +156,7 @@ def test_a_model_without_any_answer_gets_no_run_and_is_named(work) -> None:
 def test_answers_to_other_tasks_are_left_out_and_named(work) -> None:
     imported = _read(work, LONG + "refnud,a,yes\n")
     assert len(_answers(imported)["a"]) == 3
-    assert "1 answer(s) belong to none of your tasks and were left out: 'refnud'" in imported.notes
+    assert "1 row(s) belong to none of your tasks and were left out: 'refnud' (did you mean 'refund'?)" in imported.notes
 
 
 def test_another_prompt_in_the_file_is_pointed_out(work) -> None:
@@ -172,12 +174,12 @@ def test_another_prompt_in_the_file_is_pointed_out(work) -> None:
         ('id,model,answer\nrefund,a,"x\ny"\nparcel,,z\n', "answers.csv, line 4: the model has no name"),
         ("id,model,answer\n,a,x\n", "answers.csv, line 2: 'id' is missing or empty"),
         ('id,model,answer\nrefund,a,x\nparcel,a,"open\n', "answers.csv, line 3: can't be read as CSV"),
-        ("id,model\nrefund,a\n", "no column with the answer (answer or response or output). Name it with --answer-field"),
+        ("id,model\nrefund,a\n", "has no column called answer or response or output"),
         ("id,answer\nrefund,a\n", "or give the name with --model-name"),
-        ("name,model,answer\nrefund,a,x\n", "no column with the task's ID"),
+        ("name,model,answer\nrefund,a,x\n", "no column with the task's ID (task_id or id) or its question"),
         ("id,model,answer,output\nrefund,a,x,y\n", "more than one column that could be the answer: 'answer', 'output'"),
         ("id,model,answer\n", "has no answers in it"),
-        ("id,model,answer\nx1,a,yes\nx2,a,no\n", "None of the 2 answers in answers.csv belongs to one of your tasks"),
+        ("id,model,answer\nx1,a,yes\nx2,a,no\n", "None of the 2 rows in answers.csv belongs to one of your tasks"),
         ("id,model,answer\nrefund,a,\n", "has no answer to any of your tasks"),
         ("id,model,answer\nrefund,a\x1b[31m,x\n", "can't be used as the name of a model"),
         ("  \n", "is empty"),
@@ -236,6 +238,79 @@ def test_a_folder_and_a_missing_file_are_refused(work) -> None:
         read_answers(work / "tasks", "csv", dataset)
     with pytest.raises(FileNotFoundError):
         read_answers(work / "none.csv", "csv", dataset)
+
+
+# -- a table with one column for each model -------------------------------------------------
+
+TABLE = (
+    "No.;Question;Answer A;Answer B;Comment\n"
+    '1;"I was charged twice. What now?";"Your refund\nis due";No.;\n'
+    "2;where is my  parcel?;On its way;Lost;checked\n"
+    "3;Can I return shoes?;Yes;;\n"
+)
+
+
+def test_a_table_with_a_column_for_each_model(work) -> None:
+    """What a spreadsheet of a product manager looks like: no IDs, and the answers side by side."""
+    imported = _read(work, TABLE, answer_fields=["Answer A", "answer b"])
+    assert _answers(imported) == {
+        "Answer A": {"refund": "Your refund\nis due", "parcel": "On its way", "shoes": "Yes"},
+        "Answer B": {"refund": "No.", "parcel": "Lost"},
+    }
+    assert imported.matched_by == "the text in the column 'Question'"
+    assert len(imported.notes) == 1 and "'Answer B': 1 task(s) without an answer in the file: 'shoes'" in imported.notes[0]
+
+    imported = _read(work, TABLE, answer_fields=["Answer B", "Answer A"], model_names=["small", "large"])
+    assert {name: found["parcel"] for name, found in _answers(imported).items()} == {"small": "Lost", "large": "On its way"}
+    assert imported.response_sets[0].inference_config["import"]["column"] == "Answer B"
+    assert list(_answers(_read(work, TABLE, answer_fields=["Answer A"]))) == ["Answer A"]
+
+
+def test_the_message_for_a_table_shows_how_to_name_the_columns(work) -> None:
+    message = _problem(work, TABLE)
+    assert message.endswith('If each model has a column of its own, name them all, for example --answer-field "Answer A" "Answer B"')
+    # A name that a shell would act on isn't put into a command to copy.
+    assert _problem(work, "question,answer $(x),b\nq,1,2\n").endswith('--answer-field "FIRST" "SECOND"')
+
+
+def test_a_row_number_is_not_mistaken_for_an_id(work) -> None:
+    rows = [("1", PROMPTS["shoes"]), ("2", PROMPTS["parcel"]), ("refund", "another text")]
+    text = _lines(*({"id": i, "question": q, "x": "a", "y": "b"} for i, q in rows))
+    imported = _read(work, text, "jsonl", answer_fields=["x", "y"])
+    assert _answers(imported)["x"] == {"refund": "a", "parcel": "a", "shoes": "a"}
+    assert imported.matched_by == "the column 'id', or the text in the column 'question'"
+    assert "2 answer(s) have another prompt in the file than the task has: 'refund'" in imported.notes[0]
+    # An ID column that was named is the only one that counts, and so is a question column.
+    imported = _read(work, text, "jsonl", id_field="id", answer_fields=["x", "y"])
+    assert _answers(imported)["x"] == {"refund": "a"}
+    imported = _read(work, text, "jsonl", question_field="question", answer_fields=["x", "y"])
+    assert _answers(imported)["x"] == {"parcel": "a", "shoes": "a"}
+
+
+def test_problems_in_a_table_name_the_row_once(work) -> None:
+    options = {"answer_fields": ["Answer A", "Answer B"]}
+    message = _problem(work, TABLE + "4;Can I return shoes?;Yes;No;\n", **options)
+    assert message.count("a second answer") == 1 and "answers.csv, line 6:" in message
+    assert "line 6: 'Question' is missing or empty" in _problem(work, TABLE + "4;;Yes;No;\n", **options)
+    assert "has no column 'Answer C'" in _problem(work, TABLE, answer_fields=["Answer A", "Answer C"])
+    with pytest.raises(ConfigurationError, match="names a column twice"):
+        _read(work, TABLE, answer_fields=["Answer A", "answer a"])
+    imported = _read(work, TABLE + "4;Do you sell hats?;Yes;No;\n", **options)
+    assert "1 row(s) belong to none of your tasks and were left out: 'Do you sell hats?'" in imported.notes
+
+
+def test_an_id_with_other_capitals_is_left_out_with_a_hint(work) -> None:
+    imported = _read(work, "id,model,answer\nRefund,a,x\nparcel,a,y\n")
+    assert _answers(imported) == {"a": {"parcel": "y"}}
+    assert "1 row(s) belong to none of your tasks and were left out: 'Refund' (did you mean 'refund'?)" in imported.notes
+
+
+@pytest.mark.parametrize("start", [b"PK\x03\x04", b"\xd0\xcf\x11\xe0"], ids=["xlsx", "xls"])
+def test_an_excel_file_is_named_as_one(work, start) -> None:
+    path = work / "book.xlsx"
+    path.write_bytes(start + bytes(range(256)))
+    with pytest.raises(ResponseValidationError, match='book.xlsx is an Excel.*save it as CSV .in Excel: "CSV UTF-8"'):
+        read_answers(path, "csv", DatasetLoader.load(work / "tasks"))
 
 
 # -- Promptfoo -----------------------------------------------------------------------------
@@ -398,8 +473,11 @@ def test_promptfoo_fields_of_another_type_never_crash(work, name, junk) -> None:
 
 def test_options_that_do_not_fit_the_format(work) -> None:
     for fmt, options in (
-        ("xml", {}), ("promptfoo", {"answer_field": "x"}), ("csv", {"prompt_label": "x"}),
-        ("csv", {"model_field": "m", "model_name": "n"}), ("csv", {"model_name": " "}),
+        ("xml", {}), ("promptfoo", {"answer_fields": ["x"]}), ("csv", {"prompt_label": "x"}),
+        ("csv", {"model_field": "m", "model_names": ["n"]}), ("csv", {"model_names": [" "]}),
+        ("promptfoo", {"question_field": "x"}), ("csv", {"model_field": "m", "answer_fields": ["a", "b"]}),
+        ("csv", {"model_names": ["one"], "answer_fields": ["a", "b"]}),
+        ("csv", {"model_names": ["one", "two"]}), ("csv", {"model_names": ["one", "one "], "answer_fields": ["a", "b"]}),
     ):
         with pytest.raises(ConfigurationError):
             _read(work, LONG, fmt, **options)
@@ -429,9 +507,51 @@ def test_answers_can_be_stored_without_a_judge_and_marked_by_people(work, capsys
     assert all(row.get("latency_ms") is None and row.get("total_tokens") is None for row in rows)
 
     out = capsys.readouterr().out
-    assert "Stored without marks" in out
+    assert "Next, let people mark the answers:" in out
     assert main(["review", "create", "--runs", first.run_id, "--output", "review", "--sample", "3"]) == 0
     assert "Drew 3 of 3 tasks" in capsys.readouterr().out
+
+
+def _printed_commands(out: str) -> list[list[str]]:
+    return [shlex.split(line)[1:] for line in out.splitlines() if line.startswith("  openbench ")]
+
+
+def test_a_table_goes_all_the_way_to_the_printed_commands(work, judge, capsys) -> None:
+    _write(work / "answers.csv", TABLE)
+    options = ["--answer-field", "Answer A", "Answer B", "--model-name", "large", "small", "--experiments-dir", "my runs"]
+    assert _command(work, *options, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "Read from answers.csv. Rows were matched to your tasks by the text in the column 'Question'." in out
+    assert "  small, from the column 'Answer B'\n    answers to 2 of 3 tasks, none to shoes\n" in out
+    assert "the first, to parcel: 'On its way'" in out
+    assert not (work / "my runs").exists()
+
+    assert _command(work, *options) == 0
+    out = capsys.readouterr().out
+    assert out.index("Read from answers.csv") < out.index("Stored large as run_"), "shown before anything is stored"
+    (review,) = _printed_commands(out)
+    assert main(review) == 0
+    capsys.readouterr()
+
+    assert _command(work, *options, "--judge-model", "import_judge=judge-x") == 0
+    verdict, review = _printed_commands(capsys.readouterr().out)
+    assert (verdict[0], review[:2]) == ("verdict", ["review", "create"])
+    assert main(verdict) == 0
+
+
+@pytest.mark.parametrize(("windows", "shown"), [(True, '"my runs"'), (False, "'my runs'")], ids=["windows", "others"])
+def test_a_folder_with_a_space_is_quoted_for_this_computer(work, capsys, monkeypatch, windows, shown) -> None:
+    monkeypatch.setattr("openbench.shell.command_line", lambda words: command_line(words, windows=windows))
+    _write(work / "answers.csv", LONG)
+    assert _command(work, "--experiments-dir", "my runs") == 0
+    assert f" --output review/ --experiments-dir {shown}\n" in capsys.readouterr().out
+
+
+def test_what_is_shown_from_the_file_cannot_act_on_the_terminal(work, capsys) -> None:
+    _write(work / "answers.csv", "id,model,answer\nrefund,a,\x1b[31mred " + "x" * 200 + "\nparcel,\u0430,y\n")
+    assert _command(work, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "'\\x1b[31mred xxx" in out and "..." in out
 
 
 def test_a_judge_is_checked_on_answers_that_openbench_did_not_make(work, judge, capsys) -> None:
@@ -485,7 +605,8 @@ def test_dry_run_and_max_cost_come_before_the_first_call(work, judge, capsys) ->
     assert _command(work, *judge_options, "--dry-run") == 0
     shown = capsys.readouterr()
     assert "Judge calls (checklist_solved): 3 with import_judge/judge-x" in shown.err
-    assert "a: answers to 3 of 3 tasks" in shown.out and "nothing was stored" in shown.out
+    assert "The cost isn't known, because no prices were given (--pricing-file)" in shown.err
+    assert "answers to 3 of 3 tasks" in shown.out and "nothing was stored" in shown.out
 
     assert _command(work, *judge_options, "--max-cost", "1") == 2
     assert "needs the judge's prices" in capsys.readouterr().err
@@ -498,6 +619,13 @@ def test_dry_run_and_max_cost_come_before_the_first_call(work, judge, capsys) ->
     assert judge.prompts == [] and not (work / "experiments").exists()
     assert _command(work, *priced, "3.08") == 0
     assert len(judge.prompts) == 3
+
+
+def test_the_judges_address_is_shown_before_it_gets_anything(work, capsys) -> None:
+    _write(work / "answers.csv", LONG)
+    options = ["--judge-model", "judge-x", "--judge-endpoint", "https://judge.example.com/v1", "--dry-run"]
+    assert _command(work, *options) == 0
+    assert "3 with openai_compatible/judge-x, at https://judge.example.com/v1." in capsys.readouterr().err
 
 
 def test_a_judge_that_fails_leaves_nothing_behind(work, judge, monkeypatch, capsys) -> None:
@@ -522,6 +650,15 @@ def test_tasks_with_an_answer_use_the_usual_metrics(work, capsys) -> None:
     command = ["import-answers", "answers.csv", "--format", "csv", "--tasks", "sums"]
     assert main(command) == 0
     assert _runs(work)[0].aggregate_scores["exact_match"] == 0.5
+    (show,) = _printed_commands(capsys.readouterr().out)
+    assert show[:2] == ["runs", "show"] and main(show) == 0
+    _write(work / "two.csv", "id,model,answer\none,a,2\ntwo,a,5\none,b,2\ntwo,b,4\n")
+    for extra, metric in ((), "accuracy"), (("--metrics", "keyword_coverage"), "keyword_coverage"):
+        capsys.readouterr()
+        assert main(["import-answers", "two.csv", "--format", "csv", "--tasks", "sums", *extra]) == 0
+        (compare,) = _printed_commands(capsys.readouterr().out)
+        assert compare[-2:] == ["--metric", metric] or metric in compare
+        assert main(compare) == 0, "the printed command works as it is"
     assert main([*command, "--judge-model", "import_judge=j"]) == 2
     assert "not every task has a checklist" in capsys.readouterr().err
     assert main([*command, "--max-cost", "1"]) == 2

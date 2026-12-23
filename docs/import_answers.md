@@ -2,7 +2,7 @@
 
 You already have answers: from another tool, from your own script, or from the product you run.
 `openbench import-answers` reads them and stores one run for each model. After that they are like
-any other run: a judge can mark them, people can check the judge, and `openbench verdict` can
+any other run, and the command prints what to do next: a judge can mark them, people can check the judge, and `openbench verdict` can
 compare the models. No model is asked again.
 
 ```bash
@@ -15,9 +15,44 @@ You need two things:
   questions and [checklists](checklists.md) come from.
 - **The file with the answers.** It is only read, never changed.
 
-## A CSV or JSONL file
+## A table with a column for each model
 
-One answer in each row, with three columns:
+This is what many spreadsheets look like:
+
+| Question | Answer A | Answer B |
+| --- | --- | --- |
+| I was charged twice. What now? | We will return the second payment. | Please contact your bank. |
+| Where is my parcel? | It left our warehouse on Monday. | |
+
+Save it as CSV ("CSV UTF-8" in Excel) and name the columns with the answers:
+
+```bash
+openbench import-answers table.csv --format csv --tasks my_tasks/ --answer-field "Answer A" "Answer B" --dry-run
+```
+
+The dry run shows what was read and stores nothing:
+
+```text
+Read from table.csv. Rows were matched to your tasks by the text in the column 'Question'.
+  Answer A
+    answers to 2 of 2 tasks
+    the first, to parcel: 'It left our warehouse on Monday.'
+  Answer B
+    answers to 1 of 2 tasks, none to parcel
+    the first, to refund: 'Please contact your bank.'
+```
+
+If that is right, run it again without `--dry-run`. `--model-name "Model A" "Model B"` gives the
+models better names, in the order of the columns.
+
+**No ID is needed** if the question is the text of the task. Spaces, line breaks and capitals don't
+matter, but every word does. The column is found if it is called `question` or `prompt`, and
+`--question-field` names another. A column with the tasks' IDs works too, as below, and wins over
+the question. A row that fits no task is left out and named.
+
+## A CSV or JSONL file with one answer in each row
+
+The other form has three columns:
 
 ```text
 task_id,model,answer
@@ -34,13 +69,14 @@ As JSONL, that is one object on each line:
 | Column | Also found as | Another name |
 | --- | --- | --- |
 | The task's ID | `id` | `--id-field NAME` |
+| Or the task's text | `question`, `prompt` | `--question-field NAME` |
 | The model's name | `model_name` | `--model-field NAME`, or `--model-name` if all answers come from one model |
 | The answer | `response`, `output` | `--answer-field NAME` |
 
-- **One column for each model?** Run the command once for each:
-  `--answer-field "GPT answer" --model-name gpt`.
-- Other columns are ignored, except `prompt`. If the file has it, OpenBench tells you when a prompt
-  isn't the one of the task, because numbered tasks are easily mixed up.
+- Other columns are ignored. If the file has an ID and the question too, OpenBench tells you when the
+  question isn't the one of the task, because numbered tasks are easily mixed up.
+- IDs have to match exactly, capitals included. If one doesn't, the message says which task it may
+  have been meant for.
 - In a CSV file, commas, semicolons and tabs all work. Save it as UTF-8 ("CSV UTF-8" in Excel).
 - **An empty cell means "no answer".** If the model really replied with nothing, use JSONL and
   write `""`. An empty reply scores 0. A missing answer doesn't: a verdict leaves that task out for
@@ -61,8 +97,8 @@ Both `.json` and `.jsonl` work. Promptfoo's CSV, HTML and YAML files don't.
 
 1. the ID of a task, in a variable or metadata field called `task_id` or `id`, or as the test's
    `description`. `--id-field` names another variable, and then only that one counts;
-2. the text of the task, as the whole prompt or as one of the variables. Spaces and line breaks
-   don't matter. If two tasks have the same text, neither is used.
+2. the text of the task, as the whole prompt or as one of the variables. Spaces, line breaks and
+   capitals don't matter. If two tasks have the same text, neither is used.
 
 **What is read:** the answer as Promptfoo saved it, the provider's label (or its ID),
 and the time and token counts of answers that didn't come from Promptfoo's cache. **Promptfoo's own
@@ -91,7 +127,8 @@ the output and refuses other versions.
 `--metrics` chooses others. The judge's options are those of `openbench run`: see
 [LLM judge](llm_judge.md). A judge can cost money, so look first:
 
-- `--dry-run` reads and matches everything and counts the judge calls. It calls and stores nothing.
+- `--dry-run` reads and matches everything, counts the judge calls and says where the judge gets the
+  answers. It calls and stores nothing.
 - `--pricing-file prices.json` adds the most they can cost, and `--max-cost 2` stops before the first
   call if that is more than 2.
 
