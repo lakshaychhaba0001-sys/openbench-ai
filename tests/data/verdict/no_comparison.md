@@ -24,8 +24,6 @@ This judge hasn't been checked against people.
 
 ## Warnings
 
-- Arm 'model-a (mock)' uses the mock provider; results do not represent a real model. (mock_provider)
-- Arm 'model-b (mock)' uses the mock provider; results do not represent a real model. (mock_provider)
 - 20 of 20 tasks were left out, because at least one model has no result for them. If a model tends to fail on harder tasks, that flatters it. (tasks_left_out)
 - The runs don't cover one shared set of tasks: model-a (mock) lacks 10, model-b (mock) lacks 10. (tasks_not_in_every_run)
 

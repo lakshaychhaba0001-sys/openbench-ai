@@ -18,6 +18,7 @@ from openbench.metrics import METRIC_REGISTRY
 from openbench.report_verdict import (
     FORMATS,
     JUDGE_NOT_CHECKED,
+    _excerpt,
     _in_doubt,
     render_verdict,
     verdict_report,
@@ -140,6 +141,17 @@ def test_at_most_ten_tasks_are_shown_from_every_kind(tmp_path):
     only_a = [r for r in differences["shown"] if r["results"]["run_a1"]["solved"]]
     assert len(only_a) == 3  # none is crowded out by the 24 others
     assert "10 of them are shown" in render_verdict(payload, "markdown")
+
+
+def test_long_questions_keep_the_part_that_tells_them_apart():
+    head = "You answer customers of a shop. Use only the policy below. " * 3
+    prompts = [f"{head}Policy {i}: {'some rule ' * 30}Customer: where is parcel {i}?" for i in (1, 2)]
+    shared = os.path.commonprefix(prompts)
+    shown = _excerpt(prompts[0], shared)
+    assert shown.startswith("... 1: some rule") and shown.endswith("Customer: where is parcel 1?")
+    assert len(shown) < 200
+    assert _excerpt("Where is it?", "") == "Where is it?"
+    assert _excerpt("x" * 500, "").endswith("x")
 
 
 def test_no_difference_at_all(tmp_path):

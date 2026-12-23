@@ -47,7 +47,7 @@ Judge: example/judge-1.
 
 People marked 50 of 60 tasks. Their marks correct the judge's solved rates:
 
-| Model | Solved, by the judge | Solved, corrected | Range |
+| Model | Solved, by the judge | Solved, corrected | 95% interval |
 |---|---|---|---|
 | model-b | 80% | 74% | 62.3% to 84.7% |
 | model-a | 55% | 55% | 41.7% to 66.7% |

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Collection, Mapping, Sequence
 from itertools import combinations, zip_longest
@@ -38,7 +39,9 @@ FORMATS = ("markdown", "json", "html")
 SHOWN_TASKS = 10
 JUDGE_NOT_CHECKED = "This judge hasn't been checked against people."
 
-_PROMPT_LENGTH = 160
+#: A longer question is shown by its start and its end, where the actual question often is.
+_PROMPT_LENGTH = 180
+_PROMPT_START = 60
 _RESULT_WORDS = {"better": "better", "tied": "tied", "not_settled": "not settled"}
 _REVIEW_BLOCKS = ("judge_check", "corrected_rates")
 
@@ -154,7 +157,8 @@ def _differences(
     turns = zip_longest(*(kinds[k] for k in sorted(kinds, reverse=True)))
     shown = sorted([t for turn in turns for t in turn if t is not None][:SHOWN_TASKS])
     seen = {a.arm_id: collect_item_scores(a.evaluations, metric) for a in arms}
-    items = {i.id: i for i in arms[0].evaluations[0].individual_results}
+    prompts = {i.id: " ".join(i.prompt.split()) for i in arms[0].evaluations[0].individual_results}
+    shared = os.path.commonprefix(list(prompts.values())) if len(prompts) > 1 else ""
     rows = []
     for task in shown:
         results = {}
@@ -168,12 +172,9 @@ def _differences(
                 "unusable_reply": INVALID in statuses,
                 **(_failed_points(arm, task, metric) if not solved else {"missed": [], "did_but_must_not": []}),
             }
-        item = items.get(task)
-        prompt = " ".join(item.prompt.split()) if item is not None else ""
-        if len(prompt) > _PROMPT_LENGTH:
-            prompt = prompt[: _PROMPT_LENGTH - 3].rstrip() + "..."
         rows.append({
-            "task_id": task, "category": seen[arms[0].arm_id][task].category, "prompt": prompt, "results": results,
+            "task_id": task, "category": seen[arms[0].arm_id][task].category,
+            "prompt": _excerpt(prompts.get(task, ""), shared), "results": results,
         })
     return {
         "tasks": sum(map(len, kinds.values())),
@@ -183,6 +184,20 @@ def _differences(
         ],
         "shown": rows,
     }
+
+
+def _excerpt(prompt: str, shared: str) -> str:
+    """A question short enough for a table, without the instructions that every task starts with."""
+    if len(prompt) <= _PROMPT_LENGTH:
+        return prompt
+    skip = shared.rfind(" ") + 1  # whole words only
+    rest = prompt[skip:]
+    before = "... " if skip else ""
+    if len(rest) <= _PROMPT_LENGTH:
+        return before + rest
+    start = rest[:_PROMPT_START].rsplit(" ", 1)[0]
+    end = rest[-(_PROMPT_LENGTH - _PROMPT_START):].split(" ", 1)[-1]
+    return f"{before}{start} ... {end}"
 
 
 def _failed_points(arm: ComparisonArm, task: str, metric: str) -> dict[str, list[str]]:
@@ -339,6 +354,11 @@ def _with_names(texts: Sequence[str], names: Mapping[str, str]) -> list[str]:
     return [ids.sub(lambda match: names[match[1]], text) for text in texts]
 
 
+def _warning_lines(warnings: Sequence[Mapping[str, str]], names: Mapping[str, str]) -> list[str]:
+    """Warnings as text. The notice about mock runs already stands at the top of the page."""
+    return _with_names([f"{w['message']} ({w['code']})" for w in warnings if w["code"] != "mock_provider"], names)
+
+
 def _blocks(p: Mapping[str, Any]) -> list[Block]:
     names = _shown_names(p)
     out: list[Block] = [("title", "Model verdict")]
@@ -356,9 +376,9 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     out += _more_blocks(p)
     out += _difference_blocks(p, names)
     out += _judge_blocks(p, names)
-    if p["warnings"]:
-        out += [("heading", "Warnings"),
-                ("list", _with_names([f"{w['message']} ({w['code']})" for w in p["warnings"]], names))]
+    warnings = _warning_lines(p["warnings"], names)
+    if warnings:
+        out += [("heading", "Warnings"), ("list", warnings)]
     out += _test_blocks(p, names)
     out += _provenance_blocks(p)
     return out
@@ -501,9 +521,9 @@ def _judge_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
         out.append(("list", _with_names(_review_lines(corrected), names)))
     else:
         out.append(("text", "This review report holds no corrected rates."))
-    if p["review"]["warnings"]:
-        lines = [f"{w['message']} ({w['code']})" for w in p["review"]["warnings"]]
-        out += [("text", "Warnings about this check:"), ("list", _with_names(lines, names))]
+    warnings = _warning_lines(p["review"]["warnings"], names)
+    if warnings:
+        out += [("text", "Warnings about this check:"), ("list", warnings)]
     return out
 
 
