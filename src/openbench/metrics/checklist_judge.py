@@ -76,6 +76,11 @@ _LINE = re.compile(r"[\s*`]*([0-9]{1,4})[\s*`]*\|[\s*`]*(YES|NO)[\s*`]*(?:\|(.*)
 #: Every quotation mark and apostrophe becomes the same character, so that a judge that writes
 #: 'x' where the answer has "x" still quotes it.
 _QUOTATION_MARKS = str.maketrans(dict.fromkeys("'‘’‚‛“”„‟«»‹›", '"'))
+#: Bold, italic and code marks. Judges often copy the words of an answer without them.
+_EMPHASIS = str.maketrans("", "", "*_`")
+_BULLET_OR_HEADING = re.compile(r"^\s*(?:[-+*•]\s+|#{1,6}\s+)+", re.MULTILINE)
+_LINE_MARK = re.compile(r"^\s*(?:[-+*•]\s+|#{1,6}\s+|[0-9]{1,4}[.)]\s+)+", re.MULTILINE)
+_BARE_NUMBER_MARK = re.compile(r"\s*[0-9]{1,4}[.)]\s*")
 _WRAPPING = " \t\"'`*|‘’‚‛“”„‟«»‹›"
 _MIN_PART_CHARS = 3
 #: A judge that has no quote may write "-" or "...". That proves nothing.
@@ -96,16 +101,28 @@ class PointDecision:
 
 
 def _comparable(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", text).lower().translate(_QUOTATION_MARKS).split())
+    text = unicodedata.normalize("NFKC", text).lower().translate(_QUOTATION_MARKS)
+    return " ".join(text.translate(_EMPHASIS).split())
 
 
 def quote_in_answer(quote: str, answer: str) -> bool:
     """Whether ``quote`` was copied from ``answer``.
 
-    Letter case, spacing and the style of quotation marks don't matter. A quote may be shortened
-    with ``...`` or ``…``: each part of at least three characters must then appear, in order.
+    Letter case, spacing, the style of quotation marks, and Markdown marks don't matter: ``*``,
+    ``_`` and backticks anywhere, and list or heading marks at the start of a line. A list number
+    in the quote must be one that the answer has. A quote may be shortened with ``...`` or ``…``:
+    each part of at least three characters must then appear, in order.
     """
-    wanted, text = _comparable(quote), _comparable(answer)
+    # With and without the marks at the start of a line: a judge that quotes two list items on
+    # one line may keep the mark between them or leave it out.
+    texts = [_comparable(_LINE_MARK.sub("", answer))]
+    if not _BARE_NUMBER_MARK.fullmatch(quote):  # "1." may be only the number of a list item
+        texts.append(_comparable(answer))
+    quotes = dict.fromkeys((_comparable(quote), _comparable(_BULLET_OR_HEADING.sub("", quote))))
+    return any(_contains(text, wanted) for wanted in quotes for text in texts)
+
+
+def _contains(text: str, wanted: str) -> bool:
     if not wanted.strip(_EMPTY_QUOTE):
         return False
     if wanted in text:
@@ -127,7 +144,7 @@ def _checked_quote(raw: str, answer: str) -> tuple[str | None, bool]:
     """Return the quote as it is stored, and whether it is in the answer."""
     quote = raw.strip()
     bare = quote.strip(_WRAPPING)  # judges often put the quote in quotation marks
-    for candidate in (quote, bare):
+    for candidate in (quote, bare) if quote in answer else (bare, quote):
         if candidate and quote_in_answer(candidate, answer):
             return candidate, True
     return bare or None, False
