@@ -72,7 +72,11 @@ NO_LINE = "no_line"
 UNREADABLE = "unreadable"
 CALL_FAILED = "call_failed"
 
-_LINE = re.compile(r"[\s*`]*([0-9]{1,4})[\s*`]*\|[\s*`]*(YES|NO)[\s*`]*(?:\|(.*))?$", re.IGNORECASE | re.DOTALL)
+#: ``1 | YES | quote``. Also read: the same line as a row of a Markdown table, and ``1.`` or ``1)``.
+#: A table's header and divider have no number, so they never match.
+_LINE = re.compile(
+    r"\s*\|?[\s*`]*([0-9]{1,4})[.)]?[\s*`]*\|[\s*`]*(YES|NO)[\s*`]*(?:\|(.*))?$", re.IGNORECASE | re.DOTALL
+)
 #: Every quotation mark and apostrophe becomes the same character, so that a judge that writes
 #: 'x' where the answer has "x" still quotes it.
 _QUOTATION_MARKS = str.maketrans(dict.fromkeys("'‘’‚‛“”„‟«»‹›", '"'))
