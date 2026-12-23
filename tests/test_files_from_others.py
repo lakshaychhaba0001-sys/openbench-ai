@@ -188,7 +188,7 @@ def test_pick_says_the_same(capsys):
     assert "  the system prompt in test/prompt.txt (9 characters)\n" in out
     assert f"openai_compatible/a [short]: the tasks and the system prompt, at {OPENAI}, with the key in OPENAI_API_KEY\n" in out
     assert f"openai_compatible/a [none]: the tasks, at {OPENAI}, with the key" in out
-    assert "mock/j (judge): the tasks and every answer, at this computer, without a key\n" in out
+    assert "mock/j (judge): the tasks and every answer, at this computer\n" in out
     assert main([*words, "--format", "json"]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert plan["system_prompt_files"] == [{"file": "test/prompt.txt", "characters": 9}]

@@ -173,6 +173,12 @@ def takes_key_variable(provider: str) -> bool:
     return _key(provider) in _KEY_OWNERS
 
 
+def usual_address(provider: str) -> tuple[str, str]:
+    """The usual key variable of one of our providers, and the address used when none is given."""
+    variable, _, address = _KEY_OWNERS[_key(provider)]
+    return variable, address
+
+
 def on_this_computer(endpoint: str | None) -> bool:
     """Whether an endpoint is a server on this computer."""
     address = _address(endpoint)
@@ -180,12 +186,14 @@ def on_this_computer(endpoint: str | None) -> bool:
 
 
 def key_in_words(provider: str, variable: str | None) -> str:
-    """Which key a model gets, by the name of its variable. ``""`` for a plugin, which may do anything."""
+    """Which key a model gets, by the name of its variable.
+
+    ``""`` for a model that runs here, and for a plugin, which may do anything.
+    """
     if variable:
         there = os.environ.get(variable, "").strip()
         return f"with the key in {variable}" if there else f"without a key, because {variable} isn't set"
-    ours = takes_key_variable(provider) or _key(provider) in (*LOCAL_PROVIDERS, "ollama")
-    return "without a key" if ours else ""
+    return "without a key" if takes_key_variable(provider) or _key(provider) == "ollama" else ""
 
 
 def sends_key_elsewhere(provider: str, endpoint: str | None, variable: str | None) -> bool:

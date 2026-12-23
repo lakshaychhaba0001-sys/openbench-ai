@@ -127,6 +127,12 @@ class StoredMarks(NamedTuple):
     replies: int
     folder: str
 
+    def __str__(self) -> str:
+        return (
+            f"{self.judge} (judge): {self.replies} of its replies are stored in {self.folder}. Where one fits, it is "
+            "used, and the judge isn't asked."
+        )
+
 
 @dataclass(frozen=True)
 class PickPlan:
@@ -356,11 +362,7 @@ class PickPlan:
                 lines.append(f"{m.model.label}: stored answers aren't used, because {m.not_stored_because}.")
         if self.reuses_answers:
             lines.append(f"A hosted model can change behind the same name. {self.fresh_option} asks every model again.")
-        lines += [
-            f"{marks.judge} (judge): {marks.replies} of its replies are stored in {marks.folder}. Where one fits, it is "
-            "used, and the judge isn't asked."
-            for marks in self.stored_marks
-        ]
+        lines += [str(marks) for marks in self.stored_marks]
         if self.destinations:
             lines.append("What is sent:")
             lines.append(f"  the tasks in {self.dataset.source_path}")
@@ -640,6 +642,11 @@ def destination(who: str, provider: BaseModelAdapter, gets: str) -> Destination:
     )
 
 
+def count_stored_replies(cache: ResponseCache, name: str) -> int:
+    """How many replies of the model ``PROVIDER/NAME`` a cache has."""
+    return sum(row["entries"] for row in cache.stats()["by_model"] if f"{row['provider']}/{row['model']}" == name)
+
+
 def stored_marks(evaluator: Evaluator, asked: Collection[str]) -> tuple[StoredMarks, ...]:
     """The judges of ``asked`` that have stored replies, with their number and folder."""
     from openbench.cache import ResponseCache
@@ -654,10 +661,7 @@ def stored_marks(evaluator: Evaluator, asked: Collection[str]) -> tuple[StoredMa
             continue
         folder = str(judge.cache_dir or JUDGE_CACHE_DIR)
         if (name, folder) not in found:
-            found[name, folder] = sum(
-                row["entries"] for row in ResponseCache(cache_dir=folder).stats()["by_model"]
-                if f"{row['provider']}/{row['model']}" == name
-            )
+            found[name, folder] = count_stored_replies(ResponseCache(cache_dir=folder), name)
     return tuple(StoredMarks(name, replies, folder) for (name, folder), replies in found.items() if replies)
 
 

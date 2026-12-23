@@ -46,6 +46,7 @@ from openbench.catalog import DatasetCatalog
 from openbench.commands._overview import OverviewFormatter, group_commands
 from openbench.comparison import ComparisonResult, ModelComparator
 from openbench.configuration import ProfileLoader
+from openbench.confirm import RUN_YES_HELP, keys_may_go
 from openbench.dataset import Dataset, DatasetLoader
 from openbench.evaluator import (
     DEFAULT_METRIC_NAMES,
@@ -77,6 +78,7 @@ from openbench.judging import (
     key_variable_for,
     no_key_note,
     require_judge_model,
+    takes_key_variable,
     why_not_limited,
     with_judge,
 )
@@ -93,6 +95,7 @@ from openbench.performance import (
     summarize_arm_performance,
 )
 from openbench.reporting import ReportGenerator, escape_markdown_cell
+from openbench.run_notice import notice_of
 from openbench.security import sanitize_error_message
 from openbench.shell import command_line
 from openbench.spend_guard import PAST_MAX_TOKENS, SpendGuard
@@ -725,9 +728,10 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="v0.6.0: load the dataset and print the planned requests, judge calls and cost ceiling without "
-        "calling a model or writing files.",
+        help="v0.6.0: load the dataset and print the planned requests, judge calls, cost ceiling, and who gets "
+        "the tasks and which key, without calling a model or writing files.",
     )
+    run_parser.add_argument("--yes", action="store_true", help=RUN_YES_HELP)
     run_parser.add_argument(
         "--seed",
         type=int,
@@ -2617,6 +2621,18 @@ def _handle_run(args: argparse.Namespace) -> int:
         or "1.0"
     )
 
+    # v0.6.0: a profile may come from someone else, so its address gets no key that was meant for another one.
+    named_address = args.endpoint or prov_cfg.get("endpoint")
+    if args.endpoint is None and named_address and takes_key_variable(str(provider_name)):
+        given = prov_cfg.get("api_key_env")
+        prov_cfg["api_key_env"] = key_variable_for(str(provider_name), named_address, given)
+        note = no_key_note(
+            f"the model {model_name}", str(provider_name), named_address, given,
+            option="--api-key-env, or with provider.api_key_env in the profile",
+        )
+        if note:
+            print(f"Note: {note}", file=sys.stderr)
+
     # v0.6.0: prices from a JSON file, used only when the two cost flags are absent.
     pricing_file = getattr(args, "pricing_file", None)
     file_pricing: PricingConfig | None = None
@@ -2750,6 +2766,19 @@ def _handle_run(args: argparse.Namespace) -> int:
         if max_cost is not None and not ceiling.within(max_cost) and is_counted_high(record.prompt for record in items)
         else ""
     )
+    notice = notice_of(
+        tasks=str(dataset_path), provider=str(provider_name), model=str(model_name), endpoint=named_address,
+        settings=prov_cfg,
+        prompt_from=(
+            None if str(provider_name).strip().lower() not in _SYSTEM_PROMPT_PROVIDERS
+            else f"in {system_prompt_file}" if system_prompt_file is not None
+            else "from --system-prompt" if system_prompt is not None else "in the profile"
+        ),
+        evaluation=eval_cfg,
+        answers_from=profile.cache_dir if profile and use_cache and not args.cache_dir else None,
+        key_from_profile=args.endpoint is None and not getattr(args, "api_key_env", None),
+        judge_from_profile=args.judge_endpoint is None and args.judge_api_key_env is None,
+    )
     if dry_run:
         print("Dry run summary:")
         print(f"Provider: {provider_name}")
@@ -2778,6 +2807,13 @@ def _handle_run(args: argparse.Namespace) -> int:
             )
             if high_side_note:
                 print(high_side_note)
+        for line in notice.lines():
+            print(line)
+        if notice.keys_to_confirm:
+            print(
+                "At a terminal, a real run asks first, because the profile sends a key to an address that isn't the "
+                f"provider's own: {'; '.join(notice.keys_to_confirm)}."
+            )
         print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
         return 0
 
@@ -2791,9 +2827,12 @@ def _handle_run(args: argparse.Namespace) -> int:
         if high_side_note:
             print(high_side_note, file=sys.stderr)
         return 2
-    # On standard error and before the first request, so nothing is spent before it was shown.
-    for line in ceiling.lines():
+    # On standard error and before the first request, so nothing is spent or sent before it was shown.
+    for line in [*ceiling.lines(), *(notice.lines() if notice.leaves_this_computer else notice.stored)]:
         print(line, file=sys.stderr, flush=True)
+    # A script goes on, because profiles like this worked in one before.
+    if not keys_may_go(notice.keys_to_confirm, "profile", yes=args.yes, scripts_too=False):
+        return 2
 
     if max_cost is not None:
         exec_cfg = replace(exec_cfg, max_cost=max_cost)

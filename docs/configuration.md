@@ -125,4 +125,7 @@ execution:
   max_retry_after_seconds: 30       # longest Retry-After wait honoured after HTTP 429
 ```
 
+Since v0.6.0, an `endpoint` in a profile needs its `api_key_env` beside it, unless it is the provider's own address
+or a server on your computer. Without it no key is sent there. See [which key goes where](providers.md#which-key-goes-where-v060).
+
 See [providers.md](providers.md) and [reliability.md](reliability.md).

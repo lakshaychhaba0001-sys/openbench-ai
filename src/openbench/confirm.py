@@ -12,6 +12,12 @@ if TYPE_CHECKING:
 YES_HELP = "v0.6.0: Don't ask \"Go on?\" when the cost isn't known."
 
 
+RUN_YES_HELP = (
+    "v0.6.0: don't ask \"Go on?\" when the profile sends a key to an address that isn't the provider's own. Only a "
+    "person at a terminal is asked."
+)
+
+
 def go_on(plan: PickPlan, *, yes: bool) -> bool:
     """Whether to start ``plan``. Asks only if someone could be surprised by the bill, or by where a key goes.
 

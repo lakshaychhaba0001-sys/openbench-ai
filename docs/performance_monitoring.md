@@ -112,6 +112,10 @@ Items: 20
 Repetitions: 1
 Total requests: 20
 Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions counted at max_tokens)
+What is sent:
+  the tasks in datasets/reasoning/sample.jsonl
+Who gets your tasks:
+  mock/m: the tasks, at this computer
 No model requests were made. Cached answers are not looked up, so the real number can be lower.
 ```
 
