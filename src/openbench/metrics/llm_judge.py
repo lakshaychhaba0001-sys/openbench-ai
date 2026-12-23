@@ -297,7 +297,8 @@ class LLMJudgeMetric(BaseMetric):
             pricing=self.pricing,
         )
         cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True)
-        outcome = ExecutionEngine(self.judge, config, cache).execute_dataset(dataset)
+        guard = self.spend_guard if self.spend_guard is not None and self.spend_guard.covers(self.pricing) else None
+        outcome = ExecutionEngine(self.judge, config, cache, spend_guard=guard).execute_dataset(dataset)
 
         raw = {item.id: item for item in outcome.response_set.responses}
         parsed = 0
@@ -312,7 +313,8 @@ class LLMJudgeMetric(BaseMetric):
             usage = item.token_usage if item is not None and item.token_usage else {}
             prompt_tokens_total += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens_total += int(usage.get("completion_tokens", 0) or 0)
-        if parsed == 0:
+        # A run that its cost limit stopped keeps its answers. They can be judged after a resume.
+        if parsed == 0 and outcome.stopped_by_limit is None:
             raise ConfigurationError(
                 f"llm_judge: the judge failed on all {planned} response(s) sent (failed requests or "
                 "replies that were not a single integer within the scale); no scores to report"

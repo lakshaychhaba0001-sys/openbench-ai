@@ -89,7 +89,7 @@ openbench runs resume grp_<id>
 - Missing repetition indices are created under the same group with their own seed and cache context.
 - Duplicate repetition indices in lineage stop the resume with an error, so the runs can be inspected first.
 
-Resumption restores the original metric options, normalization, exact record IDs, seeds and cache setting.
+Resumption restores the original metric options, normalization, exact record IDs, seeds and cache setting. A cost limit (`--max-cost`) holds for the whole group, so a group that it stopped needs a higher one: `openbench runs resume grp_<id> --max-cost LIMIT`.
 
 ## Inspecting and verifying
 

@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from openbench.adapters.base import reasoning_effort_of
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError, OpenBenchError
 from openbench.itemscores import (
@@ -40,6 +41,7 @@ from openbench.itemscores import (
     validate_cluster_by,
 )
 from openbench.judging import comparable_options
+from openbench.lineage import is_variant_name, variant_label
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reporting_v040 import fmt
 from openbench.security import redact_sensitive_data
@@ -73,7 +75,13 @@ SMALL_SAMPLE_THRESHOLDS = {
     "low_power_wide_intervals_below": 30,
     "few_discordant_pairs_below": 10,
 }
-GENERATION_KEYS = ("temperature", "top_p", "max_tokens", "stop_sequences", "stream", "extra_options")
+GENERATION_KEYS = (
+    "temperature", "top_p", "max_tokens", "reasoning_effort", "stop_sequences", "stream", "extra_options",
+)
+#: Stored settings that a report compares when two arms share a model (v0.6.0).
+COMPARED_SETTINGS = ("system_prompt", "temperature", "max_tokens", "top_p", "reasoning_effort")
+#: Settings that our own runs store only when they were set.
+_STORED_WHEN_SET = ("system_prompt", "reasoning_effort")
 EXPLORATORY_BANNER = "EXPLORATORY: inputs are incompatible for inferential comparison"
 EXPLORATORY_REASON_CODE = "exploratory_incompatible_inputs"
 INTERVAL_NOTE = (
@@ -142,11 +150,19 @@ class ComparisonArm:
             "model_provider": ev.model_provider,
         }
 
+    @property
+    def variant(self) -> str | None:
+        """The short name given to this arm's settings, for stored runs that have one (v0.6.0)."""
+        lineage = self.run_records[0].get("lineage") if self.run_records else None
+        name = (lineage or {}).get("variant")
+        return name if is_variant_name(name) else None
+
     def summary(self) -> dict[str, Any]:
         lineage = self.run_records[0].get("lineage") if self.run_records else None
         return {
             "arm_id": self.arm_id,
             "label": self.label,
+            **({"variant": self.variant} if self.variant else {}),
             "source": self.source,
             "repetitions": self.repetitions,
             **self.model_identity,
@@ -211,13 +227,65 @@ class ComparisonArm:
         paths = [str(Path(m.run_dir) / "evaluation.json") for m in members]
         return cls(
             arm_id=identifier,
-            label=evaluations[0].model_name,
+            label=variant_label(evaluations[0].model_name, members[0].variant),
             evaluations=evaluations,
             source=source,
             run_records=[m.to_dict() for m in members],
             source_paths=paths,
             input_sha256=[compute_file_sha256(p) for p in paths],
         )
+
+
+def _stored_setting(record: dict[str, Any], setting: str) -> tuple[bool, Any]:
+    """Return whether a run record tells this setting, and its value (``None``: not set)."""
+    stored = record.get("generation_configuration") or {}
+    if setting == "reasoning_effort":
+        value: Any = reasoning_effort_of(str(record.get("model_provider", "")), stored)
+    else:
+        value = stored.get(setting)
+    if value is None or value == "":
+        # Imported answers may have had a system prompt or an effort that nobody recorded.
+        return setting in _STORED_WHEN_SET and record.get("execution_origin") == "provider_executed", None
+    return True, value
+
+
+def settings_differences(arms: Sequence[ComparisonArm]) -> list[dict[str, Any]]:
+    """Compare the stored settings of arms that share a model (v0.6.0).
+
+    One entry for each model with two or more stored arms, if its settings differ or an arm has a
+    variant name. A system prompt is only said to differ: its text never enters a report.
+    """
+    groups: dict[str, list[ComparisonArm]] = {}
+    for arm in arms:
+        if arm.run_records:
+            groups.setdefault(json.dumps(arm.model_identity, sort_keys=True), []).append(arm)
+    entries = []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        differences: list[dict[str, Any]] = []
+        same: list[str] = []
+        not_stored: list[str] = []
+        for setting in COMPARED_SETTINGS:
+            known, values = zip(*(_stored_setting(a.run_records[0], setting) for a in members), strict=True)
+            if setting in _STORED_WHEN_SET and all(value is None for value in values):
+                continue
+            if not all(known):
+                not_stored.append(setting)
+            elif any(value != values[0] for value in values):
+                shown = {} if setting == "system_prompt" else {"values": list(values)}
+                differences.append({"setting": setting, **shown})
+            else:
+                same.append(setting)
+        if differences or any(a.variant for a in members):
+            entries.append({
+                "model_name": members[0].evaluations[0].model_name,
+                "arms": [a.arm_id for a in members],
+                "differences": differences,
+                "same": same,
+                "not_stored": not_stored,
+            })
+    return entries
 
 
 CONTINUOUS_EQUIVALENCE_METHODS = ("descriptive", "empirical_bernstein")
@@ -688,6 +756,9 @@ class PairedComparisonEngine:
                 parameters=policy.to_dict(), inputs=arm_inputs(arms), analysis_seed=policy.analysis_seed
             ),
         }
+        settings = settings_differences(arms)
+        if settings:
+            payload["settings_differences"] = settings
         if exploratory:
             payload["exploratory_reason"] = policy.exploratory_reason
         return PairedComparisonResult(payload)
