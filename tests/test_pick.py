@@ -24,7 +24,7 @@ from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.judging import with_judge
-from openbench.performance import estimate_local_tokens
+from openbench.performance import ceiling_tokens
 from openbench.pick import PickModel, choose_metric, plan_pick, run_pick
 
 TASKS = 8
@@ -179,14 +179,14 @@ def test_settings_reach_every_model_alike():
 def ceiling_by_hand(judge: bool = False) -> float:
     """8 tasks, one repetition, replies of at most 256 tokens and judge replies of at most 1024."""
     records = list(DatasetLoader.load("my_tasks"))
-    prompts = sum(estimate_local_tokens(r.prompt) for r in records)
+    prompts = sum(ceiling_tokens(r.prompt) for r in records)
     total = prompts / 1000 * (1.0 + 3.0) + 8 * 256 / 1000 * (2.0 + 4.0)
     if judge:
         evaluation = with_judge(EvaluationConfig(["checklist_solved"]), model="fake=judge")
         from openbench import Evaluator
 
         [metric] = Evaluator(config=evaluation).metrics
-        shell = sum(estimate_local_tokens(metric.checklist_judge.build_prompt(r, r.checklist, "")) for r in records)
+        shell = sum(ceiling_tokens(metric.checklist_judge.build_prompt(r, r.checklist, "")) for r in records)
         total += 2 * ((shell + 8 * 256) / 1000 * 5.0 + 8 * 1024 / 1000 * 6.0)
     return total
 
@@ -257,7 +257,7 @@ def test_a_system_prompt_is_in_the_ceiling():
                   EvaluationConfig(["accuracy"]), metric="accuracy").total
         for text in (None, "Answer in one word.")
     ]
-    assert totals[1] - totals[0] == pytest.approx(4 * estimate_local_tokens("Answer in one word."))
+    assert totals[1] - totals[0] == pytest.approx(4 * ceiling_tokens("Answer in one word."))
 
 
 @pytest.mark.parametrize("count, tasks, fewest", [(2, 5, 6), (3, 6, 7)])

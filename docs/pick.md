@@ -100,8 +100,8 @@ prices of 0. OpenBench has no prices built in.
 The limit is checked once, against the estimate, before the first request. It is not a guarantee:
 
 - Every reply is counted at its longest, so the real cost is usually lower.
-- Prompts are counted roughly, by their words. For languages written without spaces, such as Chinese
-  or Japanese, the count is much too low.
+- Prompts are counted roughly, by their words. Text with much code or many numbers can need twice as
+  many tokens or more ([how prompts are counted](performance_monitoring.md#1-give-the-prices-and-ask-for-the-ceiling)).
 - A request that fails is tried up to three times, and the estimate counts one. Some providers charge
   for failed requests.
 
