@@ -6,6 +6,7 @@ times.
 
 `openbench suite run` asks every model all of the tasks and says which one did better.
 `openbench suite report` writes the full report on the last run. It calls no model.
+`openbench suite check` fails when a model is worse than the one you use now, so a build can stop.
 
 To compare models just once, [`openbench pick`](pick.md) does the same without a file.
 
@@ -44,10 +45,11 @@ support/
 | `system_prompt_file` | no | A text file with a system prompt for every model |
 | `pricing_file` | no | [Your prices](performance_monitoring.md), with an entry for every model, and one for the judge if there is one |
 | `max_cost` | no | The most that one run may cost, for all models and the judge together. It needs prices |
-| `baseline` | no | The `id` of the model you use now |
+| `baseline` | for `suite check` | The `id` of the model you use now |
 
 Each model has an `id` (your short name for it), a `provider` and a `model`. It can also have a
-`model_version`, an `endpoint` and an `api_key_env`.
+`model_version`, an `endpoint` and an `api_key_env`. A model of the provider `mock` can have a
+`mock_error_rate` from 0 to 1, the share of answers it gets wrong, to try out a suite for free.
 
 - **Paths are read from the suite file's folder**, wherever you start the command.
 - **A key never goes in the file.** `api_key_env` holds the name of the environment variable that
@@ -98,6 +100,66 @@ current folder, so start both commands in the same place or give both the same `
 To add [people's marks](checking_the_judge.md), take the run IDs from the report and use
 `openbench verdict --review`.
 
+## Fail when a model got worse
+
+```bash
+openbench suite run support/support.json
+openbench suite check support/support.json
+```
+
+The check compares every other model of the last run with the `baseline`, and tells you in words
+what it found. It calls no model.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every candidate is better than the baseline, or no worse |
+| 1 | A candidate is worse |
+| 2 | It can't be checked: a wrong file, no run that matches, or missing answers |
+| 3 | Not settled yet: too few tasks to say either |
+
+`--not-settled ok` turns 3 into 0, and `--not-settled fail` turns it into 1. Missing answers never
+count as ok, because they could be the ones that a model gets wrong. A run is complete only if
+every model answered every task in every repetition.
+
+**What "worse" rests on.** Two questions are asked about each candidate:
+
+1. **Worse?** Look only at the tasks that exactly one of the two models solved. Did the baseline win
+   more of them than luck would explain? A model that does equally well is called worse at most 5%
+   of the time.
+2. **No worse?** Can a loss as large as your gap be ruled out? A model that really is worse by the
+   gap passes at most 5% of the time.
+
+A candidate passes on the second question, even if a smaller loss was found. If it doesn't pass and
+the first answer is yes, it is worse. If neither is answered, it isn't settled. Seeing no loss is
+not enough to pass: with ten tasks, even a much worse model can look the same. With several
+candidates, both questions are made stricter, so that these limits hold for all of them together.
+
+A task that the judge couldn't mark never helps a candidate to pass. It is counted there as a task
+that only the baseline solved.
+
+**How many tasks?** With 30 tasks and a gap of 10 points, a candidate passes only if it does exactly
+as well on every task. For models that disagree now and then, this is how often the check gives the
+right answer:
+
+| Tasks | Gap | They disagree on | An equal model passes | A model worse by the gap fails |
+| --- | --- | --- | --- | --- |
+| 40 | 20 points | 20% of tasks | 82% | 92% |
+| 60 | 10 points | 10% | 67% | 73% |
+| 100 | 10 points | 10% | 89% | 98% |
+| 100 | 10 points | 20% | 69% | 68% |
+
+In the other cases the result is mostly "not settled yet". Above 500 tasks, only a candidate that is
+better than the baseline can pass, because the second question can't be answered there.
+
+If you check at every push, each check is a new chance for luck. Up to one in 20 checks can fail
+although nothing got worse. Run it again on more tasks before you act on it, not on the same ones.
+
+### In GitHub Actions
+
+[`examples/github_actions/`](https://github.com/lakshaychhaba0001-sys/openbench-ai/tree/main/examples/github_actions)
+has a workflow to copy. It runs a suite, keeps the report and fails when the candidate is worse. It
+works as it is, with mock models and without any secret.
+
 ## Which runs belong to the suite
 
 Each run stores a link to its suite: the name, a **fingerprint** of the test and the time. The
@@ -137,4 +199,4 @@ print(" ".join(suite_report(test, manager)["sentences"]))
 
 `suite_runs(test, manager)` gives the run ID of each model in the last run (`arms`), the models that
 have none (`missing`) and the runs that don't match (`not_matching`). The JSON report has the same
-in its `suite` block.
+in its `suite` block. `suite_check(test, manager)` gives the result of the check as data.

@@ -785,7 +785,8 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     for model_id, arm in arms.items():
         failed = sum(int(record["failed_items"]) for record in arm.run_records)
         if failed:
-            problems.append(f"{model_id} is missing {failed} answers, because the requests failed")
+            what = "1 answer, because the request" if failed == 1 else f"{failed} answers, because the requests"
+            problems.append(f"{model_id} is missing {what} failed")
         elif any(record["status"] != "completed" for record in arm.run_records):
             problems.append(f"{model_id} has a run that didn't finish")
     warnings: list[dict[str, str]] = _suite_warnings(test, runs)

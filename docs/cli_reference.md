@@ -664,6 +664,17 @@ v0.6.0: Compare the models of the suite's last run. Calls no model.
 | `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
 | `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |
 
+## `openbench suite check`
+
+v0.6.0: Fail if a model of the last run is worse than the baseline. Calls no model.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `suite_file` | yes |  |  | v0.6.0: The suite file. It has to name a baseline. |
+| `--not-settled` |  |  | `ok`, `fail` | v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. Default: exit code 3. Missing answers never count as ok. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+| `--format` |  | `text` | `text`, `json` | v0.6.0: Output format. |
+
 ## `openbench verdict`
 
 v0.6.0: Say which model did better on your tasks, which are tied, or that it isn't settled yet.
