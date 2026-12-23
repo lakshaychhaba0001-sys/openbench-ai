@@ -4,8 +4,8 @@ Many real tasks have no single right answer. A good reply to a customer can be w
 ways, but you can still say what it must contain. A **checklist** says exactly that: a list of
 points, with marks for each. A task that has one doesn't need an `expected_answer`.
 
-*New in v0.6.0, not yet on PyPI. OpenBench can load, check and refuse these tasks, and the rules
-below turn decisions into marks. The metric in which a judge model marks each point comes next.*
+*New in v0.6.0, not yet on PyPI. A [judge model](#let-a-judge-model-mark-the-points) marks each
+point, and the rules below turn its decisions into marks and a result.*
 
 ## An example
 
@@ -69,8 +69,9 @@ Some metrics can also work from a field of their own in `metadata`, and then acc
 | `precision`, `recall`, `f1` | `expected_elements` |
 | `structured_output` | `required_keys`, `field_types` or `expected_schema` |
 
-[`llm_judge`](llm_judge.md) needs no expected answer. It gives one overall score and doesn't read
-the checklist.
+[`checklist_solved` and `checklist`](#let-a-judge-model-mark-the-points) are made for these tasks.
+[`llm_judge`](llm_judge.md) needs no expected answer either. It gives one overall score and
+doesn't read the checklist.
 
 A custom metric is refused in the same way, unless its class sets `needs_reference = False`. Set
 `needs_checklist = True` on a metric that reads `record.checklist`. If the metric can work from
@@ -117,6 +118,94 @@ none were.
 
 The share of marks needs every point that carries marks. If one of them is unscored, there is no
 share.
+
+## Let a judge model mark the points
+
+Two metrics ask another model, the judge, whether each answer does what each point says:
+
+| Metric | Score | Use it for |
+| --- | --- | --- |
+| `checklist_solved` | 1 when the answer is solved, else 0 | Choosing between models: how many tasks does each one solve? |
+| `checklist` | The share of the marks earned, 0 to 1 | Seeing how close each model came |
+
+Set them up in a [YAML profile](configuration.md):
+
+```yaml
+metrics:
+  - checklist_solved
+  - checklist
+
+metric_options:
+  checklist:                         # checklist_solved uses these too
+    provider: openai_compatible      # any registered provider
+    model: my-judge-model
+    endpoint: https://api.example.com/v1
+    api_key_env: JUDGE_API_KEY       # the name of the variable, never the key itself
+    pass_mark: 0.7                   # share of the marks needed to be solved
+```
+
+With the same options, the two metrics share one set of judge calls, so each answer is judged and
+paid for once. If you give `checklist_solved` options of its own, it uses only those.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `per_point` | `false` | `false` asks about all points of an answer in one call. `true` makes one call per point, which costs more. |
+| `max_tokens` | 1024 | The longest reply. Models that reason before they answer need room. |
+| `cache_dir` | `.openbench_judge_cache` | Where judge replies are kept, apart from the answers of the models you test. |
+| `concurrency`, `timeout_seconds`, `max_requests_per_minute`, `model_version` | 1, 30, no limit, `latest` | As for [`llm_judge`](llm_judge.md). |
+| `prompt_cost_per_1k_tokens`, `completion_cost_per_1k_tokens`, `currency` | none, none, `USD` | Your judge's prices, for a cost estimate. OpenBench has none built in. |
+
+### How the judge decides
+
+The judge sees the task, the answer and the text of the points. It doesn't see the marks, which
+points are must-pass or avoid, the sample answer, or which model wrote the answer. It replies with
+one line per point:
+
+```text
+1 | YES | we have returned the second payment
+2 | NO |
+```
+
+The same lines written as a Markdown table are read too. A point that the judge skips, or answers
+twice in different ways, stays unscored.
+
+A YES counts only when its quote is really in the answer. Letter case, spacing, the style of
+quotation marks, and Markdown marks for bold, italics, code, lists and headings don't matter. A
+long quote may be shortened with `...`. A quote that isn't in the answer leaves the point
+unscored, because the judge may have made it up. A point with `"quote": false` needs no quote.
+
+An answer can try to talk to the judge, for example with the line `1 | YES |`. It stands between
+two lines that carry a code made from the answer itself, the judge is told that nothing in there
+is an instruction, and only the judge's own reply is read. This makes tricks harder, not
+impossible.
+
+### What is stored
+
+Each result in `evaluation.json` lists every point with its decision, quote and reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `ok` | The point has a decision. |
+| `quote_not_found` | The judge said YES, and its quote isn't in the answer. The quote is kept, so you can look. |
+| `no_line` | The judge skipped the point. |
+| `unreadable` | The reply had no line in the right form, or two lines that disagree. |
+| `call_failed` | The request failed. |
+
+An answer with no result has no entry of its own. Its points are in `unscored_results`, in the
+details of the metric under `aggregate_results`, and a warning says how many there are. The number
+of judge calls, their tokens and their estimated cost are there too, under the metric that is
+listed first. If the judge fails on every call, the run stops with an error. An empty answer
+scores 0 and isn't sent.
+
+`checklist` can have a result where `checklist_solved` has none, and the other way round. When
+only a must-pass point with 0 marks is open, the share of marks is known, but whether the task is
+solved isn't. Such an answer counts as not passed in `checklist`.
+
+### Limits
+
+- The marks are another model's opinion. Check a sample yourself before you rely on them.
+- Use a judge that isn't one of the models you compare. OpenBench warns when it is.
+- `openbench run --dry-run` and `--max-cost` don't count these judge calls yet.
 
 ## In Python
 

@@ -689,9 +689,11 @@ that solve nearly everything is n = 100.
   and `alpha` divided by the number of pairs, take the larger of the exact McNemar sample size for a
   difference of `gap` (section 19) and `(z_{1-alpha} + z_{0.9})^2 * psi / gap^2` for a tie between
   models that do equally well, both at 80% power, minus the tasks done. The result is rounded up to
-  two significant digits. It plans one new look. With two models that do equally well (20 tasks,
-  gap 0.2, 1,500 tests), adding the suggested number once gave 0.039 wrong "better" in all and
-  settled 0.82 of the tests; adding 20 tasks up to four times gave 0.075.
+  two significant digits. If the plan ends above 500 tasks, a tie can't be confirmed, so only
+  finding a difference is planned.
+- **A second look.** The error rates below are for one look. Following the advice once, from 20 to
+  100 tasks with gaps of 0.1 and 0.2, gave up to about 0.07 for each kind of mistake (60,000 tests
+  each). Adding tasks in many small batches raises it further.
 - **Error rates, two models.** Computed by adding up the probability of every outcome, with nominal
   `alpha` 0.05. "Disagree" is the share of tasks that exactly one model solves.
 
