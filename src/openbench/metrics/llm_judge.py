@@ -105,6 +105,8 @@ class LLMJudgeMetric(BaseMetric):
         completion_cost_per_1k_tokens: float | None = None,
         currency: str = "USD",
         judge: Any = None,
+        price_source: str | None = None,
+        price_source_file: str | None = None,
     ) -> None:
         if parsing not in _PARSING_MODES:
             raise ConfigurationError(
@@ -147,7 +149,11 @@ class LLMJudgeMetric(BaseMetric):
             from openbench.performance import PricingConfig
 
             self.pricing = PricingConfig(
-                float(prompt_cost_per_1k_tokens), float(completion_cost_per_1k_tokens), currency
+                float(prompt_cost_per_1k_tokens),
+                float(completion_cost_per_1k_tokens),
+                currency,
+                source=price_source,
+                source_file=price_source_file,
             )
         if judge is not None:
             self.judge = judge

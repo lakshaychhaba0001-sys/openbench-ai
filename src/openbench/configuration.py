@@ -11,6 +11,7 @@ from openbench.dataset import ALLOWED_DIFFICULTIES
 from openbench.evaluator import DEFAULT_METRIC_NAMES, EvaluationConfig
 from openbench.exceptions import ConfigurationError
 from openbench.execution import ExecutionConfig, RetryPolicy
+from openbench.judging import with_profile_price_source
 from openbench.metrics import METRIC_REGISTRY
 from openbench.metrics.normalization import NormalizationConfig
 from openbench.performance import PricingConfig
@@ -497,7 +498,7 @@ class ProfileLoader:
             selected_ids=selected_ids,
             ids_file=ids_file,
             metrics=metrics,
-            metric_options=dict(metric_options),
+            metric_options=with_profile_price_source(metric_options),
             normalization=norm_cfg,
             strict_unknown_ids=strict_unknown_ids,
             record_history=record_history,

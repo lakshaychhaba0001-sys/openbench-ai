@@ -28,7 +28,7 @@ from openbench.judging import (
     with_judge,
 )
 from openbench.metrics.base import JudgeCallPlan
-from openbench.performance import PricingConfig, estimate_local_tokens
+from openbench.performance import PricingConfig, estimate_local_tokens, stored_price_source
 
 PLAIN = [
     {"id": "q1", "category": "math", "prompt": "one two three four five six seven eight nine ten", "expected_answer": "10"},
@@ -420,7 +420,10 @@ def test_flags_win_and_another_judge_does_not_inherit_prices_or_keys(tmp_path) -
     assert moved == {**own, "endpoint": "https://b.example.com/v1", "api_key_env": "B_KEY", "pass_mark": 0.9}
 
     prices = _json(tmp_path / "prices.json", {"judge-x": {**PRICES["judge-x"], "prompt_cost_per_1k_tokens": 7, "currency": "EUR"}})
-    assert options(pricing_file=prices) == {**own, "prompt_cost_per_1k_tokens": 7.0, "currency": "EUR"}
+    assert options(pricing_file=prices) == {
+        **own, "prompt_cost_per_1k_tokens": 7.0, "currency": "EUR",
+        "price_source": "pricing_file", "price_source_file": "prices.json",
+    }
     assert config.metric_options == {"checklist": own}  # the caller's configuration is not changed
 
 
@@ -460,6 +463,59 @@ def test_a_new_judge_price_does_not_make_runs_incomparable(tmp_path, capsys, cal
     assert main(command) == 0, capsys.readouterr().err
     assert comparable_options({"model": "j", "currency": "USD"}) == {"model": "j"}
     assert comparable_options(None) is None
+
+
+# -- where the judge's prices came from (#422) -------------------------------------------------
+
+
+def _judge_source(evaluation, metric: str) -> tuple[str | None, str | None]:
+    return stored_price_source(evaluation.aggregate_results[metric].details["judge_estimated_cost"])
+
+
+def test_a_judges_prices_record_where_they_came_from(tmp_path, capsys, calls) -> None:
+    manager = ExperimentManager(tmp_path / "runs")
+    (tmp_path / "folder").mkdir()
+    prices = _json(tmp_path / "folder" / "prices.json", PRICES)
+    # A source written in the profile itself is not believed.
+    options = _priced({"price_source": "cli_flags", "price_source_file": "invented.json"})
+    done: set[str] = set()
+    for metric, rows in (("llm_judge", PLAIN), ("checklist", CHECKED)):
+        profile = _profile(tmp_path, metrics=[metric], metric_options={metric: options})
+        seen = set()
+        # The cost flags are the model's own: they don't change where the judge's prices are from.
+        for extra, expected in (
+            ((), ("profile", None)),
+            (MODEL_PRICES, ("profile", None)),
+            (("--pricing-file", prices), ("pricing_file", "prices.json")),
+            ((*MODEL_PRICES, "--pricing-file", prices), ("pricing_file", "prices.json")),
+        ):
+            assert main(_run(tmp_path, rows, "--config", profile, *extra)) == 0
+            (run_id,) = {record.run_id for record in _stored(tmp_path)} - seen - done
+            seen.add(run_id)
+            assert _judge_source(manager.load_evaluation(run_id), metric) == expected
+        done |= seen
+    stored = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "runs").rglob("*") if p.is_file())
+    assert "invented.json" not in stored
+    assert str(tmp_path / "folder") not in stored
+
+
+def test_the_price_source_does_not_make_runs_incomparable(tmp_path, capsys, calls) -> None:
+    profile = _profile(tmp_path, metrics=["checklist_solved"], metric_options={"checklist_solved": _priced({})})
+    prices = _json(tmp_path / "prices.json", PRICES)
+    assert main(_run(tmp_path, CHECKED, "--config", profile, model="a")) == 0
+    assert main(_run(tmp_path, CHECKED, "--config", profile, "--pricing-file", prices)) == 0
+    runs = [record.run_id for record in _stored(tmp_path)]
+    command = ["analyze", "--runs", *runs, "--metric", "checklist_solved", "--experiments-dir", str(tmp_path / "runs")]
+    assert main(command) == 0, capsys.readouterr().err
+
+
+def test_a_resumed_run_keeps_the_source_of_the_judges_prices(tmp_path, capsys, calls, monkeypatch) -> None:
+    prices = _json(tmp_path / "prices.json", PRICES)
+    run_id = _partial_run(tmp_path, calls, monkeypatch, "--pricing-file", prices)
+    assert main(["runs", "resume", run_id, "--experiments-dir", str(tmp_path / "runs"),
+                 "--cache-dir", str(tmp_path / "cache"), "--judge-api-key-env", "JUDGE_KEY"]) == 0
+    evaluation = ExperimentManager(tmp_path / "runs").load_evaluation(run_id)
+    assert _judge_source(evaluation, "checklist_solved") == ("pricing_file", "prices.json")
 
 
 def test_plan_of_llm_judge_is_never_below_what_the_run_does(tmp_path, capsys, calls) -> None:
