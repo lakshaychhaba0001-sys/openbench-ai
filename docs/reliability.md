@@ -33,6 +33,8 @@ Every failed request is classified into one of five diagnostic categories in `pe
 
 ## 3. Interrupted Run Recovery (`openbench runs resume`)
 
+**Ctrl+C keeps what was answered (v0.6.0).** Press it once during `run`, `pick`, `suite run` or `runs resume`. No more requests are sent, the answers on their way are waited for, and the run is stored. Two lines say how many answers are stored and which command goes on. The exit code is 130. A second Ctrl+C doesn't wait. Before v0.6.0, Ctrl+C stored nothing.
+
 If an execution run is interrupted or experiences partial provider failures (`status = "partial"`):
 - Completed responses are saved in `experiments/run_<id>/responses.json`.
 - Running `openbench runs resume run_<id>` reloads all previously completed items and dispatches only the remaining failed/missing dataset records.

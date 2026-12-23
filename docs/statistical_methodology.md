@@ -943,3 +943,55 @@ the range.
 one extra round, a wrong result came up to about 7% of the time in simulations, and with five
 evenly spaced tests a wrong "better" up to 12%. Planned looks are the safe way to do this. They
 have to be planned from the start: a test that was already looked at can't be turned into one.
+
+## 25. Worse than the baseline? (`openbench.gate`, v0.6.0)
+
+`openbench suite check` compares each candidate with one baseline. It asks two one-sided questions.
+
+- **Input.** As in section 23: one binary outcome per task and model.
+- **Worse.** One-sided exact McNemar test: with `m` tasks that exactly one of the two solved, the
+  p-value is `P(X >= only_baseline)` for `X ~ Binomial(m, 1/2)`. *Exact* when the two models are
+  interchangeable on every task they disagree on.
+- **Not worse by the gap or more** (`no_worse`). The lower half of the exact unconditional score TOST (section 8): the null hypothesis
+  is that the candidate's solved rate is lower by the gap or more. *Exact* (conservative) when tasks
+  are independent draws from a larger set of similar tasks and the gap was fixed beforehand. It
+  covers up to 500 tasks. Above that it isn't run, and a candidate passes only when the one-sided
+  McNemar test in the other direction shows that it is better.
+- **Several candidates.** Each question is one Holm family over all candidates of the suite, also
+  those without answers. The questions are not adjusted for each other: the limit of `alpha` holds
+  for wrongly failing and for wrongly passing separately.
+- **Order.** Better, or not worse by the gap, passes, even when a real loss smaller than the gap was found;
+  otherwise worse; otherwise not settled. The absence of a significant loss never passes.
+- **Tasks without a result.** Every answer has to hold however they come out, as in section 23.
+  "Better" and "not worse" are tested on the worst case for the candidate, and "worse" on the best.
+  So `suite check` can pass with missing marks. It never passes with missing answers. With
+  repetitions, a task has no result when a missing mark could change its majority.
+- **Agreement with the verdict.** For two models, a tie or a win in section 23 also passes here, and
+  a win of the baseline there is "worse" here. The one-sided questions settle more often, so a
+  result that is open there can be settled here.
+- **More tasks.** *Approximate:* `(z_{1-alpha/k} + z_{0.8})^2 * psi / gap^2` tasks for `k` candidates,
+  with `psi` as in section 23, for 80% power when the candidate does equally well.
+- **Error rates, one candidate.** Computed by adding up the probability of every outcome, with nominal
+  `alpha` 0.05. "Disagree" is the share of tasks that exactly one model solves.
+
+| Tasks | Gap | Disagree | Equal, called worse | Worse by the gap, passes | Equal, passes | Worse by the gap, called worse |
+| --- | --- | --- | --- | --- | --- | --- |
+| 20 | 0.2 | 0.2 / 0.3 / 0.5 | 0.009 / 0.016 / 0.023 | 0.012 / 0.027 / 0.034 | 0.46 / 0.37 / 0.29 | 0.37 / 0.31 / 0.23 |
+| 40 | 0.2 | 0.2 / 0.3 / 0.5 | 0.020 / 0.027 / 0.033 | 0.028 / 0.039 / 0.044 | 0.82 / 0.70 / 0.54 | 0.92 / 0.69 / 0.49 |
+| 60 | 0.1 | 0.1 / 0.2 / 0.3 | 0.016 / 0.027 / 0.032 | 0.014 / 0.042 / 0.044 | 0.67 / 0.49 / 0.38 | 0.73 / 0.43 / 0.33 |
+| 100 | 0.1 | 0.1 / 0.2 / 0.3 | 0.023 / 0.032 / 0.035 | 0.024 / 0.047 / 0.047 | 0.89 / 0.69 / 0.56 | 0.98 / 0.68 / 0.52 |
+
+- **Error rates, three candidates.** 4,000 invented tests per row, half of the tasks easy (solved 90%
+  of the time) and half harder (60%). A mistake about any candidate counts.
+
+| Tasks | Gap | Candidates | Some equal one called worse | Some worse one passes |
+| --- | --- | --- | --- | --- |
+| 40 | 0.2 | all equal | 0.018 | - |
+| 40 | 0.2 | all worse by the gap | - | 0.032 |
+| 100 | 0.1 | all equal | 0.027 | - |
+| 100 | 0.1 | all worse by the gap | - | 0.034 |
+| 100 | 0.1 | one equal, two worse by the gap | 0.029 | 0.035 |
+
+- **Repeated checks.** These rates are for one check. A check at every push gives luck a new chance
+  each time.
+- **Check.** `tests/reference/test_gate_calibration.py` repeats these with `OPENBENCH_RUN_SLOW=1`.

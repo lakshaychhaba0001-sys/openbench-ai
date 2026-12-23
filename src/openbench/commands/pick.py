@@ -245,7 +245,11 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
     from openbench.evaluator import EvaluationConfig
     from openbench.exceptions import ConfigurationError
     from openbench.execution import ExecutionConfig
-    from openbench.judging import judge_metrics, judge_options, with_judge
+    from openbench.judging import (
+        judge_metrics,
+        judge_options,
+        with_judge,
+    )
     from openbench.pick import choose_metric, plan_pick
 
     dataset = DatasetLoader.load(args.tasks)
@@ -362,12 +366,32 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
     return lines
 
 
+def _how_to_go_on(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
+    """After Ctrl+C: what is stored, and what to type to go on."""
+    from openbench.shell import command_line
+
+    lines = [f"Stopped. What is stored: {', '.join(f'{run.label} ({run.how_far})' for run in result.runs)}."]
+    part = next((run for run in result.runs if run.identifier and run.answered and not run.is_complete), None)
+    if part is not None and (args.fresh or plan.repetitions > 1):
+        # The cache has no use for these answers, so the stopped run itself has to be finished.
+        folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
+        resume = command_line(["openbench", "runs", "resume", str(part.identifier), *folder])
+        same = "the same command without --fresh" if args.fresh else "the same command"
+        lines.append(f"To go on without paying for them again: {resume}, and then {same}")
+    elif args.fresh:
+        lines.append("To go on without paying for them again, use the same command without --fresh.")
+    else:
+        lines.append("To go on without paying for them again, use the same command.")
+    return lines
+
+
 def handle(args: argparse.Namespace) -> int:
     from openbench.cache import ResponseCache
     from openbench.cli import _format_from_output_extension
     from openbench.confirm import go_on
     from openbench.exceptions import OpenBenchError
     from openbench.experiments import ExperimentManager
+    from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
     from openbench.output_file import check_output, write_or_print
     from openbench.pick import refused_keys, run_pick
     from openbench.report_verdict import FORMATS, render_verdict
@@ -416,7 +440,12 @@ def handle(args: argparse.Namespace) -> int:
         print("No task was sent.", file=sys.stderr)
         return 2
 
-    result = run_pick(plan, manager, cache=cache, on_progress=_tell)
+    with finish_on_ctrl_c():
+        result = run_pick(plan, manager, cache=cache, on_progress=_tell)
+    if result.interrupted:
+        for line in _how_to_go_on(args, plan, result):
+            _tell(line)
+        return EXIT_CODE
     for line in _summary(args, plan, result):
         _tell(line)
     if result.report is not None:
