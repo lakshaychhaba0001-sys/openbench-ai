@@ -101,6 +101,10 @@ def token_source_of(token_usage: dict[str, Any] | None, token_source: str | None
     return "locally_estimated" if token_source == "locally_estimated" else "provider_reported"
 
 
+#: Where the prices of a run can come from (v0.6.0).
+PRICE_SOURCES = ("cli_flags", "pricing_file", "profile")
+
+
 @dataclass(frozen=True)
 class PricingConfig:
     """Optional user-supplied pricing configuration for estimated token cost calculation.
@@ -108,15 +112,35 @@ class PricingConfig:
     Transparency Guarantee:
     OpenBench AI NEVER hardcodes claims about current commercial provider prices.
     Cost estimation is computed ONLY when the caller explicitly provides `PricingConfig`.
+
+    ``source`` (one of ``PRICE_SOURCES``) and ``source_file`` say where the prices came from
+    (v0.6.0). They travel with the prices into every cost estimate. They aren't part of the
+    prices: two configurations with the same rates are equal, and ``to_dict`` holds the rates only.
     """
 
     prompt_cost_per_1k_tokens: float
     completion_cost_per_1k_tokens: float
     currency: str = "USD"
+    source: str | None = field(default=None, compare=False)
+    #: Name of the pricing file, without its folder.
+    source_file: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.prompt_cost_per_1k_tokens < 0 or self.completion_cost_per_1k_tokens < 0:
             raise ConfigurationError("Token pricing rates must be non-negative")
+        if self.source is not None and self.source not in PRICE_SOURCES:
+            raise ConfigurationError(
+                f"Unknown price source {self.source!r}; choose from {', '.join(PRICE_SOURCES)}"
+            )
+
+    def source_fields(self) -> dict[str, str]:
+        """``price_source`` and ``price_source_file`` as stored in a run; empty when not known."""
+        if self.source is None:
+            return {}
+        fields = {"price_source": self.source}
+        if self.source_file is not None:
+            fields["price_source_file"] = self.source_file
+        return fields
 
     def estimate_cost(self, prompt_tokens: int, completion_tokens: int) -> dict[str, Any]:
         prompt_cost = (prompt_tokens / 1000.0) * self.prompt_cost_per_1k_tokens
@@ -129,6 +153,7 @@ class PricingConfig:
             "estimated_completion_cost": round(completion_cost, 6),
             "estimated_total_cost": round(prompt_cost + completion_cost, 6),
             "note": "Estimated cost calculated using user-supplied pricing rates; not a provider invoice.",
+            **self.source_fields(),
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -256,6 +281,8 @@ def _pricing_entry_config(pricing_path: Path, model: str, entry: Any) -> Pricing
         prompt_cost_per_1k_tokens=rates["prompt_cost_per_1k_tokens"],
         completion_cost_per_1k_tokens=rates["completion_cost_per_1k_tokens"],
         currency=currency.strip(),
+        source="pricing_file",
+        source_file=pricing_path.name,
     )
 
 
@@ -624,6 +651,59 @@ def extract_run_latency_and_cost_per_item(
         "p95_latency_text": p95_text,
         "cost_per_item_text": cost_text,
     }
+
+
+def stored_price_source(data: Any) -> tuple[str | None, str | None]:
+    """Return ``(source, file name)`` stored in a cost block or execution configuration (v0.6.0).
+
+    Both are ``None`` for data stored before the source was recorded, or with an unknown source.
+    """
+    source = data.get("price_source") if isinstance(data, dict) else None
+    if source not in PRICE_SOURCES:
+        return None, None
+    name = data.get("price_source_file")
+    return source, name if isinstance(name, str) and name else None
+
+
+def price_source_columns(perf: Any) -> dict[str, str | None]:
+    """``price_source`` and ``price_source_file`` of a stored run, for JSON and CSV reports.
+
+    The source is ``None`` when the run has no cost estimate, and ``"not_recorded"`` when it has
+    one that was stored before the source was recorded.
+    """
+    cost = perf.get("estimated_cost") if isinstance(perf, dict) else None
+    if not isinstance(cost, dict) or cost.get("estimated_total_cost") is None:
+        return {"price_source": None, "price_source_file": None}
+    source, name = stored_price_source(cost)
+    return {"price_source": source or "not_recorded", "price_source_file": name}
+
+
+def format_cost_origin(perf: Any) -> str:
+    """Say in words where a stored run's prices and token counts came from (v0.6.0).
+
+    For example ``prices from prices.json; tokens reported by the provider``. Empty when the run
+    has no cost estimate.
+    """
+    columns = price_source_columns(perf)
+    source, name = columns["price_source"], columns["price_source_file"]
+    if source is None:
+        return ""
+    if source == "pricing_file" and name:
+        # A file name can hold line breaks and other control characters; a report line can't.
+        prices = "prices from " + "".join(c if c.isprintable() else "?" for c in name)
+    else:
+        prices = {
+            "pricing_file": "prices from a pricing file",
+            "cli_flags": "prices from the command line",
+            "profile": "prices from the profile",
+            "not_recorded": "prices from: not recorded",
+        }[source]
+    tokens = {
+        "provider_reported": "; tokens reported by the provider",
+        "locally_estimated": "; tokens estimated locally",
+        "mixed_provider_and_estimated": "; some tokens estimated locally",
+    }.get(str(perf["estimated_cost"].get("token_source")), "")
+    return prices + tokens
 
 
 def format_performance_lines(perf: Any) -> tuple[str, str]:

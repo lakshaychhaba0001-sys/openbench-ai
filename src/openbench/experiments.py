@@ -57,6 +57,7 @@ from openbench.performance import (
     PerformanceReport,
     PricingConfig,
     RequestTelemetry,
+    stored_price_source,
     token_source_of,
 )
 from openbench.reporting import ReportGenerator
@@ -1578,6 +1579,7 @@ def execution_config_from_record(
     raw = rec.execution_configuration or {}
     retry_raw = raw.get("retry_policy") or {}
     pricing_raw = raw.get("pricing")
+    price_source, price_source_file = stored_price_source(raw)
     rate_raw = raw.get("max_requests_per_minute")
     try:
         pricing = (
@@ -1585,6 +1587,8 @@ def execution_config_from_record(
                 prompt_cost_per_1k_tokens=float(pricing_raw["prompt_cost_per_1k_tokens"]),
                 completion_cost_per_1k_tokens=float(pricing_raw["completion_cost_per_1k_tokens"]),
                 currency=str(pricing_raw.get("currency") or "USD"),
+                source=price_source,
+                source_file=price_source_file,
             )
             if isinstance(pricing_raw, dict)
             else None
