@@ -17,15 +17,23 @@ a judge is good or bad.
 
 ## How many answers to mark
 
-**Draw 50 tasks at random, and mark every model's answer to each of them.** With two models that
-is 100 answers. Decide the number before you start.
+**Mark 50 tasks if you have up to 200, 100 for up to 500, 150 for 1,000, and at least 300 for 5,000.**
+Draw them at random, and mark every model's answer to each. With two models and 50 tasks, that is
+100 answers. Decide the number before you start.
 
-| Your situation | Tasks to mark |
+| Tasks in your test | Tasks to mark |
 | --- | --- |
-| Most tests | 50 |
-| Models that solve nearly everything (about 85% or more) | 100 |
-| Many more tasks than you mark (1,000, say) | 100 |
-| You only want to spot a big problem | 30, but read the range as a rough guide |
+| up to 50 | all of them |
+| up to 200 | 50 |
+| up to 500 | 100 |
+| up to 1,000 | 150 |
+| more | at least 300 |
+
+In Python, `recommended_marked_tasks(total)` gives this number.
+
+With fewer, trust the difference between models more than each model's own rate, and read both as
+rough. **With fewer than 20, OpenBench doesn't say how sure a result is**, because the intervals are
+far too narrow then.
 
 Four rules matter more than the number:
 
@@ -110,7 +118,7 @@ for sentence in result["sentences"]:
     print(sentence)
 ```
 
-Four tasks are far too few, and the result says so in `result["warnings"]`. With several people, give
+Two marked tasks are far too few, and the result says so. With several people, give
 each task the average of their results. `judge_check` takes one `PointMark` for each checklist point
 of each answer.
 
@@ -130,37 +138,32 @@ The old ones helped you to choose the change, so they would make the new judge l
 
 ## How far to rely on the intervals
 
-A 95% interval should hold the true value 95 times in 100. We tried it on made-up tests where the
-truth is known: 2,000 tries for each line, with the passing range set to 93% to 97% beforehand. Each
-cell gives the results for model A, model B and the difference between them.
+A 95% interval should hold the true value 95 times in 100. We tried it on invented tests where the
+truth is known. A set-up is one kind of judge (careful, too kind to one model, too strict with one)
+with models that solve from 10% to 95% of the tasks. Each was tried 2,000 times, and passes if the
+intervals hold the truth in 93% to 97% of tries. The last two columns show the worst set-up.
 
-| Invented test | All tasks | Marked | Interval holds the truth: A / B / difference | Passes |
+| All tasks | Marked | Passes (93% to 97%) | Lowest, one model | Lowest, difference |
 | --- | --- | --- | --- | --- |
-| Judge far too kind to B (both models solve 60%) | 200 | 30 | 94.5% / 93.3% / 93.9% | yes |
-| Judge far too kind to B (both models solve 60%) | 200 | 50 | 94.5% / 94.0% / 94.7% | yes |
-| Judge far too kind to B (both models solve 60%) | 200 | 100 | 95.6% / 95.2% / 95.3% | yes |
-| Judge somewhat too kind to B (70% and 60%) | 200 | 30 | 92.8% / 92.8% / 94.7% | **no** |
-| Judge somewhat too kind to B (70% and 60%) | 200 | 50 | 94.5% / 95.6% / 94.8% | yes |
-| Judge somewhat too kind to B (70% and 60%) | 200 | 100 | 95.7% / 95.2% / 95.4% | yes |
-| Careful judge, equally strict (70% and 60%) | 200 | 30 | 93.8% / 93.8% / 93.0% | yes |
-| Careful judge, equally strict (70% and 60%) | 200 | 50 | 95.1% / 95.1% / 95.3% | yes |
-| Careful judge, equally strict (70% and 60%) | 200 | 100 | 95.0% / 96.2% / 95.8% | yes |
-| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 30 | 91.7% / 89.0% / 92.2% | **no** |
-| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 50 | 94.6% / 94.5% / 94.5% | yes |
-| Models that solve nearly everything (90% and 85%), judge too kind to B | 200 | 100 | 95.3% / 95.1% / 95.3% | yes |
-| The same, with many tasks | 1,000 | 50 | 89.2% / 92.3% / 92.8% | **no** |
-| The same, with many tasks | 1,000 | 100 | 93.7% / 93.5% / 93.7% | yes |
+| 100 | 50 | 15 of 15 | 94.2% | 93.7% |
+| 200 | 30 | 16 of 40 | 87.0% | 91.3% |
+| 200 | **50** | **40 of 40** | 93.4% | 93.4% |
+| 200 | 100 | 40 of 40 | 93.8% | 93.8% |
+| 500 | 50 | 4 of 15 | 85.0% | 92.0% |
+| 500 | **100** | **15 of 15** | 93.1% | 93.8% |
+| 1,000 | 50 | 2 of 40 | 77.0% | 90.7% |
+| 1,000 | 100 | 35 of 40 | 90.6% | 93.2% |
+| 1,000 | **150** | **15 of 15** | 93.3% | 93.2% |
+| 5,000 | 100 | 2 of 15 | 72.2% | 90.5% |
+| 5,000 | **300** | 14 of 15 | 91.5% | 93.0% |
 
-- **The correction is right on average in every line.** In the first test the judge put model B 14 points
-  ahead of an equally good model A. After the correction, the average lead was between -0.1 and 0.2
-  points.
-- **30 marked tasks are not always enough.** They passed in two tests, one of them only just, and fell
-  short in the other two. The interval then holds the truth about 9 times in 10, not 95 in 100.
-- **50 marked tasks passed with 200 tasks in all, and 100 passed everywhere.** With 1,000 tasks, 50 fell
-  short, because the marked tasks then decide nearly all of the uncertainty.
-- **What counts is how often the judge and people differ on the marked tasks.** With fewer than about five
-  differences for a model, its interval can be too narrow. OpenBench warns you when that happens. This
-  is why models that solve nearly everything need more marked tasks.
+- **The correction is right on average everywhere.** In one invented test the judge put a model 14
+  points ahead of an equally good one. After the correction, nothing was left of that lead on average.
+- **With the numbers advised above, the 95% interval held the truth in about 93% to 97% of invented
+  tests.** For 5,000 tasks, one set-up in 15 fell short.
+- **With fewer, a single model's rate suffers most.** The difference between two models holds up better.
+- **What breaks the interval is too few differences** between the judge and people on the marked tasks.
+  OpenBench also warns you when there are fewer than five for a model.
 
 What the correction can't do:
 

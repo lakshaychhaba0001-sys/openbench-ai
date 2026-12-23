@@ -614,9 +614,43 @@ people's result P (averaged over people) on n of them:
   `1 - 0.05^(1/n)`. With 1 to 4 differences, there is a warning that the interval may be too
   narrow.
 
-**Calibration.** `tests/reference/test_judge_correction_calibration.py`: 2,000 simulated tests per
-row, two models, 95% intervals from 1,000 resamples. The rule, fixed in advance: an interval passes
-if it holds the true value in 93% to 97% of tries.
+**Few marked tasks.** Below 20, the texts of both functions make no claim about how sure a direction
+is. With two equally good models, a judge kind to one and 200 tasks, "more than chance" would have
+been wrong in 67% of tests with 2 marked tasks, 37% with 5, 16% with 10 and 8% with 20, instead of 5%.
+A judge that marks like one more person would have been called different in 14.5% of tests with
+5 tasks and 10% with 10. The interval and `order_changed` are still in the result, with a warning.
+
+**How many to mark.** `recommended_marked_tasks(total)`: 50 for up to 200 tasks, 100 for up to 500,
+150 for up to 1,000 and 300 above that. Each group gets the number that held up at its largest size.
+Above 5,000 tasks nothing was simulated.
+
+**Calibration.** The rule, fixed in advance: a 95% interval passes if it holds the true value in 93% to
+97% of 2,000 simulated tests, for each of two models and for their difference. A separate
+implementation tried 375 set-ups: five kinds of judge (careful, very careful, somewhat or far too kind
+to one model, too strict with one), solved rates from 10% to 95%, 100 to 5,000 tasks and 30 to 300 marked.
+The main sizes:
+
+| All tasks | Marked | Passes (93% to 97%) | Lowest, one model | Lowest, difference |
+| --- | --- | --- | --- | --- |
+| 100 | 50 | 15 of 15 | 94.2% | 93.7% |
+| 200 | 30 | 16 of 40 | 87.0% | 91.3% |
+| 200 | **50** | **40 of 40** | 93.4% | 93.4% |
+| 200 | 100 | 40 of 40 | 93.8% | 93.8% |
+| 500 | 50 | 4 of 15 | 85.0% | 92.0% |
+| 500 | **100** | **15 of 15** | 93.1% | 93.8% |
+| 1,000 | 50 | 2 of 40 | 77.0% | 90.7% |
+| 1,000 | 100 | 35 of 40 | 90.6% | 93.2% |
+| 1,000 | **150** | **15 of 15** | 93.3% | 93.2% |
+| 5,000 | 100 | 2 of 15 | 72.2% | 90.5% |
+| 5,000 | **300** | 14 of 15 | 91.5% | 93.0% |
+
+The cause of the shortfalls is few differences between people and the judge, while the unmarked tasks
+add almost no uncertainty of their own: the bootstrap distribution is then lumpy and skewed. The
+corrected difference was right on average everywhere, within 0.6 points, which is simulation noise.
+
+A smaller grid is part of the test suite, `tests/reference/test_judge_correction_calibration.py`, and
+runs the library's own function with 1,000 resamples. Its settings were chosen after trial runs, so that
+they include cases that fall short:
 
 | Invented test | All tasks | Marked | Interval holds the truth: A / B / difference | Passes |
 | --- | --- | --- | --- | --- |
@@ -635,14 +669,8 @@ if it holds the true value in 93% to 97% of tries.
 | The same, with many tasks | 1,000 | 50 | 89.2% / 92.3% / 92.8% | **no** |
 | The same, with many tasks | 1,000 | 100 | 93.7% / 93.5% / 93.7% | yes |
 
-In every row the average corrected difference is within 0.2 points of the true one; the judge's own
-difference is off by 14 points in the first setting. With n = 30 the interval falls short in two of
-four settings, down to 89.0%. n = 50 passes in all four with N = 200 and falls short with N = 1,000, down to
-89.2%. n = 100 passes everywhere. The cause is few differences between people and the judge: with an
-expected count below about 5, the bootstrap distribution is lumpy and skewed. The settings were
-chosen after smaller trial runs, so that they include cases that fall short. In one of those runs
-the interval for the model at 85% held the truth in 92.6% of tries with n = 50, so the advice for models
-that solve nearly everything is n = 100.
+In every row the average corrected difference is within 0.2 points of the true one. The judge's own
+difference is off by 14 points in the first setting.
 
 ## 22. Bounded equivalence test for continuous metrics (v0.5.0, opt-in)
 
