@@ -15,6 +15,7 @@ The Promptfoo reader follows Promptfoo's own documentation, as described in
 from __future__ import annotations
 
 import csv
+import difflib
 import hashlib
 import io
 import json
@@ -49,8 +50,12 @@ UNSPECIFIED = "unspecified"
 
 #: Columns that are looked for when none is named. Two of one kind in a file are refused.
 ID_FIELDS = ("task_id", "id")
+QUESTION_FIELDS = ("question", "prompt")
 MODEL_FIELDS = ("model", "model_name")
 ANSWER_FIELDS = ("answer", "response", "output")
+
+#: How .xlsx, .numbers and other zip files start, and old .xls files.
+_NOT_TEXT = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0")
 
 _MAX_SHOWN = 5
 #: Promptfoo's prompt IDs are long hashes. This many characters are shown and enough to name one.
@@ -69,6 +74,8 @@ class _Row:
     task_id: str | None
     #: What to call the row's task in a message when ``task_id`` is ``None``.
     named: str = ""
+    #: The ID that the row gives, also when no task has it.
+    raw_id: str = ""
     #: Texts that should hold the task's prompt, if the file has any.
     prompts: tuple[str, ...] = ()
     #: Which of the file's prompts was used, as it can be given to ``--prompt`` (Promptfoo only).
@@ -85,6 +92,8 @@ class ImportedAnswers:
     """The answers of one file: one response set per model, in the order of the file."""
 
     response_sets: list[ModelResponseSet]
+    #: How the answers found their tasks, in words, such as "the column 'Question'".
+    matched_by: str
     #: What was left out or looks odd, in words.
     notes: list[str] = field(default_factory=list)
 
@@ -102,6 +111,20 @@ def _listed(values: Iterable[str]) -> str:
 
 def _squeezed(text: str) -> str:
     return " ".join(text.split())
+
+
+def _text_key(text: str) -> str:
+    """Two texts with the same key are the same question: spaces, line breaks and capitals don't count."""
+    return _squeezed(text).casefold()
+
+
+def _by_prompt(known: dict[str, str]) -> dict[str, str | None]:
+    """Each prompt and the task that has it. ``None`` when two tasks do: then it's unclear which."""
+    tasks: dict[str, str | None] = {}
+    for task_id, prompt in known.items():
+        key = _text_key(prompt)
+        tasks[key] = None if key in tasks else task_id
+    return tasks
 
 
 class _Problems:
@@ -137,6 +160,11 @@ def _read_bytes(path: Path) -> bytes:
         raise ResponseValidationError(f"{path} is larger than {MAX_IMPORT_BYTES // (1024 * 1024)} MB")
     if not data.strip():
         raise ResponseValidationError(f"{path} is empty")
+    if data.startswith(_NOT_TEXT):
+        raise ResponseValidationError(
+            f"{path.name} is an Excel, Numbers or zip file, and OpenBench reads text. Open it in your spreadsheet "
+            'program, save it as CSV (in Excel: "CSV UTF-8") and import that file.'
+        )
     return data
 
 
@@ -175,17 +203,18 @@ def _json_lines(text: str, problems: _Problems) -> Iterator[tuple[str, dict[str,
         yield where, row
 
 
-def _delimiter(text: str, id_field: str | None) -> str:
-    """The mark between the cells: the one with which the header has the column of task IDs."""
+def _delimiter(text: str, given: Sequence[str]) -> str:
+    """The mark between the cells: the one with which the header has the columns that are read."""
     header = io.StringIO(text.lstrip("\r\n"), newline="").readline().rstrip("\r\n")
-    for mark in ",;\t":
-        cells = [cell.strip() for cell in next(csv.reader([header], delimiter=mark), [])]
-        if id_field in cells if id_field is not None else any(_field_key(cell) in ID_FIELDS for cell in cells):
+    split = {mark: next(csv.reader([header], delimiter=mark), []) for mark in ",;\t"}
+    for mark, cells in split.items():
+        keys = {_field_key(cell) for cell in cells}
+        if keys.issuperset(map(_field_key, given)) if given else keys & {*ID_FIELDS, *QUESTION_FIELDS}:
             return mark
-    return ","
+    return max(split, key=lambda mark: len(split[mark]))
 
 
-def _csv_rows(text: str, path: Path, id_field: str | None) -> tuple[list[str], list[tuple[str, dict[str, Any]]]]:
+def _csv_rows(text: str, path: Path, given: Sequence[str]) -> tuple[list[str], list[tuple[str, dict[str, Any]]]]:
     """Return the header and the rows. Commas, semicolons and tabs are told apart by the header."""
     rows: list[tuple[str, dict[str, Any]]] = []
     problems = _Problems(path)
@@ -195,7 +224,7 @@ def _csv_rows(text: str, path: Path, id_field: str | None) -> tuple[list[str], l
         header: list[str] = []
         start = 1
         try:
-            delimiter = _delimiter(text, id_field)
+            delimiter = _delimiter(text, given)
             reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
             for cells in reader:
                 where, start = f"line {start}", reader.line_num + 1
@@ -227,7 +256,9 @@ def _pick_field(
 ) -> str | None:
     """The column to read, ``None`` if there is none, or an error if it isn't clear which."""
     if given is not None:
-        found = [name for name in names if name == given]
+        found = [name for name in names if name == given.strip()] or [
+            name for name in names if _field_key(name) == _field_key(given)
+        ]
         if not found:
             raise ResponseValidationError(
                 f"{path.name} has no column {_shown(given)}. It has: {_listed(map(_shown, names))}"
@@ -265,6 +296,32 @@ def _model_problem(name: Any) -> str | None:
     return None
 
 
+def _answer_columns(
+    path: Path, names: Sequence[str], answer_fields: Sequence[str]
+) -> list[str]:
+    """The columns with answers. Several are one for each model."""
+    if len(answer_fields) > 1:
+        columns = [_pick_field(names, given, (), "--answer-field", "the answer", path) or "" for given in answer_fields]
+        if len(set(columns)) < len(columns):
+            raise ConfigurationError("--answer-field names a column twice")
+        return columns
+    given = answer_fields[0] if answer_fields else None
+    column = _pick_field(names, given, ANSWER_FIELDS, "--answer-field", "the answer", path)
+    if column is None:
+        # The names go into a command to copy, so one that a shell would act on is left out.
+        likely = [
+            name for name in names
+            if any(word in _field_key(name) for word in (*ANSWER_FIELDS, "reply")) and name.isprintable()
+            and not set(name) & set("\"$`\\!%")
+        ]
+        raise ResponseValidationError(
+            f"{path.name} has no column called {' or '.join(ANSWER_FIELDS)}. It has: {_listed(map(_shown, names))}. "
+            "Name the column with the answers. If each model has a column of its own, name them all, for example "
+            "--answer-field " + " ".join(f'"{name}"' for name in likely[:_MAX_SHOWN] or ["FIRST", "SECOND"])
+        )
+    return [column]
+
+
 def _table_rows(
     path: Path,
     text: str,
@@ -273,12 +330,15 @@ def _table_rows(
     problems: _Problems,
     *,
     id_field: str | None,
+    question_field: str | None,
     model_field: str | None,
-    answer_field: str | None,
-    model_name: str | None,
-) -> list[_Row]:
+    answer_fields: Sequence[str],
+    model_names: Sequence[str],
+) -> tuple[list[_Row], str]:
+    """The answers in a CSV or JSONL file, and how they found their tasks."""
     if fmt == "csv":
-        names, table = _csv_rows(text, path, id_field)
+        given = [name for name in (id_field, question_field, model_field, *answer_fields) if name]
+        names, table = _csv_rows(text, path, given)
     else:
         table = list(_json_lines(text, problems))
         problems.raise_if_any()
@@ -286,51 +346,78 @@ def _table_rows(
     if not table:
         raise ResponseValidationError(f"{path.name} has no answers in it")
 
-    id_name = _pick_field(names, id_field, ID_FIELDS, "--id-field", "the task's ID", path)
-    answer_name = _pick_field(names, answer_field, ANSWER_FIELDS, "--answer-field", "the answer", path)
-    model_column = None
-    if model_name is None:
-        model_column = _pick_field(names, model_field, MODEL_FIELDS, "--model-field", "the model's name", path)
-    for found, what, option, defaults in (
-        (id_name, "the task's ID", "--id-field", ID_FIELDS),
-        (answer_name, "the answer", "--answer-field", ANSWER_FIELDS),
-        (model_name or model_column, "the model's name", "--model-field, or give the name with --model-name",
-         MODEL_FIELDS),
-    ):
-        if found is None:
+    id_name = None
+    if question_field is None or id_field is not None:
+        id_name = _pick_field(names, id_field, ID_FIELDS, "--id-field", "the task's ID", path)
+    question_name = None
+    if question_field is not None or id_name is None:
+        question_name = _pick_field(
+            names, question_field, QUESTION_FIELDS, "--question-field", "the task's question", path
+        )
+        if question_name is None:
             raise ResponseValidationError(
-                f"{path.name} has no column with {what} ({' or '.join(defaults)}). Name it with {option}. "
-                f"The file has: {_listed(map(_shown, names))}"
+                f"{path.name} has no column with the task's ID ({' or '.join(ID_FIELDS)}) or its question "
+                f"({' or '.join(QUESTION_FIELDS)}). It has: {_listed(map(_shown, names))}. Name one with --id-field "
+                "or --question-field."
             )
+    # Beside an ID, a question only shows whether the ID is the right one, or stands in for it.
+    questions = [question_name] if question_name else [name for name in names if _field_key(name) in QUESTION_FIELDS]
 
-    assert id_name is not None and answer_name is not None
+    model_column = None
+    if not model_names and len(answer_fields) < 2:
+        model_column = _pick_field(names, model_field, MODEL_FIELDS, "--model-field", "the model's name", path)
+    columns = _answer_columns(path, names, answer_fields)
+    if model_column is None and not model_names:
+        if not answer_fields:
+            raise ResponseValidationError(
+                f"{path.name} has no column with the model's name ({' or '.join(MODEL_FIELDS)}). It has: "
+                f"{_listed(map(_shown, names))}. Name it with --model-field, or give the name with --model-name."
+            )
+        model_names = [_squeezed(column) for column in columns]
+    for name in model_names:
+        problem = _model_problem(name)
+        if problem:
+            raise ResponseValidationError(f"{path.name}: {problem}. Give the models names with --model-name.")
+
+    by_prompt = _by_prompt(known)
+    by_question = 0
     rows = []
     for where, row in table:
-        raw_id = row.get(id_name)
-        if isinstance(raw_id, bool) or not isinstance(raw_id, (str, int)) or not str(raw_id).strip():
-            problems.add(where, f"{_shown(id_name)} is missing or empty")
+        given_id = row.get(id_name) if id_name is not None else None
+        raw_id = str(given_id).strip() if isinstance(given_id, (str, int)) and not isinstance(given_id, bool) else ""
+        texts = tuple(t for t in (row.get(name) for name in questions) if isinstance(t, str) and t.strip())
+        if not raw_id and (id_name is not None or not texts):
+            problems.add(where, f"{_shown(id_name or question_name)} is missing or empty")
             continue
-        model = model_name if model_name is not None else row.get(str(model_column))
-        problem = _model_problem(model)
-        if problem:
-            problems.add(where, problem)
-            continue
-        value = row.get(answer_name)
-        # An empty cell can't tell "the model said nothing" from "there is no answer". JSON can.
-        answer = None if value is None or (fmt == "csv" and not value.strip()) else _as_text(value)
-        task_id = str(raw_id).strip()
-        prompt = row.get("prompt")
-        rows.append(
-            _Row(
-                where=where,
-                model=str(model).strip(),
-                text=answer,
-                task_id=task_id if task_id in known else None,
-                named=_shown(task_id),
-                prompts=(prompt,) if isinstance(prompt, str) and prompt.strip() else (),
+        task_id = raw_id if raw_id in known else None
+        if task_id is None and id_field is None:
+            task_id = next((found for t in texts if (found := by_prompt.get(_text_key(t)))), None)
+            by_question += task_id is not None
+        for number, column in enumerate(columns):
+            model = model_names[number] if model_names else row.get(str(model_column))
+            problem = _model_problem(model)
+            if problem:
+                problems.add(where, problem)
+                continue
+            value = row.get(column)
+            # An empty cell can't tell "the model said nothing" from "there is no answer". JSON can.
+            answer = None if value is None or (fmt == "csv" and not value.strip()) else _as_text(value)
+            rows.append(
+                _Row(
+                    where=where,
+                    model=str(model).strip(),
+                    text=answer,
+                    task_id=task_id,
+                    raw_id=raw_id,
+                    named=_shown(raw_id or _squeezed(texts[0])),
+                    prompts=texts,
+                    details={"column": column} if len(columns) > 1 else {},
+                )
             )
-        )
-    return rows
+    by_text = f"the text in the column {_shown(questions[0])}" if questions else ""
+    if id_name is None or by_question == len(table):
+        return rows, by_text
+    return rows, f"the column {_shown(id_name)}" + (f", or {by_text}" if by_question else "")
 
 
 # -- Promptfoo -----------------------------------------------------------------------------
@@ -410,7 +497,7 @@ def _promptfoo_task(
             return given.strip(), ""
     # No ID: the prompt as it was sent, or one of its variables, may be the task word for word.
     texts = [_object(row.get("prompt")).get("raw"), *places[0].values(), *places[1].values()]
-    matches = {by_prompt[_squeezed(text)] for text in texts if isinstance(text, str) and _squeezed(text) in by_prompt}
+    matches = {by_prompt[_text_key(text)] for text in texts if isinstance(text, str) and _text_key(text) in by_prompt}
     named = f"test {row['testIdx']}" if _count(row.get("testIdx")) is not None else "a test"
     return (matches.pop() if len(matches) == 1 else None), named
 
@@ -448,10 +535,7 @@ def _promptfoo_rows(
     table = _promptfoo_table(path, text, problems)
     if not table:
         raise ResponseValidationError(f"{path.name} has no results in it")
-    by_prompt: dict[str, str | None] = {}
-    for known_id, known_prompt in known.items():
-        key = _squeezed(known_prompt)
-        by_prompt[key] = None if key in by_prompt else known_id  # two tasks with one prompt: unclear
+    by_prompt = _by_prompt(known)
 
     rows = []
     names: list[str] = []
@@ -520,30 +604,45 @@ def read_answers(
     dataset: Dataset,
     *,
     id_field: str | None = None,
+    question_field: str | None = None,
     model_field: str | None = None,
-    answer_field: str | None = None,
-    model_name: str | None = None,
+    answer_fields: Sequence[str] = (),
+    model_names: Sequence[str] = (),
     prompt_label: str | None = None,
 ) -> ImportedAnswers:
     """Read a file of finished answers to the tasks in ``dataset``.
 
-    ``id_field``, ``model_field`` and ``answer_field`` name the columns when they aren't the usual
-    ones. ``model_name`` names the model when the file has the answers of one. ``prompt_label``
-    picks one prompt of a Promptfoo file. Raises :class:`ResponseValidationError` with the file
-    and the line, and never returns a part of a file that has errors.
+    A row finds its task by its ID, or by the question if that is the task's text. ``id_field``,
+    ``question_field``, ``model_field`` and ``answer_fields`` name the columns when they aren't the
+    usual ones. Several ``answer_fields`` are one column for each model. ``model_names`` names those
+    models in the same order, or the one model that the file has. ``prompt_label`` picks one prompt
+    of a Promptfoo file. Raises :class:`ResponseValidationError` with the file and the line, and
+    never returns a part of a file that has errors.
     """
     if fmt not in FORMATS:
         raise ConfigurationError(f"Unsupported format {_shown(fmt)}. Use one of: {', '.join(FORMATS)}")
-    if fmt == "promptfoo" and (model_field or answer_field):
-        raise ConfigurationError("A Promptfoo file has fixed fields: --model-field and --answer-field don't apply")
+    if fmt == "promptfoo" and (model_field or answer_fields or question_field):
+        raise ConfigurationError(
+            "A Promptfoo file has fixed fields: --model-field, --answer-field and --question-field don't apply"
+        )
     if fmt != "promptfoo" and prompt_label is not None:
         raise ConfigurationError("--prompt only applies to a Promptfoo file")
-    if model_name is not None:
-        if model_field is not None:
-            raise ConfigurationError("Give --model-field or --model-name, not both")
-        problem = _model_problem(model_name)
+    if model_field is not None and (model_names or len(answer_fields) > 1):
+        raise ConfigurationError(
+            "--model-field is for a file with one answer in each row. Leave it out with --model-name or with several "
+            "--answer-field columns"
+        )
+    if model_names and len(model_names) != max(len(answer_fields), 1):
+        raise ConfigurationError(
+            f"--model-name gives {len(model_names)} name(s) for {max(len(answer_fields), 1)} column(s) of answers. "
+            "Give one for each --answer-field, in the same order"
+        )
+    for name in model_names:
+        problem = _model_problem(name)
         if problem:
             raise ConfigurationError(problem)
+    if len({name.strip() for name in model_names}) < len(model_names):
+        raise ConfigurationError("--model-name gives the same name twice")
 
     target = Path(path)
     data = _read_bytes(target)
@@ -552,15 +651,19 @@ def read_answers(
     problems = _Problems(target)
     if fmt == "promptfoo":
         rows = _promptfoo_rows(
-            target, text, known, problems, id_field=id_field, model_name=model_name, prompt_label=prompt_label
+            target, text, known, problems, id_field=id_field,
+            model_name=model_names[0] if model_names else None, prompt_label=prompt_label,
         )
+        matched_by = f"the variable {_shown(id_field)}" if id_field else "the task's ID or its text"
     else:
-        rows = _table_rows(
+        rows, matched_by = _table_rows(
             target, text, fmt, known, problems,
-            id_field=id_field, model_field=model_field, answer_field=answer_field, model_name=model_name,
+            id_field=id_field, question_field=question_field, model_field=model_field,
+            answer_fields=answer_fields, model_names=model_names,
         )
 
     models: dict[str, dict[str, _Row]] = {}
+    twice: set[str] = set()
     for row in rows:
         problem = _text_problem(row.text) if row.text is not None else None
         if problem:
@@ -569,18 +672,20 @@ def read_answers(
             continue
         answers = models.setdefault(row.model, {})
         earlier = answers.setdefault(row.task_id, row)
-        # One mistake in a Promptfoo set-up doubles every task, so the first one says it all.
-        if earlier is not row and not (fmt == "promptfoo" and problems.found):
-            problems.add(row.where, _twice(row, earlier, fmt, named=model_name is not None))
+        # One mistake in a Promptfoo set-up doubles every task, so the first one says it all. In a
+        # table with a column for each model, a row is a mistake once and not once for each model.
+        if earlier is not row and row.where not in twice and not (fmt == "promptfoo" and problems.found):
+            twice.add(row.where)
+            problems.add(row.where, _twice(row, earlier, fmt, named=bool(model_names) and len(answer_fields) < 2))
     problems.raise_if_any()
 
     strangers = [row for row in rows if row.task_id is None]
     if not models:
         raise ResponseValidationError(
-            f"None of the {len(rows)} answers in {target.name} belongs to one of your tasks. "
-            f"The file has {_listed(row.named for row in strangers)}. The tasks are {_listed(map(_shown, known))}."
-            + (" Put the task's ID in a variable called task_id, or name yours with --id-field."
-               if fmt == "promptfoo" else "")
+            f"None of the {len({row.where for row in rows})} rows in {target.name} belongs to one of your tasks. "
+            f"The file has {_strangers(strangers, known)}. The tasks are {_listed(map(_shown, known))}. "
+            + ("Put the task's ID in a variable called task_id, or name yours with --id-field." if fmt == "promptfoo"
+               else "A row needs the task's ID, or its text word for word.")
         )
     if len(models) > MAX_MODELS:
         raise ResponseValidationError(
@@ -608,6 +713,7 @@ def read_answers(
             for model, answers in models.items()
             if any(row.text is not None for row in answers.values())
         ],
+        matched_by=matched_by,
         notes=_notes(rows, models, known, fmt),
     )
 
@@ -628,13 +734,26 @@ def _twice(row: _Row, earlier: _Row, fmt: str, *, named: bool) -> str:
     return f"{message}. Give each provider its own label in Promptfoo."
 
 
+def _strangers(rows: list[_Row], known: dict[str, str]) -> str:
+    """The rows that belong to no task, with a guess at the task that a wrong ID was meant for."""
+    by_case = {task_id.casefold(): task_id for task_id in known}
+    named: list[str] = []
+    for row in {row.where: row for row in rows}.values():
+        meant = None
+        if row.raw_id and len(named) < _MAX_SHOWN:  # only the first ones are shown
+            close = difflib.get_close_matches(row.raw_id, known, n=1, cutoff=0.75)
+            meant = by_case.get(row.raw_id.casefold()) or next(iter(close), None)
+        named.append(f"{row.named} (did you mean {_shown(meant)}?)" if meant else row.named)
+    return _listed(named)
+
+
 def _notes(rows: list[_Row], models: dict[str, dict[str, _Row]], known: dict[str, str], fmt: str) -> list[str]:
     notes = []
     strangers = [row for row in rows if row.task_id is None]
     if strangers:
         notes.append(
-            f"{len(strangers)} answer(s) belong to none of your tasks and were left out: "
-            f"{_listed(row.named for row in strangers)}"
+            f"{len({row.where for row in strangers})} row(s) belong to none of your tasks and were left out: "
+            f"{_strangers(strangers, known)}"
         )
     for model, answers in models.items():
         empty = [_shown(task_id) for task_id, row in answers.items() if row.text is None]
@@ -663,9 +782,9 @@ def _notes(rows: list[_Row], models: dict[str, dict[str, _Row]], known: dict[str
 
 def _holds(text: str, prompt: str) -> bool:
     # A chat prompt is stored as JSON, where line breaks and quotation marks are escaped.
-    wanted = _squeezed(prompt)
-    escaped = _squeezed(text.replace("\\n", " ").replace("\\t", " ").replace('\\"', '"'))
-    return wanted in _squeezed(text) or wanted in escaped
+    wanted = _text_key(prompt)
+    escaped = _text_key(text.replace("\\n", " ").replace("\\t", " ").replace('\\"', '"'))
+    return wanted in _text_key(text) or wanted in escaped
 
 
 # -- scoring and storing -------------------------------------------------------------------
