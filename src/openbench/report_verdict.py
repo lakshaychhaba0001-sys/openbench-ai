@@ -229,6 +229,25 @@ def _user_notes(arms: Sequence[ComparisonArm]) -> dict[str, str]:
     return found
 
 
+def _commands_for_gaps(
+    payload: Mapping[str, Any], arms: Sequence[ComparisonArm], manager: ExperimentManager
+) -> list[dict[str, str]]:
+    """The commands that get the missing results, where these may help."""
+    from openbench.missing_marks import resume_command
+
+    if not missing_results_help(payload):
+        return []
+    missing = payload["missing"]
+    found = []
+    for gets, count in (("answers", "request_failed"), ("marks", "no_mark")):
+        for arm in arms:
+            if missing["by_model"].get(arm.arm_id, {}).get(count):
+                command = resume_command(manager, arm.arm_id, marks=gets == "marks")
+                if command:
+                    found.append({"arm_id": arm.arm_id, "gets": gets, "command": command})
+    return found
+
+
 def requested_by_openbench(arm: ComparisonArm) -> bool:
     """Whether OpenBench asked for some of these answers itself, instead of reading them from a file."""
     return any(record.get("execution_origin") == "provider_executed" for record in arm.run_records)
@@ -251,25 +270,6 @@ def _days_warning(days: Mapping[str, AnswerDays], names: Mapping[str, str]) -> d
         "answers_from_different_days",
         f"Not all answers are from the same day: {given}. A hosted model can change behind the same name.",
     )
-
-
-def _commands_for_gaps(
-    payload: Mapping[str, Any], arms: Sequence[ComparisonArm], manager: ExperimentManager
-) -> list[dict[str, str]]:
-    """The commands that get the missing results, where these may help."""
-    from openbench.missing_marks import resume_command
-
-    if not missing_results_help(payload):
-        return []
-    missing = payload["missing"]
-    found = []
-    for gets, count in (("answers", "request_failed"), ("marks", "no_mark")):
-        for arm in arms:
-            if missing["by_model"].get(arm.arm_id, {}).get(count):
-                command = resume_command(manager, arm.arm_id, marks=gets == "marks")
-                if command:
-                    found.append({"arm_id": arm.arm_id, "gets": gets, "command": command})
-    return found
 
 
 def _spend_warnings(
