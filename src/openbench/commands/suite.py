@@ -119,10 +119,13 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     for model_id, why in outcome.incomplete.items():
         print(f"Error: {model_id} is incomplete: {why}.", file=sys.stderr)
     try:
-        print(" ".join(suite_report(test, manager)["sentences"]))
-        print(f"Full report: openbench suite report {args.suite_file} --output report.html")
+        sentences = suite_report(test, manager)["sentences"]
     except ConfigurationError as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
+        return 1
+    print(" ".join(sentences))
+    place = f" --experiments-dir {args.experiments_dir}" if args.experiments_dir else ""
+    print(f"Full report: openbench suite report {args.suite_file}{place} --output report.html")
     return 1 if outcome.incomplete else 0
 
 

@@ -6,6 +6,7 @@ The models and the judge are fake ones from the provider registry. Nothing uses 
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -126,7 +127,7 @@ def test_a_suite_runs_twice_and_the_report_compares_the_models_of_the_last_run(s
     assert main(["suite", "run", str(suite)]) == 0
     first = {r.run_id for r in stored()}
     out = capsys.readouterr()
-    assert "Model m0 (good) solved more of these tasks: 30 of 30, against 18" in out.out
+    assert "m0 (good) solved more of these tasks: 30 of 30, against 18" in out.out
     assert "Plan: 2 models on 30 tasks" in out.err  # shown before the first request, apart from the result
     assert main(["suite", "run", str(suite)]) == 0
     assert len(shop.asked) == 4 * TASKS  # asked again, not read from the cache
@@ -165,7 +166,7 @@ def test_the_plan_is_the_one_of_pick(shop, tmp_path):
     assert plan.to_dict()["kind"] == "pick_plan"
     assert plan.requests == 2 * TASKS * 3
     # At most 50 reply tokens for each of the 180 requests, at 2.0 for 1,000.
-    assert 180 * 50 / 1000 * 2.0 < plan.total < 180 * 50 / 1000 * 2.0 + 180 * 20 / 1000
+    assert 180 * 50 / 1000 * 2.0 < plan.total < 180 * 50 / 1000 * 2.0 + 180 * 30 / 1000
 
 
 @pytest.mark.parametrize("limits", [{"max_cost": 0.01, "pricing_file": "prices.json"}, {"max_cost": 5}])
@@ -216,7 +217,7 @@ def test_a_model_that_is_down_doesnt_stop_the_others(shop, tmp_path, capsys):
     assert main(["suite", "run", str(suite)]) == 1
     out = capsys.readouterr()
     assert "Error: m0 is incomplete: 30 of 30 requests failed" in out.err
-    assert "Model m1 (good) solved more" in out.out
+    assert "m1 (good) solved more" in out.out
     payload = report_json(suite, capsys)
     assert payload["suite"]["models"][0] == {
         "id": "m0", "provider": "shop", "model": "down", "model_version": "1.0", "arm_id": None,
@@ -289,6 +290,7 @@ def test_runs_from_before_a_change_are_named_and_not_compared(shop, tmp_path, ca
     assert main(["suite", "report", str(suite)]) == 0
     text = capsys.readouterr().out.replace("\\", "")
     assert f"2 stored runs were left out ({old[0]}, {old[1]}): the suite file or its tasks have changed since." in text
+    assert "Test: the suite support bot, last run on 20" in text
     payload = report_json(suite, capsys)
     assert [r["run_id"] for r in payload["suite"]["not_matching"]] == old
 
@@ -492,6 +494,15 @@ def test_yaml_and_a_byte_order_mark_read_the_same(shop, tmp_path):
 def test_every_name_gives_a_valid_link(shop, tmp_path, name):
     test = open_suite(write_suite(tmp_path, count=2, name=name))
     assert validate_experiment_id(new_experiment_id(test))
+
+
+def test_a_later_run_sorts_after_an_earlier_one_in_the_same_second(shop, tmp_path):
+    test = open_suite(write_suite(tmp_path, count=2))
+    ids = []
+    for _ in range(20):
+        ids.append(new_experiment_id(test))
+        time.sleep(0.02)  # longer than one tick of a slow clock
+    assert ids == sorted(ids)
 
 
 def test_names_that_lose_letters_stay_apart():

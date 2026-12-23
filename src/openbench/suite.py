@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError, OpenBenchError
-from openbench.judging import CHECKLIST_METRICS, judge_metrics, with_judge
+from openbench.judging import CHECKLIST_METRICS, DEFAULT_JUDGE_PROVIDER, judge_metrics, with_judge
 from openbench.lineage import record_content_hashes
 from openbench.security import sanitize_error_message
 
@@ -325,8 +325,8 @@ def _parse_judge(value: Any, path: Path) -> dict[str, Any]:
     read = _Fields(value, f"{path}, judge", _JUDGE_FIELDS, ("model",))
     judge = {key: option for key, option in value.items() if option is not None}
     judge["model"] = read.text("model")
-    if "provider" in judge:
-        judge["provider"] = _provider_name(read.text("provider"), read.place)
+    given = read.optional_text("provider") or DEFAULT_JUDGE_PROVIDER
+    judge["provider"] = _provider_name(given, read.place)
     if "endpoint" in judge:
         judge["endpoint"] = read.text("endpoint")
     if "api_key_env" in judge:
@@ -434,7 +434,7 @@ def suite_slug(name: str) -> str:
 
 def new_experiment_id(test: SuiteTest) -> str:
     """The ID that all runs of one ``suite run`` share. Later ones sort after earlier ones."""
-    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     return f"suite:{suite_slug(test.suite.name)}:{test.fingerprint}:{now}-{uuid.uuid4().hex[:4]}"
 
 
@@ -654,7 +654,7 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
                 short[model.id] = len(runs)
     return SuiteRuns(
         experiment_id=str(batches[last][0].lineage["experiment_id"]),
-        started_at=datetime.strptime(last.partition("-")[0], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc),
+        started_at=datetime.strptime(last.partition("-")[0], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc),
         arms=arms, missing=missing, short=short, not_matching=tuple(sorted(not_matching)),
         earlier=tuple(str(batches[b][0].lineage["experiment_id"]) for b in sorted(batches) if b != last),
     )
@@ -714,7 +714,7 @@ def suite_report(
         "file": str(test.suite.path),
         "fingerprint": test.fingerprint,
         "experiment_id": runs.experiment_id,
-        "started_at": runs.started_at.isoformat(),
+        "started_at": runs.started_at.isoformat(timespec="seconds"),
         "baseline": test.suite.baseline,
         "models": [
             {"id": m.id, "provider": m.provider, "model": m.model, "model_version": m.model_version,
