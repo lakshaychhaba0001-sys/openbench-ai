@@ -1,0 +1,157 @@
+{
+  "id": "flower_vans",
+  "title": "Should Lindgrove Flowers switch to electric vans?",
+  "reader": "the owner and the delivery manager",
+  "facts": [
+    "Lindgrove Flowers delivers in and around the city of Tarnby with 6 diesel vans. Each drives 24,000 kilometres a year.",
+    "The vans use 8 litres of diesel per 100 kilometres. Diesel costs 1.60 a litre.",
+    "Service and repairs cost 1,450 a year for a diesel van and 800 for an electric van.",
+    "Two of the vans are 9 years old and need replacing this year. The other four are 3 years old.",
+    "A new diesel van costs 29,000 and a new electric van costs 41,000. A state grant takes 5,000 off an electric van, for at most 2 vans per firm.",
+    "An electric van uses 22 kilowatt-hours per 100 kilometres. Charging at the depot costs 0.24 per kilowatt-hour. A public fast charger costs 0.62.",
+    "A charging point for the depot costs 3,200 with fitting. One point can charge 2 vans overnight.",
+    "The longest daily route is 165 kilometres. The electric van's stated range is 280 kilometres. The maker says that it loses up to 30% in cold weather.",
+    "From January next year, diesel vans pay 12 for each day they enter the city centre. The vans enter it 220 days a year each.",
+    "Flowers must be kept between 4 and 8 degrees. Cooling runs from the van's battery.",
+    "The firm keeps a van for 8 years."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 450,
+      "kind": "typical",
+      "task": "Recommend what to do this year, and what to leave for later.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice for the two old vans", "marks": 3},
+        {"id": "p2", "text": "Says what to do with the four newer vans", "marks": 2},
+        {"id": "p3", "text": "Mentions the new city charge", "marks": 2},
+        {"id": "p4", "text": "Gives at least one yearly saving or cost as a figure", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The vans today",
+      "words": 500,
+      "kind": "typical",
+      "task": "Describe the vans, their age and what they do.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the vans drive 144,000 kilometres a year in all", "marks": 2},
+        {"id": "p2", "text": "Says that two vans are 9 years old and four are 3 years old", "marks": 2},
+        {"id": "p3", "text": "Gives the longest daily route as 165 kilometres", "marks": 2},
+        {"id": "p4", "text": "Says that the two old vans need replacing this year", "marks": 1}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "What a diesel van costs in a year",
+      "words": 750,
+      "kind": "hard",
+      "task": "Work out the yearly running cost of one diesel van, before and after the city charge.",
+      "checklist": [
+        {"id": "p1", "text": "Says that a van uses 1,920 litres a year", "marks": 3},
+        {"id": "p2", "text": "Gives the fuel cost as 3,072 a year", "marks": 3},
+        {"id": "p3", "text": "Gives the city charge as 2,640 a year", "marks": 3},
+        {"id": "p4", "text": "Gives the total with service and the city charge as 7,162 a year", "marks": 3},
+        {"id": "p5", "text": "Says that the cost before the charge is 4,522 a year", "marks": 1}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "What an electric van costs in a year",
+      "words": 750,
+      "kind": "hard",
+      "task": "Work out the yearly running cost of one electric van, charged at the depot and charged in public.",
+      "checklist": [
+        {"id": "p1", "text": "Says that a van uses 5,280 kilowatt-hours a year", "marks": 3},
+        {"id": "p2", "text": "Gives the cost of charging at the depot as about 1,267 a year", "marks": 3},
+        {"id": "p3", "text": "Gives the total with service as about 2,067 a year", "marks": 3},
+        {"id": "p4", "text": "Gives the cost of public charging as about 3,274 a year", "marks": 2},
+        {"id": "p5", "text": "Concludes that the vans should be charged at the depot", "marks": 2}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "The whole cost over eight years",
+      "words": 1200,
+      "kind": "hard",
+      "task": "Compare one diesel and one electric van over 8 years: buying, charging point, running. Show the steps and say what could change the answer.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the price of an electric van after the grant as 36,000", "marks": 3},
+        {"id": "p2", "text": "Gives the diesel van's total as about 86,300", "marks": 3},
+        {"id": "p3", "text": "Gives the electric van's total as about 54,100 with half a charging point", "marks": 3},
+        {"id": "p4", "text": "Says that the electric van costs about 32,000 less over 8 years", "marks": 3},
+        {"id": "p5", "text": "Says how the result changes without the city charge", "marks": 2},
+        {"id": "p6", "text": "Names at least two prices that could change in 8 years", "marks": 2},
+        {"id": "p7", "text": "Says that what the vans can be sold for at the end isn't counted", "marks": 1}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "Can they do the routes",
+      "words": 850,
+      "kind": "hard",
+      "task": "Check whether an electric van can do the longest route in winter with cooling, and how much is spare.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the winter range as 196 kilometres", "marks": 3},
+        {"id": "p2", "text": "Says that this leaves 31 kilometres spare on the longest route", "marks": 3},
+        {"id": "p3", "text": "Says that cooling also uses the battery, so the spare part is smaller or uncertain", "marks": 3},
+        {"id": "p4", "text": "Says that the range figures come from the maker", "marks": 2},
+        {"id": "p5", "text": "Suggests a way to be safe, such as giving electric vans the shorter routes or testing one in winter", "marks": 2}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Charging at the depot",
+      "words": 550,
+      "kind": "typical",
+      "task": "Explain what the depot needs.",
+      "checklist": [
+        {"id": "p1", "text": "Says that one charging point is enough for the two new vans", "marks": 2},
+        {"id": "p2", "text": "Gives the cost of the point as 3,200", "marks": 2},
+        {"id": "p3", "text": "Says that the electricity supply of the building should be checked", "marks": 2},
+        {"id": "p4", "text": "Says that charging happens overnight", "marks": 1}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Keeping the flowers fresh",
+      "words": 450,
+      "kind": "typical",
+      "task": "Say what the switch means for keeping flowers cool.",
+      "checklist": [
+        {"id": "p1", "text": "Says that flowers must stay between 4 and 8 degrees", "marks": 2},
+        {"id": "p2", "text": "Says that cooling runs from the battery in an electric van", "marks": 2},
+        {"id": "p3", "text": "Suggests measuring the temperature in the van during a test", "marks": 2},
+        {"id": "p4", "text": "Says that electric vans are known to keep flowers colder", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "The four newer vans",
+      "words": 600,
+      "kind": "typical",
+      "task": "Say when to replace the other vans and why not now.",
+      "checklist": [
+        {"id": "p1", "text": "Says that these vans have about 5 years left, as the firm keeps a van for 8 years", "marks": 2},
+        {"id": "p2", "text": "Says that the grant covers at most 2 vans per firm", "marks": 2},
+        {"id": "p3", "text": "Says that the city charge also applies to these four vans", "marks": 2},
+        {"id": "p4", "text": "Suggests a way to keep the newer diesel vans out of the city centre", "marks": 2}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 400,
+      "kind": "typical",
+      "task": "List the steps for this year.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least four steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes the grant", "marks": 1},
+        {"id": "p3", "text": "Includes the charging point", "marks": 1},
+        {"id": "p4", "text": "Includes a test drive or a trial on a real route", "marks": 1},
+        {"id": "p5", "text": "Says that the vans have already been ordered", "marks": 1, "avoid": true}
+      ]
+    }
+  ]
+}
