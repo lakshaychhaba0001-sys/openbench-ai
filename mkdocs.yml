@@ -45,6 +45,7 @@ nav:
       - Installation: installation.md
       - Usage: usage.md
       - Your own tasks as text files: task_folders.md
+      - Paste answers from a chat: paste_answers.md
       - Troubleshooting: troubleshooting.md
   - Comparing models:
       - Paired comparison: model_comparison.md

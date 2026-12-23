@@ -67,6 +67,43 @@ verdict itself still uses the judge's marks. If people's marks no longer support
 because the lead could be chance after the correction, a notice at the top says so
 (`review.in_doubt` in the JSON). The review report must be about the same runs.
 
+### Let people's marks decide, without a judge
+
+If no judge marked your tasks, or you don't want to use one, people's marks can decide alone. You need
+no API key for this. Mark the answers with [`openbench review`](checking_the_judge.md), then name the
+report with `--people`:
+
+```bash
+openbench review create --runs run_a1 run_b1 --output review/ --reviewers ana
+openbench review report review/          # after the marks are filled in
+openbench verdict --runs run_a1 run_b1 --gap 0.1 --people review/report.json
+```
+
+The tests and the wording are the same as for any other verdict. What is different:
+
+- **Only marked tasks count.** `review create` draws a number of tasks at random, and `--tasks` changes
+  that number. A task counts if at least one person settled every model's answer to it. The report says how many
+  tasks were left out and why: nobody finished them, a point that decides was marked "unsure", or people were
+  split evenly.
+- **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
+  evenly are left out and counted, because calling them not solved would count against a model whose answers are
+  harder to mark. The review report shows the average over people instead, so its rates can differ a little.
+- **Let a third person settle the split tasks.** With two people, a quarter of the tasks or more can be split.
+  `review report` names the answers that one more person should mark, and nothing else. Do this before you look
+  at the report or the verdict. [Add the person](checking_the_judge.md#marking-step-by-step) with the same `--seed`.
+- **Watch for splits on one model.** The report counts them for each model, and warns if people disagreed much more
+  often about one of them. Leaving these tasks out doesn't remove the lean completely.
+- **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
+  `--review` is the other way round: the judge decides, and people check it.
+- **Choose the gap before you open the review report**, because that report shows the solved rates.
+- **Mark with care.** Random slips make two models look more alike than they are, so a tie is only as good as the
+  marking. They rarely make a wrong "better" if people slip equally often for every model. If one model's
+  answers are harder to mark, they can.
+- **Mark once.** Decide how many tasks to mark before you start, as with any other test.
+
+In the JSON, `people` holds the number of people, the tasks that were left out, and what they found for each
+task. A result from one person rests on that person's reading of the checklist, and the report says so.
+
 ## Use it from Python
 
 ```python
@@ -171,7 +208,8 @@ every pair of them is tied, they are tied. In every other case the result is "no
 `decide` returns plain data that can be stored as JSON. `describe(verdict)` gives the sentences
 again from that data. The JSON report has the same fields, plus `runs`, `spend`
 ([what each field means](performance_monitoring.md)), `differences`, `judges`, `review` and
-`provenance`. The less obvious fields:
+`provenance`. If someone
+[pasted the answers in](paste_answers.md) and wrote a note, `user_notes` has it. The less obvious fields:
 
 | Field | Meaning |
 | --- | --- |
