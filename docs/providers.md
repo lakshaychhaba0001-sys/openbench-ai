@@ -63,7 +63,7 @@ openbench run --dataset questions.jsonl --provider openai_compatible --endpoint 
 ```
 
 - The flag wins over `reasoning_effort` in a profile's `generation.extra_options`. Use the profile for a level that the flag doesn't have, such as `none` or `xhigh`, if your server takes it.
-- Every other provider refuses the flag with exit code 2 before any request. So does `https://api.anthropic.com/v1`, because [its OpenAI-compatible endpoint ignores the field](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk).
+- Every other provider refuses the flag with exit code 2 before any request. So does `https://api.anthropic.com/v1`, because its OpenAI-compatible endpoint ignores the field.
 - **A server can ignore a level without saying so.** What a level does depends on the server and the model: see the documentation of [OpenAI](https://developers.openai.com/api/docs/guides/reasoning), [vLLM](https://docs.vllm.ai/en/latest/features/reasoning_outputs/), [Ollama](https://docs.ollama.com/api/openai-compatibility), [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) and [Gemini's OpenAI endpoint](https://ai.google.dev/gemini-api/docs/openai). Compare the completion tokens of the two runs in `runs show`: if they hardly differ, the setting probably did nothing.
 - Many servers count the thinking in `max_tokens`. With the default of 256 an answer can come back empty, so raise `--max-tokens`.
 - `openai_compatible` sends `max_tokens`, which [OpenAI's own o-series models don't accept](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/).
