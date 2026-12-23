@@ -1,0 +1,157 @@
+{
+  "id": "allotment_water",
+  "title": "How should the Copse Hill allotments get their water?",
+  "reader": "the 85 plot holders, at their yearly meeting",
+  "facts": [
+    "Copse Hill has 85 plots. Each holder pays 48 a year.",
+    "All water comes from the town's mains through 6 taps. Last year the site used 1,020 cubic metres at 3.40 per cubic metre.",
+    "80% of the water is used between May and August.",
+    "The town will raise the price of water to 4.25 per cubic metre from April.",
+    "In a dry summer two years ago, the town banned hoses for 6 weeks. Cans filled at a tap were still allowed.",
+    "Plan 1 is rainwater tanks: 10 tanks of 5 cubic metres each, filled from the roofs of the sheds. They cost 9,500 in all. Over a year they would collect about 260 cubic metres.",
+    "Plan 2 is a well with a solar pump. It costs 16,000 and could give up to 900 cubic metres a year. It needs a permit, which takes about 9 months and may be refused.",
+    "Plan 3 is saving water: straw on the beds, water meters on the taps and a watering rota. It costs 1,300. A nearby site cut its use by 25% in this way.",
+    "The society has 7,400 in the bank and wants to keep 2,000.",
+    "A charity gives up to 6,000 for rainwater projects. The society must add at least the same amount itself.",
+    "19 plot holders have said they can carry only small cans."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 450,
+      "kind": "typical",
+      "task": "Tell the plot holders what you suggest and what it means for each of them.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear plan or order of plans", "marks": 3},
+        {"id": "p2", "text": "Says what it means for the yearly fee, or that the fee can stay the same", "marks": 2},
+        {"id": "p3", "text": "Mentions the higher price of water from April", "marks": 2},
+        {"id": "p4", "text": "Says what the meeting is asked to vote on", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "How much water we use",
+      "words": 550,
+      "kind": "typical",
+      "task": "Explain the present use in a way that means something to one plot holder.",
+      "checklist": [
+        {"id": "p1", "text": "Says that this is 12 cubic metres per plot a year", "marks": 2},
+        {"id": "p2", "text": "Says that last year's water cost 3,468", "marks": 2},
+        {"id": "p3", "text": "Says that about 816 cubic metres are used from May to August", "marks": 2},
+        {"id": "p4", "text": "Says that the site has 6 taps", "marks": 1}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "What the new price means",
+      "words": 500,
+      "kind": "hard",
+      "task": "Work out next year's water bill if nothing changes, and what it would add per plot.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the new yearly bill as 4,335", "marks": 3},
+        {"id": "p2", "text": "Says that this is 867 more than last year", "marks": 3},
+        {"id": "p3", "text": "Says that this is a rise of 25%", "marks": 2},
+        {"id": "p4", "text": "Says that it comes to about 10.20 more per plot", "marks": 3}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "Rainwater tanks",
+      "words": 850,
+      "kind": "typical",
+      "task": "Describe plan 1, with its limits.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the tanks hold 50 cubic metres when they are all full", "marks": 2},
+        {"id": "p2", "text": "Says that they would cover about a quarter of the yearly use", "marks": 2},
+        {"id": "p3", "text": "Points out that most water is needed in summer, when there may be little rain", "marks": 3},
+        {"id": "p4", "text": "Says that the tanks help during a hose ban", "marks": 2},
+        {"id": "p5", "text": "Gives the cost as 9,500", "marks": 1}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "The well",
+      "words": 750,
+      "kind": "typical",
+      "task": "Describe plan 2, with its limits.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the well could cover up to about 88% of the yearly use", "marks": 2},
+        {"id": "p2", "text": "Says that the permit takes about 9 months and may be refused", "marks": 2},
+        {"id": "p3", "text": "Says that 16,000 is more than twice what the society has in the bank", "marks": 2},
+        {"id": "p4", "text": "Says that the well water should be tested, or that its quality isn't known", "marks": 2},
+        {"id": "p5", "text": "Says that the permit is certain", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "Using less",
+      "words": 700,
+      "kind": "typical",
+      "task": "Describe plan 3 and what it asks of people.",
+      "checklist": [
+        {"id": "p1", "text": "Says that a cut of 25% would save 255 cubic metres", "marks": 2},
+        {"id": "p2", "text": "Says that the 25% comes from another site and may not be the same here", "marks": 2},
+        {"id": "p3", "text": "Explains how at least two of the three measures save water", "marks": 2},
+        {"id": "p4", "text": "Says that the plan depends on people taking part", "marks": 2},
+        {"id": "p5", "text": "Gives the cost as 1,300", "marks": 1}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Which plan pays back first",
+      "words": 1100,
+      "kind": "hard",
+      "task": "Work out for each plan what it saves in a year at the new price, and how many years it takes to earn back its cost. Say what the numbers leave out.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the tanks save about 1,105 a year", "marks": 3},
+        {"id": "p2", "text": "Says that the well saves up to 3,825 a year", "marks": 3},
+        {"id": "p3", "text": "Says that using less saves about 1,084 a year", "marks": 3},
+        {"id": "p4", "text": "Says that using less pays back in a little over 1 year", "marks": 3},
+        {"id": "p5", "text": "Says that the well pays back in about 4 years at best", "marks": 2},
+        {"id": "p6", "text": "Says that the tanks pay back in between 8 and 9 years without the charity's money", "marks": 2},
+        {"id": "p7", "text": "Names at least one thing that the numbers leave out, such as repairs", "marks": 2}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Paying for it",
+      "words": 800,
+      "kind": "hard",
+      "task": "Show which plans the society can pay for now, with the charity's money and without it.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the society can spend 5,400 now", "marks": 3},
+        {"id": "p2", "text": "Says that the charity could give 4,750 for the tanks, because the society must add the same", "marks": 3},
+        {"id": "p3", "text": "Says that tanks and using less together would cost the society 6,050, which is 650 too much", "marks": 3},
+        {"id": "p4", "text": "Suggests a way to close that gap, such as fewer tanks or a small extra fee", "marks": 2},
+        {"id": "p5", "text": "Says that the well can't be paid for now", "marks": 2}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "Fair for everyone",
+      "words": 450,
+      "kind": "typical",
+      "task": "Say how the plans affect people who can't carry much.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 19 plot holders can carry only small cans", "marks": 2},
+        {"id": "p2", "text": "Suggests a practical help for them, such as where the tanks stand", "marks": 2},
+        {"id": "p3", "text": "Says that a watering rota must leave room for people who are slower or can't come at any time", "marks": 2},
+        {"id": "p4", "text": "Suggests that these people give up their plots", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 350,
+      "kind": "typical",
+      "task": "List what happens after the vote.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least three steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes the application to the charity", "marks": 1},
+        {"id": "p3", "text": "Says who does each step", "marks": 1},
+        {"id": "p4", "text": "Gives a time for each step", "marks": 1}
+      ]
+    }
+  ]
+}

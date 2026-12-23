@@ -1,0 +1,155 @@
+{
+  "id": "clinic_booking",
+  "title": "Should Fernside Physiotherapy take bookings online?",
+  "reader": "the clinic's manager and its four physiotherapists",
+  "facts": [
+    "Fernside Physiotherapy has 4 physiotherapists and 1 receptionist. It is open 5 days a week, 48 weeks a year.",
+    "Each physiotherapist can see 12 patients a day. Last year 9,216 appointments were booked.",
+    "An appointment costs the patient 45.",
+    "11% of booked appointments were missed without notice last year. Missed appointments aren't charged.",
+    "The receptionist takes about 70 calls a day, and 60% of them are to book, move or cancel. A booking call lasts 4 minutes on average.",
+    "In one week of counting, 18 of 200 callers hung up before anyone answered.",
+    "System A costs 95 a month and sends reminders by text message. Reminders cost 0.05 each, one per appointment.",
+    "System B costs 60 a month and sends reminders by email only, at no extra cost.",
+    "The makers of system A say that missed appointments fall by a third with text reminders. No outside source for this is given.",
+    "28% of the clinic's patients are over 70. In a short survey of 120 patients, 78 said they would book online.",
+    "Setting up either system takes about 20 hours of the receptionist's time.",
+    "Health notes must stay in the clinic's own records. System A stores only name, phone number and time. System B also asks patients to describe their problem."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 400,
+      "kind": "typical",
+      "task": "Say what the clinic should do and why, in terms a busy physiotherapist can use.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice: system A, system B or neither", "marks": 3},
+        {"id": "p2", "text": "Gives the number or share of missed appointments", "marks": 2},
+        {"id": "p3", "text": "Says that patients can still book by phone", "marks": 2},
+        {"id": "p4", "text": "Gives a cost for the choice that it recommends", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "How booking works today",
+      "words": 600,
+      "kind": "typical",
+      "task": "Describe the present way of booking and where it goes wrong.",
+      "checklist": [
+        {"id": "p1", "text": "Says that about 42 calls a day are about bookings", "marks": 2},
+        {"id": "p2", "text": "Says that these calls take about 168 minutes, or nearly 3 hours, a day", "marks": 2},
+        {"id": "p3", "text": "Says that 9% of callers hung up before an answer", "marks": 2},
+        {"id": "p4", "text": "Says that the clinic has one receptionist", "marks": 1},
+        {"id": "p5", "text": "Blames the receptionist for the missed calls", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "How full the clinic is",
+      "words": 700,
+      "kind": "hard",
+      "task": "Work out how much of the clinic's time is booked and how much is really used.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the clinic has room for 11,520 appointments a year", "marks": 3},
+        {"id": "p2", "text": "Says that 80% of that room was booked", "marks": 3},
+        {"id": "p3", "text": "Says that about 1,014 appointments were missed", "marks": 3},
+        {"id": "p4", "text": "Says that about 71% of the room was really used", "marks": 2}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "What missed appointments cost",
+      "words": 850,
+      "kind": "hard",
+      "task": "Work out the income lost to missed appointments and what a drop of a third would bring. Say how sure the figure is.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the income lost as about 45,600 a year", "marks": 3},
+        {"id": "p2", "text": "Says that a third fewer missed appointments is about 338 more visits a year", "marks": 3},
+        {"id": "p3", "text": "Gives the extra income from this as about 15,200 a year", "marks": 3},
+        {"id": "p4", "text": "Says that the claim of a third comes from the seller and hasn't been checked", "marks": 3},
+        {"id": "p5", "text": "Shows what happens if the drop is smaller than a third", "marks": 2}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "The two systems",
+      "words": 900,
+      "kind": "typical",
+      "task": "Compare systems A and B on cost, reminders and what they store.",
+      "checklist": [
+        {"id": "p1", "text": "Gives system A's fixed cost as 1,140 a year", "marks": 2},
+        {"id": "p2", "text": "Gives system B's cost as 720 a year", "marks": 2},
+        {"id": "p3", "text": "Gives the cost of system A's text messages as about 461 a year", "marks": 2},
+        {"id": "p4", "text": "Says that A sends text messages and B sends only email", "marks": 2},
+        {"id": "p5", "text": "Says that system B asks patients to describe their problem and A doesn't", "marks": 2}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "Patients who won't book online",
+      "words": 500,
+      "kind": "typical",
+      "task": "Say who may be left out and how to look after them.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 65% of the patients asked would book online", "marks": 2},
+        {"id": "p2", "text": "Says that 28% of patients are over 70", "marks": 2},
+        {"id": "p3", "text": "Says that booking by phone must stay", "marks": 2},
+        {"id": "p4", "text": "Says that people over 70 can't use the internet", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Privacy",
+      "words": 650,
+      "kind": "hard",
+      "task": "Say what each system means for the clinic's rule on health notes, and what to check before signing.",
+      "checklist": [
+        {"id": "p1", "text": "Says that system B's question about the problem would put health details outside the clinic's own records", "marks": 3},
+        {"id": "p2", "text": "Says that system A stores name, phone number and time", "marks": 2},
+        {"id": "p3", "text": "Says that a name with a physiotherapy appointment can itself say something about a person's health", "marks": 2},
+        {"id": "p4", "text": "Lists at least two questions to ask the seller about privacy", "marks": 2},
+        {"id": "p5", "text": "Says that either system is certified or approved by an authority", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "What changes at the desk",
+      "words": 450,
+      "kind": "typical",
+      "task": "Describe how the receptionist's work would change.",
+      "checklist": [
+        {"id": "p1", "text": "Says that setting up takes about 20 hours", "marks": 2},
+        {"id": "p2", "text": "Says that fewer booking calls would free time each day", "marks": 2},
+        {"id": "p3", "text": "Suggests a use for the freed time", "marks": 2},
+        {"id": "p4", "text": "Suggests dismissing the receptionist", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "A trial of three months",
+      "words": 600,
+      "kind": "typical",
+      "task": "Plan a trial that would show whether the system works for this clinic.",
+      "checklist": [
+        {"id": "p1", "text": "Says what will be measured, with missed appointments among the measures", "marks": 2},
+        {"id": "p2", "text": "Says what the new numbers will be compared with", "marks": 2},
+        {"id": "p3", "text": "Gives a number at which the clinic keeps or drops the system", "marks": 2},
+        {"id": "p4", "text": "Says who looks at the results", "marks": 1}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 350,
+      "kind": "typical",
+      "task": "List the steps to begin.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least four steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes telling patients", "marks": 1},
+        {"id": "p3", "text": "Includes training or setup time for the receptionist", "marks": 1},
+        {"id": "p4", "text": "Gives a time or a date for each step", "marks": 1}
+      ]
+    }
+  ]
+}
