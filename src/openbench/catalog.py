@@ -167,6 +167,8 @@ class DatasetCatalog:
         difficulty: str | None = None,
     ) -> dict[str, Any]:
         """Compute comprehensive statistics for a dataset file or directory."""
+        from openbench.taskfolder import task_folder_files
+
         target = resolve_dataset_path(path)
         dataset = DatasetLoader.load(
             target,
@@ -194,6 +196,8 @@ class DatasetCatalog:
                 with_structured_schema += 1
 
         file_count = len(list(target.rglob("*.jsonl"))) if target.is_dir() else 1
+        if file_count == 0:  # v0.6.0: a folder of text files
+            file_count = len(task_folder_files(target))
 
         return {
             "name": dataset.name,
