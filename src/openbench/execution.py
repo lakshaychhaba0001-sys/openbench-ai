@@ -24,6 +24,7 @@ from openbench.performance import (
     token_source_of,
 )
 from openbench.security import redact_prompt_if_private, sanitize_error_message
+from openbench.spend_guard import Reservation, SpendGuard, SpendLimitError
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,9 @@ class ExecutionConfig:
     max_requests_per_minute: float | None = None
     #: v0.5.0: longest wait honoured from a provider's ``Retry-After`` header.
     max_retry_after_seconds: float = 60.0
+    #: v0.6.0: the most the run may cost, in the currency of ``pricing``. Stored with the run, so
+    #: that resuming it keeps the limit. The engine itself goes by its ``spend_guard``.
+    max_cost: float | None = None
 
     def __post_init__(self) -> None:
         if self.timeout_seconds <= 0:
@@ -138,6 +142,8 @@ class ExecutionConfig:
             payload["max_requests_per_minute"] = self.max_requests_per_minute
         if self.max_retry_after_seconds != 60.0:
             payload["max_retry_after_seconds"] = self.max_retry_after_seconds
+        if self.max_cost is not None:
+            payload["max_cost"] = self.max_cost
         return payload
 
 
@@ -173,6 +179,9 @@ class ExecutionOutcome:
     rate_limited_retries: int = 0
     #: v0.5.0: seconds spent waiting for the requests-per-minute limit.
     rate_limit_wait_seconds: float = 0.0
+    #: v0.6.0: why the cost limit stopped the run, or ``None``. Records that weren't sent are in
+    #: ``failed_record_ids`` and have no telemetry.
+    stopped_by_limit: str | None = None
 
 
 class ExecutionEngine:
@@ -193,6 +202,7 @@ class ExecutionEngine:
         repetition_context: tuple[str, int] | None = None,
         sleep_fn: Callable[[float], None] | None = None,
         clock_fn: Callable[[], float] | None = None,
+        spend_guard: SpendGuard | None = None,
     ) -> None:
         self.provider = provider
         # Resolved at call time so tests can patch ``time.sleep`` / ``time.monotonic``.
@@ -205,6 +215,13 @@ class ExecutionEngine:
         self.cache = cache if cache is not None else ResponseCache(enabled=self.config.use_cache)
         if not self.config.use_cache:
             self.cache.enabled = False
+        #: v0.6.0: checks the cost limit before every request. It can be shared with other engines.
+        self.spend_guard = spend_guard
+        if spend_guard is not None and not spend_guard.covers(self.config.pricing):
+            raise ConfigurationError(
+                f"A cost limit in {spend_guard.currency} needs token prices in {spend_guard.currency} for "
+                f"{provider.provider_name}/{provider.model_name}"
+            )
 
     def execute_dataset(
         self,
@@ -266,7 +283,12 @@ class ExecutionEngine:
             else:
                 pending_records.append(rec)
 
-        def _process_one(record: DatasetRecord) -> tuple[ResponseItem | None, RequestTelemetry, dict[str, Any]]:
+        guard = self.spend_guard
+
+        def _process_one(
+            record: DatasetRecord,
+        ) -> tuple[ResponseItem | None, RequestTelemetry, dict[str, Any]] | None:
+            """Answer one record. ``None`` means that the cost limit kept it from being sent."""
             # Duplicate in-flight protection
             with lock:
                 if record.id in in_flight_ids:
@@ -327,16 +349,29 @@ class ExecutionEngine:
                 last_error: BaseException | None = None
                 last_error_type: str = "provider_error"
                 timed_out = False
+                sent = 0
 
                 for attempt in range(1, max_attempts + 1):
                     if cancel_event is not None and cancel_event.is_set():
                         raise RuntimeError("Execution cancelled by caller")
 
+                    ticket: Reservation | None = None
+                    if guard is not None:
+                        try:
+                            ticket = guard.reserve_for(self.provider, self.config.pricing, record.prompt)
+                        except SpendLimitError:
+                            break
                     if limiter is not None:
                         limiter.acquire()
+                        if guard is not None and ticket is not None and guard.stopped:
+                            ticket.not_sent()  # stopped by another answer while this one waited
+                            break
+                    sent = attempt
                     call_start = time.perf_counter()
                     try:
                         resp_item = self.provider.generate_one(record)
+                        if ticket is not None:
+                            ticket.answered(resp_item.token_usage)
                         measured_ms = (time.perf_counter() - call_start) * 1000.0
                         latency_val = (
                             resp_item.latency_ms
@@ -416,6 +451,8 @@ class ExecutionEngine:
                         return final_item, telem, log_entry
 
                     except Exception as exc:
+                        if ticket is not None:
+                            ticket.failed(exc)
                         last_error = exc
                         last_error_type = classify_execution_error(exc)
                         if last_error_type == "timeout":
@@ -438,15 +475,20 @@ class ExecutionEngine:
                             if delay > 0:
                                 self._sleep(delay)
 
+                if guard is not None and not sent:
+                    return None
                 clean_err_msg = sanitize_error_message(str(last_error)) if last_error else "Unknown error"
+                attempts = max_attempts if last_error_type != "validation_error" else 1
+                if guard is not None:
+                    attempts = sent
                 telem = RequestTelemetry(
                     record_id=record.id,
                     category=record.category,
                     difficulty=record.difficulty,
                     status="timeout" if timed_out else "failed",
                     latency_ms=None,
-                    attempts=max_attempts if last_error_type != "validation_error" else 1,
-                    retries=(max_attempts - 1) if last_error_type != "validation_error" else 0,
+                    attempts=attempts,
+                    retries=attempts - 1,
                     timed_out=timed_out,
                     cache_hit=False,
                     error_type=last_error_type,
@@ -471,7 +513,10 @@ class ExecutionEngine:
                 if cancel_event is not None and cancel_event.is_set():
                     was_cancelled = True
                     break
-                item, telem, log_entry = _process_one(rec)
+                answered = _process_one(rec)
+                if answered is None:
+                    continue
+                item, telem, log_entry = answered
                 telemetry_by_id[rec.id] = telem
                 logs.append(log_entry)
                 if item is not None:
@@ -487,7 +532,10 @@ class ExecutionEngine:
                     rec = future_to_rec[fut]
                     if cancel_event is not None and cancel_event.is_set():
                         was_cancelled = True
-                    item, telem, log_entry = fut.result()
+                    answered = fut.result()
+                    if answered is None:
+                        continue
+                    item, telem, log_entry = answered
                     with lock:
                         telemetry_by_id[rec.id] = telem
                         logs.append(log_entry)
@@ -540,4 +588,5 @@ class ExecutionEngine:
             completed_at=completed_at,
             rate_limited_retries=rate_limited_retries[0],
             rate_limit_wait_seconds=round(limiter.total_wait_seconds, 6) if limiter else 0.0,
+            stopped_by_limit=guard.reason if guard is not None else None,
         )

@@ -1,0 +1,490 @@
+"""A cost limit that holds while requests are being sent (offline, with providers that overspend).
+
+Each fake provider keeps the bill that a real one would send, whatever it reports. The tests
+compare that bill with the limit, and not with what OpenBench believes was used.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import socket
+import threading
+import time
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from openbench.adapters._http import request_json
+from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter, GenerationConfig
+from openbench.cache import ResponseCache
+from openbench.cli import main
+from openbench.dataset import Dataset, DatasetRecord
+from openbench.evaluator import ResponseItem
+from openbench.exceptions import ConfigurationError, OpenBenchError, ProviderRateLimitError
+from openbench.execution import ExecutionConfig, ExecutionEngine, RetryPolicy
+from openbench.experiments import ExperimentManager
+from openbench.performance import PricingConfig, ceiling_tokens
+from openbench.spend_guard import SpendGuard, SpendLimitError
+
+PRICE = PricingConfig(1.0, 1.0)  # 1 for every 1,000 tokens, so amounts are easy to follow
+
+
+class Provider(BaseModelAdapter):
+    """Bills ``output`` tokens for each request, and answers, fails or reports as told."""
+
+    provider_name = "fake"
+
+    def __init__(self, act=None, *, output: int = 10, max_tokens: int = 100, model_name: str = "m") -> None:
+        super().__init__(model_name=model_name, model_version="1", generation_config=GenerationConfig(max_tokens=max_tokens))
+        self.act = act or (lambda record, output: self.reply(record, output))
+        self.output = output
+        self.bill = 0.0
+        self.sent: list[str] = []
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def reply(record: DatasetRecord, output: int, **usage: int) -> ResponseItem:
+        usage = usage or {"prompt_tokens": 1, "completion_tokens": output, "total_tokens": 1 + output}
+        return ResponseItem(id=record.id, response="yes", latency_ms=1.0, token_usage=usage)
+
+    def charge(self, prompt: int, output: int) -> None:
+        with self.lock:
+            self.bill += (prompt + output) / 1000
+
+    def generate_one(self, record: DatasetRecord) -> ResponseItem:
+        with self.lock:
+            self.sent.append(record.id)
+        self.charge(1, self.output)
+        return self.act(record, self.output)
+
+
+def _records(count: int) -> list[DatasetRecord]:
+    return [DatasetRecord(f"r{i:03}", "c", "word", "yes", {}) for i in range(count)]
+
+
+def _execute(provider: Provider, guard: SpendGuard | None, count: int = 20, *, concurrency: int = 1, attempts: int = 3):
+    config = ExecutionConfig(
+        pricing=PRICE, concurrency=concurrency, use_cache=False,
+        retry_policy=RetryPolicy(max_attempts=attempts, initial_backoff_seconds=0),
+    )
+    dataset = Dataset(name="d", records=_records(count), source_path="memory://d")
+    return ExecutionEngine(provider, config, ResponseCache(enabled=False), spend_guard=guard).execute_dataset(dataset)
+
+
+ONE = (ceiling_tokens("word") + 100) / 1000  # the most that one request can cost
+
+
+# -- the rule ---------------------------------------------------------------------------------
+
+
+def test_a_request_that_no_longer_fits_is_not_sent() -> None:
+    guard = SpendGuard(1.0)
+    first = guard.reserve(PRICE, prompt_tokens=100, max_tokens=500)
+    first.answered({"prompt_tokens": 90, "completion_tokens": 310, "total_tokens": 400})
+    assert guard.spent == pytest.approx(0.4) and not guard.stopped
+    guard.reserve(PRICE, prompt_tokens=100, max_tokens=500).answered({"prompt_tokens": 1, "completion_tokens": 0})
+    with pytest.raises(SpendLimitError, match="can cost up to 0.6 USD, which no longer fits"):
+        guard.reserve(PRICE, prompt_tokens=100, max_tokens=500, label="p/m")
+    assert guard.stopped and "0.401 of 1.0 USD used" in guard.message()
+    with pytest.raises(SpendLimitError):  # stopped is stopped, also for a cheap request
+        guard.reserve(PRICE, prompt_tokens=0, max_tokens=1)
+
+
+def test_what_an_attempt_counts() -> None:
+    def spent(close) -> tuple[float, float, int]:
+        guard = SpendGuard(10)
+        ticket = guard.reserve(PRICE, prompt_tokens=100, max_tokens=900)
+        close(ticket)
+        close(ticket)  # a ticket counts once
+        return round(guard.spent, 9), round(guard.assumed, 9), guard.failed_attempts
+
+    refused = OpenBenchError("HTTP 401")
+    refused.request_refused = True
+    assert spent(lambda t: t.failed(TimeoutError("timed out"))) == (1.0, 1.0, 1)
+    assert spent(lambda t: t.failed(ValueError("no JSON"))) == (1.0, 1.0, 1)
+    assert spent(lambda t: t.failed(ProviderRateLimitError("429"))) == (0.0, 0.0, 1)
+    assert spent(lambda t: t.failed(refused)) == (0.0, 0.0, 1)
+    assert spent(lambda t: t.not_sent()) == (0.0, 0.0, 0)
+    # No token counts, or half of them, are the most it can be. Thinking may stand in the total only.
+    assert spent(lambda t: t.answered(None)) == (1.0, 1.0, 0)
+    assert spent(lambda t: t.answered({"prompt_tokens": 5})) == (1.0, 1.0, 0)
+    assert spent(lambda t: t.answered({"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 500})) == (0.5, 0.0, 0)
+
+
+def test_a_model_that_took_more_is_expected_to_do_so_again() -> None:
+    guard = SpendGuard(1.0)
+    guard.reserve(PRICE, prompt_tokens=10, max_tokens=90, label="p/m").answered({"prompt_tokens": 410, "completion_tokens": 5})
+    ticket = guard.reserve(PRICE, prompt_tokens=10, max_tokens=90, label="p/m")
+    assert ticket.amount == pytest.approx(0.5)  # 400 hidden prompt tokens more
+    ticket.not_sent()
+    assert guard.reserve(PRICE, prompt_tokens=10, max_tokens=90, label="p/other").amount == pytest.approx(0.1)
+
+
+def test_a_provider_that_counts_more_than_expected_every_time_stays_under_the_limit() -> None:
+    # 8 tokens more than max_tokens isn't stopped, so later requests have to allow for it.
+    prompt = ceiling_tokens("word")
+    provider = Provider(
+        lambda record, output: Provider.reply(record, output, prompt_tokens=prompt, completion_tokens=output), output=108
+    )
+    guard = SpendGuard(limit=9 * (ONE + 0.008) + ONE + 0.002)
+    _execute(provider, guard)
+    assert len(provider.sent) == 9 and guard.spent <= guard.limit
+
+
+def test_the_system_prompt_is_part_of_a_request() -> None:
+    provider, plain = Provider(), Provider()
+    provider.system_prompt = "Answer in one word."
+    guard = SpendGuard(limit=5)
+    extra = guard.reserve_for(provider, PRICE, "word").amount - guard.reserve_for(plain, PRICE, "word").amount
+    assert extra == pytest.approx(ceiling_tokens("Answer in one word.") / 1000)
+
+
+def test_a_request_waiting_for_its_turn_is_not_sent_after_a_stop(monkeypatch) -> None:
+    guard = SpendGuard(limit=5)
+
+    class Limiter:
+        total_wait_seconds = 0.0
+
+        def acquire(self) -> None:
+            if provider.sent:  # another answer stops the run while this request waits
+                guard.reserve(PRICE, prompt_tokens=1, max_tokens=1).answered({"prompt_tokens": 1, "completion_tokens": 500})
+
+    monkeypatch.setattr("openbench.execution.RequestRateLimiter", lambda *_, **__: Limiter())
+    provider = Provider()
+    config = ExecutionConfig(pricing=PRICE, use_cache=False, max_requests_per_minute=60)
+    dataset = Dataset(name="d", records=_records(5), source_path="memory://d")
+    ExecutionEngine(provider, config, ResponseCache(enabled=False), spend_guard=guard).execute_dataset(dataset)
+    assert provider.sent == ["r000"] and guard.stopped
+    assert guard.spent == pytest.approx(0.011 + 0.501)  # what was set aside for the second is back
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), float("inf"), True, "5"])
+def test_a_limit_is_a_number(bad) -> None:
+    with pytest.raises(ConfigurationError):
+        SpendGuard(bad)
+
+
+def test_prices_must_be_known_and_in_the_guards_currency() -> None:
+    guard = SpendGuard(1.0, "USD")
+    assert guard.covers(PricingConfig(1, 1, "usd")) and not guard.covers(PricingConfig(1, 1, "EUR")) and not guard.covers(None)
+    with pytest.raises(ConfigurationError, match="needs prices in USD"):
+        guard.reserve(None, prompt_tokens=1, max_tokens=1)
+    with pytest.raises(ConfigurationError, match="needs token prices in USD for fake/m"):
+        ExecutionEngine(Provider(), ExecutionConfig(), spend_guard=guard)
+
+
+def test_a_limit_equal_to_the_ceiling_lets_everything_through() -> None:
+    provider = Provider(output=100)
+    outcome = _execute(provider, SpendGuard(round(20 * ONE, 6)))
+    assert len(outcome.completed_record_ids) == 20 and outcome.stopped_by_limit is None
+
+
+# -- providers that overspend (the two cases of the review) -----------------------------------
+
+
+@pytest.mark.parametrize("concurrency", [1, 4])
+def test_a_provider_that_ignores_max_tokens_is_stopped_at_once(concurrency) -> None:
+    provider = Provider(output=700)  # max_tokens is 100
+    limit = 20 * ONE
+    outcome = _execute(provider, SpendGuard(limit), concurrency=concurrency)
+    assert "wrote 700 tokens for one answer, although max_tokens is 100" in outcome.stopped_by_limit
+    assert "doesn't keep to max_tokens" in outcome.stopped_by_limit
+    assert len(provider.sent) <= concurrency and provider.bill < limit
+    assert outcome.completed_record_ids  # what was paid for is kept
+    # Without a guard, as before: everything is sent, and the bill is far above the limit.
+    provider = Provider(output=700)
+    assert _execute(provider, None).stopped_by_limit is None
+    assert provider.bill > 6 * limit
+
+
+def test_thinking_that_is_only_in_the_total_counts_too() -> None:
+    provider = Provider(lambda r, out: Provider.reply(r, out, prompt_tokens=1, completion_tokens=5, total_tokens=1 + out), output=700)
+    outcome = _execute(provider, SpendGuard(20 * ONE))
+    assert len(provider.sent) == 1 and "wrote 700 tokens" in outcome.stopped_by_limit
+
+
+def test_a_few_tokens_above_max_tokens_do_not_stop_a_run() -> None:
+    provider = Provider(output=101)
+    assert len(_execute(provider, SpendGuard(100)).completed_record_ids) == 20
+
+
+@pytest.mark.parametrize("concurrency", [1, 6])
+def test_timed_out_answers_that_are_billed_stay_under_the_limit(concurrency) -> None:
+    def late(record, output):
+        raise TimeoutError("timed out")
+
+    provider = Provider(late, output=100)
+    limit = 20 * ONE
+    guard = SpendGuard(limit)
+    outcome = _execute(provider, guard, concurrency=concurrency)
+    assert provider.bill <= guard.spent <= limit + 1e-6
+    assert len(provider.sent) == 20 and guard.failed_attempts == 20  # not 3 times 20
+    assert outcome.stopped_by_limit and "counted at the most it can be" in guard.message()
+    telemetry = outcome.performance_report.per_request_telemetry
+    assert sum(row.attempts for row in telemetry) == 20 and len(telemetry) < 20
+    unguarded = Provider(late, output=100)
+    _execute(unguarded, None)
+    assert unguarded.bill > 2 * limit
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_the_bill_never_passes_the_limit(seed) -> None:
+    rng = random.Random(seed)
+    lock = threading.Lock()
+    provider = Provider(max_tokens=100)
+
+    def act(record, _):
+        with lock:
+            output, kind, wait = rng.randint(1, 100), rng.random(), rng.random() / 2000
+        provider.charge(0, output)
+        time.sleep(wait)
+        if kind < 0.25:
+            raise TimeoutError("timed out")
+        if kind < 0.35:
+            return ResponseItem(id=record.id, response="yes", latency_ms=1.0)  # billed, not reported
+        return Provider.reply(record, output)
+
+    provider.act, provider.output = act, 0
+    limit = rng.uniform(0.2, 3.0)
+    guard = SpendGuard(limit)
+    outcome = _execute(provider, guard, count=60, concurrency=rng.choice([1, 2, 8, 16]))
+    assert provider.bill <= guard.spent + 1e-9 <= limit + 2e-6
+    assert (len(outcome.completed_record_ids) == 60) or outcome.stopped_by_limit or outcome.failed_record_ids
+
+
+def test_parallel_requests_wait_for_each_other_instead_of_stopping_early() -> None:
+    provider = Provider(lambda r, out: (time.sleep(0.002), Provider.reply(r, out))[1], output=1)
+    # Room for two at the most they can cost, and for all of them at what they do cost.
+    outcome = _execute(provider, SpendGuard(2 * ONE), concurrency=8)
+    assert len(outcome.completed_record_ids) == 20 and outcome.stopped_by_limit is None
+
+
+def test_one_guard_for_two_models() -> None:
+    guard = SpendGuard(3 * ONE)
+    first, second = Provider(output=100, model_name="a"), Provider(output=100, model_name="b")
+    assert _execute(first, guard, count=2).stopped_by_limit is None
+    outcome = _execute(second, guard, count=2)
+    assert len(first.sent) == 2 and len(second.sent) == 1 and "fake/b" in outcome.stopped_by_limit
+
+
+def test_cached_answers_are_free(tmp_path) -> None:
+    provider = Provider(output=100)
+    dataset = Dataset(name="d", records=_records(5), source_path="memory://d")
+    cache = ResponseCache(cache_dir=str(tmp_path / "c"))
+    ExecutionEngine(provider, ExecutionConfig(pricing=PRICE), cache).execute_dataset(dataset)
+    guard = SpendGuard(0)
+    outcome = ExecutionEngine(provider, ExecutionConfig(pricing=PRICE), cache, spend_guard=guard).execute_dataset(dataset)
+    assert len(outcome.completed_record_ids) == 5 and guard.spent == 0 and not guard.stopped
+
+
+@pytest.mark.parametrize(("status", "refused"), [(401, True), (404, True), (408, False), (500, False), (200, False)])
+def test_http_errors_say_whether_the_request_was_refused(status, refused) -> None:
+    with pytest.raises(ConfigurationError) as caught:
+        request_json("POST", "https://a.example.com", {}, {}, timeout_seconds=1, connection_error_cls=ConfigurationError,
+                     transport_fn=lambda *_: (status, {}, "no JSON"), unreachable_template="{reason}")
+    assert caught.value.request_refused is refused
+
+
+@pytest.mark.parametrize(
+    ("reason", "refused"),
+    [(ConnectionRefusedError(), True), (socket.gaierror(), True), (ConnectionResetError(), False)],
+)
+def test_a_request_that_reached_nobody_is_not_counted(monkeypatch, reason, refused) -> None:
+    def urlopen(*_, **__):
+        raise urllib.error.URLError(reason)
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    with pytest.raises(ConfigurationError) as caught:
+        request_json("POST", "https://a.example.com", {}, {}, timeout_seconds=1, connection_error_cls=ConfigurationError,
+                     transport_fn=None, unreachable_template="{reason}")
+    assert caught.value.request_refused is refused
+
+
+# -- the run command --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    """Fake model and judge for the command line. ``world.model.act`` can be changed between runs."""
+
+    class World:
+        model = Provider(output=50)
+        judge = Provider(output=50, model_name="j")
+
+    def adapter(shared: Provider, provider_name: str):
+        class Adapter(BaseModelAdapter):
+            def __init__(self, model_name, model_version="1", generation_config=None, timeout_seconds=30.0) -> None:
+                super().__init__(model_name=model_name, model_version=model_version, generation_config=generation_config)
+
+            def generate_one(self, record):
+                return shared.generate_one(record)
+
+        Adapter.provider_name = provider_name
+        return Adapter
+
+    world = World()
+    world.judge.act = lambda record, output: ResponseItem(
+        id=record.id, response="4", latency_ms=1.0, token_usage={"prompt_tokens": 1, "completion_tokens": output}
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(PROVIDER_REGISTRY, "fake_model", adapter(world.model, "fake_model"))
+    monkeypatch.setitem(PROVIDER_REGISTRY, "fake_judge", adapter(world.judge, "fake_judge"))
+    rows = [{"id": f"r{i}", "category": "c", "prompt": "word", "expected_answer": "yes"} for i in range(10)]
+    (tmp_path / "d.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    prices = {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}
+    (tmp_path / "p.json").write_text(json.dumps({"m": prices, "j": prices}), encoding="utf-8")
+    return world
+
+
+RUN = ["run", "--dataset", "d.jsonl", "--provider", "fake_model", "--model", "m", "--max-tokens", "100",
+       "--pricing-file", "p.json", "--metrics", "exact_match"]
+JUDGED = [*RUN[:-1], "llm_judge", "--judge-model", "fake_judge=j"]
+
+
+def _only_run():
+    (record,) = ExperimentManager("experiments").list_runs()
+    return record, ExperimentManager("experiments").load_performance(record.run_id)
+
+
+def _slow_then_fine(world, failures: int) -> None:
+    """The first ``failures`` requests time out, and are billed in full."""
+    def act(record, output):
+        if len(world.model.sent) <= failures:
+            world.model.charge(0, 50)
+            raise TimeoutError("timed out")
+        return Provider.reply(record, output)
+
+    world.model.act = act
+
+
+def test_a_stopped_run_keeps_its_answers_and_goes_on_later(world, capsys) -> None:
+    _slow_then_fine(world, 9)
+    limit = 10 * ONE  # the ceiling, so the run may start
+    assert main([*RUN, "--max-cost", str(limit)]) == 1
+    captured = capsys.readouterr()
+    assert "Stopped by --max-cost: the next request to fake_model/m can cost up to" in captured.err
+    assert "openbench runs resume run_" in captured.err and "counted at the most it can be" in captured.err
+    record, performance = _only_run()
+    spend = performance["cost_limit"]
+    assert record.status == "partial" and 0 < record.completed_items < 10
+    assert world.model.bill <= spend["used_in_all"] <= limit and spend["stopped"]
+    assert spend["counted_at_most"] == pytest.approx(9 * ONE)
+    assert record.execution_configuration["max_cost"] == limit
+    done, sent = record.completed_items, len(world.model.sent)
+
+    # The limit is kept with the run, so nothing more is sent under it.
+    resume = ["runs", "resume", record.run_id]
+    assert main(resume) == 1 and len(world.model.sent) == sent
+    assert "Stopped by --max-cost" in capsys.readouterr().err
+
+    # A higher limit counts what was used, failed attempts included.
+    assert main([*resume, "--max-cost", str(spend["used_in_all"] + ONE)]) == 1
+    assert len(world.model.sent) > sent
+    record, performance = _only_run()
+    assert world.model.bill <= performance["cost_limit"]["used_in_all"] <= spend["used_in_all"] + ONE
+    assert performance["cost_limit"]["used_by_run"] == pytest.approx(performance["cost_limit"]["used_in_all"])
+    assert record.completed_items > done
+    assert main([*resume, "--max-cost", "10"]) == 0
+    record, performance = _only_run()
+    assert record.status == "completed" and performance["cost_limit"]["stopped"] is None
+    assert performance["cost_limit"]["used_in_all"] == pytest.approx(world.model.bill, abs=0.6)
+    assert len(world.model.sent) == 9 + 10  # no answer was asked for twice
+    capsys.readouterr()
+    assert main(["runs", "show", record.run_id]) == 0
+    assert " of 10.0 USD used\n" in capsys.readouterr().out
+    assert main(["runs", "verify", record.run_id]) == 0
+
+
+def test_a_judge_that_is_stopped_keeps_the_answers_and_finishes_later(world, capsys) -> None:
+    broken = True
+
+    def judge(record, output):
+        if broken and len(world.judge.sent) > 2:
+            raise TimeoutError("timed out")
+        return ResponseItem(id=record.id, response="4", latency_ms=1.0, token_usage={"prompt_tokens": 1, "completion_tokens": 16})
+
+    world.judge.act, world.judge.output, world.model.output = judge, 16, 100
+    assert main([*JUDGED, "--max-cost", "9", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    ceiling = float(next(row for row in out.splitlines() if row.startswith("Estimated cost ceiling")).split()[3])
+    assert main([*JUDGED, "--max-cost", str(ceiling)]) == 1
+    assert "the next request to fake_judge/j can cost up to" in capsys.readouterr().err
+    record, performance = _only_run()
+    assert (record.status, record.completed_items) == ("partial", 10)
+    assert world.model.bill + world.judge.bill <= performance["cost_limit"]["used_in_all"] <= ceiling
+    sent = len(world.judge.sent)
+    assert 10 < sent < 2 + 8 * 3
+
+    broken = False
+    assert main(["runs", "resume", record.run_id, "--max-cost", "9"]) == 0
+    record, _ = _only_run()
+    assert record.status == "completed" and record.aggregate_scores["llm_judge"] == 0.75
+    # No answer was asked for again, and the two that were judged came from the judge's cache.
+    assert len(world.model.sent) == 10 and len(world.judge.sent) == sent + 8
+
+
+@pytest.mark.parametrize("failures", [19, 30])  # 30 is every try of the first repetition
+def test_the_limit_holds_for_all_repetitions_together(world, capsys, failures) -> None:
+    _slow_then_fine(world, failures)
+    limit = 30 * ONE
+    assert main([*RUN, "--repetitions", "3", "--max-cost", str(limit)]) == 1
+    manager = ExperimentManager("experiments")
+    (group,) = manager.list_groups()
+    group_id = group["repeat_group_id"]
+    assert f"runs resume {group_id} --max-cost LIMIT" in capsys.readouterr().err
+    runs = manager.list_runs()
+    assert len(runs) == 2 if failures == 30 else len(runs) < 3 or any(run.status != "completed" for run in runs)
+    spends = [manager.load_performance(run.run_id)["cost_limit"] for run in runs]
+    assert len({spend["budget_id"] for spend in spends}) == 1
+    assert max(spend["used_in_all"] for spend in spends) == pytest.approx(sum(spend["used_by_run"] for spend in spends))
+    assert world.model.bill <= limit
+
+    assert main(["runs", "resume", group_id]) == 1
+    assert world.model.bill <= limit
+    assert main(["runs", "resume", group_id, "--max-cost", "20"]) == 0
+    spends = [manager.load_performance(run.run_id)["cost_limit"] for run in manager.list_runs()]
+    assert len(spends) == 3 and world.model.bill <= max(spend["used_in_all"] for spend in spends) <= 20
+    assert manager.verify_group(group_id)["valid"]
+
+
+def test_a_run_that_ignores_max_tokens_is_stopped_and_exits_1(world, capsys) -> None:
+    world.model.output = 700
+    assert main([*RUN, "--max-cost", "5"]) == 1
+    err = capsys.readouterr().err
+    assert "fake_model/m wrote 700 tokens for one answer, although max_tokens is 100" in err
+    assert "Used: 0.701 of 5.0 USD." in err and "1 of 10 answers are kept" in err
+    assert world.model.sent == ["r0"]
+
+
+def test_without_a_limit_nothing_is_guarded_or_stored(world, capsys) -> None:
+    world.model.output = 700
+    assert main(RUN) == 0
+    record, performance = _only_run()
+    assert len(world.model.sent) == 10
+    assert "cost_limit" not in performance and "max_cost" not in record.execution_configuration
+    assert main(["runs", "show", record.run_id]) == 0
+    assert "Cost limit" not in capsys.readouterr().out
+
+
+def test_a_limit_that_is_given_first_on_resume_counts_the_reported_cost(world, capsys) -> None:
+    world.model.act = lambda record, output: Provider.reply(record, output) if record.id != "r9" else 1 / 0
+    assert main([*RUN, "--max-attempts", "1"]) == 1
+    record, _ = _only_run()
+    world.model.act = lambda record, output: Provider.reply(record, output)
+    used = 9 * 51 / 1000
+    assert main(["runs", "resume", record.run_id, "--max-cost", str(used + ONE / 2)]) == 1
+    assert "Used: 0.459 of" in capsys.readouterr().err and len(world.model.sent) == 10
+    assert main(["runs", "resume", record.run_id, "--max-cost", str(used + ONE)]) == 0
+
+
+@pytest.mark.parametrize("bad", ["-1", "nan", "inf"])
+def test_resume_refuses_a_limit_that_is_no_amount(world, capsys, bad) -> None:
+    assert main(["runs", "resume", "run_x", f"--max-cost={bad}"]) == 2
+    assert "--max-cost must be a finite number of 0 or more" in capsys.readouterr().err
+
+
+def test_nothing_is_written_outside_the_run(world) -> None:
+    assert main([*RUN, "--max-cost", "5"]) == 0
+    assert {path.name for path in Path().iterdir()} == {"d.jsonl", "p.json", "experiments", ".openbench_cache"}
