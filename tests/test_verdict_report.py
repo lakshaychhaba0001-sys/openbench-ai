@@ -344,7 +344,7 @@ def _changed(review: Path, tmp_path, change) -> Path:
 def test_corrected_rates_stand_beside_the_plain_ones(sixty):
     payload = report(*sixty[:2], review=sixty[2])
     page = render_verdict(payload, "markdown")
-    assert "| model-b | 80% | 74% | 62% to 84.7% |" in page
+    assert "| model-b | 80% | 74% | 62.3% to 84.7% |" in page
     assert "model-b is 19.0 percentage points ahead of model-a" in page  # names, not run IDs
     assert JUDGE_NOT_CHECKED not in page
     assert "review_from_other_results" not in codes(payload)

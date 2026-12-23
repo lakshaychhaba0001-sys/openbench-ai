@@ -177,7 +177,7 @@ def reviewed(manager: ExperimentManager, runs: Sequence[str], folder: Path) -> P
     person also slips on every 40th answer.
     """
     assert main(["review", "create", "--runs", *runs, "--experiments-dir", str(manager.root),
-                 "--output", str(folder), "--reviewers", "lc", "mk"]) == 0
+                 "--output", str(folder), "--reviewers", "lc", "mk", "--seed", "0"]) == 0
     key = json.loads((folder / "tasks.key.json").read_text(encoding="utf-8"))
     answers = {entry["task_id"]: entry for entry in key["tasks"]}
     solved_by_b = sorted(
