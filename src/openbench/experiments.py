@@ -265,6 +265,8 @@ class ExperimentManager:
 
         evaluator = Evaluator(config=eval_cfg)
         active_dataset = evaluator._apply_configured_filters(dataset)
+        # Before the run folder and the first request: nothing is stored or paid for if refused.
+        evaluator.check_dataset(dataset)
 
         resolved_run_id = run_id or self._new_run_id()
         if not resolved_run_id.startswith("run_"):
@@ -853,6 +855,8 @@ class ExperimentManager:
             raise ConfigurationError(
                 f"Repeat group '{group_id}' already exists; use resume_group() to continue it"
             )
+        # A refused group must not leave its index behind.
+        Evaluator(config=evaluation_config).check_dataset(dataset)
         self._write_group_index(group_id, planned=repetitions, members=[], extra={
             "experiment_id": experiment_id or group_id,
             "parent_experiment_id": parent_experiment_id,

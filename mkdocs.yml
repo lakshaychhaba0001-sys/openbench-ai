@@ -56,6 +56,7 @@ nav:
       - Repeated runs: repeated_runs.md
       - Human preferences: human_preferences.md
       - LLM judge: llm_judge.md
+      - Checking the judge: checking_the_judge.md
   - Running models:
       - Providers: providers.md
       - Ollama: ollama.md
@@ -67,6 +68,7 @@ nav:
       - Plugins: plugins.md
   - Datasets and metrics:
       - Dataset catalog: dataset_catalog.md
+      - Tasks with a checklist: checklists.md
       - Benchmark tools: benchmark_tools.md
       - Quality audits: quality_audits.md
       - Core metrics: metrics.md

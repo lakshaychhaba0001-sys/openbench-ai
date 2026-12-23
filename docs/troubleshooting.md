@@ -145,7 +145,8 @@ Validation/Evaluation Error: Malformed JSON on line 1: Expecting ',' delimiter (
 ```
 
 **Fix:** every line must be one JSON object with `id`, `category`, `prompt` and
-`expected_answer`, and every `id` must be unique. The message gives the file and line.
+`expected_answer`, and every `id` must be unique. A task with a [checklist](checklists.md) can
+leave out `expected_answer`. The message gives the file and line.
 `openbench validate-dataset PATH --quality-checks` reports every problem at once, including
 duplicates, placeholders and broken keywords. See [dataset_catalog.md](dataset_catalog.md).
 
