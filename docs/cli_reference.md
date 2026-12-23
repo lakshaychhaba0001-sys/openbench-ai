@@ -584,3 +584,20 @@ v0.6.0: compare people with the judge and with each other, and correct the judge
 | `--confidence-level` |  | `0.95` |  | v0.6.0: confidence level between 0.5 and 0.999 (default: 0.95). |
 | `--resamples` |  | `10000` |  | v0.6.0: number of bootstrap resamples (default: 10000). |
 | `--overwrite` |  |  |  | v0.6.0: replace an existing report. |
+
+## `openbench verdict`
+
+v0.6.0: Say which model did better on your tasks, which are tied, or that it isn't settled yet.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--runs` | yes |  |  | v0.6.0: Two or more run IDs (run_...) or repeat group IDs (grp_...). |
+| `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. Needed; there is no default. |
+| `--metric` |  | `checklist_solved` |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved). |
+| `--review` |  |  |  | v0.6.0: The report.json that `openbench review report` wrote for these runs, to show how people checked the judge and the corrected rates. |
+| `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the tests (default: 0.05). |
+| `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the intervals (default: 10000). |
+| `--seed` |  | `0` |  | v0.6.0: Seed for the resampling (default: 0). |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+| `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
+| `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |

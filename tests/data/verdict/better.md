@@ -38,25 +38,29 @@ Some models solved 23 tasks that others didn't. 10 of them are shown, taken in t
 
 Judge: example/judge-1.
 
-- The judge gave the same mark as a person 95.9% of the time (400 checklist points).
-- Two people gave the same mark 96.2% of the time (400 checklist points).
-- On the points that two or more people marked, the judge agreed with people 0.4 percentage points less often than people agreed with each other (95% interval -2.0 to +1.1). The direction isn't settled: it could be chance.
-- For model-a, the judge said yes 0.8 percentage points less often than people did (95% interval -2.5 to +1.0). The direction isn't settled: it could be chance.
-- For model-b, the judge said yes 3.0 percentage points more often than people did (95% interval +0.2 to +5.8). That is more than chance would easily explain.
+- The judge gave the same mark as a person 98.9% of the time (400 checklist points).
+- Two people gave the same mark 99.2% of the time (400 checklist points).
+- On the points that two or more people marked, the judge agreed with people 0.4 percentage points less often than people agreed with each other (95% interval -1.5 to +0.5). The direction isn't settled: it could be chance.
+- For model-a, the judge said yes 0.5 percentage points more often than people did (95% interval 0.0 to +1.2). The direction isn't settled: it could be chance.
+- For model-b, the judge said yes 1.8 percentage points more often than people did (95% interval +0.2 to +3.5). That is more than chance would easily explain.
 - The judge is compared with single people, never with their majority. 'Yes' means that the reply does what the point says. Agreement shows how closely the judge follows these people on these tasks; it doesn't show who is right.
 
 People marked 50 of 60 tasks. Their marks correct the judge's solved rates:
 
 | Model | Solved, by the judge | Solved, corrected | Range |
 |---|---|---|---|
-| model-b | 80% | 70% | 58% to 81.3% |
-| model-a | 55% | 55% | 42.7% to 67.3% |
+| model-b | 80% | 74% | 62.3% to 84.7% |
+| model-a | 55% | 55% | 41.7% to 66.7% |
 
-- model-a: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 42.7% to 67.3%).
-- model-b: 80.0% solved by the judge's marks, 70.0% after the correction (95% interval 58.0% to 81.3%).
-- After the correction, model-b is 15.0 percentage points ahead of model-a (95% interval +0.7 to +28.3). That is more than chance would easily explain.
-- People and the judge differ on only 2 marked task(s) for model-a, so its interval may be too narrow. (few_differences)
+- model-a: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 41.7% to 66.7%).
+- model-b: 80.0% solved by the judge's marks, 74.0% after the correction (95% interval 62.3% to 84.7%).
+- After the correction, model-b is 19.0 percentage points ahead of model-a (95% interval +4.7 to +33.3). That is more than chance would easily explain.
 - Corrected rate = the judge's rate on all tasks, plus the average of people minus judge on the marked tasks. Intervals are approximate, resample whole tasks and hold for one rate or one difference at a time (not adjusted for the number of pairs).
+
+Warnings about this check:
+
+- People and the judge gave model-a the same result on every marked task. The interval can't show the judge's mistakes then: it could still be wrong on up to about 5.8% of tasks. (no_difference_seen)
+- People and the judge differ on only 3 marked task(s) for model-b, so its interval may be too narrow. (few_differences)
 
 ## The tests behind it
 
@@ -75,14 +79,14 @@ Difference: exact paired (McNemar) test. Tie: exact equivalence test with the ga
 | Platform | Example |
 | Generated at | 2026-12-23T18:00:00+00:00 |
 | Analysis seed | 0 |
-| Parameters SHA-256 | 588e3ba22c082e9cac21013477f62294fd85c3a644f7666ce9ed413e966a4b40 |
+| Parameters SHA-256 | 0000000000000000000000000000000000000000000000000000000000000000 |
 | Provider calls | 0 |
 
 | Run | File | SHA-256 |
 |---|---|---|
 | run_a1 | experiments/run_a1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
 | run_b1 | experiments/run_b1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
-| review | review/report.json | 12402f14827641ec37fd19c4e6c50c5350fbb1da66638c13ccefb2516e6b4d78 |
+| review | review/report.json | 0000000000000000000000000000000000000000000000000000000000000000 |
 
 SHA-256 checksums show that files match recorded checksums. They do not prove that results are factually correct, that a model produced them, or who produced them.
 

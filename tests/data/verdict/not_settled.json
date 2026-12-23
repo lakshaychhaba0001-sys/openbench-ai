@@ -345,7 +345,7 @@
           [
             "test_each_outcome_matches_its_2/tasks",
             "0.1.0",
-            "9a3610df920c9e0ba1df2ad501ed2db6233f5056f9ef825818e43f1eb208e3d6"
+            "1ae2b187e9c2069ed41975c3589c6b8e6b3de2d16146351563d58c0ce2b91811"
           ]
         ],
         "evaluation_configuration_sha256": [
@@ -392,7 +392,7 @@
           [
             "test_each_outcome_matches_its_2/tasks",
             "0.1.0",
-            "9a3610df920c9e0ba1df2ad501ed2db6233f5056f9ef825818e43f1eb208e3d6"
+            "1ae2b187e9c2069ed41975c3589c6b8e6b3de2d16146351563d58c0ce2b91811"
           ]
         ],
         "evaluation_configuration_sha256": [

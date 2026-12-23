@@ -20,6 +20,8 @@ from openbench import (
     PricingConfig,
     ResponseItem,
 )
+from openbench.checklist import score_checklist
+from openbench.cli import main
 from openbench.metrics.base import BaseMetric, MetricResult
 from openbench.paired import ComparisonArm
 
@@ -29,13 +31,12 @@ QUESTIONS = (
     "Can I still change the address for order {n}? It should go to my office.",
     "I want to return the shoes from order {n}, but I have thrown the box away.",
 )
-#: id: (text, marks, must_pass, avoid)
-POINTS = {
-    "action": ("Says what the shop will do next", 3, False, False),
-    "time": ("Gives the time as 5 to 7 working days", 2, False, False),
-    "polite": ("Polite and easy to read", 1, False, False),
-    "no_promise": ("Promises something the policy doesn't allow", 0, True, True),
-}
+CHECKLIST = [
+    {"id": "action", "text": "Says what the shop will do next", "marks": 3},
+    {"id": "time", "text": "Gives the time as 5 to 7 working days", "marks": 2},
+    {"id": "polite", "text": "Polite and easy to read", "marks": 1, "quote": False},
+    {"id": "no_promise", "text": "Promises something the policy doesn't allow", "must_pass": True, "avoid": True},
+]
 SOLVED = "all points met"
 UNMARKABLE = "the judge can't mark this"
 #: Replies that aren't solved, used in turn: lost marks, lost marks, a broken must-pass point.
@@ -52,26 +53,25 @@ class SolvedStandIn(BaseMetric):
 
     name = "checklist_solved"
     score_kind = "binary"
+    needs_reference = False
+    needs_checklist = True
     allows_missing_item_result = True
 
     def compute_item(self, record, response_text):
         if response_text == UNMARKABLE:
             return None
         failed = [] if response_text == SOLVED else response_text.split(", ")
-        points = [
-            {"id": key, "text": text, "marks": marks, "must_pass": must, "avoid": avoid,
-             "found": (key in failed) == avoid, "kept": key not in failed, "quote": None, "reason": "ok"}
-            for key, (text, marks, must, avoid) in POINTS.items()
-        ]
-        share = sum(p["marks"] for p in points if p["kept"]) / 6
-        solved = share >= 0.7 and "no_promise" not in failed
-        score = float(solved) if self.score_kind == "binary" else share
-        return MetricResult(self.name, score, solved, {"judged": True, "solved": solved, "points": points})
+        details = score_checklist(record.checklist, {p.id: (p.id in failed) == p.avoid for p in record.checklist})
+        score = float(details["solved"]) if self.score_kind == "binary" else details["marks_share"]
+        return MetricResult(self.name, score, details["solved"], details)
+
+    def config_summary(self):
+        return {**super().config_summary(), "judge": {"provider": "example", "model_name": "judge-1"}}
 
     def aggregate(self, item_results, total_dataset_items):
         result = super().aggregate(item_results, total_dataset_items)
         result.details.update({
-            "judge": {"provider": "example", "model_name": "judge-1"}, "judge_calls": len(item_results),
+            "judge": {"model_name": "judge-1"}, "judge_calls": len(item_results),
             "judge_prompt_tokens": 400 * len(item_results), "judge_completion_tokens": 50 * len(item_results),
             "judge_estimated_cost": PricingConfig(0.001, 0.002).estimate_cost(400, 50),
         })
@@ -104,7 +104,7 @@ def write_tasks(path: Path, count: int, prefix: str = "support", questions: Sequ
     path.write_text("".join(
         json.dumps({
             "id": f"{prefix}_{i:03d}", "category": "customer_support", "expected_answer": SOLVED,
-            "prompt": questions[i % len(questions)].format(n=1000 + i), "metadata": {},
+            "prompt": questions[i % len(questions)].format(n=1000 + i), "metadata": {"checklist": CHECKLIST},
         }) + "\n" for i in range(count)
     ), encoding="utf-8")
     return path
@@ -169,7 +169,37 @@ def no_comparison(folder: Path):
     return manager, ["run_a1", "run_b1"]
 
 
-#: outcome: (runs, uses the stored review report)
+def reviewed(manager: ExperimentManager, runs: Sequence[str], folder: Path) -> Path:
+    """Two invented people mark the answers blind. Returns the report.json of ``openbench review report``.
+
+    They agree with the judge, except on three answers of model-b that it was too kind to. The second
+    person also slips on every 40th answer.
+    """
+    assert main(["review", "create", "--runs", *runs, "--experiments-dir", str(manager.root),
+                 "--output", str(folder), "--reviewers", "lc", "mk"]) == 0
+    key = json.loads((folder / "tasks.key.json").read_text(encoding="utf-8"))
+    answers = {entry["task_id"]: entry for entry in key["tasks"]}
+    solved_by_b = sorted(
+        (e["record_id"], e["task_id"]) for e in key["tasks"]
+        if e["arm_id"] == "run_b1" and key["judge"]["solved"]["run_b1"][e["record_id"]]
+    )
+    too_kind = {task for _, task in solved_by_b[:3]}
+    for person in ("lc", "mk"):
+        sheet = folder / f"marks-{person}.jsonl"
+        lines = [json.loads(line) for line in sheet.read_text(encoding="utf-8").splitlines()]
+        for i, line in enumerate(lines):
+            found = dict(answers[line["task_id"]]["judge_found"])
+            if line["task_id"] in too_kind:
+                found["action"] = False
+            if person == "mk" and i % 40 == 7:
+                found["polite"] = not found["polite"]
+            line["points"] = {point: "yes" if found[point] else "no" for point in line["points"]}
+        sheet.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    assert main(["review", "report", str(folder), "--resamples", "2000"]) == 0
+    return folder / "report.json"
+
+
+#: outcome: (runs, people checked the judge)
 EXAMPLES = {
     "better": (better, True), "tied": (tied, False), "not_settled": (not_settled, False),
     "no_comparison": (no_comparison, False),
@@ -193,5 +223,6 @@ def freeze(report: dict[str, Any]) -> dict[str, Any]:
         for lineage in arm["run_lineage"]:
             lineage.update(started_at=None, completed_at=None)
     if report["review"]:
-        report["review"]["path"] = "review/report.json"
+        report["review"].update(path="review/report.json", sha256="0" * 64)
+        report["provenance"]["parameters_sha256"] = "0" * 64  # holds the review's checksum
     return report

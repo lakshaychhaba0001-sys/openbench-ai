@@ -15,13 +15,19 @@ from openbench import ExperimentManager, ResponseCache
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
 from openbench.metrics import METRIC_REGISTRY
-from openbench.report_verdict import FORMATS, JUDGE_NOT_CHECKED, render_verdict, verdict_report
+from openbench.report_verdict import (
+    FORMATS,
+    JUDGE_NOT_CHECKED,
+    _in_doubt,
+    render_verdict,
+    verdict_report,
+)
 from openbench.spend import arm_spend
 from openbench.verdict import describe
 
 STORED = Path(__file__).parent / "data" / "verdict"
-REVIEW = STORED / "review.json"
 SUFFIX = {"markdown": "md", "json": "json", "html": "html"}
+IN_DOUBT = "their marks put this result in doubt"
 FAST = {"gap": 0.1, "resamples": 200}
 
 
@@ -74,9 +80,10 @@ def assert_same(new, old, where="report") -> None:
 @pytest.mark.parametrize("outcome", ex.EXAMPLES)
 def test_each_outcome_matches_its_stored_example(tmp_path, outcome):
     """To write the files again: OPENBENCH_WRITE_EXAMPLES=1 pytest tests/test_verdict_report.py"""
-    build, reviewed = ex.EXAMPLES[outcome]
+    build, people = ex.EXAMPLES[outcome]
     manager, runs = build(tmp_path)
-    payload = ex.freeze(report(manager, runs, resamples=2000, review=REVIEW if reviewed else None))
+    review = ex.reviewed(manager, runs, tmp_path / "review") if people else None
+    payload = ex.freeze(report(manager, runs, resamples=2000, review=review))
     assert payload["outcome"] == outcome
     if os.environ.get("OPENBENCH_WRITE_EXAMPLES"):
         for name, suffix in SUFFIX.items():
@@ -278,49 +285,61 @@ def test_a_metric_without_a_judge(tmp_path):
     page = render_verdict(payload, "markdown")
     assert "No AI judge was used." in page and JUDGE_NOT_CHECKED not in page and "| Marks |" not in page
     with pytest.raises(ConfigurationError, match="'exact_match' was scored without one"):
-        report(manager, ["run_x1", "run_x2"], metric="exact_match", review=REVIEW)
+        report(manager, ["run_x1", "run_x2"], metric="exact_match", review="report.json")
 
 
 @pytest.fixture(scope="module")
 def sixty(tmp_path_factory):
-    """The runs that the stored review report is about."""
+    """Two runs and the review report that people's marks on them gave."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setitem(METRIC_REGISTRY, "checklist_solved", ex.SolvedStandIn)
         patch.setitem(METRIC_REGISTRY, "checklist", ex.MarksStandIn)
-        return ex.better(tmp_path_factory.mktemp("sixty"))
+        folder = tmp_path_factory.mktemp("sixty")
+        manager, runs = ex.better(folder)
+        return manager, runs, ex.reviewed(manager, runs, folder / "review")
 
 
-def _changed_review(tmp_path, change) -> Path:
-    data = json.loads(REVIEW.read_text(encoding="utf-8"))
+def _changed(review: Path, tmp_path, change) -> Path:
+    data = json.loads(review.read_text(encoding="utf-8"))
     path = tmp_path / "review.json"
     path.write_text(json.dumps(change(data) or data), encoding="utf-8")
     return path
 
 
 def test_corrected_rates_stand_beside_the_plain_ones(sixty):
-    payload = report(*sixty, review=REVIEW)
+    payload = report(*sixty[:2], review=sixty[2])
     page = render_verdict(payload, "markdown")
-    assert "| model-b | 80% | 70% | 58% to 81.3% |" in page
-    assert "model-b is 15.0 percentage points ahead of model-a" in page  # names, not run IDs
+    assert "| model-b | 80% | 74% | 62.3% to 84.7% |" in page
+    assert "model-b is 19.0 percentage points ahead of model-a" in page  # names, not run IDs
     assert JUDGE_NOT_CHECKED not in page
     assert "review_from_other_results" not in codes(payload)
-    assert "People's marks change the order" not in page
+    assert payload["review"]["in_doubt"] is False and IN_DOUBT not in page
 
 
-def test_a_correction_that_changes_the_order_is_said_at_the_top(sixty, tmp_path):
-    path = _changed_review(tmp_path, lambda d: d["corrected_rates"].update(order_changed=True))
-    page = render_verdict(report(*sixty, review=path), "markdown")
-    assert page.index("People's marks change the order of the models.") < page.index("solved more of these tasks")
+@pytest.mark.parametrize("change", [{"order_changed": True}, {"interval": [-0.02, 0.3]}])
+def test_marks_that_put_the_result_in_doubt_are_said_at_the_top(sixty, tmp_path, change):
+    path = _changed(sixty[2], tmp_path, lambda d: d["corrected_rates"]["pairs"][0].update(change))
+    payload = report(*sixty[:2], review=path)
+    assert payload["review"]["in_doubt"] is True
+    page = render_verdict(payload, "markdown")
+    assert page.index(IN_DOUBT) < page.index("solved more of these tasks")
+
+
+@pytest.mark.parametrize(("interval", "doubt"), [([0.01, 0.2], True), ([-0.1, 0.2], False), (None, False)])
+def test_a_lead_that_only_people_see_is_doubt_too(interval, doubt):
+    row = {"a": "run_a1", "b": "run_b1", "order_changed": False, "interval": interval}
+    verdict = {"pairs": [{"a": "run_a1", "b": "run_b1", "result": "tied"}]}
+    assert _in_doubt({"pairs": [row]}, verdict) is doubt
 
 
 def test_a_review_that_started_from_other_results(sixty, tmp_path):
-    path = _changed_review(tmp_path, lambda d: d["corrected_rates"]["models"][1].update(judge_rate=0.5))
-    assert "review_from_other_results" in codes(report(*sixty, review=path))
+    path = _changed(sixty[2], tmp_path, lambda d: d["corrected_rates"]["models"][1].update(judge_rate=0.5))
+    assert "review_from_other_results" in codes(report(*sixty[:2], review=path))
 
 
 def test_a_review_with_the_judge_check_alone(sixty, tmp_path):
-    path = _changed_review(tmp_path, lambda d: d["judge_check"])
-    page = render_verdict(report(*sixty, review=path), "markdown")
+    path = _changed(sixty[2], tmp_path, lambda d: d["judge_check"])
+    page = render_verdict(report(*sixty[:2], review=path), "markdown")
     assert "The judge gave the same mark as a person" in page
     assert "This review report holds no corrected rates." in page
 
@@ -333,18 +352,19 @@ def test_a_review_with_the_judge_check_alone(sixty, tmp_path):
         (lambda d: d["corrected_rates"]["models"][0].update(arm_id="run_z9"), "about other runs"),
         (lambda d: d["corrected_rates"].update(sentences=None), "damaged review report"),
         (lambda d: d["corrected_rates"]["models"][0].update(interval="x"), "damaged review report"),
-        (lambda d: d["judge_check"].update(warnings=[1]), "damaged review report"),
+        (lambda d: d["corrected_rates"].update(pairs=[]), "damaged review report"),
+        (lambda d: d.update(warnings=[1]), "damaged review report"),
     ],
 )
 def test_wrong_review_files_are_refused(sixty, tmp_path, change, message):
     with pytest.raises(ConfigurationError, match=message):
-        report(*sixty, review=_changed_review(tmp_path, change))
+        report(*sixty[:2], review=_changed(sixty[2], tmp_path, change))
 
 
 def test_a_review_that_is_not_json(sixty, tmp_path):
     (tmp_path / "x.json").write_text("{", encoding="utf-8")
     with pytest.raises(ConfigurationError, match="isn't a JSON file"):
-        report(*sixty, review=tmp_path / "x.json")
+        report(*sixty[:2], review=tmp_path / "x.json")
 
 
 # --- hostile text -----------------------------------------------------------------------------

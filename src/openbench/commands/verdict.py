@@ -43,7 +43,8 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--metric", default="checklist_solved",
                         help="v0.6.0: The metric that says solved or not solved (default: checklist_solved).")
     parser.add_argument("--review", default=None, metavar="FILE",
-                        help="v0.6.0: JSON report of people's marks on these runs, to show corrected rates.")
+                        help="v0.6.0: The report.json that `openbench review report` wrote for these runs, to show how "
+                             "people checked the judge and the corrected rates.")
     parser.add_argument("--alpha", type=float, default=0.05,
                         help="v0.6.0: Error rate of the tests (default: 0.05).")
     parser.add_argument("--resamples", type=int, default=10_000,

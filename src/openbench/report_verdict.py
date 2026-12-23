@@ -17,7 +17,7 @@ import hashlib
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
-from itertools import zip_longest
+from itertools import combinations, zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -82,6 +82,8 @@ def verdict_report(
         outcomes, gap=gap, alpha=alpha, costs=costs, resamples=resamples,
         analysis_seed=analysis_seed, details=details,
     )
+    if checked:
+        checked["in_doubt"] = _in_doubt(checked["corrected_rates"], payload)
     order = [m["arm_id"] for m in payload["models"]]
     by_id = {a.arm_id: a for a in arms}
     parameters = {
@@ -129,16 +131,10 @@ def _judges(arms: Sequence[ComparisonArm], metric: str) -> list[str]:
     found: set[str] = set()
     for arm in arms:
         for evaluation in arm.evaluations:
-            aggregate = evaluation.aggregate_results.get(metric)
-            details = aggregate.details if aggregate is not None else {}
-            if "judge" not in details and "judge_calls" not in details:
-                continue
-            judge = details.get("judge")
-            if isinstance(judge, dict):
-                parts = [judge.get("provider"), judge.get("model_name") or judge.get("model")]
-                found.add("/".join(str(p) for p in parts if p) or "unknown")
-            else:
-                found.add(str(judge or "unknown"))
+            for entry in evaluation.metrics_used:
+                judge = entry.get("judge") if isinstance(entry, dict) and entry.get("name") == metric else None
+                if isinstance(judge, dict):
+                    found.add(f"{judge.get('provider', 'unknown')}/{judge.get('model_name', 'unknown')}")
     return sorted(found)
 
 
@@ -235,18 +231,47 @@ def _load_review(
                 f"{target} is about other runs ({', '.join(sorted(there))}). "
                 f"Make a review report for {', '.join(arm_ids)}."
             )
+        # ``openbench review report`` lists the warnings of both results and some of its own.
+        whole = data if data.get("analysis") == "checklist_review" else None
+        warnings = [
+            _warning(str(w["code"]), str(w["message"]))
+            for block in ([whole] if whole else [check, corrected]) if block for w in block["warnings"]
+        ]
         # Everything the report prints is read here, so that a damaged file fails now.
         for block in (check, corrected):
             if block is not None:
                 _review_lines(block)
         if corrected is not None:
             _corrected_rows(corrected, dict.fromkeys(here, ""))
+            f"{corrected['tasks_marked']:d}{corrected['tasks']:d}{corrected['confidence_level']:g}"
+            for a, b in combinations(sorted(here), 2):
+                _in_doubt(corrected, {"pairs": [{"a": a, "b": b, "result": ""}]})
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ConfigurationError(f"{target} is a damaged review report ({type(exc).__name__}: {exc}).") from exc
     return {
         "path": str(target), "sha256": hashlib.sha256(raw).hexdigest(),
-        "judge_check": check, "corrected_rates": corrected,
+        "judge_check": check, "corrected_rates": corrected, "warnings": warnings,
     }
+
+
+def _in_doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> bool:
+    """Whether people's marks no longer support what the verdict says about some pair.
+
+    That is so when they put another model ahead, when a "better" could be chance after the
+    correction, or when a pair that isn't "better" shows a lead that chance doesn't explain.
+    """
+    if not corrected:
+        return False
+    after = {(q["a"], q["b"]): q for q in corrected["pairs"]}
+    for pair in payload["pairs"]:
+        row = after[pair["a"], pair["b"]]
+        if row["order_changed"]:
+            return True
+        if row["interval"] is not None:
+            low, high = row["interval"]
+            if (low > 0 or high < 0) != (pair["result"] == "better"):
+                return True
+    return False
 
 
 def _mismatch(review: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> list[dict[str, str]]:
@@ -321,10 +346,9 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if mock:
         out.append(("banner", f"Test data: {', '.join(names[a] for a in mock)} used the mock provider, which "
                               "is not a real model. This result says nothing about real models."))
-    corrected = (p["review"] or {}).get("corrected_rates")
-    if corrected and corrected.get("order_changed"):
-        out.append(("banner", "People's marks change the order of the models. Read \"How the judge was "
-                              "checked\" before you rely on this result."))
+    if p["review"] and p["review"]["in_doubt"]:
+        out.append(("banner", "People checked the judge, and their marks put this result in doubt. Read "
+                              "\"How the judge was checked\" before you rely on it."))
     out.append(("verdict", *describe(p)))
     out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, scored by {p['metric']}. "
                         f"The gap that matters was set to {_points(p['gap'])}."))
@@ -471,17 +495,21 @@ def _judge_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
     if corrected:
         out.append(("text", f"People marked {corrected['tasks_marked']} of {_count(corrected['tasks'], 'task')}. "
                             "Their marks correct the judge's solved rates:"))
-        out.append(("table", ["Model", "Solved, by the judge", "Solved, corrected", "Range"],
+        out.append(("table", ["Model", "Solved, by the judge", "Solved, corrected",
+                              f"{100 * corrected['confidence_level']:g}% interval"],
                     _corrected_rows(corrected, names), {1, 2, 3}))
         out.append(("list", _with_names(_review_lines(corrected), names)))
     else:
         out.append(("text", "This review report holds no corrected rates."))
+    if p["review"]["warnings"]:
+        lines = [f"{w['message']} ({w['code']})" for w in p["review"]["warnings"]]
+        out += [("text", "Warnings about this check:"), ("list", _with_names(lines, names))]
     return out
 
 
 def _review_lines(block: Mapping[str, Any]) -> list[str]:
-    """Sentences and warnings of a judge check, in its own words."""
-    return [*map(str, block["sentences"]), *(f"{w['message']} ({w['code']})" for w in block["warnings"]), str(block["note"])]
+    """What a judge check or a correction says, in its own words."""
+    return [*map(str, block["sentences"]), str(block["note"])]
 
 
 def _corrected_rows(corrected: Mapping[str, Any], names: Mapping[str, str]) -> list[list[str]]:

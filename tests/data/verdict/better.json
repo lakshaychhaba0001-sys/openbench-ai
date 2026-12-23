@@ -441,43 +441,43 @@
   ],
   "review": {
     "path": "review/report.json",
-    "sha256": "12402f14827641ec37fd19c4e6c50c5350fbb1da66638c13ccefb2516e6b4d78",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "judge_check": {
       "schema_version": "0.6.0",
       "analysis": "judge_check",
       "tasks": 50,
       "points": 400,
-      "people_yes_share": 0.68625,
+      "people_yes_share": 0.69125,
       "judge_with_person": {
-        "agreement": 0.95875,
+        "agreement": 0.98875,
         "interval": [
-          0.9412500000000001,
-          0.97375
+          0.97875,
+          0.99625
         ],
-        "kappa": 0.9032158986758477,
+        "kappa": 0.9734070932708571,
         "points": 400,
         "by_person": [
           {
             "reviewer_id": "lc",
             "points": 400,
-            "agreement": 0.9775,
-            "kappa": 0.9472975346957897
+            "agreement": 0.9925,
+            "kappa": 0.9821863309779706
           },
           {
             "reviewer_id": "mk",
             "points": 400,
-            "agreement": 0.94,
-            "kappa": 0.859134262655906
+            "agreement": 0.985,
+            "kappa": 0.9646278555637435
           }
         ]
       },
       "person_with_person": {
-        "agreement": 0.9625,
+        "agreement": 0.9925,
         "interval": [
-          0.9475,
-          0.9775
+          0.9825,
+          1.0
         ],
-        "kappa": 0.9129172714078375,
+        "kappa": 0.9824304538799415,
         "points": 400,
         "by_pair": [
           {
@@ -486,40 +486,40 @@
               "mk"
             ],
             "points": 400,
-            "agreement": 0.9625,
-            "kappa": 0.9129172714078375
+            "agreement": 0.9925,
+            "kappa": 0.9824304538799415
           }
         ]
       },
       "difference": {
-        "judge_with_person": 0.95875,
-        "person_with_person": 0.9625,
+        "judge_with_person": 0.98875,
+        "person_with_person": 0.9925,
         "estimate": -0.00375,
         "interval": [
-          -0.02,
-          0.01125
+          -0.015,
+          0.005
         ],
         "points": 400
       },
       "by_model": {
         "run_a1": {
           "points": 200,
-          "judge_yes_share": 0.685,
-          "people_yes_share": 0.6925,
-          "judge_minus_people": -0.0075,
+          "judge_yes_share": 0.695,
+          "people_yes_share": 0.69,
+          "judge_minus_people": 0.005,
           "interval": [
-            -0.025,
-            0.01
+            0.0,
+            0.0125
           ]
         },
         "run_b1": {
           "points": 200,
           "judge_yes_share": 0.71,
-          "people_yes_share": 0.68,
-          "judge_minus_people": 0.03,
+          "people_yes_share": 0.6925,
+          "judge_minus_people": 0.0175,
           "interval": [
             0.0025,
-            0.0575
+            0.035
           ]
         }
       },
@@ -532,14 +532,14 @@
       "must_pass": {
         "tasks": 50,
         "points": 100,
-        "people_yes_share": 0.15,
+        "people_yes_share": 0.12,
         "judge_with_person": {
-          "agreement": 0.97,
+          "agreement": 1.0,
           "interval": [
-            0.945,
-            0.99
+            1.0,
+            1.0
           ],
-          "kappa": 0.883177570093458,
+          "kappa": 1.0,
           "points": 100,
           "by_person": [
             {
@@ -551,18 +551,18 @@
             {
               "reviewer_id": "mk",
               "points": 100,
-              "agreement": 0.94,
-              "kappa": 0.7663551401869159
+              "agreement": 1.0,
+              "kappa": 1.0
             }
           ]
         },
         "person_with_person": {
-          "agreement": 0.94,
+          "agreement": 1.0,
           "interval": [
-            0.89,
-            0.98
+            1.0,
+            1.0
           ],
-          "kappa": 0.7663551401869158,
+          "kappa": 1.0,
           "points": 100,
           "by_pair": [
             {
@@ -571,40 +571,40 @@
                 "mk"
               ],
               "points": 100,
-              "agreement": 0.94,
-              "kappa": 0.7663551401869159
+              "agreement": 1.0,
+              "kappa": 1.0
             }
           ]
         },
         "difference": {
-          "judge_with_person": 0.97,
-          "person_with_person": 0.94,
-          "estimate": 0.03,
+          "judge_with_person": 1.0,
+          "person_with_person": 1.0,
+          "estimate": 0.0,
           "interval": [
-            0.01,
-            0.055
+            0.0,
+            0.0
           ],
           "points": 100
         },
         "by_model": {
           "run_a1": {
             "points": 50,
-            "judge_yes_share": 0.16,
+            "judge_yes_share": 0.18,
             "people_yes_share": 0.18,
-            "judge_minus_people": -0.02,
+            "judge_minus_people": 0.0,
             "interval": [
-              -0.05,
+              0.0,
               0.0
             ]
           },
           "run_b1": {
             "points": 50,
-            "judge_yes_share": 0.08,
-            "people_yes_share": 0.12,
-            "judge_minus_people": -0.04,
+            "judge_yes_share": 0.06,
+            "people_yes_share": 0.06,
+            "judge_minus_people": 0.0,
             "interval": [
-              -0.08,
-              -0.01
+              0.0,
+              0.0
             ]
           }
         },
@@ -616,11 +616,11 @@
         },
         "warnings": [],
         "sentences": [
-          "The judge gave the same mark as a person 97.0% of the time (100 checklist points).",
-          "Two people gave the same mark 94.0% of the time (100 checklist points).",
-          "On the points that two or more people marked, the judge agreed with people 3.0 percentage points more often than people agreed with each other (95% interval +1.0 to +5.5). That is more than chance would easily explain.",
-          "For run_a1, the judge said yes 2.0 percentage points less often than people did (95% interval -5.0 to 0.0). The direction isn't settled: it could be chance.",
-          "For run_b1, the judge said yes 4.0 percentage points less often than people did (95% interval -8.0 to -1.0). That is more than chance would easily explain."
+          "The judge gave the same mark as a person 100.0% of the time (100 checklist points).",
+          "Two people gave the same mark 100.0% of the time (100 checklist points).",
+          "On the points that two or more people marked, the judge agreed with people as often as people agreed with each other. Every task gave the same result, so there is no useful interval.",
+          "For model-a, the judge said yes as often as people did. Every task gave the same result, so there is no useful interval.",
+          "For model-b, the judge said yes as often as people did. Every task gave the same result, so there is no useful interval."
         ]
       },
       "confidence_level": 0.95,
@@ -629,11 +629,11 @@
       "resamples": 2000,
       "analysis_seed": 0,
       "sentences": [
-        "The judge gave the same mark as a person 95.9% of the time (400 checklist points).",
-        "Two people gave the same mark 96.2% of the time (400 checklist points).",
-        "On the points that two or more people marked, the judge agreed with people 0.4 percentage points less often than people agreed with each other (95% interval -2.0 to +1.1). The direction isn't settled: it could be chance.",
-        "For run_a1, the judge said yes 0.8 percentage points less often than people did (95% interval -2.5 to +1.0). The direction isn't settled: it could be chance.",
-        "For run_b1, the judge said yes 3.0 percentage points more often than people did (95% interval +0.2 to +5.8). That is more than chance would easily explain."
+        "The judge gave the same mark as a person 98.9% of the time (400 checklist points).",
+        "Two people gave the same mark 99.2% of the time (400 checklist points).",
+        "On the points that two or more people marked, the judge agreed with people 0.4 percentage points less often than people agreed with each other (95% interval -1.5 to +0.5). The direction isn't settled: it could be chance.",
+        "For model-a, the judge said yes 0.5 percentage points more often than people did (95% interval 0.0 to +1.2). The direction isn't settled: it could be chance.",
+        "For model-b, the judge said yes 1.8 percentage points more often than people did (95% interval +0.2 to +3.5). That is more than chance would easily explain."
       ],
       "warnings": [],
       "note": "The judge is compared with single people, never with their majority. 'Yes' means that the reply does what the point says. Agreement shows how closely the judge follows these people on these tasks; it doesn't show who is right."
@@ -654,23 +654,23 @@
           "correction": 0.0,
           "corrected_rate": 0.55,
           "interval": [
-            0.4266666666666667,
-            0.6734166666666662
+            0.4166666666666667,
+            0.6666666666666666
           ],
-          "tasks_with_a_difference": 2
+          "tasks_with_a_difference": 0
         },
         {
           "arm_id": "run_b1",
           "judge_rate": 0.8,
-          "judge_rate_marked": 0.76,
-          "people_rate_marked": 0.66,
-          "correction": -0.1,
-          "corrected_rate": 0.7000000000000001,
+          "judge_rate_marked": 0.8,
+          "people_rate_marked": 0.74,
+          "correction": -0.06,
+          "corrected_rate": 0.74,
           "interval": [
-            0.5800000000000001,
-            0.8133333333333334
+            0.6233333333333333,
+            0.8466666666666667
           ],
-          "tasks_with_a_difference": 7
+          "tasks_with_a_difference": 3
         }
       ],
       "pairs": [
@@ -678,10 +678,10 @@
           "a": "run_a1",
           "b": "run_b1",
           "judge_difference": 0.25,
-          "corrected_difference": 0.15000000000000002,
+          "corrected_difference": 0.18999999999999995,
           "interval": [
-            0.00666666666666671,
-            0.2833333333333334
+            0.046666666666666634,
+            0.33333333333333337
           ],
           "ahead_by_judge": "run_b1",
           "ahead_corrected": "run_b1",
@@ -708,18 +708,33 @@
       "resamples": 2000,
       "analysis_seed": 0,
       "sentences": [
-        "run_a1: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 42.7% to 67.3%).",
-        "run_b1: 80.0% solved by the judge's marks, 70.0% after the correction (95% interval 58.0% to 81.3%).",
-        "After the correction, run_b1 is 15.0 percentage points ahead of run_a1 (95% interval +0.7 to +28.3). That is more than chance would easily explain."
+        "model-a: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 41.7% to 66.7%).",
+        "model-b: 80.0% solved by the judge's marks, 74.0% after the correction (95% interval 62.3% to 84.7%).",
+        "After the correction, model-b is 19.0 percentage points ahead of model-a (95% interval +4.7 to +33.3). That is more than chance would easily explain."
       ],
       "warnings": [
         {
+          "code": "no_difference_seen",
+          "message": "People and the judge gave model-a the same result on every marked task. The interval can't show the judge's mistakes then: it could still be wrong on up to about 5.8% of tasks."
+        },
+        {
           "code": "few_differences",
-          "message": "People and the judge differ on only 2 marked task(s) for run_a1, so its interval may be too narrow."
+          "message": "People and the judge differ on only 3 marked task(s) for model-b, so its interval may be too narrow."
         }
       ],
       "note": "Corrected rate = the judge's rate on all tasks, plus the average of people minus judge on the marked tasks. Intervals are approximate, resample whole tasks and hold for one rate or one difference at a time (not adjusted for the number of pairs)."
-    }
+    },
+    "warnings": [
+      {
+        "code": "no_difference_seen",
+        "message": "People and the judge gave model-a the same result on every marked task. The interval can't show the judge's mistakes then: it could still be wrong on up to about 5.8% of tasks."
+      },
+      {
+        "code": "few_differences",
+        "message": "People and the judge differ on only 3 marked task(s) for model-b, so its interval may be too narrow."
+      }
+    ],
+    "in_doubt": false
   },
   "provenance": {
     "openbench_version": "0.6.0",
@@ -727,7 +742,7 @@
     "platform": "Example",
     "generated_at": "2026-12-23T18:00:00+00:00",
     "analysis_seed": 0,
-    "parameters_sha256": "588e3ba22c082e9cac21013477f62294fd85c3a644f7666ce9ed413e966a4b40",
+    "parameters_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "inputs": [
       {
         "arm_id": "run_a1",
@@ -742,7 +757,7 @@
           [
             "test_each_outcome_matches_its_0/tasks",
             "0.1.0",
-            "45378de46a4c4ac90ff7fa899899a00ac1779e2dd62b82293d10c55154b63f48"
+            "94c526408224bbcb969031d1d9cfe95ba12db123958f4e71455744c563e0325b"
           ]
         ],
         "evaluation_configuration_sha256": [
@@ -789,7 +804,7 @@
           [
             "test_each_outcome_matches_its_0/tasks",
             "0.1.0",
-            "45378de46a4c4ac90ff7fa899899a00ac1779e2dd62b82293d10c55154b63f48"
+            "94c526408224bbcb969031d1d9cfe95ba12db123958f4e71455744c563e0325b"
           ]
         ],
         "evaluation_configuration_sha256": [

@@ -12,7 +12,8 @@ results support, in plain sentences, and never more than that:
 
 "Not settled yet" is not a weak form of "tied". A tie has to be shown, just like a win.
 
-It is a Python function for now. It reads stored results and never calls a model.
+`openbench verdict` writes it as a report that anyone can read. It reads stored results and never
+calls a model.
 
 ## Choose the gap first
 
@@ -21,7 +22,49 @@ for 5 more solved tasks in 100, a gap of 10 points (`gap=0.1`) may fit. There is
 only you know what a difference is worth. Choose it before you look at the results. A gap picked
 afterwards can turn almost any result into a tie.
 
-## Use it
+## Get the report
+
+Give it the stored runs and your gap:
+
+```bash
+openbench verdict --runs run_a1 run_b1 --gap 0.1 --output verdict.html
+```
+
+Use a repeat group (`grp_...`) in place of a run if you repeated the tasks. The file name decides
+the format: a web page (`.html`), Markdown (`.md`) or data (`.json`). Without `--output` the report
+appears in the terminal as Markdown. All three hold the same content, from top to bottom:
+
+1. **The verdict**, in the sentences shown on this page.
+2. **The models:** tasks solved, marks, cost per task, cost per solved task and typical time.
+   Costs and times cover the compared tasks only, so every model is priced for the same work.
+3. **What more tasks would settle**, if the result is open.
+4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed.
+5. **How the judge was checked**, or "This judge hasn't been checked against people."
+6. **Warnings**, the tests behind the verdict, and which files it came from.
+
+The metric is `checklist_solved` unless you choose another one with `--metric`. It must say solved
+or not solved for each task (`score_kind = "binary"`, such as `exact_match` or `accuracy`). For a
+metric that gives part marks, you get an error that names a metric to use.
+
+A price only decides between tied models, and only if the whole cost of each is known. If some
+answers have no price or no token counts, the table shows what is known and no model is called
+cheaper.
+
+### Add people's marks
+
+If people marked some of the answers blind, as described in
+[Check the judge against people](checking_the_judge.md), add their report:
+
+```bash
+openbench verdict --runs run_a1 run_b1 --gap 0.1 --review review/report.json --output verdict.html
+```
+
+The report then shows the solved rates that people's marks correct beside the judge's own rates. The
+verdict itself still uses the judge's marks. If people's marks no longer support it, for example
+because the lead could be chance after the correction, a notice at the top says so
+(`review.in_doubt` in the JSON). The review report must be about the same runs.
+
+## Use it from Python
 
 ```python
 from openbench.experiments import ExperimentManager
@@ -40,9 +83,7 @@ verdict = decide(
 print(" ".join(verdict["sentences"]))
 ```
 
-The metric must say solved or not solved for each task (`score_kind = "binary"`, such as
-`exact_match` or `accuracy`). For a metric that gives part marks, you get an error that names a
-metric to use. If you already know which tasks each model solved, skip the runs and pass
+`openbench.report_verdict.verdict_report` returns the data of the whole report. If you already know which tasks each model solved, skip the runs and pass
 `{"model-a": {"task-1": 1, "task-2": 0}, ...}` to `decide`.
 
 ## One invented example of each
@@ -120,7 +161,9 @@ every pair of them is tied, they are tied. In every other case the result is "no
 ## Fields
 
 `decide` returns plain data that can be stored as JSON. `describe(verdict)` gives the sentences
-again from that data. The less obvious fields:
+again from that data. The JSON report has the same fields, plus `runs`, `spend`
+([what each field means](performance_monitoring.md)), `differences`, `judges`, `review` and
+`provenance`. The less obvious fields:
 
 | Field | Meaning |
 | --- | --- |
