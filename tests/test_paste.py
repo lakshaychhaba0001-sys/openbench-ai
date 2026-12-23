@@ -368,24 +368,30 @@ def checklist_tasks(tmp_path, monkeypatch) -> None:
     write_tasks(tmp_path / "my_tasks", {name: "Says sorry" for name in ("a", "b", "c")}, checklist=True)
 
 
-def test_people_can_mark_pasted_answers(checklist_tasks, paste, capsys) -> None:
+def test_people_can_mark_pasted_answers_and_get_a_verdict(checklist_tasks, paste, capsys) -> None:
     first = paste(answers("Sorry 1", "Sorry 2", "No"))
     assert "Next: run the same command" in first
     output = paste(answers("No", "Sorry 4", "Never"), model="Model B")
     assert all(run["aggregate_scores"] == {} for run in runs().values())
     command = next(line.split() for line in output.splitlines() if "openbench review create" in line)
-    assert main([*command[1:], "--reviewers", "ana"]) == 0
-    sheet = Path("review/marks-ana.jsonl")
+    assert main(command[1:]) == 0
+    sheet = Path("review/marks-me.jsonl")
     lines = [json.loads(line) for line in sheet.read_text(encoding="utf-8").splitlines()]
     text = {t["task_id"]: t["answer"] for t in map(json.loads, Path("review/tasks.jsonl").read_text(encoding="utf-8").splitlines())}
     for line in lines:
         line["points"] = {"p1": "yes" if "Sorry" in text[line["task_id"]] else "no", "p2": "no"}
     sheet.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
-    assert main(["review", "report", "review"]) == 0
+    assert "openbench review report review/" in output
+    assert main(["review", "report", "review/"]) == 0
     report = json.loads(Path("review/report.json").read_text(encoding="utf-8"))
     names = {m["arm_id"]: m["label"] for m in report["models"]}
     rates = {names[row["arm_id"]]: row["solved_rate"] for row in report["people_rates"]}
     assert rates == {"Model A": pytest.approx(2 / 3), "Model B": pytest.approx(1 / 3)}
+    capsys.readouterr()
+    command = next(line.split() for line in output.splitlines() if "openbench verdict" in line)
+    assert main([*command[1:], "--resamples", "100"]) == 0
+    page = capsys.readouterr().out
+    assert "Model A solved 1 more of 3 tasks" in page and "Marked by 1 person, without a judge" in page
 
 
 def test_a_judge_can_mark_pasted_answers_later(checklist_tasks, paste, monkeypatch, capsys) -> None:

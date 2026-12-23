@@ -67,6 +67,34 @@ verdict itself still uses the judge's marks. If people's marks no longer support
 because the lead could be chance after the correction, a notice at the top says so
 (`review.in_doubt` in the JSON). The review report must be about the same runs.
 
+### Let people's marks decide, without a judge
+
+If no judge marked your tasks, or you don't want to use one, people's marks can decide alone. You need
+no API key for this. Mark the answers with [`openbench review`](checking_the_judge.md), then name the
+report with `--people`:
+
+```bash
+openbench review create --runs run_a1 run_b1 --output review/ --reviewers ana
+openbench review report review/          # after the marks are filled in
+openbench verdict --runs run_a1 run_b1 --gap 0.1 --people review/report.json
+```
+
+The tests and the wording are the same as for any other verdict. What is different:
+
+- **Only marked tasks count.** `review create` draws a number of tasks at random, and `--tasks` changes
+  that number. A task counts if at least one person settled every model's answer to it. The report says how many
+  tasks were left out and why: nobody finished them, or a point that decides was marked "unsure".
+- **Several people:** a task counts as solved when more than half of the people who count for it found it
+  solved. Exactly half counts as not solved, for every model alike. The report says how often people disagreed.
+  The review report shows the average over people instead, so its rates can differ a little.
+- **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
+  `--review` is the other way round: the judge decides, and people check it.
+- **Choose the gap before you open the review report**, because that report shows the solved rates.
+- **Mark once.** Decide how many tasks to mark before you start, as with any other test.
+
+In the JSON, `people` holds the number of people, the tasks that were left out, and what they found for each
+task. A result from one person rests on that person's reading of the checklist, and the report says so.
+
 ## Use it from Python
 
 ```python

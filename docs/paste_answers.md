@@ -86,7 +86,7 @@ their dataset checksums differ.
 | --- | --- |
 | An expected answer | `accuracy`: is the expected answer somewhere in the reply? Ask for short answers, or choose another metric with `--metrics`. |
 | A [checklist](checklists.md), and you name a judge | A judge model marks each point, with `checklist_solved` and `checklist`. |
-| A checklist, and no judge | The answers are stored without a score, for people to mark. |
+| A checklist, and no judge | The answers are stored without a score, for people to mark by hand. Their marks can give the verdict. |
 | Some one, some the other | Put them in two folders. No metric can score both kinds. |
 
 **With a judge model.** A judge is called through a provider. One that runs on your own computer
@@ -102,8 +102,10 @@ requests failed, delete that run with `openbench runs delete` and run the comman
 the judge only about the answers whose requests failed.
 
 **By hand.** [`openbench review`](checking_the_judge.md) shows you the answers without the names of
-the models and gives you a sheet to fill in. Its report says how many of the tasks each model solved.
-It doesn't give a verdict: for that, the tasks need an expected answer or a judge.
+the models and gives you a sheet to fill in. Then `openbench verdict --people` decides
+[by your marks alone](verdict.md#let-peoples-marks-decide-without-a-judge). The command prints each step for
+you. You pasted the answers yourself, so you may recognise some. If you can, wait a day before you mark, or
+ask someone else.
 
 ## What to keep in mind
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -268,4 +269,10 @@ def _report(args: argparse.Namespace) -> int:
         print(f"Warning: {warning['message']}", file=sys.stderr)
     print(f"Report: {markdown} and {data}")
     print("It names the models. Don't show it to anyone who is still marking.")
+    if key["judge"] is None and len(report["models"]) > 1 and any(row["people"] for row in report["people_results"]):
+        runs = " ".join(model["arm_id"] for model in report["models"])
+        print(
+            "For a verdict by these marks alone, choose the gap before you open the report. 0.1 is 10 points:\n"
+            f"  openbench verdict --runs {runs} --gap 0.1 --people {shlex.quote(str(data))}"
+        )
     return 0

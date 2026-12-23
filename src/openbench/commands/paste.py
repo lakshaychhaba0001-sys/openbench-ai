@@ -282,8 +282,11 @@ def _next_step(
     if not metrics:
         lines.append(
             "These tasks have a checklist, so a person or a judge model has to mark the answers.\n"
-            f"By hand, without seeing which model wrote what:\n"
-            f"  openbench review create --runs {runs} --output review/{folder}\n"
+            "By hand, without seeing which model wrote what (name everyone who marks):\n"
+            f"  openbench review create --runs {runs} --output review/ --reviewers me{folder}\n"
+            "and when the marks are filled in, with your own gap (0.1 is 10 points):\n"
+            "  openbench review report review/\n"
+            f"  openbench verdict --runs {runs} --gap 0.1 --people review/report.json{folder}\n"
             "With a judge model: run this command again for each model, with --judge-model."
         )
         return "\n".join(lines)
