@@ -9,7 +9,6 @@ import json
 import math
 import os
 import re
-import shlex
 import sys
 import threading
 import webbrowser
@@ -95,6 +94,7 @@ from openbench.performance import (
 )
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
+from openbench.shell import command_line
 from openbench.spend_guard import PAST_MAX_TOKENS, SpendGuard
 
 
@@ -2865,7 +2865,7 @@ def _print_interrupted(
     print(f"Stopped. {answered} of {asked} answers are stored in {identifier}{marks}.", file=sys.stderr)
     print(
         ("To go on without paying for them again: " if answered else "To go on: ")
-        + shlex.join(["openbench", "runs", "resume", identifier, *folder]), file=sys.stderr,
+        + command_line(["openbench", "runs", "resume", identifier, *folder]), file=sys.stderr,
     )
     return True
 

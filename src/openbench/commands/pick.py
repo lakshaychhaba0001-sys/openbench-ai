@@ -356,12 +356,14 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
 
 def _how_to_go_on(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
     """After Ctrl+C: what is stored, and what to type to go on."""
+    from openbench.shell import command_line
+
     lines = [f"Stopped. What is stored: {', '.join(f'{run.label} ({run.how_far})' for run in result.runs)}."]
     part = next((run for run in result.runs if run.identifier and run.answered and not run.is_complete), None)
     if part is not None and (args.fresh or plan.repetitions > 1):
         # The cache has no use for these answers, so the stopped run itself has to be finished.
         folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
-        resume = shlex.join(["openbench", "runs", "resume", str(part.identifier), *folder])
+        resume = command_line(["openbench", "runs", "resume", str(part.identifier), *folder])
         same = "the same command without --fresh" if args.fresh else "the same command"
         lines.append(f"To go on without paying for them again: {resume}, and then {same}")
     elif args.fresh:

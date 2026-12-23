@@ -534,7 +534,7 @@ def test_openai_without_an_endpoint_is_openai(shop):
 
 
 def test_no_key_goes_to_another_service(shop, monkeypatch, capsys):
-    """Every model has its own key. OpenAI's usual key is only for OpenAI."""
+    """Every model has its own key. OpenAI's usual key is only for OpenAI, or a server on this computer."""
     from openbench.suite import make_provider
 
     monkeypatch.setenv("OPENAI_API_KEY", "for-openai")
@@ -548,7 +548,7 @@ def test_no_key_goes_to_another_service(shop, monkeypatch, capsys):
     judge = {"provider": "openai_compatible", "model": "j", "endpoint": "https://judge.example/v1"}
     named = open_suite(suite_file(models=models, judge={**judge, "api_key_env": "JUDGE_KEY"}, baseline=None, pricing_file=None))
     assert {m.id: getattr(make_provider(named, m), "_api_key_env") for m in named.models} == {  # noqa: B009
-        "o": "OPENAI_API_KEY", "own": "SECOND_KEY", "none": None, "here": None,
+        "o": "OPENAI_API_KEY", "own": "SECOND_KEY", "none": None, "here": "OPENAI_API_KEY",
     }
     assert named.suite.judge["api_key_env"] == "JUDGE_KEY"
 

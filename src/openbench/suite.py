@@ -39,6 +39,7 @@ from openbench.judging import (
     with_judge,
 )
 from openbench.lineage import record_content_hashes
+from openbench.shell import command_line
 
 if TYPE_CHECKING:
     from openbench.adapters.base import BaseModelAdapter
@@ -827,7 +828,7 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
         raise ConfigurationError(
             f"No stored run in {manager.root} matches the test '{test.suite.name}' as it is now."
             + (f" {_runs(len(not_matching))} left out: {_CHANGED}." if not_matching else "")
-            + f" Run it with: openbench suite run {test.suite.path}"
+            + f" Run it with: {_run_command(test)}"
         )
     last = max({**batches, **starts})
     stored = batches.get(last, [])
@@ -860,6 +861,10 @@ def suite_runs(test: SuiteTest, manager: ExperimentManager) -> SuiteRuns:
         stopped=last in starts and starts[last].state == STOPPED,
         still_open=last in starts and starts[last].state == OPEN,
     )
+
+
+def _run_command(test: SuiteTest) -> str:
+    return command_line(["openbench", "suite", "run", str(test.suite.path)])
 
 
 def _runs(number: int) -> str:
@@ -904,7 +909,7 @@ def suite_report(
             f"The last run of the test '{test.suite.name}' has answers from {len(runs.arms)} of "
             f"{len(test.models)} models, and a comparison needs two. "
             + " ".join(f"{model_id}: {why}." for model_id, why in runs.missing.items())
-            + f" Run it again with: openbench suite run {test.suite.path}"
+            + f" Run it again with: {_run_command(test)}"
         )
     payload = verdict_report(
         list(suite_arms(test, manager, runs).values()), manager, gap=test.suite.gap, metric=test.metric, alpha=alpha,
@@ -995,11 +1000,11 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
         elif any(record["status"] != "completed" for record in arm.run_records):
             problems.append(f"{model_id} has a run that didn't finish")
     if problems and runs.stopped:
-        problems.append(f"the last run was stopped. Finish it with: openbench suite run {test.suite.path}")
+        problems.append(f"the last run was stopped. Finish it with: {_run_command(test)}")
     elif problems and runs.still_open:
         problems.append(
             f"the last run didn't say how it ended: {_MAYBE_RUNNING}. If it isn't running, finish it with: "
-            f"openbench suite run {test.suite.path} --go-on"
+            f"{_run_command(test)} --go-on"
         )
     warnings: list[dict[str, str]] = _suite_warnings(test, runs)
     by_arm: Mapping[str, Mapping[str, float | None]] = {}

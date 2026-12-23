@@ -5,10 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shlex
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
+
+from openbench.shell import command_line
 
 if TYPE_CHECKING:
     from openbench.suite import SuiteTest
@@ -105,7 +106,7 @@ def _suggest_run(parser: argparse.ArgumentParser) -> None:
         if wrong and (Path(wrong[1]).suffix.lower() in (".json", ".yaml", ".yml") or Path(wrong[1]).is_file()):
             message = (
                 f"say what to do with {wrong[1]}: {', '.join(_ACTIONS[:-1])} or {_ACTIONS[-1]}. For example: "
-                f"{shlex.join(['openbench', 'suite', 'run', wrong[1]])}"
+                f"{command_line(['openbench', 'suite', 'run', wrong[1]])}"
             )
         usual(message)
 
@@ -154,7 +155,7 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
 
     manager = ExperimentManager(experiments_root=args.experiments_dir)
     place = ["--experiments-dir", args.experiments_dir] if args.experiments_dir else []
-    again = shlex.join(["openbench", "suite", "run", args.suite_file, *place])
+    again = command_line(["openbench", "suite", "run", args.suite_file, *place])
     try:
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
         stopped = None if args.restart else stopped_suite(test, manager, go_on=args.go_on)
@@ -238,7 +239,7 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
         return 1
     print(" ".join(sentences))
     page = ["openbench", "suite", "report", args.suite_file, *place, "--output", "report.html"]
-    print(f"Full report: {shlex.join(page)}")
+    print(f"Full report: {command_line(page)}")
     return 0 if result.is_complete else 1
 
 
