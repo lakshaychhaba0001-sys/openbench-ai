@@ -24,6 +24,7 @@ import hashlib
 import json
 import random
 import re
+import secrets
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -349,7 +350,7 @@ def build_review(
     arms: Sequence[ComparisonArm],
     *,
     tasks: int,
-    seed: int = 0,
+    seed: int | None = None,
     dataset_path: str | Path | None = None,
 ) -> ReviewSet:
     """Draw ``tasks`` tasks at random and return every model's answers to them, blind and shuffled.
@@ -357,7 +358,12 @@ def build_review(
     A task can be drawn when every model answered it with the same prompt and checklist. An empty
     answer isn't shown to people: there is nothing to mark, and it counts as not solved, as it
     does for the judge. The key lists it.
+
+    Without a ``seed`` a secret one is drawn. It is stored in the key only. With it, someone who
+    marks could work out which answers stood next to each other before the shuffle.
     """
+    if seed is None:
+        seed = secrets.randbits(64)  # too many to try one by one
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ConfigurationError("The seed must be a whole number")
     if isinstance(tasks, bool) or not isinstance(tasks, int) or tasks < 1:
@@ -403,7 +409,8 @@ def build_review(
         raise ConfigurationError("Every answer to the tasks drawn is empty, so there is nothing to mark")
     # The order must depend on the answers alone, not on the order in which the runs were named.
     answers.sort(key=lambda a: (a.record_id, a.arm_id, a.repetition_index))
-    random.Random(_seed_int(f"{seed}|review_order")).shuffle(answers)
+    # The run IDs go in too. People who mark don't have them, so a seed like 0 gives nothing away.
+    random.Random(_seed_int(f"{seed}|review_order|{'|'.join(sorted(arm_ids))}")).shuffle(answers)
 
     review = ReviewSet([], {})
     key_tasks = []
@@ -656,7 +663,7 @@ def write_review(
     if marked and tasks_file.exists() and tasks_file.read_bytes() != files[tasks_file].encode("utf-8"):
         raise ConfigurationError(
             f"{', '.join(str(path) for path in marked)} has marks for the tasks that are in {folder} now. "
-            "Use another folder for new tasks."
+            "Use another folder for new tasks. To add a person for the same ones, use the same --seed, which is in the key."
         )
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -1194,7 +1201,7 @@ def build_report(
             parameters=settings,
             inputs=[dict(item) for item in inputs],
             analysis_seed=analysis_seed,
-            extra={"review_seed": key["seed"], "tasks_jsonl_sha256": key["tasks_jsonl_sha256"]},
+            extra={"tasks_jsonl_sha256": key["tasks_jsonl_sha256"]},
         ),
     }
 
@@ -1340,8 +1347,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "## How this was made",
         "",
         f"OpenBench {provenance['openbench_version']}, {provenance['generated_at']}. An answer is solved with "
-        f"{100 * report['pass_mark']:g}% of the marks and no must-pass point broken. Tasks drawn with seed "
-        f"{provenance['review_seed']}, intervals with seed {provenance['analysis_seed']}. This is about these "
+        f"{100 * report['pass_mark']:g}% of the marks and no must-pass point broken. Intervals drawn "
+        f"with seed {provenance['analysis_seed']}. This is about these "
         "tasks. Other tasks can come out differently.",
     ]
     return "\n".join(lines) + "\n"
