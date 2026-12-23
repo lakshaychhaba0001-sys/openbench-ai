@@ -145,6 +145,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--model-version` |  |  |  | Model version or revision (default: latest or profile setting). |
 | `--temperature` |  |  |  | v0.6.0: generation temperature (>= 0); overrides generation.temperature. |
 | `--max-tokens` |  |  |  | v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens. |
+| `--reasoning-effort` |  |  | `low`, `medium`, `high` | v0.6.0: how much a reasoning model should think, sent as reasoning_effort; openai_compatible only. Overrides reasoning_effort in generation.extra_options. |
 | `--endpoint` |  |  |  | Optional provider HTTP endpoint (e.g. http://localhost:11434 for Ollama). |
 | `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or checklist_solved checklist when every task has a checklist, or profile setting). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
@@ -165,12 +166,13 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--completion-cost-per-1k` |  |  |  | v0.6.0: completion token price per 1,000 tokens (>= 0); overrides performance.pricing. |
 | `--currency` |  |  |  | v0.6.0: currency code for CLI token pricing (default: USD); requires both cost flags. |
 | `--pricing-file` |  |  |  | v0.6.0: read token prices for the model, and for a judge model, from a JSON file keyed by model name; the two cost flags override it for the model, and it overrides the profile's prices. |
-| `--max-cost` |  |  |  | v0.6.0: refuse to start the run if the estimated cost ceiling of the model and its judge together exceeds this limit (in the run's pricing currency); requires pricing. |
+| `--max-cost` |  |  |  | v0.6.0: refuse to start the run if the estimated cost ceiling of the model and its judge together exceeds this limit (in the run's pricing currency), and stop it before it would spend more; requires pricing. |
 | `--output` |  |  |  | Optional output directory to also write top-level .json/.md/.csv reports. |
 | `--repetitions` |  |  |  | *(v0.4.0)* number of independent repetitions (>= 2 creates a repeat group; overrides options.repeat_count). |
 | `--limit` |  |  |  | v0.6.0: run only the first N items (>= 1), in dataset order, after the profile's filters; all of them if fewer than N are left. |
 | `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned requests, judge calls and cost ceiling without calling a model or writing files. |
 | `--seed` |  |  |  | *(v0.4.0)* generation base seed (repetition i uses seed + i); overrides generation.seed. |
+| `--variant` |  |  |  | v0.6.0: short name for this run's settings, for example terse-prompt or temp-0.7 (1 to 40 letters, digits, '.', '_' or '-'); comparisons show the run as MODEL [NAME]. It changes no request. |
 | `--experiment-id` |  |  |  | *(v0.4.0)* optional experiment ID recorded in run lineage. |
 | `--parent-experiment-id` |  |  |  | *(v0.4.0)* optional parent experiment ID recorded in run lineage. |
 
@@ -237,6 +239,7 @@ Resume an interrupted or partial provider-executed experiment run.
 | `--cache-dir` |  |  |  | Directory for the response cache (default: .openbench_cache). |
 | `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible or anthropic run. The name is not stored with a run, so it is required only when the stored endpoint is neither local nor the provider's own API host (default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the API key of the run's judge model. The name is not stored with a run, so it is required when the judge had a variable of its own and is not local. |
+| `--max-cost` |  |  |  | v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it was started with, if any). |
 
 ## `openbench runs compare`
 
