@@ -308,5 +308,6 @@ def _checks(who: str, provider: str, endpoint: str | None, given: str | None, *,
 
 def _shown(path: Path) -> str:
     """A path as it can be pasted into a terminal, on Windows too."""
-    text = str(path)
-    return f'"{text}"' if " " in text else text
+    from openbench.shell import command_line
+
+    return command_line([str(path)])

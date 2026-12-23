@@ -15,6 +15,7 @@ from openbench.cli import main
 from openbench.dataset import DatasetLoader
 from openbench.exceptions import ConfigurationError
 from openbench.quality import DatasetAuditor
+from openbench.shell import command_line
 from openbench.starter import README, TASKS, starter_suite, suite_text, write_starter
 from openbench.suite import load_suite, open_suite, plan_suite
 
@@ -35,7 +36,7 @@ def _snapshot(folder: Path) -> dict[str, bytes]:
 
 def _printed_commands(text: str) -> list[list[str]]:
     lines = [line.strip() for line in text.splitlines() if line.startswith("  openbench ")]
-    return [[part.strip('"') for part in re.findall(r'"[^"]*"|\S+', line)][1:] for line in lines]
+    return [[part.strip("\"'") for part in re.findall(r""" "[^"]*"|'[^']*'|\S+""".strip(), line)][1:] for line in lines]
 
 
 # -- the first run ---------------------------------------------------------------------------
@@ -62,7 +63,7 @@ def test_the_first_run_works_without_a_key_or_a_model(tmp_path, capsys) -> None:
 def test_the_printed_command_works_for_a_folder_with_a_space(tmp_path, capsys) -> None:
     assert main(["init", "--dir", "my first/test"]) == 0
     out = capsys.readouterr().out
-    assert f'openbench suite run "{Path("my first/test/my_test.json")}"' in out
+    assert command_line(["openbench", "suite", "run", str(Path("my first/test/my_test.json"))]) in out
     assert main(_printed_commands(out)[0]) == 0
 
 

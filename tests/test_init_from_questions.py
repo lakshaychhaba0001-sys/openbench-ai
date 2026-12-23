@@ -15,6 +15,7 @@ from openbench.commands import find
 from openbench.dataset import DatasetLoader
 from openbench.exceptions import ConfigurationError, DatasetValidationError
 from openbench.questions import read_questions
+from openbench.shell import command_line
 from openbench.starter import SHARED_CHECKLIST, question_ids, questions_readme
 from openbench.suite import open_suite, plan_suite
 from openbench.taskfolder import parse_checklist_text
@@ -202,6 +203,11 @@ def test_a_person_at_the_terminal_is_asked(tmp_path, monkeypatch, capsys, typed,
 # -- with models and a judge -----------------------------------------------------------------
 
 
+def test_the_printed_commands_work_for_a_folder_with_a_space(capsys) -> None:
+    assert main(["init", "--from", _file("q.txt", "\n".join(THREE)), "--dir", "my first"]) == 0
+    assert command_line(["openbench", "validate-dataset", str(Path("my first/my_tasks"))]) in capsys.readouterr().out
+
+
 def test_models_need_a_judge(tmp_path, capsys) -> None:
     name = _file("q.txt", "\n".join(THREE))
     assert main(["init", "--from", name, "--model", "ollama=a", "ollama=b"]) == 2
@@ -268,8 +274,7 @@ def test_a_judge_without_a_key_is_named(monkeypatch, capsys) -> None:
     (["--endpoint", "https://api.openai.com/v1"], True),
 ])
 def test_a_server_on_this_computer_is_not_asked_for_a_key(monkeypatch, capsys, extra, shown) -> None:
-    """Also when the usual variable would go along to it."""
-    monkeypatch.setattr("openbench.judging.key_variable_for", lambda p, e=None, given=None: given or "OPENAI_API_KEY")
+    """The usual variable goes along to it if it is set, but most of these servers need none."""
     for name in ("OPENAI_API_KEY", "K"):
         monkeypatch.delenv(name, raising=False)
     assert main(["init", "--provider", "openai_compatible", "--model", "a", "b", *extra]) == 0
