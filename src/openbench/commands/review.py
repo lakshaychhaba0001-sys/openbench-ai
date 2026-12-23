@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -228,14 +227,15 @@ def _create(args: argparse.Namespace) -> int:
     return 0
 
 
-def _shell(path: Any) -> str:
-    """Write a path the way it can be typed, on every system."""
-    text = str(path)
-    return text if re.fullmatch(r"[\w./\\:~+-]+", text) else f'"{text}"'
+def _shell(*words: Any) -> str:
+    """Write words, such as a path, the way they can be pasted into this computer's terminal."""
+    from openbench.shell import command_line
+
+    return command_line([str(word) for word in words])
 
 
 def _mark_command(folder: Any, reviewer: str, *, alone: bool = False) -> str:
-    return f"openbench review mark {_shell(folder)}" + ("" if alone else f" --reviewer {reviewer}")
+    return _shell("openbench", "review", "mark", folder, *([] if alone else ["--reviewer", reviewer]))
 
 
 def _check_new_folder(args: argparse.Namespace) -> None:
@@ -251,8 +251,8 @@ def _check_new_folder(args: argparse.Namespace) -> None:
     new = next(name for n in range(2, 10_000) if not (name := folder.with_name(f"{start}_{n}")).exists())
     raise ConfigurationError(
         f"{folder} is a review with marks in it ({', '.join(marked)}), and marks are never overwritten. For a new "
-        f"review that keeps the marks that still fit, run the same command with: --output {_shell(new)} "
-        f"--marks-from {_shell(folder)}"
+        f"review that keeps the marks that still fit, run the same command with: "
+        + _shell("--output", new, "--marks-from", folder)
     )
 
 
@@ -329,7 +329,7 @@ def _mark(args: argparse.Namespace) -> int:
     _show(f"To correct one, add --redo and its number: {command} --redo {total}")
     if (Path(args.folder) / KEY_FILE).is_file():
         _show("Next, when everyone is done:")
-        _show(f"  openbench review report {_shell(args.folder)}")
+        _show(f"  {_shell('openbench', 'review', 'report', args.folder)}")
     else:
         _show(f"Next: send {sheet.path.name} to the person who made this review.")
     return 0
@@ -455,6 +455,7 @@ def _report(args: argparse.Namespace) -> int:
         main_sentences,
         write_report,
     )
+    from openbench.shell import command_line
 
     files = _marks_files(args)
     key_file = Path(args.key) if args.key else Path(args.folder) / KEY_FILE
@@ -493,7 +494,7 @@ def _report(args: argparse.Namespace) -> int:
     print(f"Report: {markdown} and {data}")
     print("It names the models. Don't show it to anyone who is still marking.")
     if key["judge"] is None and len(report["models"]) > 1 and any(row["people"] for row in report["people_results"]):
-        runs = " ".join(model["arm_id"] for model in report["models"])
+        runs = [model["arm_id"] for model in report["models"]]
         split = [row for row in report["people_results"] if row["reason"] == "split"]
         if split:
             print(
@@ -505,9 +506,10 @@ def _report(args: argparse.Namespace) -> int:
                 )
                 + "\nDo that before you look at the report or the verdict."
             )
+        command = ["openbench", "verdict", "--runs", *runs, "--gap", "0.1", "--people", str(data)]
         print(
             "For a verdict by these marks alone, choose the gap before you open the report. "
             "0.1 is 10 percentage points:\n"
-            f"  openbench verdict --runs {runs} --gap 0.1 --people {shlex.quote(str(data))}"
+            f"  {command_line(command)}"
         )
     return 0

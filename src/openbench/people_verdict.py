@@ -75,6 +75,9 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
                 raise ValueError(f"task {row['record_id']!r}")
             for points in row["failed_points"].values():
                 [(point["text"], point["avoid"]) for point in points]
+            if people:
+                [(p["id"], p["text"], p["marks"], p["must_pass"], p["avoid"], p["kept"])
+                 for arm in there for p in row["points"][arm]]
             tasks[row["record_id"]] = row
         marked = [row for row in tasks.values() if row["people"]]
         split_tasks = [row for row in marked if row["reason"] == "split"]
@@ -85,6 +88,8 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
             "path": str(target),
             "sha256": hashlib.sha256(raw).hexdigest(),
             "people": sum(1 for row in data["reviewers"].values() if row["answers_marked"]),
+            "answers_marked": sum(row["answers_marked"] for row in data["reviewers"].values()),
+            "answers_to_mark": int(data["answers_to_mark"]),
             "tasks_available": int(sampling["tasks_available"]),
             "tasks_picked": len(tasks),
             "tasks_counted": len(marked) - len(split_tasks),
@@ -156,7 +161,8 @@ def _result(row: Mapping[str, Any], arm_id: str) -> dict[str, MetricResult]:
         return {}
     solved = 2 * row["solved"][arm_id] > row["people"]
     points = [{**point, "kept": False} for point in row["failed_points"].get(arm_id, [])]
-    return {METRIC: MetricResult(METRIC, float(solved), solved, {"points": points})}
+    details = {"points": points, "all_points": row["points"][arm_id]}
+    return {METRIC: MetricResult(METRIC, float(solved), solved, details)}
 
 
 def people_sentences(people: Mapping[str, Any]) -> list[str]:
@@ -189,6 +195,17 @@ def people_sentences(people: Mapping[str, Any]) -> list[str]:
             "No task was marked by a second person, so this rests on one person's reading of the checklist."
         )
     return out
+
+
+def unfinished_sentence(people: Mapping[str, Any]) -> str | None:
+    """What to say first while some tasks still wait for a person, or ``None``."""
+    if not people["not_marked"]:
+        return None
+    if people["people"] > 1:
+        return (f"Marking isn't finished: on {people['not_marked']:,} of the {people['tasks_picked']:,} tasks, nobody "
+                "has marked every model's answer. This result is about the others only.")
+    return (f"Marking isn't finished: {people['answers_marked']:,} of {people['answers_to_mark']:,} answers are "
+            f"marked. This result is about {people['tasks_counted']:,} of the {people['tasks_picked']:,} tasks.")
 
 
 def settle_sentence(answers: Sequence[int], people: int, folder: str | None = None) -> str:

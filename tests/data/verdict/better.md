@@ -2,7 +2,9 @@
 
 **model-b solved more of these tasks: 48 of 60, against 33 for model-a.** That is more than luck would explain. This is about these tasks. Other tasks can come out differently.
 
-60 tasks compared, scored by checklist_solved. The gap that matters was set to 10 points.
+60 tasks compared, scored by checklist_solved. The gap that matters was set to 10 percentage points.
+
+To be surer, run the models once more on new tasks and see whether the lead holds.
 
 ## The models
 
@@ -16,7 +18,7 @@
 
 ## Where the models differed
 
-Some models solved 23 tasks that others didn't. 10 of them are shown, taken in turn from each group below.
+The models differed on 23 tasks. 10 of them are shown, taken in turn from each group below.
 
 - Solved only by model-b: 19 tasks
 - Solved only by model-a: 4 tasks
@@ -53,11 +55,11 @@ People marked 50 of 60 tasks. Their marks correct the judge's solved rates:
 
 ### The tests
 
-| A | B | Only A solved | Only B solved | B minus A, in points | 95% interval (approximate, not used for the result) | p, difference | p, tie | Result |
+| A | B | Only A solved | Only B solved | B minus A, in percentage points | 95% interval (approximate, not used for the result) | p, difference | p, tie | Result |
 |---|---|---|---|---|---|---|---|---|
 | model-a | model-b | 4 | 19 | +25 | +10 to +40 | 0.0026 | 0.979 | better |
 
-Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is for one pair alone, so it can point another way than the result.
+Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 percentage points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is for one pair alone, so it can point another way than the result.
 
 ### The judge check
 
@@ -88,9 +90,9 @@ Difference: exact paired (McNemar) test. Tie: exact equivalence test with the ga
 
 | Run | File | SHA-256 |
 |---|---|---|
-| run_a1 | experiments/run_a1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
-| run_b1 | experiments/run_b1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
-| review | review/report.json | 0000000000000000000000000000000000000000000000000000000000000000 |
+| run_a1 | run_a1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
+| run_b1 | run_b1/evaluation.json | 0000000000000000000000000000000000000000000000000000000000000000 |
+| review | report.json | 0000000000000000000000000000000000000000000000000000000000000000 |
 
 SHA-256 checksums show that files match recorded checksums. They do not prove that results are factually correct, that a model produced them, or who produced them.
 

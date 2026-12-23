@@ -84,6 +84,7 @@ nav:
       - HTML reports and dashboard: dashboard.md
       - Reproducibility and reports: reproducibility.md
       - Experiment tracking: experiment_tracking.md
+      - Tests you can repeat: suites.md
       - Historical tracking: historical_tracking.md
       - Benchmark integrity: benchmark_integrity.md
   - Statistics:

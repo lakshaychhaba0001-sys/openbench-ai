@@ -153,7 +153,7 @@ def test_wording_tied_and_costs(costs, recommended, ending):
         details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
     )
     assert text(payload) == (
-        "A and B are tied on these tasks: the difference is smaller than the 10 points you chose. "
+        "A and B are tied on these tasks: the difference is smaller than the 10 percentage points you chose. "
         f"{ending} {CLOSING_SENTENCE}"
     )
     assert payload["recommended"] == recommended
@@ -180,7 +180,7 @@ def test_wording_not_settled_recommends_nothing_even_when_one_is_much_cheaper():
     )
     assert text(payload) == (
         "Not settled yet. B solved 3 more of 20 tasks, which could still be luck. Roughly 220 more "
-        "tasks would be needed to settle a gap of 10 points. " + CLOSING_SENTENCE
+        "tasks would be needed to settle a gap of 10 percentage points. " + CLOSING_SENTENCE
     )
     assert payload["recommended"] is payload["recommended_because"] is None
 
@@ -198,9 +198,29 @@ def test_fewer_than_two_shared_tasks(shared):
     assert payload["tasks_compared"] == shared
     assert payload["pairs"] == [] and payload["recommended"] is payload["more_tasks"] is None
     assert not any(m["candidate"] for m in payload["models"])
-    assert payload["sentences"] == [
-        "These runs can't be compared: they share fewer than two tasks.", CLOSING_SENTENCE,
-    ]
+    assert payload["sentences"] == ([
+        "a solved this task, and b didn't.", "One task can't show which model is better.",
+        "Add similar ones, such as last week's and next week's version of it: from 6 tasks on, a large difference can show.",
+    ] if shared else ["These runs can't be compared: there is no task that every model has a result for."])
+    assert payload["headline"] == payload["sentences"][0]
+
+
+@pytest.mark.parametrize(
+    ("solved", "sentence", "fewest"),
+    [
+        ((1, 1), "Both models solved this task.", 6), ((0, 0), "Neither of the models solved this task.", 6),
+        ((1, 1, 1), "All models solved this task.", 7), ((0, 0, 0), "None of the models solved this task.", 7),
+        ((1, 0, 0), "a solved this task, and b and c didn't.", 7),
+    ],
+)
+def test_one_task_says_who_solved_it_and_how_many_a_comparison_needs(solved, sentence, fewest):
+    payload = decide({arm: {"t0": float(yes)} for arm, yes in zip("abc", solved, strict=False)}, gap=0.1)
+    assert payload["sentences"][0] == sentence
+    assert f"from {fewest} tasks on" in payload["sentences"][-1]
+    # That number is true: with it a clear win can be found, and with one task less it can't.
+    for tasks, outcome in ((fewest, "better"), (fewest - 1, "not_settled")):
+        clear = {arm: {f"t{i}": float(arm == "a") for i in range(tasks)} for arm in "abc"[:len(solved)]}
+        assert decide(clear, gap=0.1, **FAST)["outcome"] == outcome
 
 
 def test_the_words_equal_and_the_same_never_appear():
@@ -211,16 +231,17 @@ def test_the_words_equal_and_the_same_never_appear():
         for gap in (0.2, 0.3)
         for costs in (None, {"a": (1.0, "USD"), "b": (1.0, "USD")}, {"a": (1.0, "USD"), "b": (1.0, "EUR")})
     ]
-    cases += [decide(columns(50, a, b, b, set()), gap=0.3, **FAST), decide({"a": {}, "b": {}}, gap=0.1)]
+    cases += [decide(columns(50, a, b, b, set()), gap=0.3, **FAST)]
+    cases += [decide({"a": tasks, "b": tasks}, gap=0.1) for tasks in ({}, {"t0": 1.0})]
     for payload in cases:
         words = " ".join([payload["headline"], *payload["sentences"], *(w["message"] for w in payload["warnings"])])
         assert "equal" not in words.lower() and "the same" not in words.lower()
-        assert payload["sentences"][-1] == CLOSING_SENTENCE
+        assert (payload["sentences"][-1] == CLOSING_SENTENCE) == (payload["outcome"] != "no_comparison")
 
 
 @pytest.mark.parametrize(
     ("gap", "words"),
-    [(0.01, "1 point"), (0.07, "7 points"), (0.125, "12.5 points"), (0.29, "29 points")],
+    [(0.01, "1 percentage point"), (0.07, "7 percentage points"), (0.125, "12.5 percentage points"), (0.29, "29 percentage points")],
 )
 def test_gap_in_points(gap, words):
     payload = decide(pair(20, 4, 1), gap=gap, **FAST)
@@ -266,7 +287,7 @@ def test_three_tied_models_use_costs_least():
     costs = {"a": (2.0, "USD"), "b": (1.0, "USD"), "c": (1.0, "USD")}
     payload = decide(columns(200, solved, solved, solved), gap=0.1, costs=costs, **FAST)
     assert payload["sentences"][:2] == [
-        "a, b and c are tied on these tasks: the differences are smaller than the 10 points you chose.",
+        "a, b and c are tied on these tasks: the differences are smaller than the 10 percentage points you chose.",
         "b and c cost as much as each other, so cost doesn't decide it.",
     ]
     assert payload["recommended"] is None
@@ -370,7 +391,7 @@ def test_above_500_tasks_a_tie_is_never_claimed():
 def test_above_500_tasks_only_a_difference_is_planned():
     payload = decide(pair(600, 90, 80), gap=0.02, resamples=1)
     assert payload["more_tasks"]["for"] == "difference"
-    assert "Finding a gap of 2 points would take roughly" in text(payload)
+    assert "Finding a gap of 2 percentage points would take roughly" in text(payload)
 
 
 def test_a_tie_that_needs_more_than_500_tasks_is_flagged():
@@ -386,7 +407,7 @@ def test_a_tie_out_of_reach_is_not_promised():
     needed = verdict._tasks_needed(34 / 102, 0.05, 0.05)
     about = verdict._round_up(needed["difference"] - 100)
     assert payload["sentences"][2:4] == [
-        f"Finding a gap of 5 points would take roughly {about:,} more tasks.",
+        f"Finding a gap of 5 percentage points would take roughly {about:,} more tasks.",
         "A tie that close can't be confirmed, because the tie test covers up to 500 tasks.",
     ]
     assert payload["more_tasks"] == {
@@ -396,7 +417,7 @@ def test_a_tie_out_of_reach_is_not_promised():
 
 
 def test_a_better_model_with_a_lead_inside_the_gap_says_so():
-    lead = "The lead seen here is smaller than the 10 points you chose."
+    lead = "The lead seen here is smaller than the 10 percentage points you chose."
     payload = decide(pair(120, 12, 3), gap=0.1, **FAST)
     assert (payload["outcome"], payload["recommended"]) == ("better", "b")
     assert payload["sentences"][1:3] == ["That is more than luck would explain.", lead]
@@ -410,7 +431,7 @@ def test_enough_tasks_but_still_open_doesnt_promise_one_more_task():
     assert payload["outcome"] == "not_settled"
     assert payload["more_tasks"]["about"] == 1
     assert "Roughly" not in text(payload)
-    assert "This many tasks usually settles a gap of 15 points" in text(payload)
+    assert "This many tasks usually settles a gap of 15 percentage points" in text(payload)
 
 
 def test_numerical_failure_of_the_tie_test_is_not_a_tie(monkeypatch):
@@ -602,6 +623,7 @@ def test_docs_page_quotes_what_the_code_says():
         (pair(200, 17, 14), costs),
         (pair(20, 4, 1), None),
         ({"a": {}, "b": {}}, None),
+        ({"a": {"t": 0.0}, "b": {"t": 1.0}}, None),
     ]:
         assert text(decide(outcomes, gap=0.1, details=names, costs=prices, **FAST)) in quotes
     ahead = decide(pair(300, 16, 3), gap=0.1, details=names, **FAST)["sentences"][1]
@@ -614,7 +636,7 @@ def test_docs_table_of_tasks_needed():
     page = (Path(__file__).resolve().parents[1] / "docs" / "verdict.md").read_text(encoding="utf-8")
     for gap, row in ((0.2, [None, 43, 65, 86]), (0.1, [86, 172, 257, 343]), (0.05, [343, 686, 1028, 1371])):
         cells = ["-" if v is None else f"{v:,}" for v in row]
-        assert f"| {100 * gap:g} points | {' | '.join(cells)} |" in page
+        assert f"| {100 * gap:g} percentage points | {' | '.join(cells)} |" in page
         for share, expected in zip((10, 20, 30, 40), row, strict=True):
             if expected is not None:
                 assert max(verdict._tasks_needed(share / 100, gap, 0.05).values()) == expected

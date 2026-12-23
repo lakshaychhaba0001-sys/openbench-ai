@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,10 @@ from openbench import (
 )
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError
+from openbench.execution import RetryPolicy
+from openbench.experiments import evaluation_config_from_record
 from openbench.lineage import RunLineage, is_repeat_group_id, legacy_lineage, seed_status
+from openbench.metrics.normalization import NormalizationConfig
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = ROOT / "datasets" / "reasoning" / "sample.jsonl"
@@ -152,6 +156,185 @@ def test_group_resume_finishes_partial_and_missing_repetitions(tmp_path):
     again = MockModelProvider()
     manager.resume_group(group.repeat_group_id, provider=again)
     assert sum(again.call_counts.values()) == 0
+
+
+GROUP_CONFIGS = {
+    "no filter": EvaluationConfig(metric_names=["exact_match"]),
+    "difficulty": EvaluationConfig(metric_names=["exact_match"], difficulties=["easy", "medium"]),
+    "id list": EvaluationConfig(metric_names=["exact_match"], selected_ids=["reasoning_005", "reasoning_002"]),
+}
+
+
+@pytest.fixture
+def small_dataset(tmp_path):
+    """A copy of the dataset, so that a test can change it between a run and its resume."""
+    return Path(shutil.copy(DATASET, tmp_path / "sample.jsonl"))
+
+
+def _interrupted_group(tmp_path, dataset, config, missing=2):
+    """Three repetitions of which one is gone, and its lineage."""
+    manager = ExperimentManager(tmp_path / "exp")
+    group = manager.execute_repeated(DatasetLoader.load(dataset), MockModelProvider(), 3, generation_base_seed=1,
+                                     evaluation_config=config, execution_config=NO_CACHE)
+    shutil.rmtree(group.records[missing].run_dir)
+    return manager, group.repeat_group_id, RunLineage.from_dict(group.records[missing].lineage)
+
+
+def _fill_in_like_an_older_version(manager, group_id, lineage, dataset, **changes):
+    """Before v0.6.0, a filled-in repetition stored its list of items as an ID filter."""
+    config = evaluation_config_from_record(manager.load_group(group_id)["members"][0])
+    record, _, _ = manager.execute_and_record(
+        DatasetLoader.load(dataset), MockModelProvider(), evaluation_config=replace(config, **changes),
+        execution_config=NO_CACHE, lineage=lineage,
+    )
+    return record
+
+
+@pytest.mark.parametrize("missing", [0, 2])
+@pytest.mark.parametrize("config", GROUP_CONFIGS.values(), ids=GROUP_CONFIGS)
+def test_a_group_filled_in_by_resume_is_valid(tmp_path, config, missing):
+    manager, group_id, _ = _interrupted_group(tmp_path, DATASET, config, missing)
+    assert manager.resume_group(group_id, provider=MockModelProvider()).is_complete
+    check = manager.verify_group(group_id)
+    assert (check["valid"], check["problems"], check["warnings"]) == (True, [], [])
+
+
+def test_a_group_with_one_repetition_finished_by_resume_is_valid(tmp_path):
+    class FailsOnce(MockModelProvider):
+        calls = 0
+
+        def generate_one(self, record):
+            FailsOnce.calls += 1
+            if FailsOnce.calls == 30:
+                raise RuntimeError("simulated failure")
+            return super().generate_one(record)
+
+    manager = ExperimentManager(tmp_path / "exp")
+    config = ExecutionConfig(use_cache=False, retry_policy=RetryPolicy(max_attempts=1))
+    group = manager.execute_repeated(_ds(), FailsOnce(), 3, evaluation_config=CFG, execution_config=config)
+    assert [r.status for r in group.records] == ["completed", "partial", "completed"]
+    manager.resume_group(group.repeat_group_id, provider=MockModelProvider())
+    check = manager.verify_group(group.repeat_group_id)
+    assert (check["valid"], check["warnings"]) == (True, [])
+
+
+@pytest.mark.parametrize("change", ["prompt", "expected_answer"])
+def test_a_changed_dataset_is_found_after_resume(tmp_path, small_dataset, change):
+    manager, group_id, _ = _interrupted_group(tmp_path, small_dataset, CFG)
+    _change_a_task(small_dataset, change)
+    manager.resume_group(group_id, provider=MockModelProvider())
+    check = manager.verify_group(group_id)
+    assert not check["valid"]
+    assert any("dataset_checksum" in p for p in check["problems"])
+
+
+def _change_a_task(dataset, field):
+    rows = [json.loads(line) for line in dataset.read_text(encoding="utf-8").splitlines()]
+    rows[0][field] += " (changed)"
+    dataset.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+
+def _edit(path, change):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    change(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+EDITS = {
+    "answer": ("responses.json", lambda d: d["responses"][0].update(response="another answer")),
+    "prompt": ("evaluation.json", lambda d: d["individual_results"][0].update(prompt="another prompt")),
+    "seed": ("config.json", lambda d: d["lineage"].update(repetition_seed=99)),
+}
+
+
+@pytest.mark.parametrize("older", [False, True])
+@pytest.mark.parametrize(("file_name", "change"), EDITS.values(), ids=EDITS)
+def test_an_edited_repetition_is_found_after_resume(tmp_path, file_name, change, older):
+    manager, group_id, lineage = _interrupted_group(tmp_path, DATASET, CFG)
+    if older:
+        record = _fill_in_like_an_older_version(manager, group_id, lineage, DATASET)
+    else:
+        record = manager.resume_group(group_id, provider=MockModelProvider()).records[2]
+    assert manager.verify_group(group_id)["valid"]
+    _edit(Path(record.run_dir) / file_name, change)
+    check = manager.verify_group(group_id)
+    assert not check["valid"]
+    assert f"Member {record.run_id} failed integrity verification." in check["problems"]
+    assert not any("match the group" in w for w in check["warnings"])
+
+
+@pytest.mark.parametrize("missing", [0, 2])
+@pytest.mark.parametrize("config", GROUP_CONFIGS.values(), ids=GROUP_CONFIGS)
+def test_a_group_filled_in_by_an_older_version_is_valid_and_says_so(tmp_path, capsys, config, missing):
+    manager, group_id, lineage = _interrupted_group(tmp_path, DATASET, config, missing)
+    record = _fill_in_like_an_older_version(manager, group_id, lineage, DATASET)
+    assert record.metric_configuration["filters"]["selected_ids"] == record.lineage["selected_record_ids"]
+    check = manager.verify_group(group_id)
+    assert (check["valid"], check["problems"]) == (True, [])
+    (note,) = [w for w in check["warnings"] if "later" in w]
+    assert f"{record.run_id} (#{missing})" in note
+    assert sum(run.run_id in note for run in manager.list_runs()) == 1
+
+    verify = ["runs", "verify", group_id, "--experiments-dir", str(tmp_path / "exp")]
+    for extra in ([], ["--quality-checks"]):
+        assert main([*verify, *extra]) == 0
+        out = capsys.readouterr().out
+        assert "VALID" in out and "INVALID" not in out
+        assert f"Note: {note}" in out
+
+
+def test_an_older_group_that_used_an_ids_file_is_valid(tmp_path):
+    ids_file = tmp_path / "ids.txt"
+    ids_file.write_text("reasoning_005\nreasoning_002\n", encoding="utf-8")
+    config = EvaluationConfig(metric_names=["exact_match"], ids_file=str(ids_file))
+    manager, group_id, lineage = _interrupted_group(tmp_path, DATASET, config)
+    ids_file.unlink()
+    _fill_in_like_an_older_version(manager, group_id, lineage, DATASET)
+    assert manager.verify_group(group_id)["valid"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"metric_names": ["accuracy"]},
+        {"normalization": NormalizationConfig(case_sensitive=True)},
+        {"metric_options": {"structured_output": {"strip_markdown_fence": True}}},
+        {"difficulties": ["easy", "medium", "hard"]},
+        {"selected_ids": ["reasoning_001", "reasoning_002"]},
+    ],
+    ids=["metric", "normalization", "metric options", "filter", "fewer items"],
+)
+def test_an_older_repetition_with_other_settings_is_still_found(tmp_path, changes):
+    manager, group_id, lineage = _interrupted_group(tmp_path, DATASET, GROUP_CONFIGS["no filter"])
+    _fill_in_like_an_older_version(manager, group_id, lineage, DATASET, **changes)
+    check = manager.verify_group(group_id)
+    assert not check["valid"]
+    assert "Members disagree on the evaluation configuration." in check["problems"]
+    assert not any("match the group" in w for w in check["warnings"])
+
+
+def test_an_older_repetition_does_not_excuse_two_others_that_differ(tmp_path):
+    """The two others ran the same items, but only one was given a list of them."""
+    ids = ["reasoning_005", "reasoning_002"]
+    manager, group_id, lineage = _interrupted_group(tmp_path, DATASET, GROUP_CONFIGS["id list"])
+    _fill_in_like_an_older_version(manager, group_id, lineage, DATASET)
+    other = manager.load_group(group_id)["members"][1]
+    shutil.rmtree(other.run_dir)
+    _fill_in_like_an_older_version(
+        manager, group_id, RunLineage.from_dict(other.lineage), DATASET, selected_ids=[*ids, "reasoning_999"]
+    )
+    check = manager.verify_group(group_id)
+    assert check["problems"] == ["Members disagree on the evaluation configuration."]
+
+
+def test_an_older_repetition_with_a_changed_prompt_is_still_found(tmp_path, small_dataset):
+    manager, group_id, lineage = _interrupted_group(tmp_path, small_dataset, CFG)
+    _change_a_task(small_dataset, "prompt")
+    _fill_in_like_an_older_version(manager, group_id, lineage, small_dataset)
+    check = manager.verify_group(group_id)
+    assert not check["valid"]
+    assert any("dataset_checksum" in p for p in check["problems"])
+    assert not any("match the group" in w for w in check["warnings"])
 
 
 def test_group_resume_refuses_duplicate_indices(tmp_path):

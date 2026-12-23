@@ -6,7 +6,7 @@
   "sentences": [
     "Not settled yet.",
     "model-b solved 3 more of 20 tasks, which could still be luck.",
-    "Roughly 220 more tasks would be needed to settle a gap of 10 points.",
+    "Roughly 220 more tasks would be needed to settle a gap of 10 percentage points.",
     "This is about these tasks. Other tasks can come out differently."
   ],
   "metric": "checklist_solved",
@@ -88,7 +88,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_b1/evaluation.json"
+        "run_b1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -115,7 +115,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_a1/evaluation.json"
+        "run_a1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -330,6 +330,7 @@
       }
     ]
   },
+  "task_by_task": [],
   "judges": [
     "example/judge-1"
   ],
@@ -347,13 +348,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_a1/evaluation.json",
+            "path": "run_a1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_2/tasks",
+            "tasks",
             "0.1.0",
             "1ae2b187e9c2069ed41975c3589c6b8e6b3de2d16146351563d58c0ce2b91811"
           ]
@@ -394,13 +395,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_b1/evaluation.json",
+            "path": "run_b1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_2/tasks",
+            "tasks",
             "0.1.0",
             "1ae2b187e9c2069ed41975c3589c6b8e6b3de2d16146351563d58c0ce2b91811"
           ]

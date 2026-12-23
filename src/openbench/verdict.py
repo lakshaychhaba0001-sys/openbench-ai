@@ -25,6 +25,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import combinations
+from pathlib import Path
 from statistics import NormalDist
 from typing import Any
 
@@ -40,6 +41,7 @@ from openbench.itemscores import (
     metric_score_kind,
 )
 from openbench.paired import ComparisonArm, check_compatibility
+from openbench.shell import command_line
 from openbench.stats import (
     BINARY_EXACT_MAX_N,
     EquivalenceResult,
@@ -181,6 +183,13 @@ def outcomes_from_arms(
 
 
 def _check_metric(arms: Sequence[ComparisonArm], metric: str) -> None:
+    unmarked = [a for a in arms if not all(ev.aggregate_results for ev in a.evaluations)]
+    if unmarked:
+        which = "these answers" if len(unmarked) == len(arms) else f"the answers of {_join([a.label for a in unmarked])}"
+        raise ConfigurationError(
+            f"Nobody has marked {which} yet. To mark them yourself, without seeing which model wrote which "
+            f"answer:\n  {_review_command(arms)}"
+        )
     computed = set.intersection(*(set(ev.aggregate_results) for a in arms for ev in a.evaluations))
     usable = sorted(m for m in computed if _is_solved_or_not(m))
     hint = (
@@ -196,6 +205,15 @@ def _check_metric(arms: Sequence[ComparisonArm], metric: str) -> None:
         raise ConfigurationError(
             f"A verdict needs a metric that says solved or not solved, and '{metric}' doesn't. {hint}"
         )
+
+
+def _review_command(arms: Sequence[ComparisonArm]) -> str:
+    """How to let people mark the answers of these runs."""
+    words = ["openbench", "review", "create", "--runs", *(a.arm_id for a in arms), "--output", "review"]
+    folders = {Path(path).parent.parent for a in arms for path in a.source_paths}
+    if len(folders) == 1 and Path.cwd() / "experiments" not in {folder.absolute() for folder in folders}:
+        words += ["--experiments-dir", *map(str, folders)]
+    return command_line(words)
 
 
 def _is_solved_or_not(metric: str) -> bool:
@@ -243,7 +261,7 @@ def decide(
     """Decide between models from ``{arm_id: {task_id: 1.0 | 0.0 | None}}``.
 
     ``gap`` is the smallest difference in the solved rate that matters to the user (0.1 is 10
-    points). It has no default: it has to be chosen before looking at the results. ``costs``
+    percentage points). It has no default: it has to be chosen before looking at the results. ``costs``
     only ever decides between tied models. ``p_difference`` and ``p_tie`` in the result are
     Holm-adjusted, so they are the numbers the decision used; ``interval`` is an unadjusted
     95% percentile bootstrap interval (approximate) and decides nothing.
@@ -407,6 +425,14 @@ def _compare_pairs(
     return pairs
 
 
+def fewest_tasks(models: int, alpha: float) -> int:
+    """The fewest tasks on which one of ``models`` models can be found better than another at all."""
+    tasks, pairs = 1, math.comb(models, 2)
+    while pairs * _mcnemar_p(tasks, 0) > alpha:
+        tasks += 1
+    return tasks
+
+
 def _mcnemar_p(only_b: int, only_a: int) -> float:
     p_value = mcnemar_exact(only_b, only_a).p_value
     return 1.0 if p_value is None else p_value
@@ -530,10 +556,11 @@ def _warnings(
         return [{"code": code, "message": message} for code, message in found]
     if n < _LOW_TASKS:
         message = f"Only {n} tasks were compared, so only a large gap can show."
-        if len(pairs) * _mcnemar_p(n, 0) > alpha:
+        fewest = fewest_tasks(len(arm_ids), alpha)
+        if n < fewest:
             message = (
                 f"Only {n} tasks were compared. That is too few to find any model better, "
-                "even one that solved every task that another missed."
+                f"even one that solved every task that another missed. It takes at least {fewest}."
             )
         found.append(("few_tasks", message))
     if any(p["interval"][0] == p["interval"][1] for p in pairs):
@@ -571,7 +598,8 @@ def describe(payload: Mapping[str, Any]) -> list[str]:
         NOT_SETTLED: _describe_not_settled,
         NO_COMPARISON: _describe_no_comparison,
     }[payload["outcome"]]
-    return [*writer(payload), CLOSING_SENTENCE]
+    sentences = writer(payload)
+    return sentences if payload["outcome"] == NO_COMPARISON else [*sentences, CLOSING_SENTENCE]
 
 
 def _headline(payload: Mapping[str, Any]) -> str:
@@ -582,7 +610,7 @@ def _headline(payload: Mapping[str, Any]) -> str:
         return f"{_join([names[m['arm_id']] for m in _candidates(payload)])} are tied on these tasks."
     if payload["outcome"] == NOT_SETTLED:
         return "Not settled yet."
-    return "These runs can't be compared."
+    return _describe_no_comparison(payload)[0]
 
 
 def _describe_better(payload: Mapping[str, Any]) -> list[str]:
@@ -685,7 +713,25 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
 
 
 def _describe_no_comparison(payload: Mapping[str, Any]) -> list[str]:
-    return ["These runs can't be compared: they share fewer than two tasks."]
+    """With no shared task there is nothing to say, but one task has a result worth telling."""
+    if not payload["tasks_compared"]:
+        return ["These runs can't be compared: there is no task that every model has a result for."]
+    names = _names(payload)
+    solved = [names[m["arm_id"]] for m in payload["models"] if m["solved"]]
+    others = [names[m["arm_id"]] for m in payload["models"] if not m["solved"]]
+    two = len(names) == 2
+    if solved and others:
+        result = f"{_join(solved)} solved this task, and {_join(others)} didn't."
+    elif solved:
+        result = f"{'Both' if two else 'All'} models solved this task."
+    else:
+        result = f"{'Neither' if two else 'None'} of the models solved this task."
+    return [
+        result,
+        "One task can't show which model is better.",
+        "Add similar ones, such as last week's and next week's version of it: from "
+        f"{fewest_tasks(len(names), payload['alpha'])} tasks on, a large difference can show.",
+    ]
 
 
 def _describe_out(payload: Mapping[str, Any], names: Mapping[str, str]) -> list[str]:
@@ -724,7 +770,7 @@ def _names(payload: Mapping[str, Any]) -> dict[str, str]:
 
 def _points(gap: float) -> str:
     points = f"{100 * gap:.6g}"
-    return f"{points} point" if points == "1" else f"{points} points"
+    return f"{points} percentage {'point' if points == '1' else 'points'}"
 
 
 def _join(parts: Sequence[str]) -> str:

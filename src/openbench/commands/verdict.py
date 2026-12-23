@@ -6,11 +6,14 @@ import argparse
 import sys
 from typing import Any
 
+from openbench.output_file import OVERWRITE_HELP
+
 NAME = "verdict"
+MADE_BY = f"openbench {NAME}"
 
 _WHAT_A_GAP_IS = (
     "--gap is missing. It is the smallest difference in solved tasks that would matter to you: "
-    "--gap 0.1 means 10 points, such as 70% against 80% solved. Choose it before you look at the results."
+    "--gap 0.1 means 10 percentage points, such as 70% against 80% solved. Choose it before you look at the results."
 )
 
 
@@ -20,7 +23,7 @@ def _gap(value: str) -> float:
     except ValueError:
         gap = -1.0
     if not 0.0 < gap < 1.0:
-        raise argparse.ArgumentTypeError(f"{value!r} is not between 0 and 1; write 10 points as 0.1")
+        raise argparse.ArgumentTypeError(f"{value!r} is not between 0 and 1; write 10 percentage points as 0.1")
     return gap
 
 
@@ -40,7 +43,7 @@ def register(subparsers: Any) -> None:
                         help="v0.6.0: Two or more run IDs (run_...) or repeat group IDs (grp_...).")
     parser.add_argument("--gap", type=_gap, default=None,
                         help="v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. "
-                             "0.1 is 10 points. Needed; there is no default.")
+                             "0.1 is 10 percentage points. Needed; there is no default.")
     parser.add_argument("--metric", default="checklist_solved",
                         help="v0.6.0: The metric that says solved or not solved (default: checklist_solved).")
     parser.add_argument("--review", default=None, metavar="FILE",
@@ -57,14 +60,17 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--experiments-dir", default=None,
                         help="v0.6.0: Directory of the stored runs (default: experiments).")
     parser.add_argument("--output", default=None, help="v0.6.0: Write the report to this file instead of stdout.")
+    parser.add_argument("--overwrite", action="store_true", help=OVERWRITE_HELP)
     parser.add_argument("--format", choices=["markdown", "json", "html"], default=None,
                         help="v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), "
                              "otherwise markdown.")
 
 
 def handle(args: argparse.Namespace) -> int:
-    from openbench.cli import _format_from_output_extension, _write_or_print
+    from openbench.cli import _format_from_output_extension
+    from openbench.exceptions import ConfigurationError
     from openbench.experiments import ExperimentManager
+    from openbench.output_file import check_output, write_or_print
     from openbench.paired import ComparisonArm
     from openbench.report_verdict import FORMATS, render_verdict, verdict_report
 
@@ -83,6 +89,13 @@ def handle(args: argparse.Namespace) -> int:
         print(f"Error: {problem}", file=sys.stderr)
         return 2
 
+    saving: dict[str, Any] = {"overwrite": args.overwrite, "protected": [args.review, args.people]}
+    try:
+        check_output(args.output, MADE_BY, **saving)
+    except ConfigurationError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
     manager = ExperimentManager(experiments_root=args.experiments_dir)
     try:
         arms = [ComparisonArm.from_experiments(manager, run) for run in args.runs]
@@ -94,7 +107,7 @@ def handle(args: argparse.Namespace) -> int:
         analysis_seed=args.seed, review=args.review, people=args.people,
     )
     report_format = args.format or _format_from_output_extension(args.output, FORMATS)
-    _write_or_print(render_verdict(report, report_format), args.output, f"Verdict ({report_format})")
+    write_or_print(render_verdict(report, report_format), args.output, MADE_BY, label=f"Verdict ({report_format})", **saving)
     if args.output:
         print(" ".join(report["sentences"]))
     return 0

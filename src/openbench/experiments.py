@@ -64,7 +64,7 @@ from openbench.performance import (
     token_source_of,
 )
 from openbench.reporting import ReportGenerator
-from openbench.security import redact_sensitive_data
+from openbench.security import hidden_setting_names, redact_sensitive_data
 from openbench.spend_guard import SpendGuard
 
 
@@ -1350,7 +1350,15 @@ class ExperimentManager:
                 problems.append(f"Members disagree on {field_name}: {sorted(map(str, values))}")
         eval_checksums = {compute_dict_sha256(m.metric_configuration) for m in members}
         if len(eval_checksums) > 1:
-            problems.append("Members disagree on the evaluation configuration.")
+            filled_in = [] if problems else _filled_in_by_older_resume(members)
+            if filled_in:
+                names = ", ".join(f"{m.run_id} (#{m.repetition_index})" for m in filled_in)
+                warnings.append(
+                    f"Filled in or finished later by an older `openbench runs resume`: {names}. It stored "
+                    "the list of items as a filter; the items and all other settings match the group."
+                )
+            else:
+                problems.append("Members disagree on the evaluation configuration.")
         planned = max(counts) if counts else (stored or {}).get("planned_repetitions", 0)
         missing = [i for i in range(int(planned or 0)) if i not in set(indices)]
         if missing:
@@ -1442,6 +1450,34 @@ class ExperimentManager:
         )
 
 
+def _filled_in_by_older_resume(members: list[ExperimentRecord]) -> list[ExperimentRecord]:
+    """Members that differ from their group only by the ID filter an older resume stored (v0.6.0).
+
+    ``runs resume`` holds a run to the items it began with. Before v0.6.0 it stored them as if the
+    user had set that ID filter. Such a filter is exactly the run's own list of items, which its
+    lineage holds too. Returns an empty list if any other setting differs. The caller has checked
+    that the members ran the same items: they agree on the dataset checksum.
+    """
+
+    def filters(rec: ExperimentRecord) -> dict[str, Any]:
+        return rec.metric_configuration.get("filters") or {}
+
+    def without_items(rec: ExperimentRecord) -> dict[str, Any]:
+        kept = {k: v for k, v in filters(rec).items() if k not in ("selected_ids", "ids_file") and v is not None}
+        return {**rec.metric_configuration, "filters": kept}
+
+    if len({compute_dict_sha256(without_items(rec)) for rec in members}) != 1:
+        return []
+    filled_in, others = [], []
+    for rec in members:
+        listed = filters(rec).get("selected_ids")
+        own_items = listed and not filters(rec).get("ids_file") and listed == rec.lineage.get("selected_record_ids")
+        (filled_in if own_items else others).append(rec)
+    if len({compute_dict_sha256(rec.metric_configuration) for rec in others}) > 1:
+        return []
+    return filled_in
+
+
 def _guard_from_config(
     config: ExecutionConfig,
     *,
@@ -1467,22 +1503,12 @@ class ResumeSettingsError(ConfigurationError):
     """A stored run can't be continued with the model settings it was started with (v0.6.0)."""
 
 
-def _hidden_setting_names(value: Any, path: str = "") -> list[str]:
-    """Where a redacted value stands in stored settings, such as ``extra_options.user_token``."""
-    if isinstance(value, dict):
-        return [n for key, item in value.items() for n in _hidden_setting_names(item, f"{path}.{key}" if path else str(key))]
-    if isinstance(value, (list, tuple)):
-        return [n for i, item in enumerate(value) for n in _hidden_setting_names(item, f"{path}[{i}]")]
-    # Also the marker for a token inside a longer text, "[REDACTED_TOKEN]".
-    return [path] if isinstance(value, str) and "[REDACTED" in value else []
-
-
 def _check_resume_settings(records: list[ExperimentRecord], provider: BaseModelAdapter) -> None:
     """Refuse to continue runs with other ``extra_options`` or another reasoning effort than theirs.
 
     One run would otherwise hold answers from different settings, with nothing that shows it.
     """
-    hidden = _hidden_setting_names(
+    hidden = hidden_setting_names(
         {
             "extra_options": provider.generation_config.extra_options,
             "stop_sequences": provider.generation_config.stop_sequences,
@@ -1613,7 +1639,8 @@ def evaluation_config_from_record(
     item set (v0.3.1 dropped ID filters, normalization and metric options on resume).
 
     ``judge_api_key_env`` (v0.6.0) names the variable with the judge's API key. Without it, a run
-    whose hosted judge had one raises :class:`JudgeKeyVariableError`.
+    whose hosted judge had one raises :class:`JudgeKeyVariableError`. A metric option from which a
+    possible secret was cut can't be rebuilt and raises :class:`ResumeSettingsError`.
     """
     from openbench.metrics.normalization import NormalizationConfig
 
@@ -1646,6 +1673,20 @@ def evaluation_config_from_record(
         profile_name=cfg.get("profile_name"),
         save_item_metadata=cfg.get("save_item_metadata") is True,
     )
+    # The key variable is put back below, and it changes no score.
+    hidden = hidden_setting_names(
+        {
+            "metric_options": {
+                name: {key: value for key, value in options.items() if key != "api_key_env"}
+                for name, options in config.metric_options.items()
+            }
+        }
+    )
+    if hidden:
+        raise ResumeSettingsError(
+            f"a run doesn't store settings that could hold a secret, and this one has some: {', '.join(hidden)}. "
+            "The run would be scored with other settings, so nothing was sent. Start a new run instead."
+        )
     return _with_judge_key_variable(config, judge_api_key_env)
 
 

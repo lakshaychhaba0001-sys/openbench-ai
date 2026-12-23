@@ -4,7 +4,7 @@
   "outcome": "tied",
   "headline": "model-b and model-a are tied on these tasks.",
   "sentences": [
-    "model-b and model-a are tied on these tasks: the difference is smaller than the 10 points you chose.",
+    "model-b and model-a are tied on these tasks: the difference is smaller than the 10 percentage points you chose.",
     "model-a costs less, so it is the sensible choice.",
     "This is about these tasks. Other tasks can come out differently."
   ],
@@ -78,7 +78,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_b1/evaluation.json"
+        "run_b1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -105,7 +105,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_a1/evaluation.json"
+        "run_a1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -455,6 +455,7 @@
       }
     ]
   },
+  "task_by_task": [],
   "judges": [
     "example/judge-1"
   ],
@@ -472,13 +473,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_a1/evaluation.json",
+            "path": "run_a1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_1/tasks",
+            "tasks",
             "0.1.0",
             "b22004178016ac87644389cdb6972ba1aa65a3245b457ee82b683a5625161ad7"
           ]
@@ -519,13 +520,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_b1/evaluation.json",
+            "path": "run_b1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_1/tasks",
+            "tasks",
             "0.1.0",
             "b22004178016ac87644389cdb6972ba1aa65a3245b457ee82b683a5625161ad7"
           ]

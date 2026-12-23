@@ -1067,7 +1067,8 @@ def _people_results(
     * ``split``: exactly half of its people found a model's answer solved.
 
     ``answers`` are the numbers of the task's answers in the review file. ``failed_points`` are the
-    points that made a model fail in the eyes of at least half of these people.
+    points that made a model fail in the eyes of at least half of these people. ``points`` are all
+    points of the first answer, each kept if more than half of the people who marked it say so.
     """
     arms = [model["arm_id"] for model in key["models"]]
     shown: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -1109,6 +1110,17 @@ def _people_results(
                 return failed
         return []
 
+    def all_points(people: Sequence[str], record_id: str, arm_id: str) -> list[dict[str, Any]]:
+        entries = shown.get((record_id, arm_id), [])
+        by_person = [scored[entries[0]["task_id"], person] for person in people] if entries else []
+        return [
+            {
+                **{name: point[name] for name in ("id", "text", "marks", "must_pass", "avoid")},
+                "kept": solved_in_most(one["points"][position]["kept"] for one in by_person),
+            }
+            for position, point in enumerate(by_person[0]["points"] if by_person else [])
+        ]
+
     out = []
     for record_id in key["sampling"]["record_ids"]:
         rows = {reviewer: {arm: result(reviewer, record_id, arm) for arm in arms} for reviewer in reviewers}
@@ -1129,6 +1141,7 @@ def _people_results(
             "failed_points": {
                 arm: failed_points(people, record_id, arm) for arm in arms if 2 * solved[arm] <= len(people)
             } if people else {},
+            "points": {arm: all_points(people, record_id, arm) for arm in arms} if people else {},
         })
     return out
 

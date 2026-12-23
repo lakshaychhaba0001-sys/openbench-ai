@@ -13,6 +13,7 @@ from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.marking import MarkingSession, MarkSheet, carry_over, reviewers_of
 from openbench.review import build_review, load_key
+from openbench.shell import command_line
 from test_review_files import (
     BAD,
     CHECKLIST,
@@ -399,7 +400,7 @@ def test_earlier_marks_with_mistakes_stop_it(root, folder, tmp_path, capsys) -> 
 def test_create_sends_everyone_to_their_marks(root, tmp_path, capsys) -> None:
     assert create(root, tmp_path / "two words", "--reviewers", "ana", "ben") == 0
     out = capsys.readouterr().out
-    assert f'  openbench review mark "{tmp_path / "two words"}" --reviewer ana\n' in out
+    assert f"  {command_line(['openbench', 'review', 'mark', str(tmp_path / 'two words'), '--reviewer', 'ana'])}\n" in out
     assert "--reviewer ben\n" in out
 
 
