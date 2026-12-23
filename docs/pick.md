@@ -47,6 +47,24 @@ Every model gets the same tasks, the same settings and the same scoring. Two set
 - Each task is asked once. `--repetitions 3` asks three times, but the same money spent on more
   tasks usually teaches you more.
 
+## Compare two prompts or settings of one model
+
+Give each group of settings a short name with `--variant`. Every model in `--models` is asked once with
+each of them, so one model is enough:
+
+```bash
+openbench pick --tasks my_tasks/ --models openai_compatible=MODEL-A --gap 0.2 \
+  --variant brief system-prompt-file=brief.txt --variant careful system-prompt-file=careful.txt
+```
+
+- The verdict calls them `MODEL-A [brief]` and `MODEL-A [careful]`.
+- A variant can set `system-prompt-file`, `temperature`, `max-tokens` and
+  [`reasoning-effort`](providers.md) (`low`, `medium` or `high`, for `openai_compatible` only). What it
+  doesn't set comes from the options for every model. A variant with a name alone is how you compare
+  against the usual settings.
+- Two variants with the same settings are refused. Their answers would be the same ones from the cache,
+  and look like a tie.
+
 ## What counts as solved
 
 | Your tasks have | A task is solved when | Metric |
