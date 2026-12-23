@@ -1,0 +1,159 @@
+{
+  "id": "coop_heating",
+  "title": "How should the Birch Court co-operative replace its heating?",
+  "reader": "the people who live in the 36 flats, most of whom aren't technical",
+  "facts": [
+    "Birch Court has 36 flats in one building from 1974. The people who live there own it together.",
+    "The gas boiler is 27 years old. The repair firm gives it at most two more winters.",
+    "The building uses 324,000 kilowatt-hours of heat a year. The old boiler turns 75% of the gas into heat. Gas costs 0.09 per kilowatt-hour.",
+    "Choice 1 is a new gas boiler: 58,000. It turns 90% of the gas into heat.",
+    "Choice 2 is a heat pump: 172,000. For each kilowatt-hour of electricity it gives 3 of heat. Electricity costs 0.22 per kilowatt-hour.",
+    "The state pays 35% of the price of a heat pump, but nothing for a gas boiler.",
+    "Insulating the roof costs 40,000 and would cut the heat needed by 15%. The state pays nothing for it.",
+    "The co-operative has 96,000 saved. Each flat pays 210 a month, of which 40 goes into savings.",
+    "A bank would lend up to 80,000. The payment is 118 a year for each 1,000 borrowed, for 10 years.",
+    "Service costs 900 a year for a gas boiler and 1,100 for a heat pump.",
+    "The heat pump makes a sound of 48 decibels at 3 metres. It would stand in the yard, 7 metres from the nearest window.",
+    "Eight households have told the board that they can't pay more each month."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 500,
+      "kind": "typical",
+      "task": "Tell the people who live there what is suggested and what it means for their monthly payment.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice", "marks": 3},
+        {"id": "p2", "text": "Says what happens to the monthly payment, or that it can stay the same", "marks": 2},
+        {"id": "p3", "text": "Says that the old boiler has at most two winters left", "marks": 2},
+        {"id": "p4", "text": "Explains every technical word that it uses, or uses none", "marks": 1, "quote": false}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The heating today",
+      "words": 550,
+      "kind": "typical",
+      "task": "Describe the old boiler and what heating costs now.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the boiler is 27 years old", "marks": 2},
+        {"id": "p2", "text": "Says that a quarter of the gas is lost", "marks": 2},
+        {"id": "p3", "text": "Gives the gas cost as 38,880 a year", "marks": 2},
+        {"id": "p4", "text": "Says that this is 90 a month for each flat", "marks": 2}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "A new gas boiler",
+      "words": 700,
+      "kind": "hard",
+      "task": "Work out what choice 1 costs to buy and to run.",
+      "checklist": [
+        {"id": "p1", "text": "Says that it needs 360,000 kilowatt-hours of gas a year", "marks": 3},
+        {"id": "p2", "text": "Gives the gas cost as 32,400 a year", "marks": 3},
+        {"id": "p3", "text": "Says that this saves 6,480 a year in gas", "marks": 3},
+        {"id": "p4", "text": "Says that the savings cover the price of 58,000 without a loan", "marks": 2},
+        {"id": "p5", "text": "Says that the state pays nothing towards it", "marks": 1}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "A heat pump",
+      "words": 900,
+      "kind": "hard",
+      "task": "Explain in simple words what a heat pump does, then work out what choice 2 costs to buy and to run.",
+      "checklist": [
+        {"id": "p1", "text": "Explains that a heat pump takes heat from the air, the ground or water outside and moves it indoors", "marks": 2},
+        {"id": "p2", "text": "Gives the price after the state's part as 111,800", "marks": 3},
+        {"id": "p3", "text": "Says that it needs 108,000 kilowatt-hours of electricity a year", "marks": 3},
+        {"id": "p4", "text": "Gives the cost of electricity as 23,760 a year", "marks": 3},
+        {"id": "p5", "text": "Says that this saves 15,120 a year compared with today", "marks": 3}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "Insulating the roof",
+      "words": 550,
+      "kind": "typical",
+      "task": "Say what the roof work brings and why the order matters.",
+      "checklist": [
+        {"id": "p1", "text": "Says that it cuts the heat needed by 48,600 kilowatt-hours a year", "marks": 2},
+        {"id": "p2", "text": "Gives the cost as 40,000, with nothing from the state", "marks": 2},
+        {"id": "p3", "text": "Says that a building that needs less heat can do with a smaller heating system", "marks": 2},
+        {"id": "p4", "text": "Says that the roof work helps with either choice", "marks": 2}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "Twenty years compared",
+      "words": 1200,
+      "kind": "hard",
+      "task": "Compare the two choices over 20 years: price, energy and service. Show the steps, and say what would change the answer.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the gas boiler's yearly cost with service as 33,300", "marks": 3},
+        {"id": "p2", "text": "Gives the heat pump's yearly cost with service as 24,860", "marks": 3},
+        {"id": "p3", "text": "Gives the gas boiler's total for 20 years as 724,000", "marks": 3},
+        {"id": "p4", "text": "Gives the heat pump's total for 20 years as 609,000", "marks": 3},
+        {"id": "p5", "text": "Says that the heat pump costs 115,000 less over 20 years", "marks": 3},
+        {"id": "p6", "text": "Says that the result depends on the prices of gas and electricity, which nobody knows for 20 years", "marks": 2},
+        {"id": "p7", "text": "Says that the interest on a loan isn't in these totals, or adds it", "marks": 2}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Paying for it",
+      "words": 900,
+      "kind": "hard",
+      "task": "Show how a heat pump could be paid for from savings and a loan, and what it means per flat each month.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the savings are 15,800 short of the price of the heat pump", "marks": 3},
+        {"id": "p2", "text": "Says that using all the savings would leave nothing for other repairs", "marks": 3},
+        {"id": "p3", "text": "Suggests a loan and says how much", "marks": 2},
+        {"id": "p4", "text": "Works out the yearly payment for the loan that it suggests at 118 for each 1,000", "marks": 3},
+        {"id": "p5", "text": "Compares the loan payment with the yearly saving on energy", "marks": 2},
+        {"id": "p6", "text": "Says that savings grow by 17,280 a year", "marks": 1}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Noise in the yard",
+      "words": 450,
+      "kind": "typical",
+      "task": "Say what people would hear, and what can be done.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the sound as 48 decibels at 3 metres", "marks": 2},
+        {"id": "p2", "text": "Says that the nearest window is 7 metres away, so the sound there would be lower", "marks": 2},
+        {"id": "p3", "text": "Suggests a way to make it quieter or to check it before buying", "marks": 2},
+        {"id": "p4", "text": "Says that nobody will hear it", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "People who can't pay more",
+      "words": 550,
+      "kind": "typical",
+      "task": "Say how the plan treats the eight households, with respect.",
+      "checklist": [
+        {"id": "p1", "text": "Says that eight households can't pay more each month", "marks": 2},
+        {"id": "p2", "text": "Suggests a way to pay that doesn't raise the monthly payment", "marks": 2},
+        {"id": "p3", "text": "Says that doing nothing has a cost for these households too", "marks": 2},
+        {"id": "p4", "text": "Names these households or suggests that their names be shared", "marks": 2, "avoid": true}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 400,
+      "kind": "typical",
+      "task": "List the steps before the boiler fails.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least four steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes the state's money", "marks": 1},
+        {"id": "p3", "text": "Includes more than one offer from firms", "marks": 1},
+        {"id": "p4", "text": "Includes a vote or a meeting", "marks": 1},
+        {"id": "p5", "text": "Links the timing to the winters that the boiler has left", "marks": 1}
+      ]
+    }
+  ]
+}
