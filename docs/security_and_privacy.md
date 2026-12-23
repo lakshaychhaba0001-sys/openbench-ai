@@ -27,8 +27,8 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
 - **API keys for hosted models.** The `openai_compatible` adapter reads the key from an
   environment variable (`--api-key-env`, default `OPENAI_API_KEY`) for each request. The key and
   the variable's name are never written to configs, caches, run directories, logs or reports.
-  Since v0.6.0, a judge gets a provider's usual key only at that provider's own address, and no
-  key follows a redirect to another address. See
+  Since v0.6.0, a judge gets a provider's usual key only at that provider's own address or on
+  this computer, and no key follows a redirect to another address. See
   [which key goes where](providers.md#which-key-goes-where-v060).
 - **Plugins are trusted code.** Installing an OpenBench plugin runs its code with your
   permissions. Set `OPENBENCH_DISABLE_PLUGINS=1` to turn plugin discovery off. See

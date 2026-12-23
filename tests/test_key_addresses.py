@@ -78,8 +78,6 @@ def test_openais_key_goes_to_openai(provider, endpoint) -> None:
 
 
 @pytest.mark.parametrize("endpoint", [
-    None,  # openai_compatible without an address is a server on this computer
-    "http://localhost:8000/v1",
     "https://router.example.com/v1",
     "https://api.openai.com.example.com/v1",
     "https://api-openai.com/v1",
@@ -100,10 +98,24 @@ def test_openais_key_goes_to_openai(provider, endpoint) -> None:
     "http://api.openai.com:443/v1",
     "api.openai.com/v1",
     "https://[broken/v1",
+    "http://localhost.example.com/v1",
+    "http://127.0.0.1.example.com/v1",
+    "http://localhost@example.com/v1",
 ])
 def test_openais_key_goes_nowhere_else(endpoint) -> None:
     assert key_variable_for("openai_compatible", endpoint) is None
+    assert key_variable_for("openai_compatible", endpoint, "[REDACTED]") is None
     assert key_variable_for("openai_compatible", endpoint, " OTHER_KEY ") == "OTHER_KEY"
+
+
+@pytest.mark.parametrize(("provider", "variable"), [
+    ("openai_compatible", "OPENAI_API_KEY"), ("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY"), ("gemini", "GEMINI_API_KEY"),
+])
+def test_a_server_on_this_computer_gets_the_usual_key(provider, variable) -> None:
+    """A gateway there may ask for it, as it always could."""
+    for endpoint in ("http://localhost:8000/v1", "http://127.0.0.1:4000", "http://[::1]:1/v1", "https://LOCALHOST/v1", None):
+        assert key_variable_for(provider, endpoint) == key_variable_for(provider, endpoint, "[REDACTED]") == variable
+        assert key_variable_for(provider, endpoint, "MINE") == "MINE"
 
 
 def test_the_other_providers_follow_the_same_rule() -> None:
@@ -112,7 +124,7 @@ def test_the_other_providers_follow_the_same_rule() -> None:
         assert key_variable_for(provider, "https://proxy.example.com/v1") is None
         assert key_variable_for(provider, OPENAI_ENDPOINT) is None
     assert key_variable_for("ollama") is None and key_variable_for("my_plugin", OPENAI_ENDPOINT) is None
-    assert key_variable_for("my_plugin", None, "MINE") == "MINE" and key_variable_for("openai", None, " ") is None
+    assert key_variable_for("my_plugin", None, "MINE") == "MINE" and key_variable_for("openai", None, " ") == "OPENAI_API_KEY"
 
 
 def test_openai_without_an_address_is_openai_itself() -> None:
@@ -145,8 +157,11 @@ JUDGES = [
     # What is written on the command line, the host that gets the requests, and the key there.
     (["--judge-model", "openai=j"], "api.openai.com", OPENAI),
     (["--judge-model", "j", "--judge-endpoint", OPENAI_ENDPOINT], "api.openai.com", OPENAI),
-    (["--judge-model", "j"], "localhost:8000", None),
-    (["--judge-model", "openai=j", "--judge-endpoint", "http://localhost:9/v1"], "localhost:9", None),
+    (["--judge-model", "j"], "localhost:8000", OPENAI),
+    (["--judge-model", "openai=j", "--judge-endpoint", "http://localhost:9/v1"], "localhost:9", OPENAI),
+    (["--judge-model", "anthropic=j", "--judge-endpoint", "http://localhost:9/v1"], "localhost:9", "anthropic-key"),
+    (["--judge-model", "gemini=j", "--judge-endpoint", "http://localhost:9/v1"], "localhost:9", "gemini-key"),
+    (["--judge-model", "j", "--judge-endpoint", "http://localhost:9/v1", "--judge-api-key-env", "JUDGE_KEY"], "localhost:9", OWN),
     (["--judge-model", "j", "--judge-endpoint", "https://router.example.com/v1"], "router.example.com", None),
     (["--judge-model", "j", "--judge-endpoint", "https://api.openai.com.example.com/v1"], "api.openai.com.example.com", None),
     (["--judge-model", "j", "--judge-endpoint", "https://router.example.com/v1", "--judge-api-key-env", "JUDGE_KEY"],
@@ -178,7 +193,7 @@ def test_a_judge_gets_only_its_own_key(sent, capsys, metric, judge, host, key) -
     assert main(run) == 0
     assert sent == [("api.openai.com", OPENAI), (host, key)]
     warned = f"at {host} gets no API key" in said
-    assert warned is (key is None and not host.startswith("localhost"))
+    assert warned is (key is None)
     assert ("gets no API key" in capsys.readouterr().err) is warned
 
     sent.clear()
@@ -204,7 +219,7 @@ def test_a_judge_made_in_python_or_from_a_profile_follows_the_rule(name) -> None
         return judge._api_key_env
 
     assert variable(endpoint=OPENAI_ENDPOINT) == "OPENAI_API_KEY"
-    assert variable() is None and variable(endpoint="https://router.example.com/v1") is None
+    assert variable() == "OPENAI_API_KEY" and variable(endpoint="https://router.example.com/v1") is None
     assert variable(endpoint="https://router.example.com/v1", api_key_env="JUDGE_KEY") == "JUDGE_KEY"
 
 

@@ -131,20 +131,23 @@ def key_variable_for(provider: str, endpoint: str | None = None, given: str | No
     """Return the environment variable whose API key may be sent to ``endpoint``, or ``None``.
 
     ``given`` is the variable that the user named **for this address**, and it always counts.
-    Without one, a provider's usual variable is used only at the provider's own address:
-    ``OPENAI_API_KEY`` at ``https://api.openai.com``, and nowhere else. ``None`` means that no key
-    is sent, so hand it to the adapter as ``api_key_env=None``. Leaving the argument out there
-    would bring the usual variable back.
+    Without one, a provider's usual variable is used at the provider's own address and on this
+    computer, where a gateway may ask for it: ``OPENAI_API_KEY`` at ``https://api.openai.com`` and
+    at ``localhost``, and nowhere else. ``None`` means that no key is sent, so hand it to the
+    adapter as ``api_key_env=None``. Leaving the argument out there would bring the usual variable
+    back. ``[REDACTED]``, which stands for the name in a stored run, counts as not given.
 
     A variable named once for several models may be given only for those at the
     :func:`same_address`. The same goes for the models' variable and the judge.
     """
-    if given is not None and given.strip():
+    if given is not None and given.strip() not in ("", "[REDACTED]"):
         return given.strip()
     if _key(provider) not in _KEY_OWNERS:
         return None
     variable, owner, usual = _KEY_OWNERS[_key(provider)]
-    return variable if same_address(endpoint or usual, owner) else None
+    address = _address(endpoint or usual)
+    on_this_computer = address is not None and address[1] in _THIS_COMPUTER
+    return variable if on_this_computer or same_address(endpoint or usual, owner) else None
 
 
 def no_key_note(
@@ -152,12 +155,12 @@ def no_key_note(
 ) -> str | None:
     """Return a line that says ``who`` gets no API key, or ``None`` if there is nothing to say.
 
-    ``option`` is how to name the variable. A server on this computer usually needs no key.
+    ``option`` is how to name the variable.
     """
     if _key(provider) not in _KEY_OWNERS or key_variable_for(provider, endpoint, given) is not None:
         return None
     address = _address(endpoint or _KEY_OWNERS[_key(provider)][2])
-    if address is None or address[1] in _THIS_COMPUTER:
+    if address is None:
         return None
     return f"{who} at {address[1]} gets no API key. If it needs one, name its variable with {option}."
 
