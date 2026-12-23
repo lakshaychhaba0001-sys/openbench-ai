@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from openbench.checklist import ChecklistError, ChecklistPoint, parse_checklist
 from openbench.exceptions import DatasetValidationError, EmptyDatasetError
 
 REQUIRED_RECORD_FIELDS = ("id", "category", "prompt", "expected_answer")
@@ -195,6 +196,20 @@ class DatasetRecord:
         if isinstance(raw, list):
             return [str(a) for a in raw if str(a).strip()]
         return []
+
+    @property
+    def has_reference(self) -> bool:
+        """True when the record has an expected answer (v0.6.0). Tasks with a checklist may not."""
+        return bool(self.expected_answer.strip())
+
+    @property
+    def checklist(self) -> tuple[ChecklistPoint, ...]:
+        """Return the points of ``metadata.checklist``, or ``()`` when there is none (v0.6.0).
+
+        Raises ``ChecklistError`` for a malformed one, which a loaded dataset can't contain.
+        """
+        raw = self.metadata.get("checklist")
+        return () if raw is None else parse_checklist(raw)
 
     @property
     def language(self) -> str:
@@ -543,7 +558,24 @@ class DatasetLoader:
             )
         record_id = payload["id"].strip()
 
+        raw_metadata = payload.get("metadata")
+        raw_checklist = raw_metadata.get("checklist") if isinstance(raw_metadata, dict) else None
         for field_name in REQUIRED_RECORD_FIELDS:
+            if field_name == "expected_answer" and raw_checklist is not None:
+                try:
+                    parse_checklist(raw_checklist)
+                except ChecklistError as exc:
+                    raise DatasetValidationError(
+                        f"Invalid metadata.checklist: {exc}",
+                        file_path=file_path,
+                        line_number=line_number,
+                        record_id=record_id,
+                    ) from exc
+                answer = payload.get("expected_answer")
+                if answer is None or (isinstance(answer, str) and not answer.strip()):
+                    # The checklist says what a good answer does, so no sample answer is needed.
+                    payload = {**payload, "expected_answer": ""}
+                    continue
             if field_name not in payload or payload[field_name] is None:
                 raise DatasetValidationError(
                     f"Missing required field '{field_name}'",

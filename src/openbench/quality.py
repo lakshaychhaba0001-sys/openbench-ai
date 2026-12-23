@@ -29,6 +29,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from openbench.checklist import ChecklistError, parse_checklist
 from openbench.lineage import canonical_record_sha256
 
 AUDIT_SCHEMA_VERSION = "0.4.0"
@@ -384,7 +385,18 @@ class DatasetAuditor:
             if not isinstance(prompt, str) or not prompt.strip():
                 out.append(AuditFinding("DQ004", "error", f"Record '{r.record_id}' has a missing, non-string or empty prompt.", record_ids=(r.record_id,), remediation="Provide the prompt text."))
             ref = p.get("expected_answer")
-            if "expected_answer" not in p or not isinstance(ref, str):
+            meta = p.get("metadata")
+            checklist = meta.get("checklist") if isinstance(meta, dict) else None
+            has_checklist = False
+            if checklist is not None:
+                try:
+                    parse_checklist(checklist)
+                    has_checklist = True
+                except ChecklistError as exc:
+                    out.append(AuditFinding("DQ012", "error", f"Record '{r.record_id}' has an invalid checklist: {exc}.", record_ids=(r.record_id,), details={"point": exc.point, "problem": exc.problem}, remediation="Fix metadata.checklist; docs/checklists.md describes the format."))
+            if has_checklist and (ref is None or isinstance(ref, str)):
+                pass  # A task with a checklist needs no reference answer.
+            elif "expected_answer" not in p or not isinstance(ref, str):
                 out.append(AuditFinding("DQ005", "error", f"Record '{r.record_id}' has a missing or non-string expected_answer.", record_ids=(r.record_id,), remediation="Provide the reference answer as a string."))
             elif not ref.strip() or normalise_prompt(ref) in PLACEHOLDER_REFERENCES:
                 out.append(AuditFinding("DQ006", "warning", f"Record '{r.record_id}' has an empty or placeholder reference answer.", record_ids=(r.record_id,), details={"reference": ref[:40]}, remediation="Replace the placeholder with the real reference answer."))
@@ -576,6 +588,8 @@ class DatasetAuditor:
             if not isinstance(keywords, list) or not all(isinstance(k, str) for k in keywords):
                 out.append(AuditFinding("DQ012", "error", f"Record '{r.record_id}' has a metadata.keywords value that is not a list of strings.", record_ids=(r.record_id,), remediation="Use a list of strings."))
                 continue
+            if not ref.strip() and meta.get("checklist") is not None:
+                continue  # No reference answer to look for the keywords in.
             norm_ref = _legacy_normalize(ref)
             missing = [k for k in keywords if k.strip() and _legacy_normalize(k) not in norm_ref]
             if missing:

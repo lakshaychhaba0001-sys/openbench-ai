@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from openbench.checklist import ChecklistError
 from openbench.dataset import DatasetRecord
+from openbench.exceptions import ConfigurationError
+
+if TYPE_CHECKING:
+    from openbench.performance import PricingConfig
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,21 @@ class AggregateMetricResult:
         }
 
 
+@dataclass(frozen=True)
+class JudgeCallPlan:
+    """The judge calls a metric would make, worked out before any request (v0.6.0)."""
+
+    metric: str
+    #: ``"provider/model"``
+    judge: str
+    calls: int
+    #: Estimated locally, as an upper bound.
+    prompt_tokens: int
+    #: ``calls`` times the judge's ``max_tokens``.
+    completion_tokens: int
+    pricing: PricingConfig | None
+
+
 class BaseMetric(ABC):
     """Abstract base interface for all OpenBench AI evaluation metrics.
 
@@ -101,6 +122,11 @@ class BaseMetric(ABC):
     #: evaluator reports how many items were left out. When False (the default), returning
     #: ``None`` is an error, so every existing metric behaves as before.
     allows_missing_item_result: bool = False
+    #: Whether the metric compares with ``expected_answer`` (v0.6.0). A metric that needs one is
+    #: refused, before any request is made, on a dataset where some task has none.
+    needs_reference: bool = True
+    #: Whether the metric reads ``metadata.checklist`` (v0.6.0). Refused in the same way.
+    needs_checklist: bool = False
 
     @classmethod
     def get_metadata(cls) -> MetricMetadata:
@@ -113,6 +139,44 @@ class BaseMetric(ABC):
             is_optional=cls.is_optional,
             optional_dependencies=list(cls.optional_dependencies),
         )
+
+    def check_records(self, records: Sequence[DatasetRecord]) -> None:
+        """Raise ``ConfigurationError`` if this metric can't score these records (v0.6.0).
+
+        Called with the selected records before any request is made. The default goes by
+        ``needs_reference`` and ``needs_checklist``. Override it for a finer rule.
+        """
+        if self.needs_reference:
+            without = [record.id for record in records if not record.has_reference]
+            if without:
+                raise ConfigurationError(
+                    f"Metric '{self.name}' needs an expected answer, but {len(without)} of "
+                    f"{len(records)} task(s) have none (for example '{without[0]}'). For tasks with "
+                    "a checklist, use --metrics checklist_solved checklist."
+                )
+        if self.needs_checklist:
+            without = []
+            for record in records:
+                try:
+                    if not record.checklist:
+                        without.append(record.id)
+                except ChecklistError as exc:
+                    raise ConfigurationError(f"Task '{record.id}' has an invalid checklist: {exc}") from exc
+            if without:
+                raise ConfigurationError(
+                    f"Metric '{self.name}' needs a checklist, but {len(without)} of {len(records)} "
+                    f"task(s) have none (for example '{without[0]}')."
+                )
+
+    def plan_judge_calls(
+        self,
+        records: Sequence[DatasetRecord],
+        *,
+        max_response_tokens: int,
+        repetitions: int = 1,
+    ) -> JudgeCallPlan | None:
+        """Return the judge calls needed for these records, or ``None`` for no judge (v0.6.0)."""
+        return None
 
     def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:  # noqa: B027
         """Optional hook, called once per response set before any ``compute_item`` call.
