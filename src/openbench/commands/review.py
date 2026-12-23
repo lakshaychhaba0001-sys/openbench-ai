@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,7 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: directory holding the runs (default: experiments).",
     )
     create.add_argument(
-        "--tasks", type=int, default=None,
+        "--sample", type=int, default=None, metavar="N",
         help="v0.6.0: how many tasks to draw; people mark every model's answer to each "
         "(default: the number advised for the size of the test, from 50 to 300, or all if there are fewer).",
     )
@@ -47,8 +48,14 @@ def register(subparsers: Any) -> None:
     )
     create.add_argument("--output", required=True, help="v0.6.0: folder for the files.")
     create.add_argument(
-        "--reviewers", nargs="+", default=list(DEFAULT_REVIEWERS), metavar="NAME",
-        help="v0.6.0: a short name for each person, not an email address. Each gets a marks-NAME.jsonl to fill in.",
+        "--reviewers", nargs="+", default=None, metavar="NAME",
+        help="v0.6.0: a short name for each person, not an email address "
+        f"(default: {' '.join(DEFAULT_REVIEWERS)}, or the people of --marks-from).",
+    )
+    create.add_argument(
+        "--marks-from", default=None, metavar="FOLDER",
+        help="v0.6.0: an earlier review. Its marks are taken over where the task, the points and the answer are "
+        "exactly the same.",
     )
     create.add_argument(
         "--dataset", default=None,
@@ -61,6 +68,30 @@ def register(subparsers: Any) -> None:
     create.add_argument(
         "--overwrite", action="store_true",
         help="v0.6.0: replace existing files. Files with marks in them are never replaced.",
+    )
+
+    mark = actions.add_parser(
+        "mark",
+        help="v0.6.0: mark the answers one at a time in the terminal. Every mark is saved at once.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  openbench review mark review/ --reviewer lc\n"
+            "  openbench review mark review/ --reviewer lc --redo 7"
+        ),
+    )
+    mark.add_argument("folder", help="v0.6.0: folder that 'review create' wrote.")
+    mark.add_argument(
+        "--reviewer", default=None, metavar="NAME",
+        help="v0.6.0: whose marks these are. Not needed when the folder is for one person.",
+    )
+    mark.add_argument(
+        "--redo", nargs="+", type=int, default=[], metavar="N",
+        help="v0.6.0: ask for these answers again, by their number, to correct a mark.",
+    )
+    mark.add_argument(
+        "--only", nargs="+", type=int, default=None, metavar="N",
+        help="v0.6.0: mark only these answers, by their number, for example those that two people disagreed about.",
     )
 
     validate = actions.add_parser(
@@ -101,27 +132,38 @@ def register(subparsers: Any) -> None:
     report.add_argument(
         "--resamples", type=int, default=10_000, help="v0.6.0: number of bootstrap resamples (default: 10000)."
     )
-    report.add_argument("--overwrite", action="store_true", help="v0.6.0: replace an existing report.")
+    report.add_argument(
+        "--overwrite", action="store_true",
+        help="v0.6.0: replace report.md and report.json even if this command didn't write them.",
+    )
 
 
 def handle(args: argparse.Namespace) -> int:
     action = getattr(args, "review_action", None)
     if action == "create":
         return _create(args)
+    if action == "mark":
+        return _mark(args)
     if action == "validate":
         return _validate(args)
     if action == "report":
         return _report(args)
-    print("Error: Specify a review subcommand (create, validate, report).", file=sys.stderr)
+    print("Error: Specify a review subcommand (create, mark, validate, report).", file=sys.stderr)
     return 2
 
 
 def _create(args: argparse.Namespace) -> int:
     from openbench.experiments import ExperimentManager
+    from openbench.marking import CarriedMarks, carry_over, reviewers_of
     from openbench.paired import ComparisonArm
-    from openbench.review import build_review, check_reviewers, write_review
+    from openbench.review import build_review, check_reviewers, find_marks, write_review
 
-    check_reviewers(args.reviewers)
+    earlier = args.marks_from
+    if earlier is not None and not find_marks(earlier):
+        raise FileNotFoundError(f"There is no marks-NAME.jsonl in {earlier}, so no marks can be taken from it")
+    reviewers = args.reviewers or (reviewers_of(earlier) if earlier else list(DEFAULT_REVIEWERS))
+    check_reviewers(reviewers)
+    _check_new_folder(args)
     manager = ExperimentManager(experiments_root=args.experiments_dir)
     arms = []
     for identifier in args.runs:
@@ -130,9 +172,15 @@ def _create(args: argparse.Namespace) -> int:
         except KeyError as exc:
             print(f"Error: {exc.args[0]}", file=sys.stderr)
             return 1
-    review = build_review(arms, tasks=args.tasks, seed=args.seed, dataset_path=args.dataset)
+    review = build_review(arms, tasks=args.sample, seed=args.seed, dataset_path=args.dataset)
+    carried = carry_over(earlier, review, reviewers) if earlier else CarriedMarks()
+    if earlier:
+        review.key["carried_over"] = {
+            "answers": {name: len(rows) for name, rows in carried.rows.items()}, "uneven_tasks": carried.uneven_tasks,
+        }
     written = write_review(
-        review, args.output, reviewers=args.reviewers, key_path=args.key_output, overwrite=args.overwrite
+        review, args.output, reviewers=reviewers, key_path=args.key_output, overwrite=args.overwrite,
+        marks=carried.rows,
     )
 
     sampling = review.key["sampling"]
@@ -140,12 +188,21 @@ def _create(args: argparse.Namespace) -> int:
         f"Drew {sampling['tasks_picked']} of {sampling['tasks_available']} tasks at random: "
         f"{len(review.tasks)} answers to mark."
     )
-    print(_why(args.tasks, sampling["tasks_picked"], sampling["tasks_available"]))
-    print(f"Read the answers in: {written['reading']}")
-    print('Fill in one file per person, with "yes", "no" or "unsure" for each point:')
-    for path in written["marks"]:
-        print(f"  {path}")
-    print(f"Then check them with: openbench review validate {args.output}")
+    print(_why(args.sample, sampling["tasks_picked"], sampling["tasks_available"]))
+    too_few = _too_few(len(arms), sampling["tasks_picked"]) if review.key["judge"] is None else None
+    if too_few:
+        print(too_few)
+    for name, rows in carried.rows.items():
+        print(
+            f"{name}: {len(rows)} of {len(review.tasks)} answers are the same as in {earlier}, so their marks are "
+            "taken over."
+        )
+    if carried.left_behind:
+        print(f"Not taken over, because they aren't named in --reviewers: the marks of {', '.join(carried.left_behind)}.")
+    print("Next, mark the answers one at a time:")
+    for name in reviewers:
+        print(f"  {_mark_command(args.output, name, alone=len(reviewers) == 1)}")
+    print(f"Or fill in {' and '.join(written['marks'])} by hand, next to {written['reading']}.")
     print(f"The key names the models. Keep it away from the people who mark: {written['key']}")
     if args.seed is not None:
         print("Don't tell them the --seed either: it could help someone to work out the order.")
@@ -153,6 +210,13 @@ def _create(args: argparse.Namespace) -> int:
         print(f"{len(review.key['not_shown'])} empty or unusable answer(s) count as not solved and aren't shown.")
     for reason, count in review.key["left_out"].items():
         print(f"Warning: {count} task(s) left out ({reason.replace('_', ' ')}).", file=sys.stderr)
+    if carried.uneven_tasks:
+        print(
+            f"Warning: for {carried.uneven_tasks} task(s), only some of the models' answers are left to mark. Someone who "
+            "marks them could work out that they come from the same model. To mark all answers blind, leave out "
+            "--marks-from.",
+            file=sys.stderr,
+        )
     lines = sorted({line for warning in review.key["leak_warnings"] for line in warning["lines"]})
     if lines:
         print(
@@ -161,6 +225,47 @@ def _create(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     return 0
+
+
+def _shell(*words: Any) -> str:
+    """Write words, such as a path, the way they can be pasted into this computer's terminal."""
+    from openbench.shell import command_line
+
+    return command_line([str(word) for word in words])
+
+
+def _mark_command(folder: Any, reviewer: str, *, alone: bool = False) -> str:
+    return _shell("openbench", "review", "mark", folder, *([] if alone else ["--reviewer", reviewer]))
+
+
+def _check_new_folder(args: argparse.Namespace) -> None:
+    """Refuse a folder with marks in it, and say how to make a new review that keeps them."""
+    from openbench.exceptions import ConfigurationError
+    from openbench.review import _has_marks, find_marks
+
+    folder = Path(args.output)
+    marked = [path.name for path in find_marks(folder) if _has_marks(path)]
+    if not marked or args.overwrite:
+        return
+    start = re.sub(r"_\d+$", "", folder.name)
+    new = next(name for n in range(2, 10_000) if not (name := folder.with_name(f"{start}_{n}")).exists())
+    raise ConfigurationError(
+        f"{folder} is a review with marks in it ({', '.join(marked)}), and marks are never overwritten. For a new "
+        f"review that keeps the marks that still fit, run the same command with: "
+        + _shell("--output", new, "--marks-from", folder)
+    )
+
+
+def _too_few(models: int, tasks: int) -> str | None:
+    """Say it before someone marks for an hour. The exact paired test needs this many tasks at best."""
+    pairs = models * (models - 1) // 2
+    fewest = next(n for n in range(1, 100) if pairs * 2 * 0.5**n <= 0.05)
+    if not pairs or tasks >= fewest:
+        return None
+    return (
+        f"{tasks} task{'s are' if tasks > 1 else ' is'} too few to show that a model is better: with {models} models "
+        f"it takes at least {fewest}, and usually many more."
+    )
 
 
 def _why(asked: int | None, picked: int, available: int) -> str:
@@ -177,9 +282,101 @@ def _why(asked: int | None, picked: int, available: int) -> str:
     if asked is None:
         return (
             f"With {available} tasks to draw from, {picked} are advised, so that the ranges in the report can be "
-            "relied on. --tasks changes the number."
+            "relied on. --sample changes the number."
         )
     return f"You asked for {picked}. For {available} tasks, {advised} are advised."
+
+
+def _mark(args: argparse.Namespace) -> int:
+    from openbench.marking import MarkingSession, MarkSheet, reviewers_of
+    from openbench.review import KEY_FILE, check_reviewers
+
+    if not Path(args.folder).is_dir():
+        raise FileNotFoundError(f"Folder does not exist: {args.folder}")
+    try:
+        reviewer = _whose_marks(args)
+        check_reviewers([reviewer])
+        sheet = MarkSheet(args.folder, reviewer)
+        total = len(sheet.tasks)
+        for option, numbers in (("--redo", args.redo), ("--only", args.only or [])):
+            wrong = [number for number in numbers if not 1 <= number <= total]
+            if wrong:
+                raise _UsageError(f"{option} takes numbers from 1 to {total}, not {', '.join(map(str, wrong))}.")
+    except _UsageError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    command = _mark_command(args.folder, reviewer, alone={*reviewers_of(args.folder), reviewer} == {reviewer})
+    only = None if args.only is None else [number - 1 for number in args.only]
+    limited = f" --only {' '.join(map(str, args.only))}" if args.only else ""
+    if args.redo or not all(sheet.is_done(answer) for answer in (range(total) if only is None else only)):
+        _show(f"{total} answers to mark, {sheet.done} done. Every mark is saved at once in {sheet.path}.")
+        _show("For each point, say whether the answer does it: y (yes), n (no) or u (unsure).")
+        _show("Judge only the text shown. Some points describe something a good answer would not do. Mark them the")
+        _show("same way: y if the answer does it.")
+        _show("Type b to go back, s to stop, ? for more. The same command goes on where you stopped.")
+    code = 0
+    try:
+        finished = MarkingSession(sheet, read=input, write=_show).ask_all([number - 1 for number in args.redo], only)
+    except (EOFError, KeyboardInterrupt):
+        finished, code = False, 1
+        _show("")
+    if not finished:
+        _show(f"Stopped. {sheet.done} of {total} answers are marked, saved in {sheet.path}. To go on:")
+        _show(f"  {command}{limited}")
+        return code
+    _show(f"{f'All {total} answers' if only is None else 'These answers'} are marked, in {sheet.path}.")
+    _show(f"To correct one, add --redo and its number: {command} --redo {total}")
+    if (Path(args.folder) / KEY_FILE).is_file():
+        _show("Next, when everyone is done:")
+        _show(f"  {_shell('openbench', 'review', 'report', args.folder)}")
+    else:
+        _show(f"Next: send {sheet.path.name} to the person who made this review.")
+    return 0
+
+
+class _UsageError(ValueError):
+    """A wrong option. The command exits with code 2."""
+
+
+def _whose_marks(args: argparse.Namespace) -> str:
+    """Return the person's name: the one given, or the only one there is."""
+    from openbench.marking import reviewers_of
+
+    names = reviewers_of(args.folder)
+    if args.reviewer is None:
+        if len(names) == 1:
+            return names[0]
+        if not names:
+            raise _UsageError(f"There is no marks file in {args.folder} yet. Say who you are with --reviewer NAME.")
+        raise _UsageError(
+            f"This review is for {' and '.join(names)}. Say who you are, for example: "
+            f"{_mark_command(args.folder, names[0])}"
+        )
+    # On some systems marks-Ana and marks-ana are one file, so upper and lower case are the same person.
+    return next((name for name in names if name.lower() == args.reviewer.lower()), None) or _new_person(args, names)
+
+
+def _new_person(args: argparse.Namespace, names: list[str]) -> str:
+    """Let someone join a review later, but not by a slip of the keyboard."""
+    if names:
+        _show(f"There are marks files for {' and '.join(names)}, but none for {args.reviewer!r}.")
+        try:
+            answer = input(f"Start a new one for {args.reviewer!r}? (y/n): ")
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            raise _UsageError(f"Nothing was changed. Use --reviewer with one of: {', '.join(names)}.")
+    return str(args.reviewer)
+
+
+def _show(text: str) -> None:
+    """Print a line, also where the terminal can't show every character of an answer."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        encoding = sys.stdout.encoding or "ascii"
+        print(text.encode(encoding, "replace").decode(encoding))
 
 
 def _marks_files(args: argparse.Namespace) -> list[Path]:
@@ -214,14 +411,35 @@ def _validate(args: argparse.Namespace) -> int:
         _print_errors(checked, sys.stdout)
     else:
         print("No mistakes found.")
-    for name, row in checked.reviewers().items():
-        print(f"{name}: {row['answers_marked']} of {checked.answers} answers marked")
+    for line in _how_far(checked):
+        print(line)
     if not checked.marks and checked.valid:
         print("Nothing has been marked yet.")
+    if checked.valid:
+        _print_unfinished(args, checked)
     for warning in checked.warnings:
         where = f"{warning['file']}, line {warning['line']}: " if "file" in warning else ""
         print(f"Note: {where}{warning['message']}")
     return 0 if checked.valid else 1
+
+
+def _how_far(checked: Any) -> list[str]:
+    return [
+        f"{name}: {row['answers_marked']} of {checked.answers} answers marked"
+        for name, row in checked.reviewers().items()
+    ]
+
+
+def _print_unfinished(args: argparse.Namespace, checked: Any) -> None:
+    from openbench.marking import reviewers_of
+
+    done = checked.reviewers()
+    if args.marks:
+        return
+    for name in reviewers_of(args.folder):
+        row = done.get(name)
+        if row is None or row["answers_marked"] < checked.answers or row["points_left_empty"]:
+            print(f"To go on marking: {_mark_command(args.folder, name)}")
 
 
 def _report(args: argparse.Namespace) -> int:
@@ -234,6 +452,7 @@ def _report(args: argparse.Namespace) -> int:
         key_points,
         load_key,
         load_marks,
+        main_sentences,
         write_report,
     )
     from openbench.shell import command_line
@@ -264,10 +483,14 @@ def _report(args: argparse.Namespace) -> int:
             },
         )
     markdown, data = write_report(report, args.output or args.folder, overwrite=args.overwrite)
-    for sentence in (report["corrected_rates"] or report["judge_check"])["sentences"]:
+    for line in _how_far(checked):
+        print(line)
+    _print_unfinished(args, checked)
+    for sentence in main_sentences(report):
         print(sentence)
     for warning in report["warnings"]:
-        print(f"Warning: {warning['message']}", file=sys.stderr)
+        if warning["code"] != "unfinished_marks":  # said above, with the command to go on
+            print(f"Warning: {warning['message']}", file=sys.stderr)
     print(f"Report: {markdown} and {data}")
     print("It names the models. Don't show it to anyone who is still marking.")
     if key["judge"] is None and len(report["models"]) > 1 and any(row["people"] for row in report["people_results"]):
@@ -279,12 +502,14 @@ def _report(args: argparse.Namespace) -> int:
                 + settle_sentence(
                     sorted(number for row in split for number in row["answers"]),
                     sum(1 for row in report["reviewers"].values() if row["answers_marked"]),
+                    folder=_shell(args.folder),
                 )
-                + " Do that before you look at the report or the verdict."
+                + "\nDo that before you look at the report or the verdict."
             )
         command = ["openbench", "verdict", "--runs", *runs, "--gap", "0.1", "--people", str(data)]
         print(
-            "For a verdict by these marks alone, choose the gap before you open the report. 0.1 is 10 points:\n"
+            "For a verdict by these marks alone, choose the gap before you open the report. "
+            "0.1 is 10 percentage points:\n"
             f"  {command_line(command)}"
         )
     return 0
