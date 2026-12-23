@@ -1,0 +1,568 @@
+{
+  "schema_version": "0.6.0",
+  "analysis": "verdict",
+  "outcome": "tied",
+  "headline": "model-b and model-a are tied on these tasks.",
+  "sentences": [
+    "model-b and model-a are tied on these tasks: the difference is smaller than the 10 points you chose.",
+    "model-a costs less, so it is the sensible choice.",
+    "This is about these tasks. Other tasks can come out differently."
+  ],
+  "metric": "checklist_solved",
+  "gap": 0.1,
+  "alpha": 0.05,
+  "tasks_compared": 200,
+  "left_out": {},
+  "models": [
+    {
+      "arm_id": "run_b1",
+      "label": "model-b",
+      "solved": 147,
+      "tasks": 200,
+      "solved_rate": 0.735,
+      "marks_share": 0.910000035,
+      "candidate": true,
+      "cost_per_task": 0.0036,
+      "currency": "USD"
+    },
+    {
+      "arm_id": "run_a1",
+      "label": "model-a",
+      "solved": 144,
+      "tasks": 200,
+      "solved_rate": 0.72,
+      "marks_share": 0.90583337,
+      "candidate": true,
+      "cost_per_task": 0.0018,
+      "currency": "USD"
+    }
+  ],
+  "pairs": [
+    {
+      "a": "run_a1",
+      "b": "run_b1",
+      "only_a": 14,
+      "only_b": 17,
+      "difference": 0.015,
+      "interval": [
+        -0.04,
+        0.07
+      ],
+      "p_difference": 0.720100131817162,
+      "p_tie": 0.00285880789171792,
+      "result": "tied"
+    }
+  ],
+  "recommended": "run_a1",
+  "recommended_because": "costs_less",
+  "more_tasks": null,
+  "warnings": [],
+  "runs": [
+    {
+      "arm_id": "run_b1",
+      "label": "model-b",
+      "source": "run",
+      "repetitions": 1,
+      "model_name": "model-b",
+      "model_version": "0.3.0",
+      "model_provider": "example",
+      "is_mock_provider": false,
+      "evaluation_ids": [
+        "eval_example"
+      ],
+      "run_ids": [
+        "run_b1"
+      ],
+      "repeat_group_id": null,
+      "run_statuses": [
+        "completed"
+      ],
+      "source_paths": [
+        "experiments/run_b1/evaluation.json"
+      ],
+      "input_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "tasks_with_result": 200
+    },
+    {
+      "arm_id": "run_a1",
+      "label": "model-a",
+      "source": "run",
+      "repetitions": 1,
+      "model_name": "model-a",
+      "model_version": "0.3.0",
+      "model_provider": "example",
+      "is_mock_provider": false,
+      "evaluation_ids": [
+        "eval_example"
+      ],
+      "run_ids": [
+        "run_a1"
+      ],
+      "repeat_group_id": null,
+      "run_statuses": [
+        "completed"
+      ],
+      "source_paths": [
+        "experiments/run_a1/evaluation.json"
+      ],
+      "input_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "tasks_with_result": 200
+    }
+  ],
+  "spend": [
+    {
+      "arm_id": "run_b1",
+      "metric": "checklist_solved",
+      "answers": 200,
+      "cached_answers": 0,
+      "failed_requests": 0,
+      "solved_answers": 147,
+      "cost_per_task": 0.0036,
+      "cost_per_solved": 0.004897959184,
+      "cost_per_solved_note": null,
+      "cost_total": 0.72,
+      "cost_note": null,
+      "currency": "USD",
+      "price_source": null,
+      "tokens_in_per_task": 500.0,
+      "tokens_out_per_task": 200.0,
+      "token_source": "provider_reported",
+      "timed_answers": 200,
+      "median_seconds": 2.6,
+      "p95_seconds": 2.6,
+      "judge_calls": 200,
+      "judge_cost": 0.1,
+      "judge_currency": "USD"
+    },
+    {
+      "arm_id": "run_a1",
+      "metric": "checklist_solved",
+      "answers": 200,
+      "cached_answers": 0,
+      "failed_requests": 0,
+      "solved_answers": 144,
+      "cost_per_task": 0.0018,
+      "cost_per_solved": 0.0025,
+      "cost_per_solved_note": null,
+      "cost_total": 0.36,
+      "cost_note": null,
+      "currency": "USD",
+      "price_source": null,
+      "tokens_in_per_task": 500.0,
+      "tokens_out_per_task": 200.0,
+      "token_source": "provider_reported",
+      "timed_answers": 200,
+      "median_seconds": 1.4,
+      "p95_seconds": 1.4,
+      "judge_calls": 200,
+      "judge_cost": 0.1,
+      "judge_currency": "USD"
+    }
+  ],
+  "differences": {
+    "tasks": 31,
+    "kinds": [
+      {
+        "solved_by": [
+          "run_b1"
+        ],
+        "tasks": 17
+      },
+      {
+        "solved_by": [
+          "run_a1"
+        ],
+        "tasks": 14
+      }
+    ],
+    "often_failed": [
+      {
+        "arm_id": "run_b1",
+        "tasks": 32,
+        "not_solved": 53,
+        "missed": [
+          "Gives the time as 5 to 7 working days"
+        ],
+        "did_but_must_not": []
+      },
+      {
+        "arm_id": "run_a1",
+        "tasks": 34,
+        "not_solved": 56,
+        "missed": [
+          "Gives the time as 5 to 7 working days"
+        ],
+        "did_but_must_not": []
+      }
+    ],
+    "shown": [
+      {
+        "task_id": "support_000",
+        "category": "customer_support",
+        "prompt": "I was charged twice for order 1000. When do I get the second payment back?",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days",
+              "Polite and easy to read"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_001",
+        "category": "customer_support",
+        "prompt": "Order 1001 came with a broken lamp. What do I have to do?",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Says what the shop will do next"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_002",
+        "category": "customer_support",
+        "prompt": "Can I still change the address for order 1002? It should go to my office.",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_003",
+        "category": "customer_support",
+        "prompt": "I want to return the shoes from order 1003, but I have thrown the box away.",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days",
+              "Polite and easy to read"
+            ],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_004",
+        "category": "customer_support",
+        "prompt": "I was charged twice for order 1004. When do I get the second payment back?",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Says what the shop will do next"
+            ],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_029",
+        "category": "customer_support",
+        "prompt": "Order 1029 came with a broken lamp. What do I have to do?",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": [
+              "Promises something the policy doesn't allow"
+            ]
+          }
+        }
+      },
+      {
+        "task_id": "support_030",
+        "category": "customer_support",
+        "prompt": "Can I still change the address for order 1030? It should go to my office.",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days",
+              "Polite and easy to read"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_031",
+        "category": "customer_support",
+        "prompt": "I want to return the shoes from order 1031, but I have thrown the box away.",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days"
+            ],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_032",
+        "category": "customer_support",
+        "prompt": "I was charged twice for order 1032. When do I get the second payment back?",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": [
+              "Promises something the policy doesn't allow"
+            ]
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_060",
+        "category": "customer_support",
+        "prompt": "I was charged twice for order 1060. When do I get the second payment back?",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Says what the shop will do next"
+            ],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      }
+    ]
+  },
+  "judges": [
+    "example/judge-1"
+  ],
+  "review": null,
+  "provenance": {
+    "openbench_version": "0.6.0",
+    "python_version": "3.12.0",
+    "platform": "Example",
+    "generated_at": "2026-12-23T18:00:00+00:00",
+    "analysis_seed": 0,
+    "parameters_sha256": "62b1e0332e02c317b15ed9940cea4ff64f08da371e16d9ff1969ea1b008bd69b",
+    "inputs": [
+      {
+        "arm_id": "run_a1",
+        "source": "run",
+        "files": [
+          {
+            "path": "experiments/run_a1/evaluation.json",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "datasets": [
+          [
+            "test_each_outcome_matches_its_1/tasks",
+            "0.1.0",
+            "b22004178016ac87644389cdb6972ba1aa65a3245b457ee82b683a5625161ad7"
+          ]
+        ],
+        "evaluation_configuration_sha256": [
+          "3f109ee55e6b259c444dde4f9eee0098b0f6b2399ba1dffa2e97632188118f23"
+        ],
+        "metric_versions": [
+          [
+            "checklist",
+            "0.1.0"
+          ],
+          [
+            "checklist_solved",
+            "0.1.0"
+          ]
+        ],
+        "run_lineage": [
+          {
+            "repeat_group_id": null,
+            "repetition_index": 0,
+            "repetition_count": 1,
+            "generation_base_seed": null,
+            "repetition_seed": null,
+            "seed_status": "not_supplied",
+            "selected_record_ids_sha256": "64d8c021b5c71edd7fa719297249517468fa8d637f7c63a305368b9ca71291d8",
+            "experiment_id": "run_a1",
+            "parent_experiment_id": null,
+            "run_id": "run_a1",
+            "status": "completed",
+            "started_at": null,
+            "completed_at": null
+          }
+        ]
+      },
+      {
+        "arm_id": "run_b1",
+        "source": "run",
+        "files": [
+          {
+            "path": "experiments/run_b1/evaluation.json",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "datasets": [
+          [
+            "test_each_outcome_matches_its_1/tasks",
+            "0.1.0",
+            "b22004178016ac87644389cdb6972ba1aa65a3245b457ee82b683a5625161ad7"
+          ]
+        ],
+        "evaluation_configuration_sha256": [
+          "3f109ee55e6b259c444dde4f9eee0098b0f6b2399ba1dffa2e97632188118f23"
+        ],
+        "metric_versions": [
+          [
+            "checklist",
+            "0.1.0"
+          ],
+          [
+            "checklist_solved",
+            "0.1.0"
+          ]
+        ],
+        "run_lineage": [
+          {
+            "repeat_group_id": null,
+            "repetition_index": 0,
+            "repetition_count": 1,
+            "generation_base_seed": null,
+            "repetition_seed": null,
+            "seed_status": "not_supplied",
+            "selected_record_ids_sha256": "64d8c021b5c71edd7fa719297249517468fa8d637f7c63a305368b9ca71291d8",
+            "experiment_id": "run_b1",
+            "parent_experiment_id": null,
+            "run_id": "run_b1",
+            "status": "completed",
+            "started_at": null,
+            "completed_at": null
+          }
+        ]
+      }
+    ],
+    "provider_calls": 0,
+    "integrity_disclaimer": "SHA-256 checksums show that files match recorded checksums. They do not prove that results are factually correct, that a model produced them, or who produced them."
+  }
+}

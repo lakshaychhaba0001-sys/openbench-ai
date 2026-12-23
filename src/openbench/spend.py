@@ -15,6 +15,7 @@ Assumptions:
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 from openbench.performance import compute_percentile, stored_price_source
@@ -65,10 +66,14 @@ def _money(rates: tuple[float, float, str], tokens_in: float, tokens_out: float)
     return tokens_in / 1000.0 * rates[0] + tokens_out / 1000.0 * rates[1]
 
 
-def _count_solved(evaluation: EvaluationResult, metric: str) -> tuple[int, int]:
+def _count_solved(
+    evaluation: EvaluationResult, metric: str, task_ids: Collection[str] | None
+) -> tuple[int, int]:
     """``(solved, scored)`` answers of one repetition. Solved is the metric's own ``passed``."""
     solved = scored = 0
     for item in evaluation.individual_results:
+        if task_ids is not None and item.id not in task_ids:
+            continue
         result = item.metrics.get(metric)
         if item.status != "evaluated" or item.model_response is None or result is None:
             continue
@@ -116,9 +121,17 @@ def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
 
 
 def arm_spend(
-    arm: ComparisonArm, manager: ExperimentManager | None, *, metric: str = "checklist_solved"
+    arm: ComparisonArm,
+    manager: ExperimentManager | None,
+    *,
+    metric: str = "checklist_solved",
+    task_ids: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Return the cost and time of one arm (a stored run, or a repeat group as a whole).
+
+    ``task_ids`` limits everything but the judge's part to these tasks. Pass the tasks that
+    several models share, so that their costs and times are about the same work. The judge's
+    calls and cost are stored for a run as a whole, so they always cover all of its tasks.
 
     ``metric`` decides which answers are solved: those that passed it. In a repeat group every
     repetition of a task is one answer, for the costs and for the solved count, so repeating a
@@ -141,7 +154,7 @@ def arm_spend(
     unpriced_run = False
 
     for index, evaluation in enumerate(arm.evaluations):
-        run_solved, run_scored = _count_solved(evaluation, metric)
+        run_solved, run_scored = _count_solved(evaluation, metric, task_ids)
         solved += run_solved
         scored += run_scored
 
@@ -154,7 +167,10 @@ def arm_spend(
         rows = performance.get("per_request_telemetry")
         rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
         if not rows:
-            answers += evaluation.evaluated_items_count
+            answers += sum(
+                item.status == "evaluated" and (task_ids is None or item.id in task_ids)
+                for item in evaluation.individual_results
+            )
             continue
         has_rows = True
 
@@ -166,6 +182,8 @@ def arm_spend(
         unpriced_run = unpriced_run or rates is None
 
         for row in rows:
+            if task_ids is not None and row.get("record_id") not in task_ids:
+                continue
             if row.get("status") not in {"completed", "cached"}:
                 failed += 1
                 continue
