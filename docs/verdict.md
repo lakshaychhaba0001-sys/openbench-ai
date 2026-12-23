@@ -185,8 +185,8 @@ slightly ahead of model-a: it solved 13 more of 300 tasks, which is more than lu
 others wrong, and the judge could mark none of those 20.
 
 > Not settled yet. 20 of model-b's 60 answers have no mark, and that could change the result. What
-> helps: ask the judge for those marks again, or have another judge or people mark those answers. This
-> is about these tasks. Other tasks can come out differently.
+> helps: have those answers marked by another judge or by people. This is about these tasks. Other
+> tasks can come out differently.
 
 On the 40 tasks with a mark, `model-b` solved all 40 and `model-a` 32. That looks like a clear win for
 the wrong model.
@@ -245,24 +245,13 @@ if they hold however the missing results would have come out.
 - **They can't change it:** the result stands, with a note such as "3 of model-b's 60 answers have no
   mark. That can't change the result." The solved rates still cover the other tasks only.
 
-If they could change it, the report prints the commands that get them, ready to copy:
+What helps:
 
-- **Answers without a mark:** this asks the judge again, and only about these answers.
-
-  ```bash
-  openbench runs resume RUN --missing-marks
-  ```
-
-  The model isn't asked, and marks that are there stay as they are. It works for runs and repeat
-  groups, and also for answers you imported or pasted. The run's cost limit still holds, and
-  `--max-cost` sets a new one. If the tasks or the judge's instructions have changed since the run,
-  nothing is sent.
 - **Missing answers:** for failed requests, `openbench runs resume RUN` sends them again and keeps the
   other answers. For answers from elsewhere, add the ones that are missing and import them again.
-
-Then make the report again. Asking again helps when requests failed. A judge that gave an unusable
-reply may give the same one again. Then use another judge for all answers, reword a point that it can't
-decide, or let people mark them.
+- **Answers the judge couldn't mark:** use another judge, reword a point that it can't decide, or let
+  people mark them. Asking the same judge again gives the same reply, because clear replies and unclear
+  ones are both kept in its cache. Only a judge request that failed is sent again.
 
 One missing mark in a hundred rarely matters. More do, because the verdict can't know that they are
 missing by chance. In invented tests of 100 tasks, where one model solves 85% and the other 65%, a
@@ -299,7 +288,6 @@ fields:
 | `pairs[].p_difference_worst` | `p_difference` with every missing result counted against the model that is ahead |
 | `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
 | `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. Also `could_change_result`, and `result_without_them`: what the marked tasks alone would have said |
-| `commands_for_gaps` | Only if missing results could change the verdict and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
 | `recommended_because` | `solved_more`, `costs_less` or `null` |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |

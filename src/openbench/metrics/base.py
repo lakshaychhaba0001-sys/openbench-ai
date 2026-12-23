@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -83,16 +83,6 @@ class AggregateMetricResult:
 
 
 @dataclass(frozen=True)
-class EarlierMarks:
-    """The marks a stored run already has, when its judge is asked again for the others (v0.6.0)."""
-
-    #: Records to ask about. No other record gets a judge call.
-    open_ids: frozenset[str]
-    #: What the metric stored for each record it was asked about, by record ID.
-    details: Mapping[str, Mapping[str, Any]]
-
-
-@dataclass(frozen=True)
 class JudgeCallPlan:
     """The judge calls a metric would make, worked out before any request (v0.6.0)."""
 
@@ -144,9 +134,6 @@ class BaseMetric(ABC):
     #: The cost limit of the run, set by the evaluator (v0.6.0). A metric that sends requests at
     #: prices the guard covers hands it to its ``ExecutionEngine``.
     spend_guard: SpendGuard | None = None
-    #: Set to ask a judge only about answers without a mark (v0.6.0). Marks that are there stay, the
-    #: judge cache isn't read, and a judge that fails on every answer again is no error.
-    earlier_marks: EarlierMarks | None = None
 
     @classmethod
     def get_metadata(cls) -> MetricMetadata:

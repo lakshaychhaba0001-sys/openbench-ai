@@ -637,7 +637,7 @@ def test_unmarked_wrong_answers_cant_make_a_winner():
     assert payload["sentences"] == [
         "Not settled yet.",
         "20 of b's 60 answers have no mark, and that could change the result.",
-        "What helps: ask the judge for those marks again, or have another judge or people mark those answers.",
+        "What helps: have those answers marked by another judge or by people.",
         CLOSING_SENTENCE,
     ]
     assert payload["missing"] == {
@@ -684,7 +684,8 @@ def test_failed_requests_follow_the_same_rule():
     payload = decide(outcomes, gap=0.1, details=details, **FAST)
     assert payload["sentences"][1:3] == [
         "1 of a's 60 answers has no mark and 20 of b's 60 answers are missing, and that could change the result.",
-        "What helps: send failed requests again to get the missing answers, and ask again for the missing marks.",
+        "What helps: have those answers marked by another judge or by people and get the missing answers, for "
+        "example by sending failed requests again.",
     ]
 
 

@@ -255,9 +255,6 @@ of judge calls, their tokens and their estimated cost are there too, under the m
 listed first. If the judge fails on every call, the run stops with an error. An empty answer
 scores 0 and isn't sent.
 
-To ask the judge again for only the missing decisions, use
-`openbench runs resume run_<id> --missing-marks`. A decision that is there is never replaced.
-
 `checklist` can have a result where `checklist_solved` has none, and the other way round. When
 only a must-pass point with 0 marks is open, the share of marks is known, but whether the task is
 solved isn't. Such an answer counts as not passed in `checklist`.

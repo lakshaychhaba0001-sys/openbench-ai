@@ -819,12 +819,12 @@ def _describe_missing(payload: Mapping[str, Any]) -> str:
 def _describe_help(payload: Mapping[str, Any]) -> str:
     """How to get the missing results."""
     counts = payload["missing"]["by_model"].values()
-    marks, answers = any(c["no_mark"] for c in counts), any(c[REQUEST_FAILED] for c in counts)
-    if marks and answers:
-        return "What helps: send failed requests again to get the missing answers, and ask again for the missing marks."
-    if answers:
-        return "What helps: get the missing answers, for example by sending failed requests again."
-    return "What helps: ask the judge for those marks again, or have another judge or people mark those answers."
+    steps = []
+    if any(c["no_mark"] for c in counts):
+        steps.append("have those answers marked by another judge or by people")
+    if any(c[REQUEST_FAILED] for c in counts):
+        steps.append("get the missing answers, for example by sending failed requests again")
+    return f"What helps: {_join(steps)}."
 
 
 def _headline(payload: Mapping[str, Any]) -> str:
