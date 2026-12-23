@@ -28,13 +28,14 @@ This shows the requests and tokens. With both models, the judge and a price file
 - Leave `--concurrency` at 1 if you can, because time is part of the test.
 - Set `--max-tokens` high enough for models that think before they answer. Answers that are cut off spoil the test, and the report warns about them.
 
-### What `--max-cost` can't promise
+### What `--max-cost` does, and what it can't promise
 
-The script works out the most the trial can cost, and doesn't start when that is above `--max-cost`. It looks again before the second model and before the judge, and counts every failed request of the two models at the most it can cost. It also stops when an answer has more tokens than `--max-tokens`. Your bill can still be higher:
+It covers the whole trial: both models, the judge, and every earlier run in the same `--output` folder. Before each request, the most it can cost is set aside, and a request that no longer fits isn't sent. A failed request counts at the most it can cost, because the provider may bill it. `spent.json` remembers what was used, so keep it with the answers.
 
-- The cost comes from the prices you give and the tokens that the provider reports. A provider may bill something that it doesn't report, such as an answer that came after the timeout.
-- Prompts are counted from their words before the run, so their real number of tokens can be a little higher.
-- Requests to the judge that fail and are tried again aren't counted.
+Your bill can still be higher:
+
+- The cost comes from the prices you give and the tokens that the provider reports. A provider may bill something that it doesn't report.
+- A provider that writes more than `--max-tokens` is noticed only after its first long answer, and that answer is paid for.
 
 If the money matters, set a spending limit at the provider too.
 

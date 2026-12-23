@@ -74,6 +74,7 @@ from openbench.execution import ExecutionConfig, ExecutionEngine, RetryPolicy  #
 from openbench.metrics.checklist_judge import ChecklistMetric  # noqa: E402
 from openbench.performance import (  # noqa: E402
     PricingConfig,
+    ceiling_tokens,
     estimate_local_tokens,
     load_pricing_file,
 )
@@ -84,6 +85,7 @@ from openbench.security import (  # noqa: E402
     sanitize_error_message,
     validate_safe_output_path,
 )
+from openbench.spend_guard import SpendGuard  # noqa: E402
 
 BRIEFS = ROOT / "examples" / "estimate_trial" / "briefs"
 SECTIONS = 10
@@ -94,6 +96,8 @@ SHARE = 1e-6
 #: Providers that run on your own machine, so ``--max-cost`` isn't asked for.
 FREE_PROVIDERS = {"mock", "ollama", "huggingface_transformers"}
 STOP_AFTER_FAILURES = 5
+#: Some servers count an end mark on top of the answer. The guard allows the same.
+EXTRA_OUTPUT_TOKENS = 8
 #: Only for the expected size of a judge's reply in ``--dry-run``: a number, YES, a short quote.
 JUDGE_TOKENS_PER_POINT = 30
 
@@ -432,22 +436,16 @@ class Model:
     def name(self) -> str:
         return f"{self.adapter.provider_name}/{self.adapter.model_name}"
 
-
-@dataclass(frozen=True)
-class Saved:
-    """What ``answers.jsonl`` holds. It has a line for every request, also for those that failed."""
-
-    #: By role and then by task.
-    answers: dict[str, dict[str, ResponseItem]]
-    #: The role and the task of each request without a usable answer. It may still be billed.
-    failed: list[tuple[str, str]]
+    def cost(self, tokens_in: int, tokens_out: int) -> float:
+        return (tokens_in * self.pricing.prompt_cost_per_1k_tokens
+                + tokens_out * self.pricing.completion_cost_per_1k_tokens) / 1000.0
 
 
-def read_answers(path: Path) -> Saved:
-    """Read every saved request."""
-    saved = Saved({}, [])
+def read_answers(path: Path) -> dict[str, dict[str, ResponseItem]]:
+    """Read the saved answers, by role and then by task."""
+    answers: dict[str, dict[str, ResponseItem]] = {}
     if not path.exists():
-        return saved
+        return answers
     text = path.read_text(encoding="utf-8")
     whole, _, torn = text.rpartition("\n")
     if torn:  # the last line was cut off when the program stopped
@@ -455,14 +453,11 @@ def read_answers(path: Path) -> Saved:
     for number, line in enumerate(whole.split("\n") if whole else [], start=1):
         try:
             row = json.loads(line)
-            if row["answer"] is None:
-                saved.failed.append((row["role"], row["id"]))
-                continue
             item = ResponseItem(row["id"], row["answer"], 1000.0 * row["seconds"], row["tokens"])
-            saved.answers.setdefault(row["role"], {})[item.id] = item
+            answers.setdefault(row["role"], {})[item.id] = item
         except (ValueError, KeyError, TypeError) as exc:
             raise TrialStoppedError(f"{path.name}, line {number} can't be read: {exc!r}") from None
-    return saved
+    return answers
 
 
 def usable_tokens(item: ResponseItem) -> bool:
@@ -470,63 +465,136 @@ def usable_tokens(item: ResponseItem) -> bool:
     return all(isinstance(usage.get(name), int) for name in ("prompt_tokens", "completion_tokens"))
 
 
-def saving_every_request(model: Model, path: Path) -> BaseModelAdapter:
-    """A copy of the model's adapter that writes a line for each request as soon as it ends.
+def output_tokens(item: ResponseItem) -> int:
+    """The output tokens, with the thinking that some providers only put in the total."""
+    usage = item.token_usage or {}
+    total = usage.get("total_tokens")
+    thinking_too = total - usage["prompt_tokens"] if isinstance(total, int) else 0
+    return max(usage["completion_tokens"], thinking_too)
 
-    A failed or timed-out request is saved too, because the provider may bill it. This is done here
-    and not in the engine's callback, which only hears of a section once, after its last attempt.
+
+class Wallet:
+    """The cost limit of one trial, and the file that remembers what was used under it.
+
+    The :class:`SpendGuard` does the counting, for both models and the judge. The file is written
+    before every request, with the most that the requests on their way can cost. So a run that
+    carries on knows what was used, even if the last one was killed.
     """
-    adapter = copy.copy(model.adapter)
-    lock = threading.Lock()
 
-    def save(record: DatasetRecord, **result: Any) -> None:
-        with lock, path.open("a", encoding="utf-8", newline="\n") as file:
-            file.write(json.dumps({"role": model.role, "id": record.id, **result}, ensure_ascii=False) + "\n")
+    def __init__(self, path: Path, limit: float | None, currency: str) -> None:
+        self.path = path
+        self.limited = limit is not None
+        earlier = {"currency": currency, "spent": 0.0, "assumed": 0.0, "on_the_way": 0.0}
+        if path.exists():
+            try:
+                earlier = json.loads(path.read_text(encoding="utf-8"))
+                amounts = [float(earlier[name]) for name in ("spent", "assumed", "on_the_way")]
+                earlier_currency = earlier["currency"]
+            except (ValueError, KeyError, TypeError):
+                raise TrialError(f"{path} can't be read, so it isn't known what this trial already cost") from None
+            if earlier_currency != currency:
+                raise TrialError(f"This trial was started with prices in {earlier_currency}, not in {currency}")
+        else:
+            amounts = [0.0, 0.0, 0.0]
+        spent, assumed, on_the_way = amounts
+        # Without --max-cost the limit is out of reach, but answers over --max-tokens still stop the run.
+        self.guard = SpendGuard(limit if limit is not None else 1e15, currency,
+                                already_spent=spent + on_the_way, already_assumed=assumed + on_the_way)
+        #: The last request of each thread. One that came back stays until its thread sends the next,
+        #: because the guard counts it a moment after it came back. So the file never shows too little.
+        self._on_the_way: dict[int, float] = {}
+        self._came_back: set[int] = set()
+        self._lock = threading.Lock()
 
-    def generate_one(record: DatasetRecord) -> ResponseItem:
-        start = time.perf_counter()
-        try:
-            item = model.adapter.generate_one(record)
-        except BaseException as exc:  # also Ctrl+C: the request was sent
-            save(record, answer=None, problem=sanitize_error_message(str(exc)) or type(exc).__name__)
-            raise
-        if not usable_tokens(item):
-            save(record, answer=None, problem="no token counts")
+    def save(self) -> None:
+        """Write the file when no request is running."""
+        with self._lock:
+            for thread in self._came_back:
+                self._on_the_way.pop(thread, None)
+            self._came_back.clear()
+            self._write()
+
+    def _write(self) -> None:
+        amounts = {"currency": self.guard.currency, "spent": self.guard.spent, "assumed": self.guard.assumed,
+                   "on_the_way": math.fsum(self._on_the_way.values())}
+        fresh = self.path.with_suffix(".tmp")
+        write_text(fresh, json.dumps(amounts, indent=2) + "\n")
+        fresh.replace(self.path)
+
+    def watch(self, model: Model, keep: Callable[[DatasetRecord, ResponseItem], None] | None = None) -> BaseModelAdapter:
+        """A copy of the model's adapter that notes every request, and hands each answer to ``keep``.
+
+        ``keep`` is called here and not by the engine, which forgets the answers that arrive after
+        it was told to stop.
+        """
+        adapter = copy.copy(model.adapter)
+
+        def generate_one(record: DatasetRecord) -> ResponseItem:
+            most = model.cost(ceiling_tokens(record.prompt), model.adapter.generation_config.max_tokens)
+            thread = threading.get_ident()
+            with self._lock:
+                self._on_the_way[thread] = most
+                self._came_back.discard(thread)
+                self._write()
+            start = time.perf_counter()
+            try:
+                item = model.adapter.generate_one(record)
+            except Exception:
+                self._came_back.add(thread)
+                raise
+            # After Ctrl+C the guard never hears of the request, so it stays on its way and is counted.
+            self._came_back.add(thread)
+            if item.latency_ms is None:
+                item = replace(item, latency_ms=round((time.perf_counter() - start) * 1000.0, 3))
+            if keep is not None:
+                keep(record, item)
             return item
-        milliseconds = item.latency_ms
-        if milliseconds is None:
-            milliseconds = round((time.perf_counter() - start) * 1000.0, 3)
-        save(record, answer=item.response, seconds=milliseconds / 1000.0, tokens=item.token_usage)
-        return item
 
-    adapter.generate_one = generate_one  # type: ignore[method-assign]
-    return adapter
+        adapter.generate_one = generate_one  # type: ignore[method-assign]
+        return adapter
+
+    def check(self) -> None:
+        """Stop the trial if the guard sends no more requests."""
+        if self.guard.stopped:
+            used = f" {self.guard.used()}." if self.limited else ""
+            raise TrialStoppedError(
+                f"Stopped: {self.guard.reason}.{used} The answers so far are saved, and the same command "
+                "carries on. If the limit was reached, give it a higher --max-cost: it includes what was used."
+            )
 
 
 def check_length(model: Model, answers: Mapping[str, ResponseItem]) -> None:
-    """Stop when an answer is longer than allowed: then no cost can be worked out beforehand."""
+    """Refuse to carry on with a provider that ignored ``--max-tokens``, before it is asked again."""
     limit = model.adapter.generation_config.max_tokens
     for item in answers.values():
-        used = (item.token_usage or {})["completion_tokens"]
-        if used > limit:
+        if output_tokens(item) > limit + EXTRA_OUTPUT_TOKENS:
             raise TrialStoppedError(
-                f"{model.name} used {used:,} output tokens for {item.id}, and --max-tokens is {limit:,}. This "
-                "provider doesn't keep to the limit, so what the trial costs can't be limited either. Some "
-                "providers don't count thinking. Choose another model or provider."
+                f"{model.name} used {output_tokens(item):,} output tokens for {item.id}, and --max-tokens is "
+                f"{limit:,}. This provider doesn't keep to the limit, so what the trial costs can't be limited "
+                "either. Some providers don't count thinking. Choose another model or provider."
             )
 
 
 def write_sections(
-    model: Model, dataset: Dataset, saved: Mapping[str, ResponseItem], path: Path, config: ExecutionConfig
+    model: Model, dataset: Dataset, path: Path, config: ExecutionConfig, wallet: Wallet
 ) -> dict[str, ResponseItem]:
-    """Get every answer that isn't saved yet."""
+    """Get every answer that isn't saved yet, saving each one as it arrives."""
+    saved = read_answers(path).get(model.role, {})
     check_length(model, saved)
     stop = threading.Event()
+    lock = threading.Lock()
     problems: list[str] = []
     failures = 0
     todo = sum(record.id not in saved for record in dataset.records)
     if todo:
         print(f"{model.name}: writing {todo} section(s)", file=sys.stderr)
+
+    def keep(record: DatasetRecord, item: ResponseItem) -> None:
+        if usable_tokens(item):
+            row = {"role": model.role, "id": record.id, "seconds": (item.latency_ms or 0.0) / 1000.0,
+                   "tokens": item.token_usage, "answer": item.response}
+            with lock, path.open("a", encoding="utf-8", newline="\n") as file:
+                file.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def look(item: ResponseItem | None, telemetry: Any) -> None:
         nonlocal failures
@@ -538,20 +606,22 @@ def write_sections(
         elif not usable_tokens(item):
             problems.append(f"{item.id}: the provider doesn't say how many tokens it used, so there is no cost")
             stop.set()
-        elif (item.token_usage or {})["completion_tokens"] > model.adapter.generation_config.max_tokens:
-            stop.set()  # check_length says why
 
     # No response cache: a cached answer has a time of 0, and time is measured here.
-    engine = ExecutionEngine(saving_every_request(model, path), config, ResponseCache(enabled=False))
+    engine = ExecutionEngine(wallet.watch(model, keep), replace(config, pricing=model.pricing),
+                             ResponseCache(enabled=False), spend_guard=wallet.guard)
     try:
         engine.execute_dataset(dataset, dict(saved), stop, look)
     except RuntimeError:
         if not stop.is_set():  # the engine raises this for the requests it had to cancel
             raise
-    answers = read_answers(path).answers.get(model.role, {})
+    finally:
+        wallet.save()
+    answers = read_answers(path).get(model.role, {})
     check_length(model, answers)
     missing = [record.id for record in dataset.records if record.id not in answers]
     if missing:
+        wallet.check()
         raise TrialStoppedError(
             f"{model.name}: {len(missing)} of {len(dataset.records)} sections have no answer. "
             + (f"First problem: {problems[0]}. " if problems else "")
@@ -562,20 +632,24 @@ def write_sections(
 
 def mark_sections(
     judge: Model, model: Model, dataset: Dataset, answers: Mapping[str, ResponseItem],
-    folder: Path, config: ExecutionConfig,
+    folder: Path, config: ExecutionConfig, wallet: Wallet,
 ) -> tuple[dict[str, float | None], dict[str, Any]]:
     """Have the judge mark every answer. A section with an unmarked point has no marks share."""
     metric = ChecklistMetric(
-        judge=judge.adapter, cache_dir=str(folder / "judge_cache"), concurrency=config.concurrency,
+        judge=wallet.watch(judge), cache_dir=str(folder / "judge_cache"), concurrency=config.concurrency,
         timeout_seconds=config.timeout_seconds, max_requests_per_minute=config.max_requests_per_minute,
         prompt_cost_per_1k_tokens=judge.pricing.prompt_cost_per_1k_tokens,
         completion_cost_per_1k_tokens=judge.pricing.completion_cost_per_1k_tokens,
         currency=judge.pricing.currency,
     )
-    result = Evaluator(metrics=[metric]).evaluate(dataset, ModelResponseSet(
-        model_name=model.adapter.model_name, model_version=model.adapter.model_version,
-        model_provider=model.adapter.provider_name, responses=[answers[r.id] for r in dataset.records],
-    ))
+    try:
+        result = Evaluator(metrics=[metric], spend_guard=wallet.guard).evaluate(dataset, ModelResponseSet(
+            model_name=model.adapter.model_name, model_version=model.adapter.model_version,
+            model_provider=model.adapter.provider_name, responses=[answers[r.id] for r in dataset.records],
+        ))
+    finally:
+        wallet.save()
+    wallet.check()  # the judge's replies so far are in its cache, so carrying on doesn't pay for them again
     shares: dict[str, float | None] = {record.id: None for record in dataset.records}
     for item in result.individual_results:
         if "checklist" in item.metrics:
@@ -588,27 +662,19 @@ def mark_sections(
 
 def run_trial(
     jobs: Sequence[Job], models: Sequence[Model], judge: Model, folder: Path, config: ExecutionConfig,
-    check_limit: Callable[[Saved], None],
+    wallet: Wallet,
 ) -> dict[str, Any]:
-    """Run whatever isn't done yet, apply the test and return everything that was measured.
-
-    ``check_limit`` is called before each model and before the judge, with everything used so far.
-    """
+    """Run whatever isn't done yet, apply the test and return everything that was measured."""
     dataset = dataset_of(jobs)
     path = folder / "answers.jsonl"
     # Both models write first. The judge only starts when there is something to compare.
-    answers = {}
-    for model in models:
-        saved = read_answers(path)
-        check_limit(saved)
-        answers[model.role] = write_sections(model, dataset, saved.answers.get(model.role, {}), path, config)
-    check_limit(read_answers(path))
+    answers = {model.role: write_sections(model, dataset, path, config, wallet) for model in models}
     rows: list[dict[str, Any]] = []
     replays: dict[str, list[Replay]] = {}
     marking, cut_off = {}, {}
     for model in models:
         shares, marking[model.name] = mark_sections(
-            judge, model, dataset, answers[model.role], folder, config
+            judge, model, dataset, answers[model.role], folder, config, wallet
         )
         measured: dict[str, list[Measured]] = {}
         cut_off[model.name] = 0
@@ -616,7 +682,7 @@ def run_trial(
             for part, record in zip(job.parts, job.records, strict=True):
                 item = answers[model.role][record.id]
                 usage = item.token_usage or {}
-                row = Measured(part.id, usage["prompt_tokens"], usage["completion_tokens"],
+                row = Measured(part.id, usage["prompt_tokens"], output_tokens(item),
                                item.latency_ms / 1000.0, shares[record.id])
                 measured.setdefault(job.id, []).append(row)
                 cut_off[model.name] += row.output_tokens >= model.adapter.generation_config.max_tokens
@@ -745,13 +811,13 @@ class Need:
     input_tokens: int
     expected_output: int
     most_output: int
-    #: Input at most, when answers are as long as allowed (only the judge's differs).
+    #: Counted from above. For the judge, also with answers as long as allowed.
     most_input: int
 
-    def cost(self, pricing: PricingConfig, *, most: bool) -> float:
-        tokens = (self.most_input, self.most_output) if most else (self.input_tokens, self.expected_output)
-        return (tokens[0] * pricing.prompt_cost_per_1k_tokens
-                + tokens[1] * pricing.completion_cost_per_1k_tokens) / 1000.0
+    def cost(self, model: Model, *, most: bool) -> float:
+        if most:
+            return model.cost(self.most_input, self.most_output)
+        return model.cost(self.input_tokens, self.expected_output)
 
 
 def needs(jobs: Sequence[Job], max_tokens: int, judge_max_tokens: int) -> tuple[Need, Need]:
@@ -759,15 +825,17 @@ def needs(jobs: Sequence[Job], max_tokens: int, judge_max_tokens: int) -> tuple[
     records = [record for job in jobs for record in job.records]
     lengths = [estimate_local_tokens("word " * int(part.size)) for job in jobs for part in job.parts]
     stand_in = MockModelProvider(generation_config=GenerationConfig(max_tokens=judge_max_tokens))
-    plan = ChecklistMetric(judge=stand_in).plan_judge_calls(records, max_response_tokens=0)
+    metric = ChecklistMetric(judge=stand_in)
+    plan = metric.plan_judge_calls(records, max_response_tokens=max_tokens)
     if plan is None:  # can't happen: only a second metric with the same judge has no plan
         raise RuntimeError("the judge has no plan")
     points = sum(len(record.checklist) for record in records)
-    prompts = sum(estimate_local_tokens(record.prompt) for record in records)
+    questions = [metric.checklist_judge.build_prompt(record, record.checklist, "") for record in records]
     return (
-        Need(len(records), prompts, sum(lengths), len(records) * max_tokens, prompts),
-        Need(plan.calls, plan.prompt_tokens + sum(lengths), points * JUDGE_TOKENS_PER_POINT,
-             plan.completion_tokens, plan.prompt_tokens + len(records) * max_tokens),
+        Need(len(records), sum(estimate_local_tokens(record.prompt) for record in records), sum(lengths),
+             len(records) * max_tokens, sum(ceiling_tokens(record.prompt) for record in records)),
+        Need(plan.calls, sum(map(estimate_local_tokens, questions)) + sum(lengths),
+             points * JUDGE_TOKENS_PER_POINT, plan.completion_tokens, plan.prompt_tokens),
     )
 
 
@@ -780,50 +848,35 @@ def print_dry_run(jobs: Sequence[Job], model: Need, judge: Need, models: Sequenc
     if models:
         expected, most = trial_cost(model, judge, models, most=False), trial_cost(model, judge, models, most=True)
         print(f"Cost: about {expected:.2f} {models[0].pricing.currency}, at most {most:.2f}")
-        one, other = (model.cost(each.pricing, most=False) for each in models[:2])
+        one, other = (model.cost(each, most=False) for each in models[:2])
         print(f"The answers of {models[0].name}: about {one:.2f}. Those of {models[1].name}: about {other:.2f}")
         if max(one, other) >= FAR_APART * min(one, other):
             print("One of the two costs at least twice as much. Poor estimates can then also tell which model is "
                   "dearer, so two models with closer prices make a better test.")
     else:
         print("Cost: give --model-a, --model-b, --judge and --pricing-file to see it")
-    print("Tokens are estimated from words, at 1.3 a word. Models that think before they answer use more. "
+    print("Expected tokens are estimated from words, at 1.3 a word. Models that think before they answer use more. "
           "Requests that are tried again aren't counted.")
 
 
 def trial_cost(model: Need, judge: Need, models: Sequence[Model], *, most: bool) -> float:
     a, b, marker = models
-    return (model.cost(a.pricing, most=most) + model.cost(b.pricing, most=most)
-            + 2 * judge.cost(marker.pricing, most=most))
+    return model.cost(a, most=most) + model.cost(b, most=most) + 2 * judge.cost(marker, most=most)
 
 
-def most_left(jobs: Sequence[Job], models: Sequence[Model], judge: Need, saved: Saved) -> float:
-    """The most the whole trial can cost.
+def most_left(jobs: Sequence[Job], models: Sequence[Model], judge: Need,
+              answers: Mapping[str, Mapping[str, ResponseItem]]) -> float:
+    """The most that the missing answers and all of the marking can cost.
 
-    Saved answers count as they were, and everything else at the most it can cost. That includes
-    requests that failed, because a provider may bill an answer that came too late.
+    0 when every answer is there, because the marking may be partly done. The guard then decides.
     """
-    records = {record.id: record for job in jobs for record in job.records}
-    total = 2 * judge.cost(models[2].pricing, most=True)
-    for model in models[:2]:
-        prices, limit = model.pricing, model.adapter.generation_config.max_tokens
-
-        def cost(tokens_in: int, tokens_out: int, prices: PricingConfig = prices) -> float:
-            return (tokens_in * prices.prompt_cost_per_1k_tokens
-                    + tokens_out * prices.completion_cost_per_1k_tokens) / 1000.0
-
-        most = {name: cost(estimate_local_tokens(record.prompt), limit) for name, record in records.items()}
-        total += sum(most[name] for role, name in saved.failed if role == model.role)
-        done = saved.answers.get(model.role, {})
-        for name in records:
-            if name not in done:
-                total += most[name]
-                continue
-            usage = done[name].token_usage or {}
-            total += cost(usage["prompt_tokens"], usage["completion_tokens"])
-            # The judge's part above assumes that it reads an answer as long as allowed.
-            total -= (limit - usage["completion_tokens"]) * models[2].pricing.prompt_cost_per_1k_tokens / 1000.0
-    return total
+    missing = [(model, record) for model in models[:2] for job in jobs for record in job.records
+               if record.id not in answers.get(model.role, {})]
+    if not missing:
+        return 0.0
+    writing = sum(model.cost(ceiling_tokens(record.prompt), model.adapter.generation_config.max_tokens)
+                  for model, record in missing)
+    return writing + 2 * judge.cost(models[2], most=True)
 
 
 # --- invented answers, to try the script ------------------------------------------------------
@@ -933,7 +986,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pricing-file", type=Path, metavar="FILE",
                         help="JSON prices of all three models, in the format of `openbench run --pricing-file`")
     parser.add_argument("--max-cost", type=_positive(float), metavar="AMOUNT",
-                        help="don't start if the whole trial could cost more; required for a paid provider")
+                        help="stop before the trial, judge included, costs more; required for a paid provider")
     parser.add_argument("--max-tokens", type=_positive(int), default=4096,
                         help="longest answer for one section, thinking included (default: %(default)s)")
     parser.add_argument("--judge-max-tokens", type=_positive(int), default=1024,
@@ -995,8 +1048,8 @@ def settings_of(args: argparse.Namespace, jobs: Sequence[Job], models: Sequence[
     return json.loads(json.dumps(redact_sensitive_data(settings)))
 
 
-def open_folder(folder: Path, settings: Mapping[str, Any]) -> None:
-    """Make the output folder, or check that it holds this same trial."""
+def check_folder(folder: Path, settings: Mapping[str, Any]) -> None:
+    """Refuse an output folder that holds anything but this same trial."""
     validate_safe_output_path(folder)
     path = folder / "settings.json"
     if path.exists():
@@ -1008,10 +1061,10 @@ def open_folder(folder: Path, settings: Mapping[str, Any]) -> None:
             changed = sorted(name for name in {*earlier, *settings} if earlier.get(name) != settings.get(name))
             raise TrialError(f"{folder} holds a trial with other settings ({', '.join(changed)}). Choose another "
                              "--output, so that the two aren't mixed.")
+        if (folder / "answers.jsonl").exists() and not (folder / "spent.json").exists():
+            raise TrialError(f"{folder} has answers but no spent.json, so it isn't known what they cost")
     elif folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
         raise TrialError(f"{folder} isn't empty and holds no trial. Choose another --output.")
-    folder.mkdir(parents=True, exist_ok=True)
-    write_text(path, json.dumps(settings, indent=2, sort_keys=True) + "\n")
 
 
 def write_text(path: Path, text: str) -> None:
@@ -1042,33 +1095,32 @@ def run(args: argparse.Namespace) -> int:
         raise TrialError(f"--max-cost is needed, because {paid[0]} can cost money. Look at --dry-run first.")
     settings = settings_of(args, jobs, models)
 
-    def over_the_limit(saved: Saved) -> str | None:
-        if args.max_cost is None:
-            return None
-        ceiling = most_left(jobs, models, judge_need, saved)
-        if ceiling <= args.max_cost:
-            return None
-        failed = f" {len(saved.failed)} failed request(s) are in it, because they may be billed." if saved.failed else ""
-        return (f"The trial could cost up to {ceiling:.2f} {models[0].pricing.currency}, which is more than "
-                f"--max-cost {args.max_cost:g}. This counts every missing answer at --max-tokens.{failed}")
-
-    def check_limit(saved: Saved) -> None:
-        if problem := over_the_limit(saved):
-            raise TrialStoppedError(f"{problem} The answers so far are saved. To carry on, use a higher --max-cost.")
-
-    if problem := over_the_limit(read_answers(args.output / "answers.jsonl")):
-        raise TrialError(f"{problem} No request was made now. --dry-run shows what to expect.")
-    open_folder(args.output, settings)
+    check_folder(args.output, settings)
+    currency = models[0].pricing.currency
+    wallet = Wallet(args.output / "spent.json", args.max_cost, currency)
+    if args.max_cost is not None:
+        left = most_left(jobs, models, judge_need, read_answers(args.output / "answers.jsonl"))
+        if left and wallet.guard.spent + left > args.max_cost:
+            used = f" and {wallet.guard.spent:.2f} was already used" if wallet.guard.spent else ""
+            raise TrialError(
+                f"What is left can cost up to {left:.2f} {currency}{used}, which is more than --max-cost "
+                f"{args.max_cost:g}. No request was made now. This counts every missing answer at --max-tokens; "
+                "--dry-run shows what to expect."
+            )
+    args.output.mkdir(parents=True, exist_ok=True)
+    write_text(args.output / "settings.json", json.dumps(settings, indent=2, sort_keys=True) + "\n")
     config = ExecutionConfig(timeout_seconds=args.timeout, concurrency=args.concurrency,
                              max_requests_per_minute=args.max_requests_per_minute,
                              # An answer that came too late may be billed, and would be late again.
                              retry_policy=RetryPolicy(retry_on_timeouts=False))
-    results = run_trial(jobs, models[:2], models[2], args.output, config, check_limit)
+    results = run_trial(jobs, models[:2], models[2], args.output, config, wallet)
     report = render(results)
     write_text(args.output / "results.json", json.dumps(results, indent=2, ensure_ascii=False) + "\n")
     write_text(args.output / "report.md", report)
     print(report)
     print(f"Saved in {args.output}: report.md, results.json and answers.jsonl", file=sys.stderr)
+    if wallet.limited:
+        print(f"The whole trial, judge included: {wallet.guard.used()}", file=sys.stderr)
     return 0
 
 
