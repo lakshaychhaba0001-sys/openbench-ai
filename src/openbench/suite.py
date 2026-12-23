@@ -968,8 +968,9 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     See :func:`openbench.gate.compare_with_baseline` for the two tests. ``outcome`` is:
 
     * ``worse`` when a candidate is worse, also if something else is missing;
-    * ``incomplete`` when a run, a repetition, an answer or a mark is missing. It never passes,
-      because what is missing could be what a model gets wrong. So is a baseline that solved nothing;
+    * ``incomplete`` when a run, a repetition or an answer is missing. It never passes, because what
+      is missing could be what a model gets wrong. The same goes for a mark, unless every candidate
+      passes however the missing marks come out. A baseline that solved nothing is incomplete too;
     * ``not_settled`` when the tasks don't settle it for some candidate;
     * ``pass`` when every candidate is better than the baseline or no worse.
 
@@ -1008,15 +1009,26 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
         )
     warnings: list[dict[str, str]] = _suite_warnings(test, runs)
     by_arm: Mapping[str, Mapping[str, float | None]] = {}
+    gaps: list[str] = []
+    unmarked: list[str] = []
     if len(arms) >= 2:
         found, details = outcomes_from_arms(list(arms.values()), test.metric)
         warnings = [dict(w) for w in details.warnings] + warnings
         by_arm = found
         for model_id, arm in arms.items():
+            lost = len(test.dataset) - len(found[arm.arm_id])
+            if lost > 0:  # only if somebody changed the stored files
+                problems.append(f"the stored run of {model_id} lacks {'1 task' if lost == 1 else f'{lost} tasks'}")
             number = list(details.reasons[arm.arm_id].values()).count(NO_RESULT)
             if number:
                 tasks = "1 task" if number == 1 else f"{number} tasks"
-                problems.append(f"{model_id} has {tasks} with answers that {test.metric} couldn't mark")
+                gaps.append(f"{model_id} has {tasks} with answers that {test.metric} couldn't mark")
+            count = details.answers[arm.arm_id]
+            if count["no_mark"]:
+                unmarked.append(
+                    f"{count['no_mark']} of {model_id}'s {count['answers']} answers "
+                    f"{'has' if count['no_mark'] == 1 else 'have'} no mark"
+                )
     # Every model of the suite is in the family, also one without answers.
     outcomes = {m.id: by_arm.get(runs.arms.get(m.id, ""), {}) for m in test.models}
     rows = compare_with_baseline(outcomes, baseline=baseline, gap=test.suite.gap, alpha=alpha)
@@ -1027,9 +1039,17 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     elif problems:
         outcome = INCOMPLETE
     elif all(row["result"] in PASSING for row in rows):
-        outcome = PASS
+        outcome = PASS  # the two tests already count every missing mark against the candidate
     else:
-        outcome = NOT_SETTLED
+        outcome = INCOMPLETE if gaps else NOT_SETTLED
+    if outcome == PASS and unmarked:
+        warnings.append({
+            "code": "marks_missing",
+            "message": f"{', and '.join(unmarked)}. That can't change the result: every candidate would pass "
+                       "however they are marked.",
+        })
+    elif outcome != PASS:
+        problems += gaps
     return {
         "schema_version": "0.6.0",
         "analysis": "suite_check",

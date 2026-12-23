@@ -105,7 +105,9 @@ def compare_with_baseline(
         rows, p_better, p_worse, p_no_worse, adjusted, could_pass, strict=True
     ):
         row["p_worse"], row["p_no_worse"] = worse, None if raw is None else no_worse
-        if better <= alpha:
+        if not row["tasks"]:
+            row["result"] = NOT_SETTLED  # nothing was seen side by side, so nothing is said
+        elif better <= alpha:
             row["result"] = BETTER
         elif raw is not None and no_worse <= alpha:
             row["result"] = NO_WORSE

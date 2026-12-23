@@ -84,14 +84,14 @@ def register(subparsers: Any) -> None:
             "exit codes:\n"
             "  0  every candidate is better than the baseline, or not worse by the gap or more\n"
             "  1  a candidate is worse\n"
-            "  2  it can't be checked: a wrong file, no matching run, or answers or marks are missing\n"
+            "  2  it can't be checked: a wrong file, no matching run, or answers are missing, or marks that matter\n"
             "  3  not settled yet (see --not-settled)"
         ),
     )
     check.add_argument("suite_file", metavar="FILE", help="v0.6.0: The test file. It has to name a baseline.")
     check.add_argument("--not-settled", choices=["ok", "fail"], default=None,
                        help="v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. "
-                            "Default: exit code 3. Missing answers or marks never count as ok.")
+                            "Default: exit code 3. Missing answers, or marks that matter, never count as ok.")
     check.add_argument("--experiments-dir", default=None,
                        help="v0.6.0: Directory of the stored runs (default: experiments).")
     check.add_argument("--format", choices=["text", "json"], default="text", help="v0.6.0: Output format.")
@@ -120,7 +120,7 @@ def handle(args: argparse.Namespace) -> int:
     # Everything wrong with the file, or with what it points to, is told here with exit code 2.
     try:
         test = open_suite(args.suite_file)
-    except OpenBenchError as exc:
+    except (OpenBenchError, OSError, ValueError) as exc:  # ValueError: a file that isn't UTF-8
         return _stop(exc)
     return {"run": _run, "report": _report, "check": _check}[args.suite_command](args, test)
 

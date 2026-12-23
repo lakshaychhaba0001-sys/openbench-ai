@@ -396,8 +396,8 @@ def judged_suite(folder: Path, *models: str, tasks: int = 60, **changes) -> str:
 @pytest.mark.parametrize(("models", "fails"), [
     (("good", "bad-20"), lambda number, wrong: wrong),
     (("good", "same"), lambda number, wrong: number % 2 == 0),
-    (("good", "same"), lambda number, wrong: number == 3),
-], ids=["only the wrong answers", "half of the tasks", "one task"])
+    (("good", "bad-2"), lambda number, wrong: number == 3),
+], ids=["only the wrong answers", "half of the tasks", "one task that decides"])
 def test_missing_marks_never_pass(judge, tmp_path, capsys, models, fails):
     judge["fails"] = fails
     suite = judged_suite(tmp_path, *models)
@@ -405,6 +405,28 @@ def test_missing_marks_never_pass(judge, tmp_path, capsys, models, fails):
     for option in ([], ["--not-settled", "ok"], ["--not-settled", "fail"]):
         assert check(suite, *option) == 2
         assert "with answers that checklist_solved couldn't mark" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name, gone", [("same", 1), ("same", 2), ("bad-1", 1)])
+def test_a_missing_mark_that_cant_change_the_result_gives_a_note(judge, tmp_path, capsys, name, gone):
+    """100 equal answers, one or two unmarked: the candidate would pass however they are marked."""
+    judge["fails"] = lambda number, wrong: 50 <= number < 50 + gone
+    suite = judged_suite(tmp_path, "good", name, tasks=100)
+    capsys.readouterr()
+    assert check(suite) == 0
+    out = capsys.readouterr().out
+    has = "has" if gone == 1 else "have"
+    assert f"Note: {gone} of now's 100 answers {has} no mark, and {gone} of new1's 100 answers {has} no mark. " in out
+    assert "That can't change the result: every candidate would pass however they are marked." in out
+    assert "Incomplete" not in out
+
+
+def test_missing_marks_for_one_candidate_and_another_that_isnt_settled(judge, tmp_path, capsys):
+    judge["fails"] = lambda number, wrong: number == 50
+    suite = judged_suite(tmp_path, "good", "same", "bad-7", tasks=100)
+    capsys.readouterr()
+    assert check(suite, "--not-settled", "ok") == 2
+    assert "Incomplete: new2 has 1 task with answers that checklist_solved couldn't mark." in capsys.readouterr().out
 
 
 def test_missing_marks_in_some_repetitions_cant_hide_wrong_answers(judge, tmp_path, capsys):
@@ -429,8 +451,11 @@ def test_a_missing_mark_that_cant_change_the_majority_is_accepted(judge, tmp_pat
     capsys.readouterr()
     code = check(suite)
     out = capsys.readouterr().out
-    # The first model has two marks of three for task 5, which is a majority. The second has none.
-    assert code == 2 and "new1 has 1 task" in out and "now has" not in out
+    # The first model has two marks of three for task 5, which is a majority. The second has none, and
+    # with 60 tasks the others are enough to pass without it.
+    assert code == 0
+    assert "Note: 1 of now's 180 answers has no mark, and 3 of new1's 180 answers have no mark." in out
+    assert "1 task has no result for one of the two." in out
 
 
 def test_an_older_run_never_stands_in_for_one_that_stopped(judge, tmp_path, capsys):

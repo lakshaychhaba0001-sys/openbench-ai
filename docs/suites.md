@@ -157,16 +157,18 @@ what it found. It calls no model.
 | --- | --- |
 | 0 | Every candidate is better than the baseline, or not worse by your gap or more |
 | 1 | A candidate is worse |
-| 2 | It can't be checked: a wrong file, no run that matches, or missing answers or marks |
+| 2 | It can't be checked: a wrong file, no run that matches, missing answers, or missing marks that matter |
 | 3 | Not settled yet: too few tasks to say either |
 
 `--not-settled ok` turns 3 into 0, and `--not-settled fail` turns it into 1. Whatever is missing never
-counts as ok, because it could be what a model gets wrong. So every one of these gives 2:
+counts as ok, because it could be what a model gets wrong. So each of these gives 2:
 
 - a model didn't answer every task in every repetition
-- an answer has no mark, for example because the judge failed. With repetitions, a missing mark is
-  accepted only if it can't change whether the task counts as solved
-- the last `suite run` stopped before it stored anything. The check never falls back to an older run
+- answers have no mark, for example because the judge failed, and these marks could change the
+  result. The check counts every one of them against the candidate. If all candidates still pass, it
+  gives 0, and a note says how many marks are missing
+- the last `suite run` stopped before it stored anything. The check never falls back to an older run.
+  A run that was refused before it started, for example because a price is missing, doesn't count
 - the baseline solved no task, so that nothing could be worse
 
 A candidate that is worse however the missing results come out gives 1.

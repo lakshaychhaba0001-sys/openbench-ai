@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -181,6 +182,31 @@ def test_a_start_in_another_window_during_the_question_stops_this_one(shop, caps
     monkeypatch.setattr("openbench.confirm.go_on", question)
     code, err = run_suite(capsys)
     assert (code, codes[1]) == (2, 130) and "was started in another window in the meantime" in err
+
+
+def test_printed_commands_work_for_a_folder_with_a_space(shop, capsys, monkeypatch):
+    path = suite_file()
+    folder = Path("my tests")
+    folder.mkdir()
+    for name in (path, "tasks.jsonl", "prices.json"):
+        shutil.copy(name, folder / name)
+    path = str(folder / path)
+
+    def commands() -> list[list[str]]:
+        said = "".join(capsys.readouterr())
+        return [shlex.split(line)[1:] for line in re.findall(r"openbench suite [^\n]*?(?=\.?$)", said, re.M)]
+
+    main(["suite", "report", path])
+    assert commands() == [["suite", "run", path]]
+    shop.press_at = {2 * TASKS + 7: 1}
+    assert main(["suite", "run", path]) == 130
+    again, = commands()
+    assert again == ["suite", "run", path]
+    assert main(["suite", "check", path]) == 2
+    assert commands() == [again]
+    assert main(again) == 0
+    page, = commands()
+    assert page[:3] == ["suite", "report", path] and main(page) == 0
 
 
 def test_an_error_during_a_run_leaves_one_to_finish(shop, monkeypatch):

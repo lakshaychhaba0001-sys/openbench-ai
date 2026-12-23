@@ -898,7 +898,7 @@ have to be planned from the start: a test that was already looked at can't be tu
   otherwise worse; otherwise not settled. The absence of a significant loss never passes.
 - **Tasks without a result.** Every answer has to hold however they come out, as in section 23.
   "Better" and "not worse" are tested on the worst case for the candidate, and "worse" on the best.
-  `suite check` never passes when there are any. With
+  So `suite check` can pass with missing marks. It never passes with missing answers. With
   repetitions, a task has no result when a missing mark could change its majority.
 - **Agreement with the verdict.** For two models, a tie or a win in section 23 also passes here, and
   a win of the baseline there is "worse" here. The one-sided questions settle more often, so a
