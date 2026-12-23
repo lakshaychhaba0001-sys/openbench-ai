@@ -44,10 +44,23 @@ _WHOLE_NUMBER = re.compile(
 
 _BOX = re.compile(r"\\boxed\s*\{")
 _EQUALS = re.compile(r"(?<![!<>])=")
-# "answer is", "answer:" (also "**Answer**:") or "=", but not "answer is not", "!=", "<=" or ">=".
-_ANSWER_MARKER = re.compile(
-    r"\banswer\s+is\b(?![\s*_]+not\b)|\banswer[\s*_]*:|(?<![!<>])=", re.IGNORECASE
+# "answer is" and "answer:" (also "**Answer**:"), but not "answer is not".
+_PHRASE = r"\banswer\s+is\b(?![\s*_]+not\b)|\banswer[\s*_]*:"
+_ANSWER_PHRASE = re.compile(_PHRASE, re.IGNORECASE)
+# The same or "=", but not "!=", "<=" or ">=".
+_ANSWER_MARKER = re.compile(rf"{_PHRASE}|(?<![!<>])=", re.IGNORECASE)
+# What may stand between the phrase and the number that it gives: "**", "$", "x =", a sign.
+_LEAD = re.compile(
+    rf"[\s:*_$(]*(?:\\[(\[]\s*)?(?:[A-Za-z][A-Za-z0-9_]{{0,2}}\s*=\s*)?"
+    rf"[+*_ \t{_CURRENCY_SIGNS}{_MINUS_SIGNS}]*"
 )
+# The number starts a calculation ("3 \u00d7 4 = 12", "60 km * 3", "5x = 45"), so it is not the answer.
+_CALCULATION = re.compile(
+    r"\([0-9]|[ \t]*x[ \t]*[0-9]"
+    r"|[ \t*_$%]*(?:[A-Za-z]+[ \t*_$]*)?"
+    r"(?:[+=^\u00d7\u00b7\u00f7]|\\(?:times|cdot|div)\b|[*/\u2212\u2013-][ \t]*\(?[0-9\\])"
+)
+_LIST_ITEM = re.compile(r"[.)][ \t]+\S")
 
 
 def _to_fraction(text: str) -> Fraction | None:
@@ -130,6 +143,25 @@ def _last_match(pattern: re.Pattern[str], text: str) -> re.Match[str] | None:
     return last
 
 
+def _stated_answer(text: str) -> re.Match[str] | None:
+    """Return the number that the last "answer is" or "answer:" gives directly, if it does.
+
+    A phrase with no number after it ("I hope this answer is clear") is passed over. When a
+    calculation or an explanation follows the phrase instead of a number, there is no result.
+    """
+    limit = len(text)
+    for phrase in reversed(list(_ANSWER_PHRASE.finditer(text))):
+        found = _NUMBER_IN_TEXT.search(text, phrase.end(), limit)
+        if found is not None:
+            lead = _LEAD.match(text, phrase.end(), found.start())
+            if lead is None or lead.end() != found.start() or _CALCULATION.match(text, found.end()):
+                return None
+            numbered = "\n" in lead.group(0) and _LIST_ITEM.match(text, found.end())
+            return None if numbered else found
+        limit = phrase.start()
+    return None
+
+
 def _final_number(response: str) -> tuple[str, str, re.Match[str] | None]:
     """Return the rule that applied, the text it looked in, and the number it found there."""
     box = _last_box(response)
@@ -139,6 +171,9 @@ def _final_number(response: str) -> tuple[str, str, re.Match[str] | None]:
         equals = _last_match(_EQUALS, text)
         found = _NUMBER_IN_TEXT.search(text, equals.end()) if equals else None
         return "boxed", text, found or _NUMBER_IN_TEXT.search(text)
+    stated = _stated_answer(response)
+    if stated is not None:
+        return "answer_marker", response, stated
     marker = _last_match(_ANSWER_MARKER, response)
     if marker is not None:
         found = _NUMBER_IN_TEXT.search(response, marker.end())
@@ -154,7 +189,8 @@ class NumberMatchMetric(BaseMetric):
     The final number is the first of these that applies; ``details["rule"]`` says which one did:
 
     - ``"boxed"``: the number in the last ``\\boxed{...}``.
-    - ``"answer_marker"``: the first number after the last "answer is", "answer:" or "=".
+    - ``"answer_marker"``: the number that the last "answer is" or "answer:" gives directly;
+      else the first number after the last "answer is", "answer:" or "=".
     - ``"last_number"``: the last number in the response.
 
     Values are compared as exact fractions. ``tolerance`` is the largest difference that still

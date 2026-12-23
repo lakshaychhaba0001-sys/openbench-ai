@@ -172,6 +172,51 @@ def test_the_rule_and_the_number_it_finds(response: str, rule: str, number: str 
     assert (details["rule"], details["response_number"]) == (rule, number)
 
 
+@pytest.mark.parametrize(
+    ("response", "number"),
+    [
+        ("The answer is 19. Check: 6 \u00d7 19 - 12 = 102.", "19"),
+        ("**Answer:** 19\n\nCheck: 6(19) - 12 = 102", "19"),
+        ("Answer: x = - 4\nCheck: 1 = 1", "- 4"),
+        ("So the answer is **19** (check: 102 = 102).", "19"),
+        ("The answer is $-4$ - check: 1 = 1", "-4"),
+        ("The answer is 19 because 6 \u00d7 19 - 12 = 102.", "19"),
+        (r"The answer is \(\frac{35}{4}\). Check: 1 = 1", r"\frac{35}{4}"),
+        ("The answer is 9. Check: 1 = 1. I hope this answer is clear.", "9"),
+    ],
+)
+def test_a_check_after_a_plain_answer_does_not_replace_it(response: str, number: str) -> None:
+    details = _judge("19", response).details
+    assert (details["rule"], details["response_number"]) == ("answer_marker", number)
+
+
+@pytest.mark.parametrize(
+    ("response", "number"),
+    [
+        ("The answer is 3 \u00d7 4 = 12", "12"),
+        ("The answer is 3*4 = 12", "12"),
+        ("The answer is 3 x 4 = 12", "12"),
+        (r"The answer is $3 \times 4 = 12$.", "12"),
+        ("The answer is 7(6) = 42", "42"),
+        ("The answer is 60 km \u00d7 3 = 180 km.", "180"),
+        ("The answer is 5x = 45, so x = 9.", "9"),
+        ("The answer is 9. No, the answer is x + 1 = 10.", "10"),
+        ("Answer:\n3 \u00d7 4 = 12\n12 + 5 = 17", "17"),
+        ("Answer: First, 3 \u00d7 4 = 12. Then 12 + 5 = 17.", "17"),
+        ("Answer:\n1. The speed is 65 km/h.\n2. The distance = 260 km.", "260"),
+        ("The answer is found by multiplying 15 by 12. 15 \u00d7 12 = 180.", "180"),
+    ],
+)
+def test_a_working_after_the_answer_phrase_is_read_to_its_end(response: str, number: str) -> None:
+    details = _judge("19", response).details
+    assert (details["rule"], details["response_number"]) == ("answer_marker", number)
+
+
+def test_known_loss_a_correction_that_does_not_repeat_the_phrase_is_missed() -> None:
+    details = _judge("15", "The answer is 12. Wait, that is wrong: 3 \u00d7 5 = 15.").details
+    assert details["response_number"] == "12"
+
+
 def test_a_box_without_a_number_is_the_final_answer_all_the_same() -> None:
     result = _judge("8.75", r"It is not 8.75. \boxed{\text{no solution}}")
     assert result.passed is False
@@ -222,6 +267,9 @@ def test_percent_signs_are_out_of_scope_and_ignored() -> None:
         r"\boxed{" * 40_000,
         r"1\frac{" * 40_000,
         "answer " * 40_000,
+        "answer is " * 40_000,
+        "answer: x" * 40_000,
+        "answer: " + "* " * 100_000 + "x",
         "=" * 200_000,
     ],
     ids=lambda response: f"{response[:8]}_{len(response)}",
