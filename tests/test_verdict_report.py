@@ -23,6 +23,7 @@ from openbench.report_verdict import (
     render_verdict,
     verdict_report,
 )
+from openbench.shell import command_line
 from openbench.spend import arm_spend
 from openbench.verdict import describe
 
@@ -676,12 +677,15 @@ def test_answers_that_nobody_marked_get_the_right_advice(few, tmp_path, monkeypa
     assert run_cli(*few, "--gap", "0.1") == 1
     err = capsys.readouterr().err
     assert f"Nobody has marked {which} yet" in err and "accuracy" not in err
-    command = f"openbench review create --runs run_a1 run_b1 --output review --experiments-dir {few[0].root}"
-    assert command in err
+    folder = tmp_path / "my runs"  # a folder that a terminal needs in quotes
+    few[0].root.rename(folder)
+    words = ["review", "create", "--runs", "run_a1", "run_b1", "--output", "review", "--experiments-dir", str(folder)]
+    assert run_cli(ExperimentManager(folder), few[1], "--gap", "0.1") == 1
+    assert command_line(["openbench", *words]) in capsys.readouterr().err
     monkeypatch.chdir(tmp_path)
-    assert main(command.split()[1:]) == 0
+    assert main(words) == 0
     # The usual folder of the runs needs no option.
-    few[0].root.rename(tmp_path / "experiments")
+    folder.rename(tmp_path / "experiments")
     assert main(["verdict", "--runs", "run_a1", "run_b1", "--gap", "0.1"]) == 1
     assert "--experiments-dir" not in capsys.readouterr().err
 

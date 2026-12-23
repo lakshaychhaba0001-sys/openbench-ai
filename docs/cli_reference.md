@@ -510,6 +510,20 @@ v0.5.0: rank several stored runs, repeat groups or evaluation files with uncerta
 | `--output` |  |  |  | Write the ranking to this file instead of stdout. |
 | `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. Default: chosen from the --output extension (.html/.htm, .json, .csv), otherwise markdown. |
 
+## `openbench results-page`
+
+v0.6.0: Build a folder of web pages with what your stored runs showed, ready to share.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--runs` | yes |  |  | v0.6.0: Run IDs (run_...) or repeat group IDs (grp_...), on one or more datasets. |
+| `--out, --output` | yes |  |  | v0.6.0: Folder for the pages. Open index.html in it. Building again replaces the pages. |
+| `--metric` |  |  |  | v0.6.0: Show only these metrics (default: every metric that the runs have). |
+| `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the tests in each table (default: 0.05). |
+| `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the intervals (default: 10000). |
+| `--seed` |  | `0` |  | v0.6.0: Seed for the resampling (default: 0). |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+
 ## `openbench review`
 
 v0.6.0: let people mark checklist answers without knowing which model wrote them, and check the judge against them.
@@ -688,6 +702,36 @@ v0.5.0: read-only local web dashboard for runs, repeat groups and saved reports.
 | `--port` |  | `8765` |  | Port to listen on (default: 8765; 0 picks a free port). |
 | `--allow-remote` |  |  |  | Allow listening on a non-loopback address (exposes your results). |
 | `--open` |  |  |  | Open the dashboard in your default browser. |
+
+## `openbench suite`
+
+v0.6.0: Keep a test in a file, run it the same way every time and compare its models.
+
+## `openbench suite run`
+
+v0.6.0: Ask every model of the suite all of its tasks, and say which did better.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `suite_file` | yes |  |  | v0.6.0: The suite file (JSON, or YAML with the config extra). |
+| `--dry-run` |  |  |  | v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then stop. Nothing is sent. |
+| `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
+| `--timeout` |  | `30.0` |  | v0.6.0: Seconds to wait for one answer (default: 30). |
+| `--max-requests-per-minute` |  |  |  | v0.6.0: Upper limit on requests per minute, for each model. |
+| `--use-cache` |  |  |  | v0.6.0: Take stored answers where there are any. By default the models are asked again, because a stored answer can't show that a model changed. |
+| `--cache-dir` |  |  |  | v0.6.0: Directory of the stored answers, for --use-cache. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory for the stored runs (default: experiments). |
+
+## `openbench suite report`
+
+v0.6.0: Compare the models of the suite's last run. Calls no model.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `suite_file` | yes |  |  | v0.6.0: The suite file. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+| `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
+| `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |
 
 ## `openbench validate-dataset`
 
