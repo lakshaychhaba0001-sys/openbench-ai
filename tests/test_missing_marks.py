@@ -446,7 +446,7 @@ def test_pick_prints_the_command_too(fakes, capsys) -> None:
     fakes.wrong = {f"t{i:02}" for i in range(15)}
     fakes.trouble = dict.fromkeys(fakes.wrong, "No idea, sorry.")
     pick = ["pick", "--tasks", "tasks.jsonl", "--models", "fake_model=strong", "fake_model=weak", "--judge-model",
-            "fake_judge=judge-x", "--gap", "0.1"]
+            "fake_judge=judge-x", "--gap", "0.1", "--format", "markdown"]
     main(pick)
     page = capsys.readouterr().out
     commands = [line for line in page.splitlines() if line.startswith("openbench runs resume")]
