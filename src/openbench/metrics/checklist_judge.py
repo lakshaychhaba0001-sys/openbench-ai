@@ -279,6 +279,7 @@ class ChecklistJudge:
         max_tokens: int,
     ) -> Any:
         from openbench.adapters.base import GenerationConfig, create_provider
+        from openbench.judging import key_variable_for, takes_key_variable
 
         if not model or not str(model).strip():
             raise ConfigurationError(
@@ -292,7 +293,10 @@ class ChecklistJudge:
         }
         if endpoint is not None:
             kwargs["endpoint"] = endpoint
-        if api_key_env is not None:
+        if takes_key_variable(provider):
+            # Always passed on, because the adapter would send its usual key to any address.
+            kwargs["api_key_env"] = key_variable_for(provider, endpoint, api_key_env)
+        elif api_key_env is not None:
             kwargs["api_key_env"] = api_key_env
         return create_provider(provider, **kwargs)
 
