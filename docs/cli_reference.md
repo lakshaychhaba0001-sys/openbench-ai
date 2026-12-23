@@ -353,7 +353,7 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--max-requests-per-minute` |  |  |  | v0.6.0: Limit on the requests to each model. |
 | `--timeout` |  |  |  | v0.6.0: Seconds to wait for a reply (default: 30). |
 | `--generation-seed` |  |  |  | v0.6.0: Seed sent to models that accept one (repetition i uses seed + i). |
-| `--no-cache` |  |  |  | v0.6.0: Ask again, even for answers that are in the cache. |
+| `--fresh, --no-cache` |  |  |  | v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, and answers in the cache aren't asked for again. |
 | `--cache-dir` |  |  |  | v0.6.0: Directory of the answer cache (default: .openbench_cache). |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory for the stored runs (default: experiments). |
 | `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the verdict's tests (default: 0.05). |
@@ -695,6 +695,7 @@ v0.6.0: Say which model did better on your tasks, which are tied, or that it isn
 | `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. Needed; there is no default. |
 | `--metric` |  | `checklist_solved` |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved). |
 | `--review` |  |  |  | v0.6.0: The report.json that `openbench review report` wrote for these runs, to show how people checked the judge and the corrected rates. |
+| `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices keyed by model name, to use in place of the prices stored with the runs. It needs an entry for every model. |
 | `--alpha` |  | `0.05` |  | v0.6.0: Error rate of the tests (default: 0.05). |
 | `--resamples` |  | `10000` |  | v0.6.0: Bootstrap resamples for the intervals (default: 10000). |
 | `--seed` |  | `0` |  | v0.6.0: Seed for the resampling (default: 0). |

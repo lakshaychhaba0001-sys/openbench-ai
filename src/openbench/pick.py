@@ -428,7 +428,7 @@ def plan_pick(
         answers = len(records) * repetitions
         stored, why_not = stored_runs.find(
             provider, evaluator=evaluator, tasks=records, repetitions=repetitions,
-            generation_base_seed=generation_base_seed,
+            generation_base_seed=generation_base_seed, variant=model.variant,
         ) if stored_runs else (None, None)
         if stored:
             plans.append(ModelPlan(model, answers, CostCeiling(None), stored=stored))
