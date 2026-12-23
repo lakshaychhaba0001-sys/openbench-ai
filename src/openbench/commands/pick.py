@@ -6,7 +6,6 @@ import argparse
 import json
 import math
 import os
-import shlex
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -302,6 +301,8 @@ def _check_can_write(path: str | None, *, folder: bool, option: str) -> None:
 
 def _verdict_command(args: argparse.Namespace, plan: PickPlan, result: PickResult, runs: list[str]) -> str:
     """The command that makes the same verdict again from the stored runs."""
+    from openbench.shell import command_line
+
     repriced = result.report is not None and "repriced" in result.report
     words = ["openbench", "verdict", "--runs", *runs, "--gap", str(args.gap), "--metric", plan.metric]
     for option, value, default in (
@@ -311,7 +312,7 @@ def _verdict_command(args: argparse.Namespace, plan: PickPlan, result: PickResul
     ):
         if value != default:
             words += [option, str(value)]
-    return " ".join(shlex.quote(word) for word in words)
+    return command_line(words)
 
 
 def _tell(message: str) -> None:
@@ -320,6 +321,8 @@ def _tell(message: str) -> None:
 
 def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
     """What is worth knowing beside the verdict itself."""
+    from openbench.shell import command_line
+
     lines = list(result.problems)
     unfinished = [run for run in result.runs if not run.is_complete and run.error != "not asked"]
     if unfinished:
@@ -336,8 +339,8 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
     if cut is not None and (args.fresh or plan.repetitions > 1):
         folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
         lines.append(f"To finish {cut.label} without asking for its answers again, with a limit that includes what was used:")
-        lines.append("  " + " ".join(map(shlex.quote, ["openbench", "runs", "resume", str(cut.identifier), *folder]))
-                     + " --max-cost LIMIT")
+        resume = ["openbench", "runs", "resume", str(cut.identifier), *folder, "--max-cost", "LIMIT"]
+        lines.append(f"  {command_line(resume)}")
     if len(result.compared) >= 2:
         lines.append("The whole report, without asking a model again:" if not args.output and not args.format else
                      "To make this verdict again without asking a model:")
