@@ -125,3 +125,38 @@ A judge model scores each response against a rubric; the score is normalised to 
 - **Left out, not scored 0:** an item whose `expected_answer` is not one number, such as `6x+4` or `50%`. Entries of `metadata.accepted_answers` that are numbers also pass.
 - **Not understood:** algebra (`2^10` is not worked out), numbers in words, powers written as `1.5 × 10^3`, decimal commas (`8,75`), and thousands split by spaces or in groups other than three (`1,00,000`). Units and percent signs are ignored, so `50%` counts as 50. A mixed number (`3 1/2`), a division by zero, or a number of more than 1,000 characters is always wrong.
 - A check after a plain answer doesn't replace it: "The answer is 19. Check: 6 × 19 - 12 = 102." reads 19. Without such a phrase the last `=` decides, so "x = 19. Check: 6 × 19 - 12 = 102." reads 102. **Known loss:** a correction that doesn't say "the answer is" again is missed, so "The answer is 12. Wait, that is wrong: 3 × 5 = 15." reads 12. Ask for the answer at the end or in `\boxed{}`.
+
+## `field_match`
+
+*v0.6.0.* For tasks that pull facts out of a text, such as a date, an amount and a name from an email. The response is a JSON object or `name: value` lines, and each expected field is right or wrong. The score is the share of the expected fields that are right, and `passed` means all of them. No judge model is used.
+
+The expected fields are in `expected_answer`, as a JSON object or as `name: value` lines:
+
+```json
+{"id": "extract_001", "category": "data_extraction",
+ "prompt": "Give the customer, the amount (digits only) and the due date (YYYY-MM-DD) as JSON.\n\nAda Example owes 1,250.50 dollars, to be paid by 4 March 2026.",
+ "expected_answer": "{\"customer\": \"Ada Example\", \"amount\": 1250.5, \"due_date\": \"2026-03-04\"}"}
+```
+
+For the reply `{"customer": "Ada Example", "amount": "1,250.50", "due_date": "4 March 2026"}` the score is 2/3. `details["fields"]` says for each field whether it is `right`, `wrong` or `missing`, with the expected value and the one that was found. Here `due_date` is `wrong`.
+
+If `metadata.expected_fields` holds an object, it is used instead of `expected_answer`.
+
+How a field is compared depends on the expected value:
+
+| Expected value | Right when |
+| --- | --- |
+| A number, such as `8.75` or `"1,250"` | The reply's value is one number of the same value, read as in `number_match`: `8.750` and `35/4` are right for `8.75`. Units, currency signs and percent signs are not read, so `$1,250` is wrong for `1250`. |
+| A date written `YYYY-MM-DD` | It is the same date, written the same way. Any other way of writing it is wrong. |
+| `true` or `false` | It is the same, as a JSON value or as a word. `yes` is wrong. |
+| `null` or an empty text | The field is there and is `null` or empty. If the field isn't there, it is missing. |
+| A list | It has the same items in the same order. |
+| An object | Every expected field inside it is right. It counts as one field. |
+| Any other text | The text is the same after the usual normalisation, which ignores upper and lower case. A number that starts with a zero, such as the postcode `01234`, is text. |
+
+- **Names:** `due_date`, `Due date` and `due-date` are the same field. Fields that nobody asked for are listed in `extra_fields` and don't lower the score.
+- **A field given twice** is right only if both values are.
+- **JSON in a longer reply:** text around it and a code fence are fine. With several objects, the last one that has an expected field counts. Broken JSON is not repaired.
+- **Lines:** one field per line. A bullet, a number, bold marks and quotes around the value are taken off. Tables are not read.
+- **Left out, not scored 0:** an item whose `expected_answer` has no fields, such as `Oslo`. If no task in the dataset has any, the run stops before the first request.
+- **Not used:** `metadata.accepted_answers`. Say in the prompt how each value should be written, because another wording is wrong.
