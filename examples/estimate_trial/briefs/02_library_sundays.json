@@ -1,0 +1,158 @@
+{
+  "id": "library_sundays",
+  "title": "Should Penwick Library open on Sundays?",
+  "reader": "the town council's culture committee, seven people who meet for one hour",
+  "facts": [
+    "Penwick Library opens Monday to Saturday, 48 hours a week in all. The town has 23,500 people, and 7,050 of them have a library card.",
+    "Last year there were 118,000 visits. Saturday is the busiest day, with 26% of all visits.",
+    "The library costs 540,000 a year to run. Staff are 62% of that.",
+    "Opening for 4 hours each Sunday, 50 Sundays a year, would need 3 staff at a time.",
+    "Sunday work is paid at 27 an hour per person, including all charges. Ordinary hours cost 18.",
+    "Heating, light and cleaning for a Sunday would cost 85 a day.",
+    "A trial ran on 8 Sundays last spring. It had 2,080 visits in all. On those weekends, Saturday visits fell by 40 a day compared with other Saturdays.",
+    "Of 300 people asked on trial Sundays, 135 said they can't come on weekdays at all.",
+    "Of the 14 library staff, 6 said they would work some Sundays, 5 said no and 3 were unsure.",
+    "The committee has a spare 25,000 a year. The nearest library that opens on Sundays is 19 kilometres away.",
+    "A cheaper choice is to open two evenings a week until 9 instead of 6, with 2 staff at the ordinary rate, 50 weeks a year."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 400,
+      "kind": "typical",
+      "task": "Give the committee the decision you recommend, what it costs and what it brings.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice", "marks": 3},
+        {"id": "p2", "text": "Gives the yearly cost of the choice that it recommends", "marks": 2},
+        {"id": "p3", "text": "Gives a figure from the trial", "marks": 2},
+        {"id": "p4", "text": "Says what the committee is asked to decide", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The library and its visitors today",
+      "words": 650,
+      "kind": "typical",
+      "task": "Describe the library, who uses it and when.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 30% of the town's people have a library card", "marks": 2},
+        {"id": "p2", "text": "Says that Saturday brings 26% of visits, or about 30,700 visits a year", "marks": 2},
+        {"id": "p3", "text": "Gives the opening hours as 48 a week", "marks": 1},
+        {"id": "p4", "text": "Says that staff cost about 335,000 a year", "marks": 2},
+        {"id": "p5", "text": "Gives an age breakdown of visitors", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "What the Sunday trial showed",
+      "words": 800,
+      "kind": "typical",
+      "task": "Report the trial, including what it can't tell us.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the trial had 260 visits per Sunday on average", "marks": 2},
+        {"id": "p2", "text": "Says that Saturdays lost 40 visits, so the gain was about 220 per weekend", "marks": 2},
+        {"id": "p3", "text": "Says that 45% of those asked can't come on weekdays", "marks": 2},
+        {"id": "p4", "text": "Points out that the trial was short or in one season only", "marks": 2},
+        {"id": "p5", "text": "Points out that only people who came on a Sunday were asked", "marks": 2}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "Who gains from Sundays",
+      "words": 500,
+      "kind": "typical",
+      "task": "Say which people would be helped and who would not.",
+      "checklist": [
+        {"id": "p1", "text": "Names people who work or study on weekdays as a group that gains", "marks": 2},
+        {"id": "p2", "text": "Mentions that the nearest Sunday library is 19 kilometres away", "marks": 2},
+        {"id": "p3", "text": "Names at least one group that Sunday opening doesn't help", "marks": 2},
+        {"id": "p4", "text": "Says that everyone in the town would gain", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "What Sundays would cost",
+      "words": 1000,
+      "kind": "hard",
+      "task": "Work out the yearly cost of Sunday opening step by step, and the cost of each extra visit.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the staff cost as 324 per Sunday", "marks": 3},
+        {"id": "p2", "text": "Gives the total cost as 409 per Sunday", "marks": 3},
+        {"id": "p3", "text": "Gives the cost for 50 Sundays as 20,450 a year", "marks": 3},
+        {"id": "p4", "text": "Gives a cost of about 1.86 per extra visit, after taking off the lost Saturday visits", "marks": 3},
+        {"id": "p5", "text": "Says that this is within the spare 25,000 and leaves 4,550", "marks": 2},
+        {"id": "p6", "text": "Names a cost that isn't in the figures, or says that the figures may be incomplete", "marks": 1}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "The other choice: longer evenings",
+      "words": 900,
+      "kind": "hard",
+      "task": "Work out what two longer evenings a week would cost, and compare them fairly with Sundays.",
+      "checklist": [
+        {"id": "p1", "text": "Says that the evenings add 6 opening hours a week", "marks": 3},
+        {"id": "p2", "text": "Gives the staff cost of the evenings as 216 a week", "marks": 3},
+        {"id": "p3", "text": "Gives the staff cost of the evenings as 10,800 a year", "marks": 3},
+        {"id": "p4", "text": "Says that evenings add more hours than the 4 hours of a Sunday", "marks": 2},
+        {"id": "p5", "text": "Says that there was no trial of evenings, so nobody knows how many would come", "marks": 2},
+        {"id": "p6", "text": "Says that heating, light and cleaning for the evenings aren't in the facts", "marks": 1}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Staff and rotas",
+      "words": 600,
+      "kind": "typical",
+      "task": "Say whether the library can staff Sundays with the people it has.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 6 of the 14 staff would work some Sundays", "marks": 2},
+        {"id": "p2", "text": "Works out that 3 people each Sunday from a group of 6 means about every second Sunday each", "marks": 2},
+        {"id": "p3", "text": "Says that this is a heavy load, or that more people are needed", "marks": 2},
+        {"id": "p4", "text": "Suggests asking the 3 staff who were unsure", "marks": 1},
+        {"id": "p5", "text": "Says that staff can be made to work on Sundays", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Risks",
+      "words": 700,
+      "kind": "hard",
+      "task": "Name the main risks of saying yes and of saying no, and what would limit each.",
+      "checklist": [
+        {"id": "p1", "text": "Names at least two risks of opening on Sundays", "marks": 2},
+        {"id": "p2", "text": "Names at least one risk of not opening on Sundays", "marks": 2},
+        {"id": "p3", "text": "Gives a way to limit each risk that it names", "marks": 2},
+        {"id": "p4", "text": "Says that the cost would rise if more staff than planned were needed", "marks": 2},
+        {"id": "p5", "text": "Says which risk it thinks is the largest, and why", "marks": 1}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "How to tell if it works",
+      "words": 500,
+      "kind": "typical",
+      "task": "Suggest what to measure in the first year and when to look at it.",
+      "checklist": [
+        {"id": "p1", "text": "Suggests at least three things to measure", "marks": 2},
+        {"id": "p2", "text": "Includes Saturday visits as something to measure", "marks": 2},
+        {"id": "p3", "text": "Gives a date or a number of months for a review", "marks": 2},
+        {"id": "p4", "text": "Gives a number that would count as success or failure", "marks": 2}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 350,
+      "kind": "typical",
+      "task": "Set out what happens after the committee decides.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least three steps in order", "marks": 2},
+        {"id": "p2", "text": "Says who does each step", "marks": 2},
+        {"id": "p3", "text": "Includes telling the public", "marks": 1},
+        {"id": "p4", "text": "Says that the committee has already approved the plan", "marks": 1, "avoid": true}
+      ]
+    }
+  ]
+}
