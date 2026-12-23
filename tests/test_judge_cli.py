@@ -595,6 +595,34 @@ def test_a_judges_prices_record_where_they_came_from(tmp_path, capsys, calls) ->
     assert str(tmp_path / "folder") not in stored
 
 
+@pytest.mark.parametrize("from_file", [False, True])
+def test_a_limit_still_refuses_a_judge_priced_in_another_currency(tmp_path, capsys, calls, from_file) -> None:
+    options = _priced({"currency": "USD" if from_file else "EUR"})
+    profile = _profile(tmp_path, metrics=["checklist_solved"], metric_options={"checklist_solved": options})
+    command = _run(tmp_path, CHECKED, "--config", profile, *MODEL_PRICES, "--max-cost", "1000")
+    if from_file:
+        # The file wins over the profile, so its currency counts, not the profile's.
+        entry = {**PRICES["judge-x"], "currency": "EUR"}
+        command += ["--pricing-file", _json(tmp_path / "prices.json", {"judge-x": entry})]
+    capsys.readouterr()
+    assert main(command) == 2
+    assert "its prices are in EUR" in capsys.readouterr().err
+    assert calls.log == [] and _stored(tmp_path) == []
+
+
+def test_a_price_source_alone_is_not_a_price(tmp_path, capsys, calls) -> None:
+    options = {"provider": "fake_judge", "model": "judge-x", "price_source": "pricing_file"}
+    profile = _profile(tmp_path, metrics=["checklist_solved"], metric_options={"checklist_solved": options})
+    command = _run(tmp_path, CHECKED, "--config", profile, *MODEL_PRICES)
+    assert main([*command, "--max-cost", "1000"]) == 2
+    assert "it has no prices" in capsys.readouterr().err and calls.log == []
+
+    assert main(command) == 0
+    (record,) = _stored(tmp_path)
+    evaluation = ExperimentManager(tmp_path / "runs").load_evaluation(record.run_id)
+    assert "judge_estimated_cost" not in evaluation.aggregate_results["checklist_solved"].details
+
+
 def test_the_price_source_does_not_make_runs_incomparable(tmp_path, capsys, calls) -> None:
     profile = _profile(tmp_path, metrics=["checklist_solved"], metric_options={"checklist_solved": _priced({})})
     prices = _json(tmp_path / "prices.json", PRICES)

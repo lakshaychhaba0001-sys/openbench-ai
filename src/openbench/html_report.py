@@ -15,6 +15,7 @@ import math
 from typing import Any
 
 from openbench.comparison import ComparisonResult
+from openbench.points import compare_missed_points
 from openbench.reporting_v040 import (
     MD_DISPLAY_LIMIT,
     PREFERENCE_WARNING,
@@ -436,6 +437,14 @@ def render_run_comparison_html(
             numeric={1, 2},
         ),
     ])
+    missed = compare_missed_points([(model.model_name, model.checklist_points) for model in comparison.models])
+    if missed is not None:
+        point_headers, point_rows, note = missed
+        body.append(f"<h2>Points Missed Most Often</h2><p>{esc(note)}</p>")
+        if point_rows:
+            body.append(
+                _table(point_headers, redact_sensitive_data(point_rows), numeric=set(range(1, len(point_headers) - 1)))
+            )
     if comparison.relative_performance:
         body.append("<h2>Relative Performance Summary</h2>")
         body.extend(f"<p>{esc(line)}</p>" for line in comparison.relative_performance)
