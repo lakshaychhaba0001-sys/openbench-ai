@@ -44,7 +44,7 @@ def register(subparsers: Any) -> None:
     draft.add_argument("--endpoint", default=None, help="v0.6.0: override the provider's default endpoint URL.")
     draft.add_argument(
         "--api-key-env", default=None, help="v0.6.0: environment variable that holds the provider's API key "
-        "(default: the provider's own variable, and only at the provider's own address)."
+        "(default: the provider's own variable, at the provider's own address or on this computer)."
     )
     draft.add_argument(
         "--max-tokens", type=int, default=DEFAULT_MAX_TOKENS,

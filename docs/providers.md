@@ -55,9 +55,9 @@ Behaviour:
 
 A key is sent only to the address it belongs to. This holds for every judge model, in every command, and for `checklist draft`:
 
-- `OPENAI_API_KEY` is used by itself only at `https://api.openai.com`, `ANTHROPIC_API_KEY` only at `https://api.anthropic.com`, and `GEMINI_API_KEY` only at `https://generativelanguage.googleapis.com`.
+- A provider's usual variable is used by itself only at the provider's own address or on this computer (`localhost`, `127.0.0.1`), where a gateway may ask for it. The own addresses are `https://api.openai.com` for `OPENAI_API_KEY`, `https://api.anthropic.com` for `ANTHROPIC_API_KEY`, and `https://generativelanguage.googleapis.com` for `GEMINI_API_KEY`.
 - Any other address gets a key only when you name its variable, with `--judge-api-key-env NAME` or with `api_key_env` in the judge's `metric_options`. `openbench judge` and `checklist draft` call the option `--api-key-env`.
-- Without a named variable, no key is sent. For a judge on another computer, a note says so before the first request:
+- Without a named variable, no key is sent there, and a note says so before the first request:
 
 ```text
 Note: the judge my-judge-model at api.example.com gets no API key. If it needs one, name its variable with --judge-api-key-env, or with api_key_env in its metric_options.

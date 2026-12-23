@@ -176,7 +176,7 @@ def _add_judge_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="NAME",
         help="v0.6.0: environment variable holding the judge's API key (default: the provider's own "
-        "variable, and only at the provider's own address). The key itself is never stored.",
+        "variable, at the provider's own address or on this computer). The key itself is never stored.",
     )
     parser.add_argument(
         "--pass-mark",
@@ -1011,8 +1011,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     judge_parser.add_argument(
         "--api-key-env", type=str, default=None,
-        help="Environment variable that holds the judge's API key (default: the provider's own variable, and only "
-        "at the provider's own address).",
+        help="Environment variable that holds the judge's API key (default: the provider's own variable, "
+        "at the provider's own address or on this computer).",
     )
     criteria_group = judge_parser.add_mutually_exclusive_group()
     criteria_group.add_argument("--criteria", type=str, default=None, help="Text file with judging criteria (replaces the default).")
@@ -3332,19 +3332,6 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
     )
 
 
-#: Hosts for which a resumed run may fall back to the default key variable: this machine,
-#: and the API that the default variable is named after.
-_DEFAULT_KEY_VARIABLE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "api.openai.com"})
-_ANTHROPIC_DEFAULT_KEY_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "api.anthropic.com"})
-_GEMINI_DEFAULT_KEY_HOSTS = frozenset(
-    {"localhost", "127.0.0.1", "::1", "generativelanguage.googleapis.com"}
-)
-_DEFAULT_KEY_HOSTS_BY_PROVIDER = {
-    "anthropic": _ANTHROPIC_DEFAULT_KEY_HOSTS,
-    "gemini": _GEMINI_DEFAULT_KEY_HOSTS,
-}
-
-
 class _ResumeKeyVariableError(ConfigurationError):
     """`runs resume` cannot tell which environment variable holds the run's API key."""
 
@@ -3363,13 +3350,12 @@ def _resume_key_variable(info: dict[str, Any], key_env_name: str | None) -> str 
     default_var = _default_api_key_env(provider_key)
     if default_var is None:
         return None
-    default_hosts = _DEFAULT_KEY_HOSTS_BY_PROVIDER.get(provider_key, _DEFAULT_KEY_VARIABLE_HOSTS)
     if key_env_name is not None:
         return key_env_name
     endpoint = (info.get("generation_configuration") or {}).get("endpoint")
-    host = urlparse(str(endpoint)).hostname if endpoint else None
-    if host is None or host.lower() in default_hosts:
+    if key_variable_for(provider_key, endpoint) is not None:
         return None
+    host = urlparse(str(endpoint)).hostname
     raise _ResumeKeyVariableError(
         f"this run used the remote endpoint host '{host}', and the name of its API key variable "
         "is not stored with a run. Pass --api-key-env NAME (for example --api-key-env "
