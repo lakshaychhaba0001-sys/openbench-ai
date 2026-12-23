@@ -15,7 +15,7 @@ import json
 import os
 import unicodedata
 from collections import deque
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -78,7 +78,9 @@ class AnswerFile:
         self.entries: dict[str, tuple[str | None, str]] = {}
         #: What the user wrote about the whole set. ``None`` until they were asked.
         self.note: str | None = None
-        #: The run made from this file last: ``run_id``, ``tasks_checksum`` and ``scoring``.
+        #: The run made from this file last: ``run_id``, ``content``
+        #: (:meth:`fingerprint`), ``tasks_checksum`` and ``scoring`` (what two runs need to have in
+        #: common to be compared).
         self.stored: dict[str, Any] | None = None
         self._on_disk: str | None = None
 
@@ -161,7 +163,21 @@ class AnswerFile:
             model_version=self.model_version,
             responses=[ResponseItem(id=rid, response=answer) for rid, answer in answers if answer is not None],
             source_path=str(self.path),
+            # The same place where imported files say what they are.
+            inference_config={"import": {"method": "paste", **({"note": self.note} if self.note else {})}},
         )
+
+    def fingerprint(self, dataset: Dataset, scoring: Mapping[str, Any]) -> str:
+        """A checksum of everything a run made from this file would hold."""
+        answers = self.response_set(dataset)
+        content = {
+            "tasks": dataset.checksum,
+            "model": [answers.model_name, answers.model_version],
+            "answers": [item.to_dict() for item in answers.responses],
+            "import": answers.inference_config,
+            "scoring": scoring,
+        }
+        return _digest(json.dumps(content, sort_keys=True, ensure_ascii=True))
 
 
 def files_beside(file: AnswerFile) -> list[AnswerFile]:

@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
+from openbench.answer_import import answer_evaluator, store_answers
 from openbench.cli import main
 from openbench.dataset import DatasetLoader
 from openbench.evaluator import EvaluationConfig, ModelResponseSet, ResponseItem, ResponseLoader
 from openbench.exceptions import ConfigurationError
 from openbench.experiments import ExperimentManager
-from openbench.imported import make_evaluator, store_imported_answers
 from openbench.paired import ComparisonArm
 from openbench.paste import AnswerFile, PasteSession
 from openbench.spend import NOT_MEASURED, arm_spend
@@ -84,7 +84,7 @@ def test_pasted_answers_become_a_run(tasks, paste) -> None:
     assert f"Stored as {run_id}: 3 of 3 tasks answered. Cost and time: not measured." in output
     assert run["execution_origin"] == "manually_imported"
     assert run["aggregate_scores"] == {"accuracy": pytest.approx(2 / 3)}
-    assert run["execution_configuration"]["user_note"] == "about 10% of my weekly limit"
+    assert run["generation_configuration"] == {"import": {"method": "paste", "note": "about 10% of my weekly limit"}}
     assert (run["status"], run["is_mock_provider"]) == ("completed", False)
     assert run["model_version"].startswith("pasted 20")
     assert saved() == {"one": "It is 11.", "three": several_lines, "two": "7"}
@@ -179,6 +179,9 @@ def test_the_same_answers_are_stored_once(tasks, paste) -> None:
     assert len(runs()) == 1
     paste("", "--note", "a new remark")
     assert len(runs()) == 2
+    for run_id in runs():
+        assert main(["runs", "delete", run_id, "--yes"]) == 0
+    assert "Stored as run_" in paste("")
 
 
 def test_skipped_tasks_have_no_result(tasks, paste) -> None:
@@ -385,6 +388,9 @@ def test_people_can_mark_pasted_answers(checklist_tasks, paste, capsys) -> None:
 
 def test_a_judge_can_mark_pasted_answers_later(checklist_tasks, paste, monkeypatch, capsys) -> None:
     calls: list[str] = []
+    Path("prices.json").write_text(
+        json.dumps({"judge-x": {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}}), encoding="utf-8"
+    )
 
     class Judge(BaseModelAdapter):
         provider_name = "fake_judge"
@@ -403,10 +409,11 @@ def test_a_judge_can_mark_pasted_answers_later(checklist_tasks, paste, monkeypat
     paste("", *judge, code=1)  # nothing to paste, and the judge fails
     assert len(runs()) == 1 and len(saved()) == 3
     Judge.broken = False
-    output = paste("", *judge)
+    output = paste("", *judge, "--pricing-file", "prices.json")
+    assert "up to 3 call(s) with fake_judge/judge-x, at most about" in output
     assert asked(output) == [] and len(runs()) == 2
     count = len(calls)
-    assert "already stored" in paste("", *judge) and len(calls) == count
+    assert "already stored" in paste("", *judge, "--pricing-file", "prices.json") and len(calls) == count
     output = paste(answers("No", "No", "Sorry 4"), model="Model B")
     assert "Model A was scored in another way" in output
     output = paste("", *judge, model="Model B")
@@ -424,13 +431,12 @@ def test_imported_answers_with_tokens_keep_their_cost(tasks) -> None:
     """For importers: only what nobody measured is called "not measured"."""
     dataset = DatasetLoader.load(tasks)
     manager = ExperimentManager(experiments_root="experiments")
-    evaluator = make_evaluator(EvaluationConfig(metric_names=["accuracy"]))
+    evaluator = answer_evaluator(dataset, EvaluationConfig(metric_names=["accuracy"]))
 
     def note(**measured) -> str:
         items = [ResponseItem(id=r.id, response="11", **measured) for r in dataset.records]
         responses = ModelResponseSet(model_name="m", model_version="1", responses=items)
-        run_id, is_new, _ = store_imported_answers(manager, dataset, responses, evaluator, {"tool": "invented"})
-        assert is_new and store_imported_answers(manager, dataset, responses, evaluator, {"tool": "invented"})[:2] == (run_id, False)
+        run_id = store_answers(manager, dataset, responses, evaluator.evaluate(dataset, responses)).run_id
         return arm_spend(ComparisonArm.from_experiments(manager, run_id), manager, metric="accuracy")["cost_note"]
 
     assert note() == NOT_MEASURED

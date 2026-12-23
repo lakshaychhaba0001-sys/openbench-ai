@@ -97,7 +97,9 @@ openbench paste --tasks my_tasks/ --model-name "Model A" --judge-model ollama=JU
 ```
 
 You can add the judge later. Run the command again for each model with `--judge-model`: your answers
-are already there, so it only marks them. If the judge fails, nothing is lost.
+are already there, so it only marks them. If the judge fails, nothing is lost. If only some of its
+requests failed, delete that run with `openbench runs delete` and run the command again. It then asks
+the judge only about the answers whose requests failed.
 
 **By hand.** [`openbench review`](checking_the_judge.md) shows you the answers without the names of
 the models and gives you a sheet to fill in. Its report says how many of the tasks each model solved.

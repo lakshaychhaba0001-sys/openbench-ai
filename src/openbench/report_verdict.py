@@ -118,10 +118,11 @@ def _warning(code: str, message: str) -> dict[str, str]:
 
 
 def _user_notes(arms: Sequence[ComparisonArm]) -> dict[str, str]:
-    """What the user wrote about answers they pasted in, by arm."""
+    """What the user wrote about answers they pasted in, by run or group ID."""
     found = {}
     for arm in arms:
-        texts = [(run.get("execution_configuration") or {}).get("user_note") for run in arm.run_records]
+        sources = [ev.inference_config.get("import") for ev in arm.evaluations]
+        texts = [source.get("note") for source in sources if isinstance(source, dict)]
         texts = [text for text in dict.fromkeys(texts) if isinstance(text, str) and text.strip()]
         if texts:
             found[arm.arm_id] = "; ".join(texts)

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from openbench.dataset import Dataset
     from openbench.evaluator import EvaluationConfig
     from openbench.metrics import BaseMetric
+    from openbench.metrics.base import JudgeCallPlan
     from openbench.paste import AnswerFile
 
 NAME = "paste"
@@ -51,7 +52,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--redo", nargs="+", default=[], metavar="TASK",
                         help="v0.6.0: Ask for these tasks again, for example after a wrong paste.")
     parser.add_argument("--note", default=None, metavar="TEXT",
-                        help="v0.6.0: A remark about what this took, such as \"about 10%% of my weekly limit\". "
+                        help="v0.6.0: A remark about what this took, such as \"a tenth of my weekly limit\". "
                              "Reports show it as your own words. Without it you are asked once at the end.")
     parser.add_argument("--end-line", default=None, metavar="TEXT",
                         help="v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line.")
@@ -67,9 +68,9 @@ def register(subparsers: Any) -> None:
 
 
 def handle(args: argparse.Namespace) -> int:
+    from openbench.answer_import import answer_evaluator, judge_calls, store_answers
     from openbench.dataset import DatasetLoader
     from openbench.experiments import ExperimentManager
-    from openbench.imported import make_evaluator, store_imported_answers
     from openbench.judging import JudgeOptionError
     from openbench.paste import END_LINE, PasteSession, files_beside, prompts_differ
 
@@ -88,8 +89,7 @@ def handle(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     # Anything that would stop the scoring has to stop here, before someone pastes for an hour.
-    evaluator = make_evaluator(config)
-    evaluator.check_dataset(dataset)
+    evaluator = answer_evaluator(dataset, config)
 
     records = dataset.records
     changed = prompts_differ(file, records)
@@ -121,22 +121,40 @@ def handle(args: argparse.Namespace) -> int:
         print("Every task was skipped, so there is nothing to store. Use --redo with the names of tasks to answer them.")
         return 1
     print()
-    if config is not None and args.judge_model:
-        print("The judge model marks the answers now. If this fails, they stay saved: run the same command again.")
-    run_id, is_new, warnings = store_imported_answers(
-        ExperimentManager(experiments_root=args.experiments_dir), dataset, answers, evaluator,
-        {"answers_from": "pasted by hand", **({"user_note": file.note} if file.note else {})},
-    )
-    for warning in warnings:
-        print(f"Warning: {warning}", file=sys.stderr)
-    file.stored = {"run_id": run_id, "tasks_checksum": dataset.checksum, "scoring": _scoring_key(evaluator.config)}
-    file.save()
+    manager = ExperimentManager(experiments_root=args.experiments_dir)
+    content = file.fingerprint(dataset, evaluator.config.to_dict())
+    before = file.stored or {}
+    # The same answers scored in the same way are stored once, so that no judge is paid twice.
+    is_new = before.get("content") != content or not (manager.root / str(before.get("run_id")) / "config.json").exists()
+    if is_new:
+        for plan in judge_calls(evaluator, dataset, [answers]):
+            print(f"The judge marks the answers now: up to {plan.calls} call(s) with {plan.judge}{_price(plan)}. "
+                  "If this fails, your answers stay saved. Run the same command again.")
+        result = evaluator.evaluate(dataset, answers)
+        for warning in result.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+        file.stored = {
+            "run_id": store_answers(manager, dataset, answers, result).run_id, "content": content,
+            "tasks_checksum": dataset.checksum, "scoring": _scoring_key(evaluator.config),
+        }
+        file.save()
+    assert file.stored is not None
+    run_id = file.stored["run_id"]
     skipped = len(records) - len(answers.responses)
     print(f"{'Stored' if is_new else 'Nothing changed. These answers are already stored'} as {run_id}: "
           f"{len(answers.responses)} of {len(records)} tasks answered{f', {skipped} skipped' if skipped else ''}. "
           "Cost and time: not measured.")
     print(_next_step(args, file, others, evaluator.metrics))
     return 0
+
+
+def _price(plan: JudgeCallPlan) -> str:
+    from openbench.judging import judge_cost
+    from openbench.performance import format_cost_amount
+
+    if plan.pricing is None:
+        return ""
+    return f", at most about {format_cost_amount(judge_cost(plan))} {plan.pricing.currency} at your prices"
 
 
 class _UsageError(ValueError):
