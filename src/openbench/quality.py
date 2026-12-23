@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from openbench.checklist import ChecklistError, parse_checklist
+from openbench.exceptions import DatasetValidationError
 from openbench.lineage import canonical_record_sha256
 
 AUDIT_SCHEMA_VERSION = "0.4.0"
@@ -284,6 +285,8 @@ class DatasetAuditor:
 
     def _parse(self, target: Path) -> tuple[list[_RawRecord], list[AuditFinding], dict[str, Any]]:
         files, is_dir = self._files(target)
+        if is_dir and not files:
+            return self._parse_task_folder(target)
         records: list[_RawRecord] = []
         findings: list[AuditFinding] = []
         file_info = []
@@ -319,6 +322,21 @@ class DatasetAuditor:
                     findings.append(AuditFinding("DQ012", "error", f"{path.name}:{line_no}: 'metadata' must be an object.", record_ids=(rid.strip(),), details={"file": str(path), "line": line_no}, remediation="Make metadata a JSON object."))
                 records.append(_RawRecord(str(path), line_no, payload, rid.strip(), parent))
         return records, findings, {"files": file_info}
+
+    def _parse_task_folder(self, target: Path) -> tuple[list[_RawRecord], list[AuditFinding], dict[str, Any]]:
+        """Read a folder of text files as the loader does (v0.6.0). A folder with none has no records."""
+        from openbench.taskfolder import load_task_folder, task_folder_files
+
+        try:
+            paths = task_folder_files(target)
+            dataset = load_task_folder(target) if paths else None
+        except DatasetValidationError as exc:
+            return [], [AuditFinding("DQ012", "error", f"The task folder does not load: {exc}.", details={"file": exc.file_path, "line": exc.line_number}, remediation="Fix the file; docs/task_folders.md describes the format.")], {"files": []}
+        records = [
+            _RawRecord(str(r.source_file), 1, r.to_dict(), r.id, None) for r in (dataset.records if dataset else [])
+        ]
+        file_info = [{"path": str(p), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in paths]
+        return records, [], {"files": file_info}
 
     # -- checks -------------------------------------------------------------
 
@@ -597,19 +615,21 @@ class DatasetAuditor:
         return out
 
     def _check_metric_config(self, records: list[_RawRecord]) -> list[AuditFinding]:
-        from openbench.metrics import METRIC_REGISTRY, create_metric
+        from openbench.metrics import METRIC_REGISTRY, create_metric, inherited_metric_options
 
         out = []
+        inherited = inherited_metric_options(self.metrics, self.metric_options)
+        used = set(self.metrics) | {METRIC_REGISTRY[name.strip().lower()].options_from for name in inherited}
         for name in self.metrics:
             key = name.strip().lower()
             if key not in METRIC_REGISTRY:
                 out.append(AuditFinding("DQ008", "error", f"Unknown metric '{name}'.", details={"metric": name, "available": sorted({c.name for c in METRIC_REGISTRY.values()})}, remediation="Use a registered metric name."))
                 continue
             try:
-                create_metric(key, **self.metric_options.get(name, {}))
+                create_metric(key, **(inherited.get(name) or self.metric_options.get(name, {})))
             except Exception as exc:  # noqa: BLE001 - any construction failure is a config error
                 out.append(AuditFinding("DQ008", "error", f"Invalid options for metric '{name}': {type(exc).__name__}.", details={"metric": name, "error": str(exc)[:200]}, remediation="Fix the metric options."))
-        for opt_name in sorted(set(self.metric_options) - set(self.metrics)):
+        for opt_name in sorted(set(self.metric_options) - used):
             out.append(AuditFinding("DQ008", "error", f"Options given for metric '{opt_name}', which is not requested.", details={"metric": opt_name}, remediation="Remove the options or request the metric."))
         for r in records:
             meta = r.payload.get("metadata")

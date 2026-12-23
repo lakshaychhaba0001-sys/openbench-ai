@@ -338,6 +338,17 @@ class Dataset:
             version=self.version,
         )
 
+    def head(self, n: int) -> Dataset:
+        """Return a new Dataset with the first ``n`` records in order, or all of them if fewer (v0.6.0)."""
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ValueError(f"n must be an integer >= 1, got {n!r}")
+        return Dataset(
+            name=self.name,
+            records=self.records[:n],
+            source_path=self.source_path,
+            version=self.version,
+        )
+
     def summary(self) -> dict[str, Any]:
         """Return summary statistics for the dataset."""
         category_counts: dict[str, int] = {}
@@ -380,7 +391,7 @@ class DatasetLoader:
         languages: list[str] | None = None,
         ids: list[str] | None = None,
     ) -> Dataset:
-        """Load a dataset from a JSONL file, a directory of JSONL files, or a plugin source.
+        """Load a dataset from a JSONL file, a directory of JSONL files, a task folder, or a plugin source.
 
         v0.5.0: ``plugin:<name>[:<argument>]`` loads a dataset from an installed dataset plugin.
         """
@@ -487,7 +498,10 @@ class DatasetLoader:
 
     @staticmethod
     def load_directory(dir_path: str | Path, dataset_name: str | None = None) -> Dataset:
-        """Load and combine all `.jsonl` files in a directory tree."""
+        """Load and combine all `.jsonl` files in a directory tree.
+
+        v0.6.0: a directory without any is read as a task folder (see `openbench.taskfolder`).
+        """
         target = Path(dir_path)
         if not target.exists():
             raise FileNotFoundError(f"Dataset directory does not exist: {target}")
@@ -499,10 +513,9 @@ class DatasetLoader:
 
         jsonl_files = sorted(target.rglob("*.jsonl"))
         if not jsonl_files:
-            raise EmptyDatasetError(
-                f"No .jsonl dataset files found in directory: {target}",
-                file_path=target,
-            )
+            from openbench.taskfolder import load_task_folder
+
+            return load_task_folder(target, dataset_name=dataset_name)
 
         combined_records: list[DatasetRecord] = []
         seen_ids: dict[str, tuple[str, int | None]] = {}
