@@ -435,3 +435,19 @@ def test_a_gap_is_still_needed_when_everything_is_stored():
     with pytest.raises(ConfigurationError):
         plan_pick(DatasetLoader.load("my_tasks"), [PickModel(Fake("good"))], EvaluationConfig(["accuracy"]),
                   metric="accuracy", reuse_from=ExperimentManager())
+
+
+def test_pasted_answers_have_no_day_and_no_price(capsys):
+    folder()
+    for name, answer in (("Model A", "Paris"), ("Model B", "Rome")):
+        rows = "\n".join(f"t{i},{answer}" for i in range(8))
+        Path("answers.csv").write_text(f"id,answer\n{rows}\n", encoding="utf-8")
+        assert main(["import-answers", "answers.csv", "--format", "csv", "--tasks", "my_tasks", "--model-name", name]) == 0
+    capsys.readouterr()
+    runs = [run.run_id for run in stored()]
+    words = ["verdict", "--runs", *runs, "--gap", "0.2", "--metric", "accuracy", "--resamples", "100", "--format", "json"]
+    for more in ([], ["--pricing-file", prices()]):
+        assert main([*words, *more]) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert "answered_on" not in report and "repriced" not in report
+        assert "answers_from_different_days" not in {warning["code"] for warning in report["warnings"]}
