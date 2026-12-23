@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from openbench import __version__
+from openbench import __version__, commands
 from openbench.adapters import (
     DEFAULT_ANTHROPIC_API_KEY_ENV,
     DEFAULT_ANTHROPIC_ENDPOINT,
@@ -1491,6 +1491,9 @@ def build_parser() -> argparse.ArgumentParser:
         ".html or .htm). Stdout and filenames without a recognized extension default to JSON. "
         "v0.6.0: HTML writes a self-contained, unblinded report.",
     )
+
+    # v0.6.0: commands with a file of their own in openbench/commands/
+    commands.register_all(subparsers)
 
     return parser
 
@@ -4381,6 +4384,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _handle_analyze(args)
         if args.command == "preferences":
             return _handle_preferences(args)
+        command = commands.find(args.command)
+        if command is not None:
+            return command.handle(args)
     except BrokenPipeError:
         # v0.4.0: output piped into a command that closed early (e.g. `| head`); exit quietly.
         return _exit_quietly_after_closed_stdout()

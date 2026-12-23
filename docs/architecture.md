@@ -82,6 +82,7 @@ Changes to existing modules:
 | `openbench/html_report.py` | Self-contained HTML reports. |
 | `openbench/serve.py` | Read-only local dashboard (`openbench serve`). |
 | `openbench/reporting_v050.py` | JSON, Markdown and CSV renderers for rankings, plans and judge results. |
+| `openbench/commands/` | v0.6.0: one file per new command, found automatically, so adding a command doesn't change `cli.py`. |
 
 Changes to existing modules:
 
