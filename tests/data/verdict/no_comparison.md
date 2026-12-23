@@ -18,9 +18,7 @@
 
 ## How the judge was checked
 
-Judge: example/judge-1.
-
-This judge hasn't been checked against people.
+Judge: example/judge-1. This judge hasn't been checked against people.
 
 ## Warnings
 

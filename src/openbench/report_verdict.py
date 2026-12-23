@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, collect_item_scores
+from openbench.judge_check import FEW_TASKS
 from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.spend import arm_spend
@@ -297,9 +298,10 @@ def _in_doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -
     """Whether people's marks no longer support what the verdict says about some pair.
 
     That is so when they put another model ahead, when a "better" could be chance after the
-    correction, or when a pair that isn't "better" shows a lead that chance doesn't explain.
+    correction, or when a pair that isn't "better" shows a lead that chance doesn't explain. With
+    very few marked tasks nobody can say, and the judge section warns about that instead.
     """
-    if not corrected:
+    if not corrected or corrected["tasks_marked"] < FEW_TASKS:
         return False
     after = {(q["a"], q["b"]): q for q in corrected["pairs"]}
     for pair in payload["pairs"]:
@@ -474,9 +476,11 @@ def _more_blocks(p: Mapping[str, Any]) -> list[Block]:
     # One more task means that the plan is already met; the verdict says so in its own words.
     if not more or more["about"] <= 1:
         return []
-    aim = {
-        "tie": "confirming a tie between models that do equally well",
-        "difference": "finding a difference as large as the gap",
+    aim, chance = {
+        "tie": ("confirming a tie between models that do equally well",
+                "Such a test then gives an answer about 4 times out of 5."),
+        "difference": ("finding a difference as large as the gap",
+                       "If the real difference is that large, such a test then finds it about 4 times out of 5."),
     }[more["for"]]
     limit = ["A tie can only be confirmed with up to "
              f"{BINARY_EXACT_MAX_N} tasks, so with this gap it is out of reach. A wider gap needs fewer tasks."]
@@ -486,7 +490,7 @@ def _more_blocks(p: Mapping[str, Any]) -> list[Block]:
             f"Tasks so far: {p['tasks_compared']:,}. More tasks needed: roughly {more['about']:,}.",
             f"What needs that many: {aim}, with a gap of {_points(p['gap'])}.",
             f"This assumes that the models keep disagreeing on about {_percent(more['assumes_disagreement'])} of "
-            "tasks. Such a test then gives an answer about 4 times out of 5.",
+            f"tasks. {chance}",
             "Add them in one go. Testing again after every few tasks finds a better model by luck too often.",
             *(limit if any(w["code"] == "tie_out_of_reach" for w in p["warnings"]) else []),
         ]),
@@ -579,11 +583,15 @@ def _judge_details(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block
 
 def _corrected_rows(corrected: Mapping[str, Any], names: Mapping[str, str]) -> list[list[str]]:
     rates = {m["arm_id"]: m for m in corrected["models"]}
+
+    def interval(row: Mapping[str, Any]) -> str:
+        if row["interval"] is None:
+            return "n/a"
+        text = " to ".join(_percent(v) for v in row["interval"])
+        return "too few marked tasks" if corrected["tasks_marked"] < FEW_TASKS else text
+
     return [
-        [
-            names[a], _percent(rates[a]["judge_rate"]), _percent(rates[a]["corrected_rate"]),
-            "n/a" if rates[a]["interval"] is None else " to ".join(_percent(v) for v in rates[a]["interval"]),
-        ]
+        [names[a], _percent(rates[a]["judge_rate"]), _percent(rates[a]["corrected_rate"]), interval(rates[a])]
         for a in names
     ]
 

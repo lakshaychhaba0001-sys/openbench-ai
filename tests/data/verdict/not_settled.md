@@ -1,6 +1,6 @@
 # Model verdict
 
-**Not settled yet.** Model model-b solved 3 more of 20 tasks, which could still be luck. Roughly 220 more tasks would be needed to settle a gap of 10 points. This is about these tasks. Other tasks can come out differently.
+**Not settled yet.** model-b solved 3 more of 20 tasks, which could still be luck. Roughly 220 more tasks would be needed to settle a gap of 10 points. This is about these tasks. Other tasks can come out differently.
 
 20 tasks compared, scored by checklist_solved. The gap that matters was set to 10 points.
 
@@ -40,9 +40,7 @@ model-a most often missed: Gives the time as 5 to 7 working days (4 of the 6 tas
 
 ## How the judge was checked
 
-Judge: example/judge-1.
-
-This judge hasn't been checked against people.
+Judge: example/judge-1. This judge hasn't been checked against people.
 
 ## Warnings
 
@@ -52,11 +50,11 @@ This judge hasn't been checked against people.
 
 ### The tests
 
-| A | B | Only A solved | Only B solved | B minus A, in points | 95% interval | p, difference | p, tie | Result |
+| A | B | Only A solved | Only B solved | B minus A, in points | 95% interval (approximate, not used for the result) | p, difference | p, tie | Result |
 |---|---|---|---|---|---|---|---|---|
 | model-a | model-b | 1 | 4 | +15 | -5 to +35 | 0.375 | 0.749 | not settled |
 
-Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is approximate, for one pair alone, and decides nothing.
+Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is for one pair alone, so it can point another way than the result.
 
 ### Where the numbers come from
 

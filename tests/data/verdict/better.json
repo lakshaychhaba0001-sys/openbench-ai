@@ -2,9 +2,9 @@
   "schema_version": "0.6.0",
   "analysis": "verdict",
   "outcome": "better",
-  "headline": "Model model-b solved more of these tasks.",
+  "headline": "model-b solved more of these tasks.",
   "sentences": [
-    "Model model-b solved more of these tasks: 48 of 60, against 33 for model model-a.",
+    "model-b solved more of these tasks: 48 of 60, against 33 for model-a.",
     "That is more than luck would explain.",
     "This is about these tasks. Other tasks can come out differently."
   ],
@@ -466,27 +466,27 @@
       "analysis": "judge_check",
       "tasks": 50,
       "points": 400,
-      "people_yes_share": 0.66125,
+      "people_yes_share": 0.66875,
       "judge_with_person": {
         "agreement": 0.98875,
         "interval": [
           0.97875,
           0.99625
         ],
-        "kappa": 0.9747075432437946,
+        "kappa": 0.9744141586080639,
         "points": 400,
         "by_person": [
           {
             "reviewer_id": "lc",
             "points": 400,
             "agreement": 0.9925,
-            "kappa": 0.9830728431981043
+            "kappa": 0.9828728020095914
           },
           {
             "reviewer_id": "mk",
             "points": 400,
             "agreement": 0.985,
-            "kappa": 0.9663422432894847
+            "kappa": 0.9659555152065366
           }
         ]
       },
@@ -496,7 +496,7 @@
           0.9825,
           1.0
         ],
-        "kappa": 0.9832598627308745,
+        "kappa": 0.9830728431981044,
         "points": 400,
         "by_pair": [
           {
@@ -506,7 +506,7 @@
             ],
             "points": 400,
             "agreement": 0.9925,
-            "kappa": 0.9832598627308745
+            "kappa": 0.9830728431981043
           }
         ]
       },
@@ -518,13 +518,15 @@
           -0.015,
           0.005
         ],
-        "points": 400
+        "points": 400,
+        "tasks": 50
       },
       "by_model": {
         "run_a1": {
           "points": 200,
-          "judge_yes_share": 0.64,
-          "people_yes_share": 0.635,
+          "tasks": 50,
+          "judge_yes_share": 0.655,
+          "people_yes_share": 0.65,
           "judge_minus_people": 0.005,
           "interval": [
             0.0,
@@ -533,12 +535,13 @@
         },
         "run_b1": {
           "points": 200,
+          "tasks": 50,
           "judge_yes_share": 0.705,
           "people_yes_share": 0.6875,
           "judge_minus_people": 0.0175,
           "interval": [
             0.0025,
-            0.035
+            0.03506249999999966
           ]
         }
       },
@@ -551,7 +554,7 @@
       "must_pass": {
         "tasks": 50,
         "points": 100,
-        "people_yes_share": 0.05,
+        "people_yes_share": 0.06,
         "judge_with_person": {
           "agreement": 1.0,
           "interval": [
@@ -603,13 +606,15 @@
             0.0,
             0.0
           ],
-          "points": 100
+          "points": 100,
+          "tasks": 50
         },
         "by_model": {
           "run_a1": {
             "points": 50,
-            "judge_yes_share": 0.06,
-            "people_yes_share": 0.06,
+            "tasks": 50,
+            "judge_yes_share": 0.1,
+            "people_yes_share": 0.1,
             "judge_minus_people": 0.0,
             "interval": [
               0.0,
@@ -618,8 +623,9 @@
           },
           "run_b1": {
             "points": 50,
-            "judge_yes_share": 0.04,
-            "people_yes_share": 0.04,
+            "tasks": 50,
+            "judge_yes_share": 0.02,
+            "people_yes_share": 0.02,
             "judge_minus_people": 0.0,
             "interval": [
               0.0,
@@ -636,7 +642,7 @@
         "warnings": [
           {
             "code": "one_sided_marks",
-            "message": "People gave the same mark ('no') to 95.0% of the points, so agreement is high by chance alone. Look at kappa as well."
+            "message": "People gave the same mark ('no') to 94.0% of the points, so agreement is high by chance alone. Look at kappa as well."
           }
         ],
         "sentences": [
@@ -673,25 +679,25 @@
         {
           "arm_id": "run_a1",
           "judge_rate": 0.55,
-          "judge_rate_marked": 0.56,
-          "people_rate_marked": 0.56,
+          "judge_rate_marked": 0.52,
+          "people_rate_marked": 0.52,
           "correction": 0.0,
           "corrected_rate": 0.55,
           "interval": [
-            0.4166666666666667,
-            0.6666666666666666
+            0.43333333333333335,
+            0.6833333333333333
           ],
           "tasks_with_a_difference": 0
         },
         {
           "arm_id": "run_b1",
           "judge_rate": 0.8,
-          "judge_rate_marked": 0.8,
-          "people_rate_marked": 0.74,
+          "judge_rate_marked": 0.82,
+          "people_rate_marked": 0.76,
           "correction": -0.06,
           "corrected_rate": 0.74,
           "interval": [
-            0.6233333333333333,
+            0.62,
             0.8466666666666667
           ],
           "tasks_with_a_difference": 3
@@ -704,8 +710,8 @@
           "judge_difference": 0.25,
           "corrected_difference": 0.18999999999999995,
           "interval": [
-            0.046666666666666634,
-            0.33333333333333337
+            0.056666666666666754,
+            0.3233333333333334
           ],
           "ahead_by_judge": "run_b1",
           "ahead_corrected": "run_b1",
@@ -732,9 +738,9 @@
       "resamples": 2000,
       "analysis_seed": 0,
       "sentences": [
-        "model-a: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 41.7% to 66.7%).",
-        "model-b: 80.0% solved by the judge's marks, 74.0% after the correction (95% interval 62.3% to 84.7%).",
-        "After the correction, model-b is 19.0 percentage points ahead of model-a (95% interval +4.7 to +33.3). That is more than chance would easily explain."
+        "model-a: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 43.3% to 68.3%).",
+        "model-b: 80.0% solved by the judge's marks, 74.0% after the correction (95% interval 62.0% to 84.7%).",
+        "After the correction, model-b is 19.0 percentage points ahead of model-a (95% interval +5.7 to +32.3). That is more than chance would easily explain."
       ],
       "warnings": [
         {

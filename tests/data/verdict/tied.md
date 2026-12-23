@@ -1,6 +1,6 @@
 # Model verdict
 
-**Models model-b and model-a are tied on these tasks: the difference is smaller than the 10 points you chose.** Model model-a costs less, so it is the sensible choice. This is about these tasks. Other tasks can come out differently.
+**model-b and model-a are tied on these tasks: the difference is smaller than the 10 points you chose.** model-a costs less, so it is the sensible choice. This is about these tasks. Other tasks can come out differently.
 
 200 tasks compared, scored by checklist_solved. The gap that matters was set to 10 points.
 
@@ -40,19 +40,17 @@ model-a most often missed: Gives the time as 5 to 7 working days (34 of the 56 t
 
 ## How the judge was checked
 
-Judge: example/judge-1.
-
-This judge hasn't been checked against people.
+Judge: example/judge-1. This judge hasn't been checked against people.
 
 ## Details for checking
 
 ### The tests
 
-| A | B | Only A solved | Only B solved | B minus A, in points | 95% interval | p, difference | p, tie | Result |
+| A | B | Only A solved | Only B solved | B minus A, in points | 95% interval (approximate, not used for the result) | p, difference | p, tie | Result |
 |---|---|---|---|---|---|---|---|---|
 | model-a | model-b | 14 | 17 | +1.5 | -4 to +7 | 0.72 | 0.00286 | tied |
 
-Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is approximate, for one pair alone, and decides nothing.
+Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is for one pair alone, so it can point another way than the result.
 
 ### Where the numbers come from
 

@@ -1,6 +1,6 @@
 # Model verdict
 
-**Model model-b solved more of these tasks: 48 of 60, against 33 for model model-a.** That is more than luck would explain. This is about these tasks. Other tasks can come out differently.
+**model-b solved more of these tasks: 48 of 60, against 33 for model-a.** That is more than luck would explain. This is about these tasks. Other tasks can come out differently.
 
 60 tasks compared, scored by checklist_solved. The gap that matters was set to 10 points.
 
@@ -40,26 +40,24 @@ model-a most often missed: Gives the time as 5 to 7 working days (16 of the 27 t
 
 ## How the judge was checked
 
-Judge: example/judge-1.
-
-The judge gave the same mark as a person 98.9% of the time (400 checklist points). Two people gave the same mark 99.2% of the time (400 checklist points).
+Judge: example/judge-1. The judge gave the same mark as a person 98.9% of the time (400 checklist points). Two people gave the same mark 99.2% of the time (400 checklist points).
 
 People marked 50 of 60 tasks. Their marks correct the judge's solved rates:
 
 | Model | Solved, by the judge | Solved, corrected | 95% interval |
 |---|---|---|---|
-| model-b | 80% | 74% | 62.3% to 84.7% |
-| model-a | 55% | 55% | 41.7% to 66.7% |
+| model-b | 80% | 74% | 62% to 84.7% |
+| model-a | 55% | 55% | 43.3% to 68.3% |
 
 ## Details for checking
 
 ### The tests
 
-| A | B | Only A solved | Only B solved | B minus A, in points | 95% interval | p, difference | p, tie | Result |
+| A | B | Only A solved | Only B solved | B minus A, in points | 95% interval (approximate, not used for the result) | p, difference | p, tie | Result |
 |---|---|---|---|---|---|---|---|---|
 | model-a | model-b | 4 | 19 | +25 | +10 to +40 | 0.0026 | 0.979 | better |
 
-Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is approximate, for one pair alone, and decides nothing.
+Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of 10 points. Both are Holm-adjusted for the number of pairs and count at or below 0.05. The interval is for one pair alone, so it can point another way than the result.
 
 ### The judge check
 
@@ -69,9 +67,9 @@ Difference: exact paired (McNemar) test. Tie: exact equivalence test with the ga
 - For model-a, the judge said yes 0.5 percentage points more often than people did (95% interval 0.0 to +1.2). The direction isn't settled: it could be chance.
 - For model-b, the judge said yes 1.8 percentage points more often than people did (95% interval +0.2 to +3.5). That is more than chance would easily explain.
 - The judge is compared with single people, never with their majority. 'Yes' means that the reply does what the point says. Agreement shows how closely the judge follows these people on these tasks; it doesn't show who is right.
-- model-a: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 41.7% to 66.7%).
-- model-b: 80.0% solved by the judge's marks, 74.0% after the correction (95% interval 62.3% to 84.7%).
-- After the correction, model-b is 19.0 percentage points ahead of model-a (95% interval +4.7 to +33.3). That is more than chance would easily explain.
+- model-a: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 43.3% to 68.3%).
+- model-b: 80.0% solved by the judge's marks, 74.0% after the correction (95% interval 62.0% to 84.7%).
+- After the correction, model-b is 19.0 percentage points ahead of model-a (95% interval +5.7 to +32.3). That is more than chance would easily explain.
 - Corrected rate = the judge's rate on all tasks, plus the average of people minus judge on the marked tasks. Intervals are approximate, resample whole tasks and hold for one rate or one difference at a time (not adjusted for the number of pairs).
 - People and the judge gave model-a the same result on every marked task. The interval can't show the judge's mistakes then: it could still be wrong on up to about 5.8% of tasks.
 - People and the judge differ on only 3 marked task(s) for model-b, so its interval may be too narrow.

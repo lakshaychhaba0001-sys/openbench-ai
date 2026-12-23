@@ -2,10 +2,10 @@
   "schema_version": "0.6.0",
   "analysis": "verdict",
   "outcome": "tied",
-  "headline": "Models model-b and model-a are tied on these tasks.",
+  "headline": "model-b and model-a are tied on these tasks.",
   "sentences": [
-    "Models model-b and model-a are tied on these tasks: the difference is smaller than the 10 points you chose.",
-    "Model model-a costs less, so it is the sensible choice.",
+    "model-b and model-a are tied on these tasks: the difference is smaller than the 10 points you chose.",
+    "model-a costs less, so it is the sensible choice.",
     "This is about these tasks. Other tasks can come out differently."
   ],
   "metric": "checklist_solved",

@@ -344,7 +344,7 @@ def _changed(review: Path, tmp_path, change) -> Path:
 def test_corrected_rates_stand_beside_the_plain_ones(sixty):
     payload = report(*sixty[:2], review=sixty[2])
     page = render_verdict(payload, "markdown")
-    assert "| model-b | 80% | 74% | 62.3% to 84.7% |" in page
+    assert "| model-b | 80% | 74% | 62% to 84.7% |" in page
     assert "model-b is 19.0 percentage points ahead of model-a" in page  # names, not run IDs
     assert JUDGE_NOT_CHECKED not in page
     assert "review_from_other_results" not in codes(payload)
@@ -366,7 +366,19 @@ def test_marks_that_put_the_result_in_doubt_are_said_at_the_top(sixty, tmp_path,
 def test_a_lead_that_only_people_see_is_doubt_too(interval, doubt):
     row = {"a": "run_a1", "b": "run_b1", "order_changed": False, "interval": interval}
     verdict = {"pairs": [{"a": "run_a1", "b": "run_b1", "result": "tied"}]}
-    assert _in_doubt({"pairs": [row]}, verdict) is doubt
+    assert _in_doubt({"tasks_marked": 50, "pairs": [row]}, verdict) is doubt
+    assert _in_doubt({"tasks_marked": 19, "pairs": [row]}, verdict) is False
+
+
+def test_below_20_marked_tasks_nothing_is_said_about_how_sure_it_is(sixty, tmp_path):
+    def few_marks(data):
+        data["corrected_rates"]["tasks_marked"] = 8
+        data["corrected_rates"]["pairs"][0].update(order_changed=True, interval=[-0.4, 0.1])
+
+    payload = report(*sixty[:2], review=_changed(sixty[2], tmp_path, few_marks))
+    page = render_verdict(payload, "markdown")
+    assert payload["review"]["in_doubt"] is False and IN_DOUBT not in page
+    assert "| model-b | 80% | 74% | too few marked tasks |" in judge_section(page)
 
 
 def judge_section(page: str) -> str:
@@ -476,7 +488,7 @@ def test_command_writes_the_format_of_the_file_name(few, tmp_path, capsys, suffi
     text = out.read_text(encoding="utf-8")
     assert text.startswith({"md": "# Model verdict", "json": "{", "html": "<!doctype html>"}[suffix])
     said = capsys.readouterr().out
-    assert "verdict." + suffix in said and "Not settled yet. Model model-b solved 3 more" in said
+    assert "verdict." + suffix in said and "Not settled yet. model-b solved 3 more" in said
 
 
 def test_command_prints_to_the_screen(few, capsys):
