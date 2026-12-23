@@ -48,10 +48,22 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
-from openbench.experiments import ExperimentManager
+from openbench.experiments import ExperimentManager, JudgeKeyVariableError
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
+from openbench.judging import (
+    CHECKLIST_METRICS,
+    CostCeiling,
+    JudgeOptionError,
+    has_judge_prices,
+    judge_metrics,
+    judge_options,
+    judge_plans,
+    require_judge_model,
+    with_judge,
+)
 from openbench.metrics import create_metric
+from openbench.metrics.base import JudgeCallPlan
 from openbench.performance import (
     PricingConfig,
     check_pricing_file_entries,
@@ -119,6 +131,40 @@ _DOCTOR_EXTRAS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 _OPENAI_COMPATIBLE_NAMES = frozenset({"openai_compatible", "openai", "openai-compatible"})
 #: Providers that accept --system-prompt / --system-prompt-file.
 _SYSTEM_PROMPT_PROVIDERS = _OPENAI_COMPATIBLE_NAMES | {"anthropic", "gemini"}
+
+
+def _add_judge_arguments(parser: argparse.ArgumentParser) -> None:
+    """The judge of llm_judge, checklist_solved and checklist, for `run` and `evaluate`."""
+    parser.add_argument(
+        "--judge-model",
+        type=str,
+        default=None,
+        metavar="[PROVIDER=]NAME",
+        help="v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. "
+        "The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME.",
+    )
+    parser.add_argument(
+        "--judge-endpoint",
+        type=str,
+        default=None,
+        metavar="URL",
+        help="v0.6.0: endpoint of the judge model (default: the provider's own).",
+    )
+    parser.add_argument(
+        "--judge-api-key-env",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="v0.6.0: environment variable holding the judge's API key (default: the provider's own "
+        "variable). The key itself is never stored.",
+    )
+    parser.add_argument(
+        "--pass-mark",
+        type=float,
+        default=None,
+        metavar="SHARE",
+        help="v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7).",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -215,7 +261,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--metrics",
         nargs="+",
         default=None,
-        help="Space-separated list of metrics to compute.",
+        help="Space-separated list of metrics to compute (default: exact_match accuracy keyword_coverage, "
+        "or checklist_solved checklist when every task has a checklist).",
+    )
+    _add_judge_arguments(eval_parser)
+    eval_parser.add_argument(
+        "--pricing-file",
+        type=str,
+        default=None,
+        help="v0.6.0: read the judge model's token prices from a JSON file keyed by model name, for the "
+        "estimate printed before the judge is called.",
     )
     eval_parser.add_argument(
         "--category",
@@ -515,8 +570,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--metrics",
         nargs="+",
         default=None,
-        help="Metrics to evaluate (default: exact_match accuracy keyword_coverage, or profile setting).",
+        help="Metrics to evaluate (default: exact_match accuracy keyword_coverage, or checklist_solved "
+        "checklist when every task has a checklist, or profile setting).",
     )
+    _add_judge_arguments(run_parser)
     run_parser.add_argument(
         "--concurrency",
         type=int,
@@ -601,15 +658,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--pricing-file",
         type=str,
         default=None,
-        help="v0.6.0: read token prices for the model from a JSON file keyed by model name; the "
-        "two cost flags override it, and it overrides performance.pricing.",
+        help="v0.6.0: read token prices for the model, and for a judge model, from a JSON file keyed by "
+        "model name; the two cost flags override it for the model, and it overrides the profile's prices.",
     )
     run_parser.add_argument(
         "--max-cost",
         type=float,
         default=None,
-        help="v0.6.0: refuse to start the run if the estimated cost ceiling exceeds this limit "
-        "(in the run's pricing currency); requires pricing.",
+        help="v0.6.0: refuse to start the run if the estimated cost ceiling of the model and its judge "
+        "together exceeds this limit (in the run's pricing currency); requires pricing.",
     )
     run_parser.add_argument(
         "--output",
@@ -636,8 +693,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="v0.6.0: load the dataset and print the planned request count (and llm_judge calls) without "
-        "calling the model or writing files.",
+        help="v0.6.0: load the dataset and print the planned requests, judge calls and cost ceiling without "
+        "calling a model or writing files.",
     )
     run_parser.add_argument(
         "--seed",
@@ -762,6 +819,14 @@ def build_parser() -> argparse.ArgumentParser:
         "The name is not stored with a run, so it is required only when the stored endpoint is neither "
         "local nor the provider's own API host "
         "(default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic).",
+    )
+    runs_resume_p.add_argument(
+        "--judge-api-key-env",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="v0.6.0: environment variable holding the API key of the run's judge model. The name is not "
+        "stored with a run, so it is required when the judge had a variable of its own and is not local.",
     )
 
     runs_compare_p = runs_subparsers.add_parser(
@@ -1706,6 +1771,15 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
     if getattr(args, "save_item_metadata", False):
         config.save_item_metadata = True
     dataset = DatasetLoader.load(dataset_path)
+    try:
+        config = _with_judge_arguments(
+            args, config, dataset, metrics_named=bool(args.metrics) or (profile is not None and profile.names_metrics)
+        )
+        if args.pricing_file is not None and not judge_metrics(config.metric_names):
+            raise JudgeOptionError("--pricing-file gives the judge's prices here, and no selected metric uses a judge.")
+    except JudgeOptionError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     response_sets = ResponseLoader.load_all(args.responses)
     evaluator = Evaluator(config=config)
     results = evaluator.evaluate_multiple(dataset, response_sets)
@@ -2219,7 +2293,29 @@ def _select_run_items(
     return selected, eval_cfg
 
 
-def _estimate_run_cost_ceiling(
+def _with_judge_arguments(
+    args: argparse.Namespace, config: EvaluationConfig, dataset: Dataset, *, metrics_named: bool
+) -> EvaluationConfig:
+    """Apply the judge options of `run` and `evaluate`, and choose the metrics if nobody named any."""
+    by_default = False
+    if not metrics_named:
+        items, _ = _select_run_items(dataset, config)
+        if len(items) and all(record.checklist for record in items):
+            config = replace(config, metric_names=list(CHECKLIST_METRICS))
+            by_default = True
+    config = with_judge(
+        config,
+        model=args.judge_model,
+        endpoint=args.judge_endpoint,
+        api_key_env=args.judge_api_key_env,
+        pass_mark=args.pass_mark,
+        pricing_file=args.pricing_file,
+    )
+    require_judge_model(config, chosen_by_default=by_default)
+    return config
+
+
+def _estimate_model_cost(
     dataset: Any,
     *,
     pricing: PricingConfig,
@@ -2227,9 +2323,8 @@ def _estimate_run_cost_ceiling(
     max_tokens: int,
     provider_name: str,
     prov_cfg: dict[str, Any],
-    judged: bool,
 ) -> tuple[dict[str, Any], str]:
-    """Compute the pre-run cost ceiling and explanatory note shared by --dry-run and --max-cost."""
+    """The most the model's own requests can cost, and how its prompt tokens were counted."""
     total_requests = len(dataset) * repeat_count
     prompt_tokens = (
         sum(estimate_local_tokens(record.prompt) for record in dataset) * repeat_count
@@ -2244,11 +2339,41 @@ def _estimate_run_cost_ceiling(
     if system_text:
         prompt_tokens += estimate_local_tokens(str(system_text)) * total_requests
         prompt_note += ", system prompt included"
-    completion_tokens = total_requests * max_tokens
-    if judged:
-        prompt_note += ", judge calls not included"
-    cost = pricing.estimate_cost(prompt_tokens, completion_tokens)
-    return cost, prompt_note
+    return pricing.estimate_cost(prompt_tokens, total_requests * max_tokens), prompt_note
+
+
+def _plan_run_judges(
+    config: EvaluationConfig, dataset: Dataset, *, max_tokens: int, repeat_count: int, dry_run: bool
+) -> list[JudgeCallPlan]:
+    """Check that the metrics can score the items, and return the judge calls the run would make.
+
+    A dry run doesn't create an ``llm_judge`` without prices, because it only counts its calls. So
+    it still works before that judge is set up, and says what is missing.
+    """
+    plans = []
+    if dry_run:
+        for name in judge_metrics(config.metric_names):
+            options = judge_options(config, name)
+            if name.strip().lower() in CHECKLIST_METRICS or any(
+                options.get(price) is not None for price in ("prompt_cost_per_1k_tokens", "completion_cost_per_1k_tokens")
+            ):
+                continue
+            items, _ = _select_run_items(dataset, config)
+            label = (
+                f"{options.get('provider', 'openai_compatible')}/{options['model']}"
+                if options.get("model")
+                else "metric_options.llm_judge.model is not set; a real run requires it"
+            )
+            plans.append(JudgeCallPlan(name.strip().lower(), label, len(items) * repeat_count, 0, 0, None))
+            config = replace(config, metric_names=[other for other in config.metric_names if other != name])
+        if not config.metric_names:
+            return plans
+    evaluator = Evaluator(config=config)
+    evaluator.check_dataset(dataset)
+    items, _ = _select_run_items(dataset, config)
+    return plans + judge_plans(
+        evaluator.metrics, items.records, max_response_tokens=max_tokens, repetitions=repeat_count
+    )
 
 
 def _handle_run(args: argparse.Namespace) -> int:
@@ -2459,79 +2584,97 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
         return 2
 
-    limit = getattr(args, "limit", None)
     dry_run = bool(getattr(args, "dry_run", False))
-    if dry_run or max_cost is not None:
-        eval_cfg = _build_run_eval_config(profile, args.metrics)
-        filtered_dataset, _ = _select_run_items(
-            DatasetLoader.load(dataset_path), eval_cfg, limit=limit
+    eval_cfg = _build_run_eval_config(profile, args.metrics)
+    if getattr(args, "save_item_metadata", False):
+        eval_cfg.save_item_metadata = True
+    dataset = DatasetLoader.load(dataset_path)
+    try:
+        eval_cfg = _with_judge_arguments(
+            args, eval_cfg, dataset, metrics_named=bool(args.metrics) or (profile is not None and profile.names_metrics)
         )
-        judged = any(name.strip().lower() == "llm_judge" for name in eval_cfg.metric_names)
+    except JudgeOptionError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    limit = getattr(args, "limit", None)
+    items, limited_cfg = _select_run_items(dataset, eval_cfg, limit=limit)
+    if limit is not None:
+        dataset, eval_cfg = items, limited_cfg
 
-        cost: dict[str, Any] | None = None
-        prompt_note = ""
+    ceiling = CostCeiling(None)
+    if dry_run or exec_cfg.pricing is not None or has_judge_prices(eval_cfg):
+        model_cost: dict[str, Any] | None = None
+        note = ""
         if exec_cfg.pricing is not None:
-            cost, prompt_note = _estimate_run_cost_ceiling(
-                filtered_dataset,
+            model_cost, note = _estimate_model_cost(
+                items,
                 pricing=exec_cfg.pricing,
                 repeat_count=repeat_count,
                 max_tokens=gen_cfg.max_tokens,
                 provider_name=str(provider_name),
                 prov_cfg=prov_cfg,
-                judged=judged,
+            )
+        ceiling = CostCeiling(
+            model_cost,
+            note,
+            _plan_run_judges(
+                eval_cfg, dataset, max_tokens=gen_cfg.max_tokens, repeat_count=repeat_count, dry_run=dry_run
+            ),
+        )
+
+    if max_cost is not None:
+        unpriced = [plan for plan in ceiling.not_counted if plan.pricing is None]
+        # A profile's llm_judge without prices could always run under a limit, so it still can.
+        if any(plan.metric != "llm_judge" or args.judge_model is not None for plan in unpriced):
+            print(
+                f"Error: --max-cost requires token prices for the judge too ({unpriced[0].judge}): an entry "
+                "in --pricing-file, or both prices in its metric_options.",
+                file=sys.stderr,
+            )
+            return 2
+        for plan in ceiling.not_counted:
+            reason = "it has no prices" if plan.pricing is None else f"its prices are in {plan.pricing.currency}"
+            print(
+                f"Note: --max-cost does not limit the judge of {plan.metric} (up to {plan.calls} call(s) "
+                f"with {plan.judge}), because {reason}.",
+                file=sys.stderr,
             )
 
-        if dry_run:
-            item_count = len(filtered_dataset)
-            total_requests = item_count * repeat_count
-            print("Dry run summary:")
-            print(f"Provider: {provider_name}")
-            print(f"Model: {model_name}")
-            print(f"Dataset: {dataset_path}")
-            print(f"Items: {item_count}")
-            print(f"Repetitions: {repeat_count}")
-            print(f"Total requests: {total_requests}")
-            if judged:
-                # llm_judge sends one call per response.
-                judge_calls = total_requests
-                options = eval_cfg.metric_options.get("llm_judge", {})
-                judge_model = options.get("model")
-                judge_label = (
-                    f"{options.get('provider', 'openai_compatible')}/{judge_model}"
-                    if judge_model
-                    else "metric_options.llm_judge.model is not set; a real run requires it"
-                )
-                print(f"Judge calls (llm_judge): up to {judge_calls} ({judge_label})")
-            if cost is not None:
-                print(
-                    f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
-                    f"{cost['currency']} ({prompt_note}; completions counted at max_tokens)"
-                )
-                if max_cost is not None:
-                    ceiling = float(cost["estimated_total_cost"])
-                    verdict = (
-                        "within limit (would pass)"
-                        if ceiling <= max_cost
-                        else "exceeds limit (would fail)"
-                    )
-                    print(
-                        f"Max cost check: {format_cost_amount(ceiling)} {cost['currency']} "
-                        f"vs --max-cost {format_cost_amount(max_cost)} {cost['currency']}: "
-                        f"{verdict}"
-                    )
-            print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
-            return 0
+    if dry_run:
+        print("Dry run summary:")
+        print(f"Provider: {provider_name}")
+        print(f"Model: {model_name}")
+        print(f"Dataset: {dataset_path}")
+        print(f"Items: {len(items)}")
+        print(f"Repetitions: {repeat_count}")
+        print(f"Total requests: {len(items) * repeat_count}")
+        for plan in ceiling.judges:
+            print(f"Judge calls ({plan.metric}): up to {plan.calls} ({plan.judge})")
+        for line in ceiling.lines():
+            print(line)
+        if max_cost is not None:
+            verdict = (
+                "within limit (would pass)" if ceiling.within(max_cost) else "exceeds limit (would fail)"
+            )
+            print(
+                f"Max cost check: {format_cost_amount(ceiling.total)} {ceiling.currency} "
+                f"vs --max-cost {format_cost_amount(max_cost)} {ceiling.currency}: "
+                f"{verdict}"
+            )
+        print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
+        return 0
 
-        if max_cost is not None and cost is not None:
-            ceiling = float(cost["estimated_total_cost"])
-            if ceiling > max_cost:
-                print(
-                    f"Error: estimated cost ceiling {format_cost_amount(ceiling)} {cost['currency']} "
-                    f"exceeds --max-cost {format_cost_amount(max_cost)} {cost['currency']} "
-                    f"({prompt_note}; completions counted at max_tokens).",
-                    file=sys.stderr,
-                )
-                return 2
+    if max_cost is not None and not ceiling.within(max_cost):
+        print(
+            f"Error: estimated cost ceiling {format_cost_amount(ceiling.total)} {ceiling.currency} "
+            f"exceeds --max-cost {format_cost_amount(max_cost)} {ceiling.currency} "
+            f"({ceiling.basis()}).",
+            file=sys.stderr,
+        )
+        return 2
+    # On standard error and before the first request, so nothing is spent before it was shown.
+    for line in ceiling.lines():
+        print(line, file=sys.stderr, flush=True)
 
     provider = _instantiate_provider_from_args_or_profile(
         provider_name=str(provider_name),
@@ -2543,18 +2686,6 @@ def _handle_run(args: argparse.Namespace) -> int:
         extra_prov_cfg=prov_cfg,
     )
 
-    if profile is not None:
-        eval_cfg = profile.to_evaluation_config(override_metrics=args.metrics)
-    else:
-        eval_cfg = EvaluationConfig(
-            metric_names=list(args.metrics) if args.metrics else list(DEFAULT_METRIC_NAMES)
-        )
-
-    if getattr(args, "save_item_metadata", False):
-        eval_cfg.save_item_metadata = True
-    dataset = DatasetLoader.load(dataset_path)
-    if limit is not None:
-        dataset, eval_cfg = _select_run_items(dataset, eval_cfg, limit=limit)
     cache_dir = args.cache_dir or (profile.cache_dir if profile else None)
     cache = ResponseCache(cache_dir=cache_dir, enabled=use_cache)
 
@@ -2870,7 +3001,13 @@ def _handle_runs(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
-        rec, _, _ = manager.resume_run(args.run_id, provider=provider, cache=cache)
+        try:
+            rec, _, _ = manager.resume_run(
+                args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env
+            )
+        except JudgeKeyVariableError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
         print(
             f"Resumed run '{rec.run_id}' -> status={rec.status} "
             f"({rec.completed_items}/{rec.total_items} completed, scores={rec.aggregate_scores})"
@@ -3148,7 +3285,13 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
-    result = manager.resume_group(group_id, provider=provider, cache=cache)
+    try:
+        result = manager.resume_group(
+            group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env
+        )
+    except JudgeKeyVariableError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     for rec in result.records:
         print(f"  - #{rec.repetition_index} {rec.run_id} [{rec.status}] scores={rec.aggregate_scores}")
     print(
