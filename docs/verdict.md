@@ -86,8 +86,9 @@ verdict = decide(
 print(" ".join(verdict["sentences"]))
 ```
 
-`openbench.report_verdict.verdict_report` returns the data of the whole report. If you already know which tasks each model solved, skip the runs and pass
-`{"model-a": {"task-1": 1, "task-2": 0}, ...}` to `decide`.
+`openbench.report_verdict.verdict_report` returns the data of the whole report. If you already know
+which tasks each model solved, skip the runs and pass `{"model-a": {"task-1": 1, "task-2": 0}, ...}`
+to `decide`.
 
 If the better model's lead is smaller than your gap, the verdict adds "The lead seen here is
 smaller than the 10 points you chose." The model is better, but maybe not by enough to matter to you.
