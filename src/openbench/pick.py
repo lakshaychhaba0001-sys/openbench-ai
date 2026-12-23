@@ -25,6 +25,7 @@ from openbench.execution import ExecutionConfig
 from openbench.judging import CHECKLIST_METRICS, CostCeiling, judge_cost, judge_plans
 from openbench.performance import PricingConfig, format_cost_amount
 from openbench.security import sanitize_error_message
+from openbench.spend_guard import SpendGuard
 from openbench.stats import BINARY_EXACT_MAX_N, mcnemar_exact
 from openbench.verdict import _is_solved_or_not, _points, decide
 
@@ -243,6 +244,11 @@ class PickPlan:
                 "The amounts are estimates at your own prices: prompts are counted from above, and every reply at "
                 "its longest. Requests that have to be repeated are not in them."
             )
+            if self.max_cost is not None and self.total is not None:
+                lines.append(
+                    f"The limit of {self._money(self.max_cost)} holds for everything together. It is checked "
+                    "before every request, and requests that have to be repeated count."
+                )
         else:
             lines.append("The cost isn't known, because no prices were given (--pricing-file).")
         lines.append("Who gets your tasks:")
@@ -313,6 +319,8 @@ def plan_pick(
         seen.add(identity)
     if isinstance(repetitions, bool) or not isinstance(repetitions, int) or repetitions < 1:
         raise ConfigurationError("repetitions must be a whole number, 1 or more")
+    if max_cost is None and execution is not None:
+        max_cost = execution.max_cost
     if max_cost is not None and not (math.isfinite(max_cost) and max_cost >= 0):
         raise ConfigurationError("the cost limit must be a number, 0 or more")
     if metric not in evaluation.metric_names:
@@ -460,10 +468,12 @@ class ModelRun:
     expected: int
     #: Why answers are missing, if some are.
     error: str | None = None
+    #: The cost limit was reached during this model, so some answers or their marks are missing.
+    cut_short: bool = False
 
     @property
     def is_complete(self) -> bool:
-        return self.identifier is not None and self.answered == self.expected
+        return self.identifier is not None and self.answered == self.expected and not self.cut_short
 
 
 @dataclass(frozen=True)
@@ -483,8 +493,14 @@ class PickResult:
 
     @property
     def compared(self) -> list[str]:
-        """The stored runs that the verdict is about: every model that answered something."""
-        return [run.identifier for run in self.runs if run.identifier is not None and run.answered]
+        """The stored runs that the verdict is about: every model that answered something.
+
+        A model that the cost limit cut short is left out when at least two others remain. Only
+        tasks that every model answered count, so it would take tasks away from the finished ones.
+        """
+        useful = [run for run in self.runs if run.identifier is not None and run.answered]
+        whole = [run for run in useful if not run.cut_short]
+        return [str(run.identifier) for run in (whole if len(whole) >= 2 else useful)]
 
 
 def run_pick(
@@ -502,6 +518,10 @@ def run_pick(
     stop the others. An error outside the requests does, such as a judge that fails on every call:
     the next model would be paid for and then meet the same error. All runs share one
     ``experiment_id``.
+
+    ``plan.max_cost`` is one limit for all models and the judge. It is checked again before every
+    request (:mod:`openbench.spend_guard`). When it is reached, nothing more is sent, and the
+    verdict is made from the answers that are there.
     """
     from openbench.report_verdict import verdict_report
 
@@ -515,20 +535,22 @@ def run_pick(
 
     runs: list[ModelRun] = []
     problems: list[str] = []
-    # So far, plan.max_cost is only compared with the estimate, above. A limit on what is really
-    # spent is made here, once, and given to every _ask: all models and the judge share it.
+    # The blockers made sure that every price is in one currency, so the guard covers them all.
+    guard = None if plan.max_cost is None else SpendGuard(plan.max_cost, plan.currencies[0])
     for number, step in enumerate(plan.models, start=1):
         tell(f"Model {number} of {len(plan.models)}: {step.model.label}, {step.requests} requests")
-        run, failure = _ask(step, plan, manager, cache, experiment_id, tell)
+        run, failure = _ask(step, plan, manager, cache, experiment_id, guard, tell)
         runs.append(run)
-        if failure is not None:
-            problem = f"Stopped at {run.label}: {failure}"
+        if failure is not None or (guard is not None and guard.stopped):
+            problem = guard.message() if guard is not None and guard.stopped else f"Stopped at {run.label}: {failure}"
             later = [m.model.label for m in plan.models[number:]]
             if later:
                 problem += f" Not asked: {', '.join(later)}."
                 runs += [ModelRun(m.model.label, None, 0, m.requests, "not asked") for m in plan.models[number:]]
             problems.append(problem)
             break
+    if guard is not None and not guard.stopped:
+        tell(guard.message())
 
     result = PickResult(experiment_id, tuple(runs), None, tuple(problems))
     if len(result.compared) < 2:
@@ -557,6 +579,7 @@ def _ask(
     manager: ExperimentManager,
     cache: ResponseCache | None,
     experiment_id: str,
+    guard: SpendGuard | None,
     tell: Callable[[str], None],
 ) -> tuple[ModelRun, str | None]:
     """Run one model. The second value is an error that would hit the next model too."""
@@ -572,10 +595,11 @@ def _ask(
             plan.repetitions,
             generation_base_seed=plan.generation_base_seed,
             evaluation_config=plan.evaluation,
-            execution_config=replace(plan.execution, pricing=step.model.pricing),
+            execution_config=replace(plan.execution, pricing=step.model.pricing, max_cost=plan.max_cost),
             cache=cache,
             experiment_id=experiment_id,
             on_repetition=stored.append,
+            spend_guard=guard,
         )
         unmarked = sum(
             item.status == "evaluated" and item.is_valid_response and plan.metric not in item.metrics
@@ -586,11 +610,14 @@ def _ask(
     answered = sum(record.completed_items for record in stored)
     error = failure or next((e for e in map(first_run_error, stored) if e), None)
     identifier = (stored[0].repeat_group_id or stored[0].run_id) if stored else None
-    run = ModelRun(step.model.label, identifier, answered, step.requests, error)
+    cut_short = guard is not None and guard.stopped and (answered < step.requests or unmarked > 0)
+    run = ModelRun(step.model.label, identifier, answered, step.requests, error, cut_short)
     if failure is None:
         tell(f"  {answered} of {step.requests} answered -> {identifier}")
         if error and not run.is_complete:
-            tell(f"  {step.requests - answered} failed. First error: {error}")
-        if unmarked:
+            tell(f"  {step.requests - answered} not answered. First error: {error}")
+        if unmarked and cut_short:
+            tell(f"  {unmarked} answered but not scored: the cost limit stopped the judge.")
+        elif unmarked:
             tell(f"  {unmarked} answered but not scored: the judge gave no clear result.")
     return run, failure

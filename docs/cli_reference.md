@@ -340,7 +340,7 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with the token prices of every model, and of the judge, keyed by model name. |
-| `--max-cost` |  |  |  | v0.6.0: Start nothing if all models and the judge together could cost more than this. Needs prices. |
+| `--max-cost` |  |  |  | v0.6.0: Start nothing if all models and the judge together could cost more than this, and stop before they would spend more. Needs prices. |
 | `--dry-run` |  |  |  | v0.6.0: Show the plan and stop. Nothing is sent and no file is written. |
 | `--repetitions` |  | `1` |  | v0.6.0: How often each model gets each task (default: 1). More tasks teach more than more repetitions. |
 | `--temperature` |  |  |  | v0.6.0: Generation temperature for every model (default: 0). |
