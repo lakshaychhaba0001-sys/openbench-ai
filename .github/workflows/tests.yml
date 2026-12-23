@@ -126,7 +126,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest", "macos-latest"]
+        os: ["windows-latest"]  # macOS runs in macos.yml, after a merge and once a day
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

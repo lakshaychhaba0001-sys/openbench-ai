@@ -103,6 +103,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
 
 ### Maintenance
+- **macOS tests** run after a merge to `main` and once a day, no longer on every pull request, where they waited longest for a machine. Linux and Windows still run on every pull request.
 - CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).
 - Issue templates are now GitHub issue forms, with a new form for proposing a dataset (#85, #299). CONTRIBUTING and BUILD_INSTRUCTIONS describe the forms, and a test checks that every form is valid (#306, #307, #310, #311), including field types, options and markdown text (#315, #318), and field ids and required flags (#323, #328). The same test checks the `contact_links` in `.github/ISSUE_TEMPLATE/config.yml` (#335, #344).
 - The near-duplicate search tests check against an all-pairs reference, and the old `_similar_pairs` helper is removed (#293, #297).
