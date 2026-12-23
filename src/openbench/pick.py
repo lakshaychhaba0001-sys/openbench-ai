@@ -54,7 +54,6 @@ if TYPE_CHECKING:
 #: Providers that refuse to send a request without an API key.
 _KEY_NEEDED = ("anthropic", "gemini")
 _KEY_NEEDED_HOSTS = ("api.openai.com",)
-_NO_KEY = " No key was sent, because none is named for this address. Name its variable with {option}."
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
@@ -587,6 +586,16 @@ def _key_option(who: str) -> str:
     return f"{option}, or with api_key_env in a test file"
 
 
+def _no_key_sent(who: str, provider: BaseModelAdapter) -> str:
+    """Why no API key was sent, as a sentence after another one, or ``""`` if there was one."""
+    variable = getattr(provider, "_api_key_env", None)
+    if not variable:
+        return f" No key was sent, because none is named for this address. Name its variable with {_key_option(who)}."
+    if not os.environ.get(variable, "").strip():
+        return f" No key was sent, because the environment variable {variable} isn't set."
+    return ""
+
+
 def _key_notes(services: Sequence[tuple[str, BaseModelAdapter, str]]) -> tuple[list[str], list[str]]:
     """Return what is certain to fail without an API key, and what may fail."""
     missing, warnings = [], []
@@ -742,10 +751,10 @@ def run_pick(
         if guard is not None and guard.stopped:
             problems.append(guard.message())
         elif run.key_refused:
-            variable = getattr(step.model.provider, "_api_key_env", None)
+            no_key = _no_key_sent(run.label, step.model.provider)
             problems.append(
-                f"Stopped, because the API key for {run.label} wasn't accepted." if variable else
-                f"Stopped, because {run.label} asks for an API key.{_NO_KEY.format(option=_key_option(run.label))}"
+                f"Stopped, because {run.label} asks for an API key.{no_key}" if no_key else
+                f"Stopped, because the API key for {run.label} wasn't accepted."
             )
         elif failure is not None:
             problems.append(f"Stopped at {run.label}: {failure}")
@@ -831,7 +840,7 @@ def refused_keys(plan: PickPlan) -> list[str]:
         seen.add(account)
         health = provider.check_connection()
         if not health.available and "was rejected (HTTP 401)" in health.message:
-            found.append(f"{who}: {health.message}" + ("" if variable else _NO_KEY.format(option=_key_option(who))))
+            found.append(f"{who}: {health.message}{_no_key_sent(who, provider)}")
     return found
 
 

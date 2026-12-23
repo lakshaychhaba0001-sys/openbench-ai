@@ -36,8 +36,9 @@ openbench pick --tasks my_tasks/ --models ollama=llama3.2:3b openai_compatible=M
   names alone and add `--provider`. `--endpoint` and `--api-key-env` work only then, so that a key
   never goes to a provider it doesn't belong to.
 - **Which service:** `openai=NAME` goes to OpenAI itself, with the key in `OPENAI_API_KEY`.
-  `openai_compatible=NAME` goes to a server on your computer, or wherever `--endpoint` says. If you
-  compare both kinds, only OpenAI gets that key.
+  `openai_compatible=NAME` goes to a server on your computer, or wherever `--endpoint` says. A server
+  on your computer gets that key too, if it is set. A server anywhere else gets a key only if you name
+  its variable with `--api-key-env`.
 - **`--gap`** is the smallest difference that would matter to you: 0.2 is 20 percentage points, such as 60%
   against 80% solved. [Choose it before you look at the results](verdict.md#choose-the-gap-first).
 - **`--output`** saves the whole report, as a web page (`.html`), Markdown (`.md`) or data (`.json`).
