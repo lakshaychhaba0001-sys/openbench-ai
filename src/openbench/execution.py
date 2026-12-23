@@ -293,6 +293,11 @@ class ExecutionEngine:
             else:
                 pending_records.append(rec)
 
+        if pending_records:
+            self.cache.note_uncacheable(
+                self.provider.provider_name, self.provider.model_name, self.provider.inference_config
+            )
+
         guard = self.spend_guard
         #: v0.6.0: the error of the first request whose API key wasn't accepted. No more are sent.
         key_error: list[BaseException] = []

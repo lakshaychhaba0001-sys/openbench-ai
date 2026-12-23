@@ -72,7 +72,7 @@ from openbench.performance import (
     token_source_of,
 )
 from openbench.reporting import ReportGenerator
-from openbench.security import redact_sensitive_data
+from openbench.security import hidden_setting_names, redact_sensitive_data
 from openbench.spend_guard import SpendGuard
 
 
@@ -1527,22 +1527,12 @@ class ResumeSettingsError(ConfigurationError):
     """A stored run can't be continued with the model settings it was started with (v0.6.0)."""
 
 
-def _hidden_setting_names(value: Any, path: str = "") -> list[str]:
-    """Where a redacted value stands in stored settings, such as ``extra_options.user_token``."""
-    if isinstance(value, dict):
-        return [n for key, item in value.items() for n in _hidden_setting_names(item, f"{path}.{key}" if path else str(key))]
-    if isinstance(value, (list, tuple)):
-        return [n for i, item in enumerate(value) for n in _hidden_setting_names(item, f"{path}[{i}]")]
-    # Also the marker for a token inside a longer text, "[REDACTED_TOKEN]".
-    return [path] if isinstance(value, str) and "[REDACTED" in value else []
-
-
 def _check_resume_settings(records: list[ExperimentRecord], provider: BaseModelAdapter) -> None:
     """Refuse to continue runs with other ``extra_options`` or another reasoning effort than theirs.
 
     One run would otherwise hold answers from different settings, with nothing that shows it.
     """
-    hidden = _hidden_setting_names(
+    hidden = hidden_setting_names(
         {
             "extra_options": provider.generation_config.extra_options,
             "stop_sequences": provider.generation_config.stop_sequences,
@@ -1682,7 +1672,8 @@ def evaluation_config_from_record(
     item set (v0.3.1 dropped ID filters, normalization and metric options on resume).
 
     ``judge_api_key_env`` (v0.6.0) names the variable with the judge's API key. Without it, a run
-    whose hosted judge had one raises :class:`JudgeKeyVariableError`.
+    whose hosted judge had one raises :class:`JudgeKeyVariableError`. A metric option from which a
+    possible secret was cut can't be rebuilt and raises :class:`ResumeSettingsError`.
     """
     from openbench.metrics.normalization import NormalizationConfig
 
@@ -1715,6 +1706,20 @@ def evaluation_config_from_record(
         profile_name=cfg.get("profile_name"),
         save_item_metadata=cfg.get("save_item_metadata") is True,
     )
+    # The key variable is put back below, and it changes no score.
+    hidden = hidden_setting_names(
+        {
+            "metric_options": {
+                name: {key: value for key, value in options.items() if key != "api_key_env"}
+                for name, options in config.metric_options.items()
+            }
+        }
+    )
+    if hidden:
+        raise ResumeSettingsError(
+            f"a run doesn't store settings that could hold a secret, and this one has some: {', '.join(hidden)}. "
+            "The run would be scored with other settings, so nothing was sent. Start a new run instead."
+        )
     return _with_judge_key_variable(config, judge_api_key_env)
 
 

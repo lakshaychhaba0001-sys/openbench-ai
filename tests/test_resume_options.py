@@ -204,17 +204,16 @@ def test_other_option_names_are_stored(name):
     assert GenerationConfig(extra_options=options).to_dict()["extra_options"] == options
 
 
-def test_a_new_run_takes_the_answers_the_stopped_one_had_from_the_cache(tmp_path, dataset, server):
-    """What docs/reliability.md says to do instead."""
+def test_a_new_run_asks_for_every_answer_again(tmp_path, dataset, server):
+    """What docs/reliability.md says to do instead. Such settings are never cached."""
     generation = {"extra_options": {"user_token": SECRET}}
     server.down = {"2+2"}
     _run(tmp_path, dataset, generation)
     server.down = set()
     server.payloads.clear()
     assert _run(tmp_path, dataset, generation) == 0
-    (payload,) = server.payloads
-    assert "2+2" in payload["messages"][-1]["content"]
-    assert payload["user_token"] == SECRET
+    assert len(server.payloads) == 2
+    assert {payload["user_token"] for payload in server.payloads} == {SECRET}
 
 
 def test_a_finished_run_with_a_hidden_option_is_still_fine_to_resume(tmp_path, dataset, server):
