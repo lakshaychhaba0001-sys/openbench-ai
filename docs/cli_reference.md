@@ -32,7 +32,7 @@ Evaluate one or more pre-generated model response files against a dataset or YAM
 | `--metrics` |  |  |  | Space-separated list of metrics to compute (default: exact_match accuracy keyword_coverage, or checklist_solved checklist when every task has a checklist). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
-| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, and only at the provider's own address). The key itself is never stored. |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--pricing-file` |  |  |  | v0.6.0: read the judge model's token prices from a JSON file keyed by model name, for the estimate printed before the judge is called. |
 | `--category` |  |  |  | Optional category filter(s) to apply to the dataset. |
@@ -150,7 +150,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or checklist_solved checklist when every task has a checklist, or profile setting). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
-| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, and only at the provider's own address). The key itself is never stored. |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--concurrency` |  |  |  | Number of concurrent model requests (default: 1). |
 | `--max-requests-per-minute` |  |  |  | v0.5.0: limit provider requests per minute across all workers (for hosted APIs). |
@@ -304,7 +304,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--judge-provider` | yes |  |  | Provider for the judge model. |
 | `--judge-model` | yes |  |  | Model name to use for judging. |
 | `--judge-endpoint` |  |  |  | Override the judge provider's default endpoint URL. |
-| `--api-key-env` |  |  |  | Environment variable that holds the judge's API key (default: the provider's own variable, and only at the provider's own address). |
+| `--api-key-env` |  |  |  | Environment variable that holds the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). |
 | `--criteria` |  |  |  | Text file with judging criteria (replaces the default). |
 | `--criteria-preset` |  |  | `conciseness`, `correctness`, `helpfulness`, `rigour`, `safety` | Built-in criteria preset: conciseness, correctness, helpfulness, rigour, safety. |
 | `--show-reference` |  |  |  | Show the reference answer to the judge. |
@@ -571,7 +571,7 @@ v0.6.0: let a model propose a checklist. Nothing uses it until you rename the fi
 | `--reference` |  |  |  | v0.6.0: text file that shows what a good answer needs, such as a policy, a sample answer or your own notes. It's sent to the model too. |
 | `--compared-models` |  | `[]` |  | v0.6.0: models you will compare with this checklist; warns if the drafting model is one of them. |
 | `--endpoint` |  |  |  | v0.6.0: override the provider's default endpoint URL. |
-| `--api-key-env` |  |  |  | v0.6.0: environment variable that holds the provider's API key (default: the provider's own variable, and only at the provider's own address). |
+| `--api-key-env` |  |  |  | v0.6.0: environment variable that holds the provider's API key (default: the provider's own variable, at the provider's own address or on this computer). |
 | `--max-tokens` |  | `4096` |  | v0.6.0: longest reply, with the model's reasoning included (default: 4096). |
 | `--timeout` |  | `120.0` |  | v0.6.0: timeout in seconds for the request (default: 120). |
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices by model name, to show the highest cost before the request. |
@@ -595,7 +595,7 @@ v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and
 | `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: checklist_solved checklist when every task has a checklist and a judge is named, exact_match accuracy keyword_coverage when every task has an answer and no checklist, otherwise none: the answers are stored for people to mark). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
-| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, and only at the provider's own address). The key itself is never stored. |
+| `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices, for the cost estimate of the judge. |
 | `--max-cost` |  |  |  | v0.6.0: Stop before the first judge call if the judge could cost more than this, in the currency of its prices. |
