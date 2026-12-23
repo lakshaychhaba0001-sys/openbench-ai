@@ -103,7 +103,10 @@ def _tell_plan(run_id: str, plan: JudgePlan) -> None:
     judges = " and ".join(dict.fromkeys(call.judge for call in plan.calls))
     print(f"This sends all answers of {run_id}, with their tasks, to {judges}{where}. The model isn't asked.", file=sys.stderr)
     _tell_key_notes(plan.key_notes)
-    _show_judge_calls(plan.calls, {}, None)  # the address is said above
+    _show_judge_calls(plan.calls, None)
+    if any(call.pricing is None for call in plan.calls):
+        print("What this can cost isn't known, because there is no price for this judge. Give one with --pricing-file.",
+              file=sys.stderr)
     if plan.old_limit and plan.max_cost is None:
         print(f"The cost limit of {run_id}, {plan.old_limit}, doesn't count for this judge. Set one with --max-cost.",
               file=sys.stderr)
