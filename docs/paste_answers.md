@@ -121,5 +121,6 @@ It doesn't give a verdict: for that, the tasks need an expected answer or a judg
 - One answer per task is stored for each model. Repeated answers aren't supported here.
 
 The run is marked `manually_imported`, so it can never be mistaken for one that OpenBench ran itself.
-Its version is the day you started, because a chat rarely says which version answers. Give it with
-`--model-version` if you know it.
+It also keeps the day you started, because the model behind a chat can change without notice. If the chat
+tells you the model's version, give it with `--model-version`. For answers that are already in a file,
+such as a spreadsheet, use [`openbench import-answers`](import_answers.md).

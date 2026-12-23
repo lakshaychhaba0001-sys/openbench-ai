@@ -84,9 +84,11 @@ def test_pasted_answers_become_a_run(tasks, paste) -> None:
     assert f"Stored as {run_id}: 3 of 3 tasks answered. Cost and time: not measured." in output
     assert run["execution_origin"] == "manually_imported"
     assert run["aggregate_scores"] == {"accuracy": pytest.approx(2 / 3)}
-    assert run["generation_configuration"] == {"import": {"method": "paste", "note": "about 10% of my weekly limit"}}
+    source = run["generation_configuration"]["import"]
+    assert (source["method"], source["note"]) == ("paste", "about 10% of my weekly limit")
+    assert source["started"].startswith("20")
     assert (run["status"], run["is_mock_provider"]) == ("completed", False)
-    assert run["model_version"].startswith("pasted 20")
+    assert (run["model_provider"], run["model_version"]) == ("unspecified", "unspecified")
     assert saved() == {"one": "It is 11.", "three": several_lines, "two": "7"}
     assert main(["runs", "verify", run_id]) == 0
 
@@ -100,7 +102,7 @@ def test_two_pasted_models_give_a_verdict(tmp_path, monkeypatch, paste, capsys) 
     command = next(line.split() for line in output.splitlines() if "openbench verdict" in line)
     assert main([*command[1:], "--resamples", "200"]) == 0
     report = capsys.readouterr().out
-    assert "Model Model A solved more of these tasks: 20 of 20, against 8 for model Model B." in report
+    assert "Model A solved more of these tasks: 20 of 20, against 8 for Model B." in report
     assert "| Model A | 20 of 20 (100%) | not measured | not measured | not measured |" in report
     assert "Cost and time of Model B: not measured" in report
     assert 'Note on Model A, written by the person who added its answers and not checked: "a third of my day"' in report

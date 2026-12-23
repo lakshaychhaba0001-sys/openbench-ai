@@ -45,7 +45,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--model-name", required=True, metavar="NAME",
                         help="v0.6.0: The name of the model whose answers you paste, as you want to see it in reports.")
     parser.add_argument("--model-version", default=None, metavar="TEXT",
-                        help="v0.6.0: Its version, if you know it (default: the day you started).")
+                        help="v0.6.0: Its version, if the chat tells you (default: unspecified).")
     parser.add_argument("--answers", default=None, metavar="FILE",
                         help="v0.6.0: The file that keeps the answers while you work "
                              "(default: pasted_answers/TASKS/MODEL.json).")
@@ -222,6 +222,7 @@ def _answer_file(args: argparse.Namespace, dataset: Dataset) -> AnswerFile:
     from datetime import date
     from pathlib import Path
 
+    from openbench.answer_import import UNSPECIFIED
     from openbench.cli import _slugify
     from openbench.paste import AnswerFile
 
@@ -230,8 +231,8 @@ def _answer_file(args: argparse.Namespace, dataset: Dataset) -> AnswerFile:
         raise _UsageError("--model-name must not be empty.")
     path = Path(args.answers) if args.answers else Path("pasted_answers", _slugify(dataset.name), f"{_slugify(name)}.json")
     if not path.exists():
-        version = (args.model_version or "").strip() or f"pasted {date.today().isoformat()}"
-        return AnswerFile(path, name, version, dataset.name)
+        version = (args.model_version or "").strip() or UNSPECIFIED
+        return AnswerFile(path, name, version, dataset.name, started=date.today().isoformat())
     file = AnswerFile.load(path)
     if file.model_name != name:
         raise _UsageError(

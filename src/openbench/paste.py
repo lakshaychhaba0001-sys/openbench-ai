@@ -69,18 +69,21 @@ class AnswerFile:
     later, the answer no longer counts and the task is asked again.
     """
 
-    def __init__(self, path: str | Path, model_name: str, model_version: str, tasks_name: str) -> None:
+    def __init__(
+        self, path: str | Path, model_name: str, model_version: str, tasks_name: str, started: str | None = None
+    ) -> None:
         self.path = validate_safe_output_path(path)
         self.model_name = model_name
         self.model_version = model_version
         self.tasks_name = tasks_name
+        #: The day of the first answer. The model behind a chat can change without notice.
+        self.started = started
         #: Task ID to (answer, checksum of the prompt). The answer is ``None`` for a skipped task.
         self.entries: dict[str, tuple[str | None, str]] = {}
         #: What the user wrote about the whole set. ``None`` until they were asked.
         self.note: str | None = None
-        #: The run made from this file last: ``run_id``, ``content``
-        #: (:meth:`fingerprint`), ``tasks_checksum`` and ``scoring`` (what two runs need to have in
-        #: common to be compared).
+        #: The run made from this file last: ``run_id``, ``content`` (see :meth:`fingerprint`),
+        #: ``tasks_checksum`` and ``scoring``. Two runs can be compared if the last two are the same.
         self.stored: dict[str, Any] | None = None
         self._on_disk: str | None = None
 
@@ -95,7 +98,7 @@ class AnswerFile:
         try:
             if extra["schema_version"] != SCHEMA_VERSION:
                 raise ValueError(f"its format is {extra['schema_version']!r}")
-            file = cls(target, answers.model_name, answers.model_version, str(extra["tasks_name"]))
+            file = cls(target, answers.model_name, answers.model_version, str(extra["tasks_name"]), extra["started"])
             prompts = extra["prompt_sha256"]
             file.entries = {rid: (None, str(prompts[rid])) for rid in extra["skipped"]}
             file.entries |= {item.id: (item.response, str(prompts[item.id])) for item in answers.responses}
@@ -125,6 +128,7 @@ class AnswerFile:
             "paste": {
                 "schema_version": SCHEMA_VERSION,
                 "tasks_name": self.tasks_name,
+                "started": self.started,
                 "skipped": [rid for rid in self.entries if rid not in given],
                 "prompt_sha256": {rid: prompt for rid, (_, prompt) in self.entries.items()},
                 "note": self.note,
@@ -158,13 +162,14 @@ class AnswerFile:
     def response_set(self, dataset: Dataset) -> ModelResponseSet:
         """The answers to the tasks as they are now, in the order of the tasks."""
         answers = [(record.id, self.answer(record)) for record in dataset.records]
+        source = {"method": "paste", "started": self.started, "note": self.note}
         return ModelResponseSet(
             model_name=self.model_name,
             model_version=self.model_version,
             responses=[ResponseItem(id=rid, response=answer) for rid, answer in answers if answer is not None],
             source_path=str(self.path),
-            # The same place where imported files say what they are.
-            inference_config={"import": {"method": "paste", **({"note": self.note} if self.note else {})}},
+            # The same place where answers from other tools say what they are.
+            inference_config={"import": {key: value for key, value in source.items() if value}},
         )
 
     def fingerprint(self, dataset: Dataset, scoring: Mapping[str, Any]) -> str:
