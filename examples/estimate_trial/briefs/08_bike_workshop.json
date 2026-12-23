@@ -1,0 +1,155 @@
+{
+  "id": "bike_workshop",
+  "title": "Should the Ryland bike workshop buy or rent its next space?",
+  "reader": "the 9 members who own the workshop together",
+  "facts": [
+    "The Ryland bike workshop repairs bicycles. Nine members own it together, and each has one vote.",
+    "Its present space of 140 square metres must be left by 30 September. The rent is 1,300 a month.",
+    "The workshop repaired 3,120 bicycles last year, at an average price of 58. Parts are 40% of that price.",
+    "Wages are 78,000 a year. All other costs, without rent, are 9,200 a year.",
+    "Space 1 is to rent: 160 square metres for 1,750 a month, for 5 years. The rent rises by 3% each year.",
+    "Space 2 is to buy: 150 square metres for 210,000. A bank would lend 80% of the price at a fixed 5% interest a year. The yearly payment on the loan would be 13,480 for 20 years.",
+    "Buying would also cost 6,300 in fees, once, and 2,100 a year for repairs and insurance.",
+    "The workshop has 55,000 in the bank.",
+    "Space 1 is 400 metres from the train station, on a cycle path. Space 2 is 2.5 kilometres from the station.",
+    "35% of customers said that they drop off the bicycle on the way to the train.",
+    "Moving the tools costs 4,500 either way. The workshop closes for 2 weeks."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 450,
+      "kind": "typical",
+      "task": "Say which space to take and the main reason, so that the members can vote.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice", "marks": 3},
+        {"id": "p2", "text": "Names the date of 30 September", "marks": 2},
+        {"id": "p3", "text": "Gives a cost figure for each of the two spaces", "marks": 2},
+        {"id": "p4", "text": "Names the main drawback of the choice that it recommends", "marks": 1}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "The workshop today",
+      "words": 600,
+      "kind": "typical",
+      "task": "Describe the workshop, its work and its money.",
+      "checklist": [
+        {"id": "p1", "text": "Gives last year's sales as about 181,000", "marks": 2},
+        {"id": "p2", "text": "Says that the workshop repairs 260 bicycles a month on average", "marks": 2},
+        {"id": "p3", "text": "Says that the present rent is 15,600 a year", "marks": 2},
+        {"id": "p4", "text": "Says that 9 members own the workshop and each has one vote", "marks": 1}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "What is left after costs",
+      "words": 750,
+      "kind": "hard",
+      "task": "Work out what the workshop has left in a year today, step by step.",
+      "checklist": [
+        {"id": "p1", "text": "Says that parts cost about 72,400 a year", "marks": 3},
+        {"id": "p2", "text": "Says that 108,576 is left after parts", "marks": 3},
+        {"id": "p3", "text": "Says that 5,776 is left after wages, rent and other costs", "marks": 3},
+        {"id": "p4", "text": "Says that this leaves little room for a higher rent", "marks": 2}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "Renting space 1",
+      "words": 900,
+      "kind": "hard",
+      "task": "Work out the rent for each of the five years, the total, and what it means for the money left each year.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the first year's rent as 21,000", "marks": 3},
+        {"id": "p2", "text": "Gives the fifth year's rent as about 23,600", "marks": 3},
+        {"id": "p3", "text": "Gives the total for five years as about 111,500", "marks": 3},
+        {"id": "p4", "text": "Says that the first year's rent is 5,400 more than today", "marks": 3},
+        {"id": "p5", "text": "Says that almost nothing is left in the first year at today's sales", "marks": 2}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "Buying space 2",
+      "words": 1000,
+      "kind": "hard",
+      "task": "Work out what buying needs at the start and costs each year, and compare it with the bank balance.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the loan as 168,000 and the workshop's own part as 42,000", "marks": 3},
+        {"id": "p2", "text": "Says that 52,800 is needed at the start, with fees and moving", "marks": 3},
+        {"id": "p3", "text": "Says that only 2,200 is then left in the bank", "marks": 3},
+        {"id": "p4", "text": "Gives the yearly cost as 15,580", "marks": 3},
+        {"id": "p5", "text": "Says that the yearly cost is about the same as the present rent", "marks": 2},
+        {"id": "p6", "text": "Says that the workshop owns the space at the end", "marks": 2}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "The place matters",
+      "words": 650,
+      "kind": "typical",
+      "task": "Compare the two places for customers.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 35% of customers drop off the bicycle on the way to the train", "marks": 2},
+        {"id": "p2", "text": "Says that space 1 is 400 metres from the station and space 2 is 2.5 kilometres away", "marks": 2},
+        {"id": "p3", "text": "Says that space 2 could lose some of these customers", "marks": 2},
+        {"id": "p4", "text": "Suggests a way to keep them, such as a drop-off point at the station", "marks": 2},
+        {"id": "p5", "text": "Gives a number of customers who will certainly leave", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "If a tenth of the customers leave",
+      "words": 800,
+      "kind": "hard",
+      "task": "Show what losing 10% of repairs would do to the money left each year. Assume that wages and other costs stay the same.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 10% fewer repairs means 312 fewer bicycles", "marks": 3},
+        {"id": "p2", "text": "Says that the money left after parts falls by about 10,900", "marks": 3},
+        {"id": "p3", "text": "Says that the workshop would then lose money each year in either space", "marks": 3},
+        {"id": "p4", "text": "Says that this is an example and not a forecast", "marks": 2},
+        {"id": "p5", "text": "Names something the members could do in that case", "marks": 2}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Deciding together",
+      "words": 450,
+      "kind": "typical",
+      "task": "Suggest how nine owners can reach a decision that they all accept.",
+      "checklist": [
+        {"id": "p1", "text": "Says that each member has one vote", "marks": 2},
+        {"id": "p2", "text": "Suggests a way to hear every member before the vote", "marks": 2},
+        {"id": "p3", "text": "Suggests what to do if the vote is close", "marks": 2},
+        {"id": "p4", "text": "Says that one member should decide alone", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "The move",
+      "words": 500,
+      "kind": "typical",
+      "task": "Plan the move and the closed weeks.",
+      "checklist": [
+        {"id": "p1", "text": "Says that moving costs 4,500", "marks": 2},
+        {"id": "p2", "text": "Works out that two closed weeks are about 120 repairs that must be done before or after", "marks": 2},
+        {"id": "p3", "text": "Suggests a quiet time of the year or a way to tell customers early", "marks": 2},
+        {"id": "p4", "text": "Says that the move must be over by 30 September", "marks": 1}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 350,
+      "kind": "typical",
+      "task": "List the steps up to the move.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least four steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes a check of the building or the lease by someone who knows the subject", "marks": 1},
+        {"id": "p3", "text": "Gives a date or a week for each step", "marks": 1},
+        {"id": "p4", "text": "Says that the bank has already agreed to the loan", "marks": 1, "avoid": true}
+      ]
+    }
+  ]
+}
