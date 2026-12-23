@@ -97,7 +97,8 @@ for `endpoint`, `api_key_env` and `cache_dir` in it, and add `--dry-run` first.
 
 A terminal acts on control characters: they can hide or replace text. OpenBench shows a code such as
 `\u001b` or the sign `�` in their place, wherever they come from. If a name has one in it, ask yourself
-why. This holds in a terminal. A file or another program gets the text as it is.
+why. The names in a test file, a profile or a command have to be one line each. This holds in a terminal.
+A file or another program gets the text as it is.
 
 Commands that OpenBench prints can be copied as they are. On Windows, some names can't be written safely in
 every terminal. The command then says `PUT-THE-NAME-HERE`, and you type the name yourself.

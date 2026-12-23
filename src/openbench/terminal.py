@@ -19,12 +19,20 @@ DIRECTION_MARKS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2
 #: Every control character but tab, line feed, and a carriage return in front of a line feed.
 _CONTROLS = re.compile(r"\r(?!\n)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
+#: The same, and everything that starts a new line or jumps on the line.
+_NOT_ON_ONE_LINE = re.compile(rf"{_CONTROLS.pattern}|[\r\n\t\u2028\u2029]")
+
 _library = threading.local()
 
 
-def has_controls(text: str) -> bool:
-    """Whether a terminal would act on something in ``text``."""
-    return _CONTROLS.search(text) is not None
+def is_one_line(text: str) -> bool:
+    """Whether ``text`` stays on its line wherever it is shown."""
+    return _NOT_ON_ONE_LINE.search(text) is None
+
+
+def on_one_line(text: str) -> str:
+    """Write line breaks, tabs and control characters as codes, such as ``\\u000a``."""
+    return _NOT_ON_ONE_LINE.sub(_code, text)
 
 
 def without_controls(text: str) -> str:
@@ -32,9 +40,13 @@ def without_controls(text: str) -> str:
     return _CONTROLS.sub("\ufffd", text)
 
 
-def _as_codes(text: str) -> str:
+def _code(found: re.Match[str]) -> str:
     # The form that JSON uses, so that JSON on the screen stays JSON.
-    return _CONTROLS.sub(lambda found: f"\\u{ord(found.group()):04x}", text)
+    return f"\\u{ord(found.group()):04x}"
+
+
+def _as_codes(text: str) -> str:
+    return _CONTROLS.sub(_code, text)
 
 
 class _SafeTerminal:

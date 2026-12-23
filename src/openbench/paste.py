@@ -26,6 +26,7 @@ from openbench.filewrite import write_text
 from openbench.jsonread import MAX_IMPORT_BYTES, TOO_LARGE, read_json
 from openbench.security import validate_safe_output_path
 from openbench.shell import command_line
+from openbench.terminal import on_one_line
 from openbench.terminal import without_controls as _visible
 
 if TYPE_CHECKING:
@@ -388,7 +389,7 @@ class PasteSession:
                 return SKIP, None
             answer = self._without_glued_end(answer)
             if answer is None or not all(self._yes(question) for question in self._doubts(record, answer)):
-                self._write(f"Not saved. Paste the answer to \"{record.id}\" again.")
+                self._write(f"Not saved. Paste the answer to \"{on_one_line(record.id)}\" again.")
                 continue
             return "", answer
 
@@ -396,7 +397,7 @@ class PasteSession:
         name = self.file.model_name
         self._write("")
         self._write(_RULE)
-        self._write(f"Task {index + 1} of {len(self.records)}: {record.id}    (answers of {_visible(name)})")
+        self._write(f"Task {index + 1} of {len(self.records)}: {on_one_line(record.id)}    (answers of {_visible(name)})")
         self._write(_RULE)
         self._write(_visible(record.prompt))
         self._write("-" * len(_RULE))
@@ -464,12 +465,12 @@ class PasteSession:
             return doubts
         mine = self._same_text(self.file, text, but_not=record.id)
         if mine is not None:
-            doubts.append(f"You already pasted this text for the task \"{mine}\". Keep it for \"{record.id}\" too?")
+            doubts.append(f"You already pasted this text for the task \"{on_one_line(mine)}\". Keep it for \"{on_one_line(record.id)}\" too?")
         for other in self.others:
             same = self._same_text(other, text)
             if same is not None:
                 doubts.append(
-                    f"This is the text you pasted as the answer of {_visible(other.model_name)} to \"{same}\". "
+                    f"This is the text you pasted as the answer of {_visible(other.model_name)} to \"{on_one_line(same)}\". "
                     f"Is it really from {_visible(self.file.model_name)}?"
                 )
         return doubts
@@ -492,7 +493,7 @@ class PasteSession:
                 return False
 
     def _confirm(self, record: DatasetRecord, answer: str | None, index: int) -> None:
-        place = f"\"{record.id}\" ({index + 1} of {len(self.records)})"
+        place = f"\"{on_one_line(record.id)}\" ({index + 1} of {len(self.records)})"
         if answer is None:
             self._write(f"Skipped {place}. It will count as having no answer.")
         else:

@@ -34,6 +34,7 @@ from openbench.adapters import (
 )
 from openbench.adapters.base import (
     REASONING_EFFORTS,
+    check_names,
     format_registered_providers,
     no_reasoning_effort_message,
     reasoning_effort_of,
@@ -103,6 +104,7 @@ from openbench.run_notice import RunNotice, judges_of, notice_of
 from openbench.security import sanitize_error_message
 from openbench.shell import command_line
 from openbench.spend_guard import PAST_MAX_TOKENS, SpendGuard
+from openbench.terminal import on_one_line, safe_terminal
 
 
 def _slugify(value: str) -> str:
@@ -1772,7 +1774,7 @@ def _handle_validate_dataset(dataset_path: str) -> int:
     dataset = DatasetLoader.load(dataset_path)
     summary = dataset.summary()
     categories_str = ", ".join(
-        f"{cat}: {cnt}" for cat, cnt in summary["categories"].items()
+        f"{on_one_line(cat)}: {cnt}" for cat, cnt in summary["categories"].items()
     )
     from openbench.taskfolder import describe_task_folder
 
@@ -2090,7 +2092,7 @@ def _handle_inspect_dataset(args: argparse.Namespace) -> int:
     if info["sample_records"]:
         print(f"  Sample Records ({len(info['sample_records'])}):")
         for sample in info["sample_records"]:
-            print(f"    * [{sample['id']}] ({sample['category']}): {sample['prompt']}")
+            print(f"    * [{on_one_line(sample['id'])}] ({on_one_line(sample['category'])}): {sample['prompt']}")
     return 0
 
 
@@ -2644,6 +2646,7 @@ def _handle_run(args: argparse.Namespace) -> int:
         or prov_cfg.get("revision")
         or "1.0"
     )
+    check_names(provider=str(provider_name), model_name=str(model_name), model_version=str(model_version))
 
     # v0.6.0: a profile may come from someone else, so its address gets no key that was meant for another one.
     named_address = args.endpoint or prov_cfg.get("endpoint")
@@ -4821,8 +4824,6 @@ def _main(argv: Sequence[str] | None) -> int:
             "openbench cache prune requires at least one filter: "
             "--older-than, --provider, or --model."
         )
-
-    from openbench.terminal import safe_terminal
 
     with safe_terminal():
         return _run_command(args)

@@ -11,6 +11,7 @@ from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError
 from openbench.security import redact_request_options, redact_sensitive_data
+from openbench.terminal import is_one_line
 
 #: Levels that ``run --reasoning-effort`` accepts (v0.6.0). A server may take more of them.
 REASONING_EFFORTS = ("low", "medium", "high")
@@ -67,6 +68,13 @@ class ProviderHealthStatus:
         }
 
 
+def check_names(**names: str) -> None:
+    """Refuse a name that doesn't stay on its line wherever it is shown (v0.6.0)."""
+    for what, name in names.items():
+        if not is_one_line(name.strip()):
+            raise ConfigurationError(f"{what} must be one line, without control characters")
+
+
 class BaseModelAdapter(ABC):
     """Abstract interface for connecting local or external language models to OpenBench AI.
 
@@ -99,6 +107,7 @@ class BaseModelAdapter(ABC):
     ) -> None:
         if not model_name or not model_name.strip():
             raise ValueError("model_name must be a non-empty string")
+        check_names(model_name=model_name, model_version=model_version)
         if timeout_seconds <= 0:
             raise ConfigurationError("timeout_seconds must be positive")
         self.model_name = model_name.strip()

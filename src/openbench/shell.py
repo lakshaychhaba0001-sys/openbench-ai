@@ -37,7 +37,8 @@ def _path(text: str) -> str:
 
 
 def _windows_word(word: str) -> str:
-    if re.fullmatch(r"[\w.:\\/+@~-]+", word):
+    # A word that starts with an at sign is a variable to PowerShell.
+    if re.fullmatch(r"(?!@)[\w.:\\/+@~-]+", word):
         return word
     if _NOT_SAFE_ON_WINDOWS.search(word):
         return PUT_IT_HERE

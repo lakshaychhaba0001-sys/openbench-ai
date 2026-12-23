@@ -46,6 +46,10 @@ def test_a_word_that_quotes_cannot_hold_on_windows_is_left_out(word):
     assert command_line(["openbench", "init", "--from", word], windows=True) == f"openbench init --from {PUT_IT_HERE}"
 
 
+def test_a_word_that_starts_with_an_at_sign_is_quoted_on_windows():
+    assert command_line(["x", "@y", "a@b"], windows=True) == 'x "@y" a@b'
+
+
 def test_one_percent_sign_is_only_a_sign():
     assert command_line(["x", "50% off.txt"], windows=True) == 'x "50% off.txt"'
 

@@ -7,6 +7,8 @@ import math
 import sys
 from typing import Any
 
+from openbench.terminal import on_one_line
+
 NAME = "import-answers"
 
 
@@ -117,11 +119,11 @@ def _show_what_was_read(imported: Any, file: str, dataset: Any) -> None:
         print(f"  {answers.model_name}" + (f", from the column {column!r}" if column not in (None, answers.model_name) else ""))
         print(f"    answers to {len(found)} of {len(tasks)} tasks"
               + (f", none to {_some(missing)}" if missing else ""))
-        print(f"    the first, to {first}: {_start_of(found[first])}")
+        print(f"    the first, to {on_one_line(first)}: {_start_of(found[first])}")
 
 
 def _some(names: list[str], limit: int = 5) -> str:
-    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+    return ", ".join(map(on_one_line, names[:limit])) + (f" and {len(names) - limit} more" if len(names) > limit else "")
 
 
 def _start_of(text: str, limit: int = 70) -> str:

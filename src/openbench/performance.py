@@ -13,6 +13,7 @@ from typing import Any
 
 from openbench.exceptions import ConfigurationError
 from openbench.jsonread import read_json
+from openbench.terminal import is_one_line
 
 
 def compute_percentile(sorted_values: list[float], percentile: float) -> float:
@@ -129,6 +130,8 @@ class PricingConfig:
     def __post_init__(self) -> None:
         if self.prompt_cost_per_1k_tokens < 0 or self.completion_cost_per_1k_tokens < 0:
             raise ConfigurationError("Token pricing rates must be non-negative")
+        if not is_one_line(self.currency):
+            raise ConfigurationError("the currency of the prices must be one line, without control characters")
         if self.source is not None and self.source not in PRICE_SOURCES:
             raise ConfigurationError(
                 f"Unknown price source {self.source!r}; choose from {', '.join(PRICE_SOURCES)}"

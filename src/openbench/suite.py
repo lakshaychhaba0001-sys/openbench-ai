@@ -43,7 +43,7 @@ from openbench.judging import (
 )
 from openbench.lineage import record_content_hashes
 from openbench.shell import command_line
-from openbench.terminal import has_controls
+from openbench.terminal import is_one_line
 
 if TYPE_CHECKING:
     from openbench.adapters.base import BaseModelAdapter
@@ -254,8 +254,8 @@ class _Fields:
         value = self.data[key]
         if not isinstance(value, str) or not value.strip():
             self.fail(key, "must be text, and not empty")
-        if has_controls(value.strip()):
-            self.fail(key, "has a control character in it")
+        if not is_one_line(value.strip()):
+            self.fail(key, "must be one line, without control characters")
         return str(value).strip()
 
     def optional_text(self, key: str) -> str | None:
@@ -408,6 +408,9 @@ def _parse_judge(value: Any, path: Path, paths: _Paths) -> dict[str, Any]:
         return {}
     read = _Fields(value, f"{path}, judge", _JUDGE_FIELDS, ("model",))
     judge = {key: option for key, option in value.items() if option is not None}
+    for key, option in judge.items():
+        if isinstance(option, str):
+            judge[key] = read.text(key)
     judge["model"] = read.text("model")
     given = read.optional_text("provider") or DEFAULT_JUDGE_PROVIDER
     judge["provider"] = _provider_name(given, read.place)

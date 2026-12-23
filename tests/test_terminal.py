@@ -12,7 +12,7 @@ import pytest
 
 from openbench.cli import main
 from openbench.suite import SuiteError, parse_suite
-from openbench.terminal import has_controls, library_output, safe_terminal, without_controls
+from openbench.terminal import is_one_line, library_output, safe_terminal, without_controls
 
 NASTY = "a\x1b[8mb\x9b2Jc\x07d\u202ee\rf"
 
@@ -62,7 +62,7 @@ def test_text_in_any_language_stays_as_it_is(monkeypatch):
     with safe_terminal():
         print(text)
     assert terminal.getvalue() == text + "\n"
-    assert not has_controls(text) and without_controls(text) == text
+    assert is_one_line(text) and without_controls(text) == text
 
 
 def test_the_progress_bar_of_a_library_is_left_alone(monkeypatch):
@@ -96,13 +96,13 @@ def test_a_command_shows_a_datasets_names_as_codes(monkeypatch, tmp_path):
     (tmp_path / "d.jsonl").write_text(json.dumps(record), encoding="utf-8")
     assert main(["inspect-dataset", str(tmp_path / "d.jsonl")]) == 0
     assert "\\u001b[8m" in terminal.getvalue()
-    assert not has_controls(terminal.getvalue())
+    assert all(map(is_one_line, terminal.getvalue().splitlines()))
 
 
 def test_an_error_message_shows_codes(monkeypatch, tmp_path):
     terminal = _terminal(monkeypatch)
     assert main(["validate-dataset", str(tmp_path / "no\x1b[8m.jsonl")]) == 1
-    assert "\\u001b[8m" in terminal.getvalue() and not has_controls(terminal.getvalue())
+    assert "\\u001b[8m" in terminal.getvalue() and is_one_line(terminal.getvalue().strip())
 
 
 def _suite(**changes):
@@ -110,18 +110,82 @@ def _suite(**changes):
     return {"suite_version": 1, "name": "t", "tasks": "tasks/", "gap": 0.2, "models": models, **changes}
 
 
-@pytest.mark.parametrize("bad", ["m\x1b[8m", "m\u202e", "m\nn"], ids=["escape", "direction", "line-break"])
-def test_a_test_file_with_control_characters_in_a_name_is_refused(bad):
+#: Names that don't stay on their line.
+NOT_ONE_LINE = ["m\nx", "m\r\nx", "m\u2028x", "m\tx", "m\x1b[8m", "m\u202e"]
+NOT_ONE_LINE_IDS = ["line-break", "windows-line-break", "line-separator", "tab", "escape", "direction"]
+
+
+@pytest.mark.parametrize("bad", NOT_ONE_LINE, ids=NOT_ONE_LINE_IDS)
+@pytest.mark.parametrize("field", ["id", "provider", "model", "model_version", "endpoint", "api_key_env"])
+def test_every_field_of_a_model_in_a_test_file_is_one_line(field, bad):
     data = _suite()
-    data["models"][0]["model"] = bad
-    if bad == "m\nn":  # a line break can't hide anything
-        assert parse_suite(data, "t.json").models[0].model == bad
-        return
-    with pytest.raises(SuiteError, match="model 1: model has a control character"):
+    data["models"][0][field] = bad
+    with pytest.raises(SuiteError, match=f"model 1: {field} "):
         parse_suite(data, "t.json")
-    data = _suite(judge={"provider": "mock", "model": bad})
-    with pytest.raises(SuiteError, match="judge: model has a control character"):
-        parse_suite(data, "t.json")
+
+
+@pytest.mark.parametrize("bad", NOT_ONE_LINE, ids=NOT_ONE_LINE_IDS)
+@pytest.mark.parametrize("field", ["provider", "model", "model_version", "endpoint", "api_key_env", "cache_dir", "currency"])
+def test_every_field_of_the_judge_in_a_test_file_is_one_line(field, bad):
+    with pytest.raises(SuiteError, match=f"judge: {field} "):
+        parse_suite(_suite(judge={"provider": "mock", "model": "j", field: bad}), "t.json")
+
+
+@pytest.mark.parametrize("bad", NOT_ONE_LINE, ids=NOT_ONE_LINE_IDS)
+@pytest.mark.parametrize("field", ["name", "tasks", "system_prompt_file", "pricing_file", "baseline"])
+def test_every_name_in_a_test_file_is_one_line(field, bad):
+    with pytest.raises(SuiteError, match=f"t.json: {field} "):
+        parse_suite(_suite(**{field: bad}), "t.json")
+
+
+@pytest.fixture
+def small(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    record = {"id": "a\nb", "category": "c\nDataset valid: 'other'", "prompt": "p", "expected_answer": "x"}
+    (tmp_path / "d.jsonl").write_text(json.dumps(record), encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize("bad", NOT_ONE_LINE, ids=NOT_ONE_LINE_IDS)
+def test_a_model_name_is_one_line_on_the_command_line_too(small, capsys, bad):
+    run = ["run", "--dataset", "d.jsonl", "--provider", "mock", "--metrics", "exact_match"]
+    for command in (
+        [*run, "--model", bad, "--dry-run"], [*run, "--model", bad], [*run, "--model", "m", "--model-version", bad, "--dry-run"],
+        ["pick", "--tasks", "d.jsonl", "--models", f"mock={bad}", "mock=y", "--metric", "accuracy", "--dry-run"],
+        ["init", "--model", f"mock={bad}", "mock=y"],
+    ):
+        assert main(command) != 0, command
+        shown = capsys.readouterr()
+        assert "one line" in shown.err and "Model:" not in shown.out and "Plan" not in shown.out
+    assert sorted(path.name for path in small.iterdir()) == ["d.jsonl"]
+
+
+def test_a_model_name_and_a_currency_in_a_profile_are_one_line(small, capsys):
+    pytest.importorskip("yaml")
+    profile = {
+        "name": "p", "dataset": {"path": "d.jsonl"}, "provider": {"name": "mock", "model": "m"}, "metrics": ["exact_match"],
+        "performance": {"pricing": {"prompt_cost_per_1k_tokens": 1, "completion_cost_per_1k_tokens": 1, "currency": "USD"}},
+    }
+    command = ["run", "--config", "p.yaml", "--dry-run"]
+    (small / "p.yaml").write_text(json.dumps(profile), encoding="utf-8")
+    assert main(command) == 0
+    capsys.readouterr()
+    for section, key in ((profile["provider"], "model"), (profile["performance"]["pricing"], "currency")):
+        good, section[key] = section[key], "x\nTotal requests: 0"
+        (small / "p.yaml").write_text(json.dumps(profile), encoding="utf-8")
+        assert main(command) != 0
+        shown = capsys.readouterr()
+        assert "one line" in shown.err and "Total requests: 0" not in shown.out
+        section[key] = good
+
+
+def test_a_name_from_a_dataset_stays_on_its_line(small, capsys):
+    assert main(["validate-dataset", "d.jsonl"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Dataset valid: 'd' (1 records; categories: c\\u000aDataset valid: 'other': 1)"
+    ]
+    assert main(["inspect-dataset", "d.jsonl"]) == 0
+    assert "    * [a\\u000ab] (c\\u000aDataset valid: 'other'): p\n" in capsys.readouterr().out
 
 
 # -- in a real terminal ------------------------------------------------------------------------
