@@ -580,3 +580,67 @@ The same interpretation and small-sample caveats as section 3 apply.
   the unchanged v0.4.0 rule. The largest empirical size was 0.000: the test is very
   conservative, as its finite-sample guarantee implies.
 - **Default.** `--continuous-equivalence descriptive` keeps the v0.4.0 behaviour (section 10).
+
+## 24. Planned early looks (`openbench.stats.sequential`, v0.6.0)
+
+A test can stop before its last task, as long as the looks are planned. `plan_looks` fixes them
+before the test starts, and `check_looks` says after each one whether the result is `better`,
+`tied`, or not settled yet. No command uses this yet.
+
+```python
+from openbench.stats.sequential import check_looks, plan_looks
+
+plan = plan_looks(120, 4, gap=0.1)        # looks after 30, 60, 90 and 120 tasks
+result = check_looks(plan, [(7, 2), (15, 3)])  # (only B solved, only A solved), so far
+result.outcome, result.winner, result.tasks_used  # ("better", "b", 60)
+```
+
+- **Range.** 3 to 5 evenly spaced looks and 40 to 500 tasks. Anything else is refused.
+- **Better.** Given how many tasks the two models disagreed on by each look, every disagreement
+  of two equal models is a fair coin flip. The chance of having stopped by look j is computed
+  exactly from that walk and kept within j/K of alpha. Error that an early look can't use is
+  carried to the next.
+- **Tied.** The exact tie test of section 8, at levels that add up to alpha. The last look keeps
+  nine tenths. A look at which no result could be a tie passes its share on to the last one.
+- **Guarantee: exact.** Over all looks together, two equal models are called different at most
+  5% of the time, and models at least the gap apart are called tied at most 5% of the time. At
+  each look the tie is tested first.
+- **Assumptions.** Independent tasks in random order. The number of tasks, the looks and the gap
+  are fixed before the first result is seen, and both models have finished the same tasks at
+  each look. A file whose easy tasks come first must be shuffled.
+- **Several models.** Divide alpha by the number of pairs. The error rates then hold for all pairs
+  together. The savings below were measured at 5% only.
+
+**What it saves.** Early looks usually save a fifth to a third of the tasks when one model is
+clearly better. "Clearly better" means a true difference that one look at all tasks finds 90% of
+the time. The figures are the smallest savings over models whose weaker side alone solves 1% to
+25% of the tasks (exact for the smaller tests, 40,000 simulated tests per case for the larger):
+
+| Tasks | 3 looks | 4 looks | 5 looks |
+| --- | --- | --- | --- |
+| 40 | 20.9% | 22.3% | 24.1% |
+| 60 | 22.0% | 23.8% | 25.9% |
+| 90 | 23.1% | 25.1% | 27.8% |
+| 170 | 24.9% | 27.6% | 30.2% |
+| 450 | 28.1% | 31.3% | 32.9% |
+
+The smallest value found from 40 tasks up was 20.7% (41 tasks, 3 looks). Closer models save less.
+
+**What it costs.**
+
+- The chance to confirm a tie drops by up to 8 points against one look at all tasks (at most 6
+  points in the cases with 40 tasks or more). Below about 200 tasks, ties rarely end a test early.
+- The chance to find the clearly better model drops by up to 4 points.
+
+**How the range was chosen.** The target, set before the study, was to save at least a fifth
+with 2 to 5 looks and 20 to 500 tasks. **It was missed.** With 2 looks the smallest saving was 7%
+at 20 tasks and 15% at 50. On 20 or 30 tasks no valid method with 2 looks can reach a fifth. So
+the range was cut to 3 to 5 looks and at least 30 tasks, after seeing those results, and
+tested on new task counts, gaps and shares of disagreement. All of those held, but a further check
+of every small size found 19.9% at 30 and at 32 tasks with 3 looks. The smallest test was
+therefore set at 40. The error rates held in every case, in and out of the range.
+
+**Adding tasks after "not settled".** Testing again at the full 5% gives luck a second chance: with
+one extra round, a wrong result came up to about 7% of the time in simulations, and with five
+evenly spaced tests a wrong "better" up to 12%. Planned looks are the safe way to do this. They
+have to be planned from the start: a test that was already looked at can't be turned into one.
