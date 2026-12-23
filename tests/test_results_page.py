@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import random
 import re
 import shlex
@@ -409,6 +410,12 @@ def unscored(tmp_path):
     return manager, runs
 
 
+def _words(command: str) -> list[str]:
+    """The words of a printed command. Windows prints paths with backslashes and double quotes."""
+    windows = os.name == "nt"
+    return [word.strip('"') if windows else word for word in shlex.split(command, posix=not windows)]
+
+
 def test_answers_that_only_people_marked_are_refused_with_the_way_to_their_page(
     unscored, tmp_path, monkeypatch, capsys
 ):
@@ -417,7 +424,7 @@ def test_answers_that_only_people_marked_are_refused_with_the_way_to_their_page(
     assert main(["results-page", "--runs", *runs, "--experiments-dir", str(manager.root), "--output", str(out)]) == 1
     message = capsys.readouterr().err
     assert message.startswith("Error: run_x, run_y: no scores to show yet.") and not out.exists()
-    verdict, create = (shlex.split(line) for line in message.splitlines() if line.startswith("  openbench"))
+    verdict, create = (_words(line) for line in message.splitlines() if line.startswith("  openbench"))
 
     # The printed commands lead from unmarked answers to the page.
     monkeypatch.chdir(tmp_path)

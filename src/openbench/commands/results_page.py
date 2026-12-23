@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import shlex
 import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -43,6 +42,7 @@ def register(subparsers: Any) -> None:
 def _without_scores(arms: Sequence[ComparisonArm], experiments_dir: str | None) -> str:
     """Say why there is nothing to show, and what to do with answers that people mark."""
     from openbench.report_results import same_tasks
+    from openbench.shell import command_line
 
     ids = [arm.arm_id for arm in arms]
     message = (
@@ -50,13 +50,14 @@ def _without_scores(arms: Sequence[ComparisonArm], experiments_dir: str | None) 
     )
     if len(arms) < 2:
         return message
-    runs = shlex.join(ids) if same_tasks(arms) else "RUN_A RUN_B"
-    folder = f" --experiments-dir {shlex.quote(experiments_dir)}" if experiments_dir else ""
+    runs = ["--runs", *(ids if same_tasks(arms) else ["RUN_A", "RUN_B"])]
+    folder = ["--experiments-dir", experiments_dir] if experiments_dir else []
+    verdict = ["openbench", "verdict", *runs, "--gap", "0.1", "--people", "review/report.json",
+               "--output", "verdict.html", *folder]
+    create = ["openbench", "review", "create", *runs, "--output", "review/", "--reviewers", "me", *folder]
     return (
-        f"{message}\nIf people marked the answers, this makes a page from their marks:\n"
-        f"  openbench verdict --runs {runs} --gap 0.1 --people review/report.json --output verdict.html{folder}\n"
-        "If nobody has marked them yet, start with:\n"
-        f"  openbench review create --runs {runs} --output review/ --reviewers me{folder}"
+        f"{message}\nIf people marked the answers, this makes a page from their marks:\n  {command_line(verdict)}\n"
+        f"If nobody has marked them yet, start with:\n  {command_line(create)}"
     )
 
 
