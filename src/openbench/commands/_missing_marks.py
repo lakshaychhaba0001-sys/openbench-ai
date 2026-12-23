@@ -14,8 +14,10 @@ if TYPE_CHECKING:
 
 def handle(args: argparse.Namespace, manager: ExperimentManager) -> int:
     from openbench.exceptions import ConfigurationError
+    from openbench.experiments import evaluation_config_from_record
     from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
-    from openbench.missing_marks import mark_missing, mark_with_another_judge
+    from openbench.judging import judge_key_notes
+    from openbench.missing_marks import _members, mark_missing, mark_with_another_judge
 
     problem = None
     if args.key_env_name is not None:
@@ -33,6 +35,10 @@ def handle(args: argparse.Namespace, manager: ExperimentManager) -> int:
     try:
         with finish_on_ctrl_c() as stop:
             if args.missing_marks:
+                config = evaluation_config_from_record(
+                    _members(manager, args.run_id)[0], judge_api_key_env=args.judge_api_key_env
+                )
+                _tell_key_notes(judge_key_notes(config))
                 runs = mark_missing(
                     manager, args.run_id, judge_api_key_env=args.judge_api_key_env, max_cost=args.max_cost,
                 )
@@ -83,6 +89,11 @@ def _count_open(manager: ExperimentManager, run_or_group_id: str) -> int:
     return sum(len(set().union(*answers_without_mark(evaluation).values())) for evaluation in evaluations)
 
 
+def _tell_key_notes(notes: list[str]) -> None:
+    for note in notes:
+        print(f"Note: {note}", file=sys.stderr)
+
+
 def _tell_plan(run_id: str, plan: JudgePlan) -> None:
     """Before the first request: where the answers go, how many calls, and what they can cost."""
     from openbench.commands.import_answers import _show_judge_calls
@@ -91,6 +102,7 @@ def _tell_plan(run_id: str, plan: JudgePlan) -> None:
     where = " on this computer" if host in {"localhost", "127.0.0.1", "::1"} else f" at {host}" if host else ""
     judges = " and ".join(dict.fromkeys(call.judge for call in plan.calls))
     print(f"This sends all answers of {run_id}, with their tasks, to {judges}{where}. The model isn't asked.", file=sys.stderr)
+    _tell_key_notes(plan.key_notes)
     _show_judge_calls(plan.calls, None)
     if any(call.pricing is None for call in plan.calls):
         print("What this can cost isn't known, because there is no price for this judge. Give one with --pricing-file.",

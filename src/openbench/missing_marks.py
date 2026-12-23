@@ -12,6 +12,7 @@ that as a new run. The comparison refuses runs whose judges differ, so no page c
 
 from __future__ import annotations
 
+import json
 import signal
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -33,7 +34,7 @@ from openbench.experiments import (
     evaluation_config_from_record,
 )
 from openbench.interrupt import stop_requested
-from openbench.judging import JUDGE_METRICS, judge_metrics, with_judge
+from openbench.judging import JUDGE_METRICS, judge_key_notes, judge_metrics, with_judge
 from openbench.lineage import is_repeat_group_id, new_repeat_group_id
 from openbench.metrics.base import (
     AggregateMetricResult,
@@ -65,6 +66,8 @@ class JudgePlan:
     max_cost: float | None
     #: The cost limit of the first run, which doesn't count here.
     old_limit: str | None
+    #: Says so if this judge gets no API key.
+    key_notes: list[str]
 
 
 @dataclass(frozen=True)
@@ -237,9 +240,10 @@ def mark_with_another_judge(
         old = manager.load_performance(records[0].run_id).get("cost_limit") or manager._limit_of_group(records[0]) or {}
         on_plan(JudgePlan(
             calls=judge_calls(evaluator, ready[0][1], [answers for _, _, answers, _ in ready]),
-            endpoint=getattr(getattr(judges[0], "model", None) or judges[0].judge, "endpoint", None),
+            endpoint=getattr(getattr(judges[0], "model", None) or judges[0].judge, "endpoint", None) or judge_endpoint,
             max_cost=max_cost,
             old_limit=f"{format_cost_amount(old['limit'])} {old['currency']}" if old.get("limit") is not None else None,
+            key_notes=judge_key_notes(ready[0][3]),
         ))
     group = new_repeat_group_id() if is_repeat_group_id(run_or_group_id) else None
     # Marked first and stored after that, so that a judge that never answers leaves no half of a group.
@@ -267,8 +271,11 @@ def mark_with_another_judge(
                 performance["cost_limit"] = limit
                 execution["max_cost"] = limit["limit"]
             now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+            stopped = stop_requested() or (guard is not None and guard.stopped)
             new = replace(
                 record,
+                # As for a run whose cost limit was reached before its last mark.
+                status="partial" if still and stopped and record.status == "completed" else record.status,
                 run_id=manager._new_run_id(),
                 created_at=now,
                 metric_configuration=redact_sensitive_data(config.to_dict()),
@@ -281,13 +288,25 @@ def mark_with_another_judge(
             folder.mkdir(parents=True)
             manager._write_run_artifacts(
                 run_dir=folder, record=new, response_set=answers, eval_result=evaluation, perf_report=performance,
-                logs=[{"timestamp": now, "event": "marked_by_another_judge", "answers_from_run": record.run_id}],
+                logs=[
+                    *_logs_of(manager, record),  # they say when the model gave these answers
+                    {"timestamp": now, "event": "marked_by_another_judge", "answers_from_run": record.run_id},
+                ],
             )
             given = sum(i.status == "evaluated" and i.is_valid_response for i in evaluation.individual_results)
             done.append(MarkedRun(new, given, len(still), limit))
         if group:
             manager.rebuild_group_index(group)
     return group or done[0].record.run_id, done
+
+
+def _logs_of(manager: ExperimentManager, record: ExperimentRecord) -> list[dict[str, Any]]:
+    path = manager._run_dir(record.run_id) / "logs.jsonl"
+    try:
+        # Only "\n" ends an entry. A prompt can hold other line breaks.
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
+    except (OSError, ValueError):
+        return []
 
 
 def _tasks_of(record: ExperimentRecord, evaluation: EvaluationResult) -> Dataset:

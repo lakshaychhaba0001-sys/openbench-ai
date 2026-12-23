@@ -36,6 +36,28 @@ python -c "import openbench; print(openbench.__version__)"
 # Expected output: 0.5.1
 ```
 
+### Your first test
+
+*New in v0.6.0, not yet on PyPI.* `openbench init` writes a small test that runs right away:
+
+```bash
+openbench init
+openbench suite run my_test.json
+```
+
+It writes `my_tasks/`, with three example tasks as [text files](task_folders.md), and `my_test.json`, a
+[suite file](suites.md) that compares two models. The first run uses the mock provider: it needs no key, costs nothing
+and asks no real model. `my_tasks/README.md` then shows how to use real models and your own tasks.
+
+If you know which models to compare, name them at the start:
+
+```bash
+openbench init --dir support --provider ollama --model llama3.2:3b qwen2.5:7b
+```
+
+Hosted models work too, with `--endpoint` for the address and `--api-key-env` for the name of the variable that holds
+the key. `init` sends nothing, and it never replaces a file that exists.
+
 ## 4. Optional Extras
 
 | Extra | Installs | Used for |

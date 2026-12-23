@@ -355,6 +355,8 @@ class ExecutionEngine:
                         "record_id": record.id,
                         "event": "cache_hit",
                         "cache_key": cached_rec.cache_key,
+                        # v0.6.0: when the model gave the answer, which may be long before this run.
+                        "cached_at": cached_rec.cached_at,
                         "prompt": redact_prompt_if_private(record.prompt, self.config.privacy_mode),
                     }
                     return item, telem, log_entry
