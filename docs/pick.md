@@ -35,10 +35,15 @@ openbench pick --tasks my_tasks/ --models ollama=llama3.2:3b openai_compatible=M
 - **`--models`** takes `PROVIDER=NAME` for each model. If all models use one provider, write the
   names alone and add `--provider`. `--endpoint` and `--api-key-env` work only then, so that a key
   never goes to a provider it doesn't belong to.
-- **`--gap`** is the smallest difference that would matter to you: 0.2 is 20 points, such as 60%
+- **Which service:** `openai=NAME` goes to OpenAI itself, with the key in `OPENAI_API_KEY`.
+  `openai_compatible=NAME` goes to a server on your computer, or wherever `--endpoint` says. If you
+  compare both kinds, only OpenAI gets that key.
+- **`--gap`** is the smallest difference that would matter to you: 0.2 is 20 percentage points, such as 60%
   against 80% solved. [Choose it before you look at the results](verdict.md#choose-the-gap-first).
-- **`--output`** decides the format: a web page (`.html`), Markdown (`.md`) or data (`.json`).
-  [The verdict page](verdict.md) explains what the report shows.
+- **`--output`** saves the whole report, as a web page (`.html`), Markdown (`.md`) or data (`.json`).
+  [The verdict page](verdict.md) explains what it shows. A file that `pick` didn't make is never
+  replaced, unless you add `--overwrite`. Without `--output`, you get the result in one or two
+  sentences, and the command that makes the report.
 
 Every model gets the same tasks, the same settings and the same scoring. Two settings to know:
 
@@ -46,6 +51,24 @@ Every model gets the same tasks, the same settings and the same scoring. Two set
   answers, and for models that reason before they answer.
 - Each task is asked once. `--repetitions 3` asks three times, but the same money spent on more
   tasks usually teaches you more.
+
+## Compare two prompts or settings of one model
+
+Give each group of settings a short name with `--variant`. Every model in `--models` is asked once with
+each of them, so one model is enough:
+
+```bash
+openbench pick --tasks my_tasks/ --models openai_compatible=MODEL-A --gap 0.2 \
+  --variant brief system-prompt-file=brief.txt --variant careful system-prompt-file=careful.txt
+```
+
+- The verdict calls them `MODEL-A [brief]` and `MODEL-A [careful]`.
+- A variant can set `system-prompt-file`, `temperature`, `max-tokens` and
+  [`reasoning-effort`](providers.md) (`low`, `medium` or `high`, for `openai_compatible` only). What it
+  doesn't set comes from the options for every model. A variant with a name alone is how you compare
+  against the usual settings.
+- Two variants with the same settings are refused. Their answers would be the same ones from the cache,
+  and look like a tie.
 
 ## What counts as solved
 
@@ -73,7 +96,7 @@ way of scoring.
 ```text
 Plan: 2 models on 20 tasks
 Solved means: a judge model finds enough of the checklist in the answer (checklist_solved)
-Smallest difference that matters to you: 20 points
+Smallest difference that matters to you: 20 percentage points
   openai_compatible/model-a           20 requests  up to 0.0106 USD
   openai_compatible/model-b           20 requests  up to 0.0053 USD
   openai_compatible/judge (judge)  up to 40 calls  up to 0.68196 USD
@@ -87,8 +110,9 @@ Who gets your tasks:
 The prices here are invented. Notice the judge: it reads every answer and may write long replies, so
 it often costs more than the models.
 
-A real run prints the same plan on standard error before its first request, and then goes on without
-a question. With `--dry-run --format json` you get the plan as data.
+A real run prints the same plan on standard error before its first request. If a model or judge that
+isn't on your computer has no price, it asks "Go on? (y/n)". It never asks in a script, with prices for
+all of them, with `--max-cost` or with `--yes`. With `--dry-run --format json` you get the plan as data.
 
 ## Set a limit
 
@@ -97,14 +121,18 @@ that. It needs a [pricing file](performance_monitoring.md#prices-for-several-mod
 an entry for every model and for the judge, all in one currency. Give a model that costs you nothing
 prices of 0. OpenBench has no prices built in.
 
-The limit is checked once, against the estimate, before the first request. It is not a guarantee:
+The limit is then checked again before every request, for all models and the judge together. Requests
+that had to be repeated count. If the next request may no longer fit, nothing more is sent:
 
-- Prompts are counted from above and every reply at its longest, so the real cost is usually much lower
-  ([how it is counted](performance_monitoring.md#1-give-the-prices-and-ask-for-the-ceiling)).
-- A request that fails is tried up to three times, and the estimate counts one. Some providers charge
-  for failed requests.
+- The answers so far are kept and stored, and the exit code is 1.
+- The verdict is made from the models that were finished. If there are fewer than two, the model that was
+  cut short is in it too, with the tasks it answered.
+- The command names the models that weren't asked, and says how to go on. A new limit counts from 0 when you
+  run the command again, and includes what every model used when you finish a stored run with `runs resume`.
 
-For a hard limit, set one in your account at the provider.
+The limit goes by your prices and by the tokens that a provider reports, so it can't cover
+[what a provider bills without saying so](performance_monitoring.md#the-limit-also-holds-during-the-run). For that,
+set a limit in your account at the provider too.
 
 ## When something fails
 
@@ -113,9 +141,10 @@ For a hard limit, set one in your account at the provider.
   and then only the tasks that every model answered count. If that leaves too few, the command prints
   a second line that compares only the complete models.
 - **A judge that fails on every call stops the comparison**, before the next model is paid for.
-- **Answers are kept in the cache.** Run the same command again, and only the missing answers are
-  asked for. This also means that adding a third model later doesn't pay for the first two again. It
-  doesn't work with `--repetitions` above 1 or `--no-cache`.
+- **A wrong API key stops it too.** Before the first task is sent, each provider is asked for its list of
+  models with your key, which costs nothing. If a provider shows its list to anyone, the first task tells,
+  and nothing more is sent.
+- **The same command again asks only for what is missing.** See the next section.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -125,6 +154,39 @@ For a hard limit, set one in your account at the provider.
 
 Every run is stored as usual. At the end, the command prints the `openbench verdict` line that makes
 the same report again without asking a model.
+
+## Add a model later
+
+When a new model comes out, add it to `--models` and run the command again. Only the new model is
+asked. The plan shows what is used again, from which day it is and what it cost then:
+
+```text
+  openai_compatible/model-a   nothing to ask  20 stored answers from 21 December 2026, paid then: 0.0018 USD
+  openai_compatible/model-c      20 requests  up to 0.0053 USD
+  Together now                      20 calls  up to 0.0053 USD
+A hosted model can change behind the same name. --fresh asks every model again.
+```
+
+The estimate, and so `--max-cost`, counts only what is sent now, never what you paid earlier.
+
+Stored answers are used only if **everything** is the same: the model, its settings and variant name, every task with
+its answer and checklist, the number of repetitions, the metric, the judge and the pass mark. No
+answer may be missing, and the files must be unchanged. Otherwise the plan says what differs and asks
+again. If several stored runs fit, the newest is used.
+
+Text in a setting that looks like a password or key, for example in a system prompt, isn't stored. Then two
+settings can't be compared, so stored runs of that model aren't used, and the plan says why.
+
+With one repetition, the answer cache helps where a stored run doesn't fit. If you change one task,
+only that task is asked again. If you change a checklist or the judge, the models aren't asked, and
+the judge marks the answers they gave. The plan says how many answers come from the cache. With more
+repetitions, the whole model is asked again.
+
+If the answers in a verdict are from different days, the report says so in its warnings, with the days
+of each model. Use `--fresh` to ask every model on the same day. `--no-cache` means the same here.
+
+If you add or change prices, the report prices the stored answers with your file as it is now, so that
+all models are compared at the same prices. What the judge cost stays as it was.
 
 ## Use it from Python
 
@@ -149,4 +211,5 @@ if not plan.blockers():
 ```
 
 `plan_pick` sends nothing. `plan.total` is the estimate for everything together, or `None` if a price
-is missing. `run_pick` refuses a plan that has `blockers()`.
+is missing. `run_pick` refuses a plan that has `blockers()`. Give `plan_pick` your `ExperimentManager`
+as `reuse_from` to use stored answers; without it, every model is asked.

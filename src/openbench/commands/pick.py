@@ -13,13 +13,19 @@ from typing import TYPE_CHECKING, Any
 from openbench.commands.verdict import _WHAT_A_GAP_IS, _gap
 
 if TYPE_CHECKING:
+    from openbench.cache import ResponseCache
+    from openbench.experiments import ExperimentManager
     from openbench.pick import PickModel, PickPlan, PickResult
 
 NAME = "pick"
+_MADE_BY = "openbench pick"
+_VARIANT_SETTINGS = ("system-prompt-file", "temperature", "max-tokens", "reasoning-effort")
 
 
 def register(subparsers: Any) -> None:
     from openbench.cli import _add_judge_arguments, _positive_int
+    from openbench.confirm import YES_HELP
+    from openbench.output_file import OVERWRITE_HELP
 
     parser = subparsers.add_parser(
         NAME,
@@ -40,7 +46,12 @@ def register(subparsers: Any) -> None:
     add("--tasks", required=True, metavar="PATH",
         help="v0.6.0: Your tasks: a folder of text files, or anything that `openbench run --dataset` takes.")
     add("--models", nargs="+", required=True, metavar="[PROVIDER=]NAME",
-        help="v0.6.0: Two or more models. A NAME alone uses --provider. Split at the first '='.")
+        help="v0.6.0: Two or more models, or one with two --variant. A NAME alone uses --provider. Split at the "
+             "first '='.")
+    add("--variant", action="append", nargs="+", default=None, metavar=("NAME", "SETTING=VALUE"),
+        help="v0.6.0: Ask every model with these settings, under a short name, for example --variant brief "
+             "system-prompt-file=brief.txt. Repeat it for each variant. Settings: system-prompt-file, temperature, "
+             "max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model.")
     add("--provider", default=None, help="v0.6.0: Provider of the models that name none.")
     add("--gap", type=_gap, default=None,
         help="v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. "
@@ -52,7 +63,9 @@ def register(subparsers: Any) -> None:
     add("--pricing-file", default=None, metavar="FILE",
         help="v0.6.0: JSON file with the token prices of every model, and of the judge, keyed by model name.")
     add("--max-cost", type=float, default=None, metavar="AMOUNT",
-        help="v0.6.0: Start nothing if all models and the judge together could cost more than this. Needs prices.")
+        help="v0.6.0: Start nothing if all models and the judge together could cost more than this, and stop "
+             "before they would spend more. Needs prices.")
+    add("--yes", action="store_true", help=YES_HELP)
     add("--dry-run", action="store_true",
         help="v0.6.0: Show the plan and stop. Nothing is sent and no file is written.")
     add("--repetitions", type=_positive_int, default=1,
@@ -63,7 +76,8 @@ def register(subparsers: Any) -> None:
     add("--system-prompt-file", default=None, metavar="FILE",
         help="v0.6.0: UTF-8 file with a system prompt for every model (openai_compatible, anthropic and gemini only).")
     add("--endpoint", default=None, metavar="URL",
-        help="v0.6.0: Endpoint of the models, if they all use one provider.")
+        help="v0.6.0: Endpoint of the models, if they all use one provider. openai=NAME goes to OpenAI itself "
+             "without it, and openai_compatible=NAME to a server on this computer.")
     add("--api-key-env", default=None, metavar="NAME",
         help="v0.6.0: Environment variable with the models' API key, if they all use one provider. The key itself is "
              "never stored.")
@@ -72,17 +86,55 @@ def register(subparsers: Any) -> None:
     add("--timeout", type=float, default=None, help="v0.6.0: Seconds to wait for a reply (default: 30).")
     add("--generation-seed", type=int, default=None,
         help="v0.6.0: Seed sent to models that accept one (repetition i uses seed + i).")
-    add("--no-cache", action="store_true", help="v0.6.0: Ask again, even for answers that are in the cache.")
+    add("--fresh", "--no-cache", dest="fresh", action="store_true",
+        help="v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, "
+             "and answers in the cache aren't asked for again.")
     add("--cache-dir", default=None, help="v0.6.0: Directory of the answer cache (default: .openbench_cache).")
     add("--experiments-dir", default=None, help="v0.6.0: Directory for the stored runs (default: experiments).")
     add("--alpha", type=float, default=0.05, help="v0.6.0: Error rate of the verdict's tests (default: 0.05).")
     add("--resamples", type=int, default=10_000,
         help="v0.6.0: Bootstrap resamples for the verdict's intervals (default: 10000).")
     add("--seed", type=int, default=0, help="v0.6.0: Seed for the resampling (default: 0).")
-    add("--output", default=None, help="v0.6.0: Write the verdict to this file instead of stdout.")
+    add("--output", default=None, help="v0.6.0: Write the whole report to this file. Without it, the result is printed in a few lines.")
+    add("--overwrite", action="store_true", help=OVERWRITE_HELP)
     add("--format", choices=["markdown", "json", "html"], default=None,
-        help="v0.6.0: Format of the verdict. Default: chosen from the --output extension, otherwise markdown. With "
-             "--dry-run, json gives the plan as data.")
+        help="v0.6.0: Format of the report. Default: chosen from the --output extension. Without --output, the whole "
+             "report is printed in this format. With --dry-run, json gives the plan as data.")
+
+
+def _variants(values: list[list[str]] | None) -> list[tuple[str | None, dict[str, Any]]]:
+    """Read every ``--variant NAME SETTING=VALUE ...``. Without any, one without a name."""
+    from openbench.adapters.base import REASONING_EFFORTS
+    from openbench.exceptions import ConfigurationError
+    from openbench.lineage import validate_variant
+
+    variants: list[tuple[str | None, dict[str, Any]]] = []
+    for name, *pairs in values or []:
+        validate_variant(name)
+        settings: dict[str, Any] = {}
+        for pair in pairs:
+            setting, equals, value = pair.partition("=")
+            if setting not in _VARIANT_SETTINGS or not equals:
+                raise ConfigurationError(
+                    f"--variant {name}: {pair!r} isn't a setting. Write SETTING=VALUE, with one of "
+                    f"{', '.join(_VARIANT_SETTINGS)}."
+                )
+            if setting in settings:
+                raise ConfigurationError(f"--variant {name} sets {setting} twice")
+            settings[setting] = value
+        try:
+            if "temperature" in settings:
+                settings["temperature"] = float(settings["temperature"])
+            if "max-tokens" in settings:
+                settings["max-tokens"] = int(settings["max-tokens"])
+        except ValueError:
+            raise ConfigurationError(f"--variant {name}: temperature and max-tokens take a number.") from None
+        if settings.get("max-tokens", 1) < 1:
+            raise ConfigurationError(f"--variant {name}: max-tokens must be 1 or more.")
+        if settings.get("reasoning-effort", "low") not in REASONING_EFFORTS:
+            raise ConfigurationError(f"--variant {name}: reasoning-effort is one of {', '.join(REASONING_EFFORTS)}.")
+        variants.append((name, settings))
+    return variants or [(None, {})]
 
 
 def _models(args: argparse.Namespace) -> list[PickModel]:
@@ -94,12 +146,21 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
         _read_system_prompt_file,
     )
     from openbench.exceptions import ConfigurationError
-    from openbench.judging import parse_judge_model
+    from openbench.judging import (
+        endpoint_for,
+        key_variable_for,
+        parse_judge_model,
+        takes_key_variable,
+    )
     from openbench.performance import load_pricing_file
     from openbench.pick import PickModel
 
-    if args.temperature is not None and not (math.isfinite(args.temperature) and args.temperature >= 0):
-        raise ConfigurationError("--temperature must be a finite number, 0 or more.")
+    variants = _variants(args.variant)
+    temperatures = {"--temperature": args.temperature}
+    temperatures.update({f"--variant {name}: temperature": settings.get("temperature") for name, settings in variants})
+    for option, value in temperatures.items():
+        if value is not None and not (math.isfinite(value) and value >= 0):
+            raise ConfigurationError(f"{option} must be a finite number, 0 or more.")
     named = []
     for value in args.models:
         provider, name = parse_judge_model(value, option="--models")
@@ -113,45 +174,74 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
     providers = {
         getattr(PROVIDER_REGISTRY.get(provider), "provider_name", provider) for provider, _ in named
     }
-    shared: dict[str, Any] = {}
     if len(providers) > 1 and (args.endpoint or args.api_key_env):
         raise ConfigurationError(
             "--endpoint and --api-key-env are for models of one provider, and these use "
             f"{', '.join(sorted(providers))}. A key must never go to a provider it doesn't belong to."
         )
-    if args.api_key_env:
-        shared["api_key_env"] = args.api_key_env
-    if args.system_prompt_file is not None:
-        without = sorted(providers - _SYSTEM_PROMPT_PROVIDERS)
-        if without:
-            raise ConfigurationError(
-                f"--system-prompt-file doesn't work with {', '.join(without)}, and every model has to get the same "
-                "instructions. Put them in the tasks instead."
-            )
-        shared["system_prompt"] = _read_system_prompt_file(args.system_prompt_file)
+    prompts = {name: settings.get("system-prompt-file", args.system_prompt_file) for name, settings in variants}
+    without = sorted(providers - _SYSTEM_PROMPT_PROVIDERS)
+    if without and any(path is not None for path in prompts.values()):
+        raise ConfigurationError(
+            f"a system prompt file doesn't work with {', '.join(without)}, and every model has to get the same "
+            "instructions. Put them in the tasks instead."
+        )
 
     defaults = GenerationConfig()
-    generation = GenerationConfig(
-        temperature=defaults.temperature if args.temperature is None else args.temperature,
-        max_tokens=args.max_tokens or defaults.max_tokens,
-    )
-    return [
-        PickModel(
-            _instantiate_provider_from_args_or_profile(
-                provider_name=provider, model_name=name, model_version="1.0", endpoint=args.endpoint,
-                gen_cfg=generation, timeout_seconds=_timeout(args), extra_prov_cfg=dict(shared),
-            ),
-            load_pricing_file(args.pricing_file, name) if args.pricing_file is not None else None,
+    addresses = {endpoint_for(provider, args.endpoint) for provider, _ in named}
+    if args.api_key_env and len(addresses) > 1:
+        raise ConfigurationError(
+            "--api-key-env names one key, and these models are not all in one place: openai=NAME is at OpenAI, and "
+            "openai_compatible=NAME is a server on this computer. A key must only go where it belongs. Leave the "
+            "option out: then OpenAI gets the key in OPENAI_API_KEY, and the server gets none. If each model needs "
+            "its own key, list the models in a test file for `openbench suite run`, with an api_key_env for each."
         )
-        for provider, name in named
-    ]
+    models = []
+    for provider, name in named:
+        endpoint = endpoint_for(provider, args.endpoint)
+        account: dict[str, Any] = {}
+        if takes_key_variable(provider):
+            # Also when it is None: without it, the adapter would send its usual key anywhere.
+            account["api_key_env"] = key_variable_for(provider, endpoint, args.api_key_env)
+        elif args.api_key_env:
+            account["api_key_env"] = args.api_key_env
+        for variant, settings in variants:
+            temperature = settings.get("temperature", args.temperature)
+            generation = GenerationConfig(
+                temperature=defaults.temperature if temperature is None else temperature,
+                max_tokens=settings.get("max-tokens") or args.max_tokens or defaults.max_tokens,
+                reasoning_effort=settings.get("reasoning-effort"),
+            )
+            own = dict(account)
+            if prompts[variant] is not None:
+                own["system_prompt"] = _read_system_prompt_file(prompts[variant])
+            adapter = _instantiate_provider_from_args_or_profile(
+                provider_name=provider, model_name=name, model_version="1.0", endpoint=endpoint,
+                gen_cfg=generation, timeout_seconds=_timeout(args), extra_prov_cfg=own,
+            )
+            pricing = load_pricing_file(args.pricing_file, name) if args.pricing_file is not None else None
+            models.append(PickModel(adapter, pricing, variant))
+    return models
+
+
+def _judge_key_variable(args: argparse.Namespace) -> str | None:
+    """The variable named for the judge, or for the models if the judge is at the same address."""
+    from openbench.judging import endpoint_for, parse_judge_model, same_address
+
+    if args.judge_api_key_env is not None or args.api_key_env is None or args.judge_model is None:
+        return args.judge_api_key_env
+    judge = parse_judge_model(args.judge_model)[0] or ""
+    # `_models` makes sure that this variable is for one address only.
+    model = parse_judge_model(args.models[0], option="--models")[0] or args.provider or ""
+    together = same_address(endpoint_for(judge, args.judge_endpoint), endpoint_for(model, args.endpoint))
+    return args.api_key_env if together else None
 
 
 def _timeout(args: argparse.Namespace) -> float:
     return 30.0 if args.timeout is None else args.timeout
 
 
-def _plan(args: argparse.Namespace) -> PickPlan:
+def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseCache) -> PickPlan:
     from openbench.dataset import DatasetLoader
     from openbench.evaluator import EvaluationConfig
     from openbench.exceptions import ConfigurationError
@@ -165,13 +255,15 @@ def _plan(args: argparse.Namespace) -> PickPlan:
     judge_given = [args.judge_model, args.judge_endpoint, args.judge_api_key_env, args.pass_mark]
     if judge_metrics(names):
         evaluation = with_judge(
-            evaluation, model=args.judge_model, endpoint=args.judge_endpoint, api_key_env=args.judge_api_key_env,
+            evaluation, model=args.judge_model, endpoint=args.judge_endpoint, api_key_env=_judge_key_variable(args),
             pass_mark=args.pass_mark, pricing_file=args.pricing_file,
         )
         if not judge_options(evaluation, names[0]).get("model"):
             raise ConfigurationError(
                 "a judge model has to mark the checklists. Name it with --judge-model NAME or "
                 "--judge-model PROVIDER=NAME, best a model that isn't one of those you compare."
+                + (" Or use --metric accuracy, which looks for the sample answers and needs no judge."
+                   if all(record.has_reference for record in dataset) else "")
             )
     elif any(value is not None for value in judge_given):
         raise ConfigurationError(
@@ -180,11 +272,12 @@ def _plan(args: argparse.Namespace) -> PickPlan:
     return plan_pick(
         dataset, _models(args), evaluation, metric=metric, gap=args.gap, repetitions=args.repetitions,
         execution=ExecutionConfig(
-            timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.no_cache,
+            timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.fresh,
             max_requests_per_minute=args.max_requests_per_minute,
         ),
         generation_base_seed=args.generation_seed, max_cost=args.max_cost, alpha=args.alpha,
         resamples=args.resamples, analysis_seed=args.seed,
+        reuse_from=None if args.fresh else manager, cache=cache,
     )
 
 
@@ -207,12 +300,14 @@ def _check_can_write(path: str | None, *, folder: bool, option: str) -> None:
         raise ConfigurationError(f"{option} {path} can't be written.")
 
 
-def _verdict_command(args: argparse.Namespace, plan: PickPlan, runs: list[str]) -> str:
+def _verdict_command(args: argparse.Namespace, plan: PickPlan, result: PickResult, runs: list[str]) -> str:
     """The command that makes the same verdict again from the stored runs."""
+    repriced = result.report is not None and "repriced" in result.report
     words = ["openbench", "verdict", "--runs", *runs, "--gap", str(args.gap), "--metric", plan.metric]
     for option, value, default in (
         ("--alpha", args.alpha, 0.05), ("--resamples", args.resamples, 10_000), ("--seed", args.seed, 0),
         ("--experiments-dir", args.experiments_dir, None),
+        ("--pricing-file", args.pricing_file if repriced else None, None),
     ):
         if value != default:
             words += [option, str(value)]
@@ -229,36 +324,55 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
     unfinished = [run for run in result.runs if not run.is_complete and run.error != "not asked"]
     if unfinished:
         lines.append("Not complete: " + ", ".join(
-            f"{run.label} ({run.answered} of {run.expected} answered)" for run in unfinished
+            f"{run.label} ({run.how_far})" for run in unfinished
         ))
-    if not result.is_complete and plan.repetitions == 1 and not args.no_cache:
-        lines.append("Answers are kept in the cache, so the same command asks only for those that are missing.")
+    cut = next((run for run in result.runs if run.cut_short), None)
+    if not result.is_complete and not args.fresh:
+        again = (
+            "Answers are kept in the cache, so the same command asks only for those that are missing."
+            if plan.repetitions == 1 else "The same command asks only the models that aren't complete."
+        )
+        lines.append(again + (" Its limit then counts from 0 again." if cut else ""))
+    if cut is not None and (args.fresh or plan.repetitions > 1):
+        folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
+        lines.append(f"To finish {cut.label} without asking for its answers again, with a limit that includes what was used:")
+        lines.append("  " + " ".join(map(shlex.quote, ["openbench", "runs", "resume", str(cut.identifier), *folder]))
+                     + " --max-cost LIMIT")
     if len(result.compared) >= 2:
-        lines.append("To make this verdict again without asking a model:")
-        lines.append(f"  {_verdict_command(args, plan, result.compared)}")
+        lines.append("The whole report, without asking a model again:" if not args.output and not args.format else
+                     "To make this verdict again without asking a model:")
+        page = " --output verdict.html" if not args.output and not args.format else ""
+        lines.append(f"  {_verdict_command(args, plan, result, result.compared)}{page}")
         whole = [run.identifier for run in result.runs if run.is_complete and run.identifier is not None]
         if 2 <= len(whole) < len(result.compared):
             lines.append("To compare only the models that answered everything:")
-            lines.append(f"  {_verdict_command(args, plan, whole)}")
+            lines.append(f"  {_verdict_command(args, plan, result, whole)}")
     return lines
 
 
 def handle(args: argparse.Namespace) -> int:
     from openbench.cache import ResponseCache
-    from openbench.cli import _format_from_output_extension, _write_or_print
+    from openbench.cli import _format_from_output_extension
+    from openbench.confirm import go_on
     from openbench.exceptions import OpenBenchError
     from openbench.experiments import ExperimentManager
-    from openbench.pick import run_pick
+    from openbench.output_file import check_output, write_or_print
+    from openbench.pick import refused_keys, run_pick
     from openbench.report_verdict import FORMATS, render_verdict
     from openbench.security import sanitize_error_message
 
     if args.gap is None and not args.dry_run:
         print(f"Error: {_WHAT_A_GAP_IS}", file=sys.stderr)
         return 2
+    prompts = [settings for variant in args.variant or [] for settings in variant[1:]]
+    reads = [args.tasks, args.pricing_file, args.system_prompt_file,
+             *(text.partition("=")[2] for text in prompts if text.startswith("system-prompt-file="))]
     try:
-        _check_can_write(args.output, folder=False, option="--output")
+        check_output(args.output, _MADE_BY, overwrite=args.overwrite, protected=reads)
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
-        plan = _plan(args)
+        manager = ExperimentManager(experiments_root=args.experiments_dir)
+        cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.fresh)
+        plan = _plan(args, manager, cache)
     except (OpenBenchError, ValueError, OSError) as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 2
@@ -270,8 +384,8 @@ def handle(args: argparse.Namespace) -> int:
         print("\n".join(plan.lines()))
         for blocker in plan.blockers():
             print(f"A real run would stop here: {blocker}")
-        print("Nothing was sent. Answers that are already in the cache aren't asked for again, so the real number "
-              "can be lower.")
+        print("Nothing was sent." + (" Judge replies that are already in the cache cost nothing, so the judge may cost "
+                                     "less." if plan.judge_calls else ""))
         return 0
 
     _tell("\n".join(plan.lines()))
@@ -281,18 +395,27 @@ def handle(args: argparse.Namespace) -> int:
             print(f"Error: {blocker}", file=sys.stderr)
         print("Nothing was sent.", file=sys.stderr)
         return 2
+    if not go_on(plan, yes=args.yes):
+        return 2
+    refused = refused_keys(plan)
+    if refused:
+        for sentence in refused:
+            print(f"Error: {sentence}", file=sys.stderr)
+        print("No task was sent.", file=sys.stderr)
+        return 2
 
-    result = run_pick(
-        plan,
-        ExperimentManager(experiments_root=args.experiments_dir),
-        cache=ResponseCache(cache_dir=args.cache_dir, enabled=not args.no_cache),
-        on_progress=_tell,
-    )
+    result = run_pick(plan, manager, cache=cache, on_progress=_tell)
     for line in _summary(args, plan, result):
         _tell(line)
     if result.report is not None:
-        report_format = args.format or _format_from_output_extension(args.output, FORMATS)
-        _write_or_print(render_verdict(result.report, report_format), args.output, f"Verdict ({report_format})")
-        if args.output:
+        if args.output or args.format:
+            report_format = args.format or _format_from_output_extension(args.output, FORMATS)
+            write_or_print(
+                render_verdict(result.report, report_format), args.output, _MADE_BY, label=f"Verdict ({report_format})",
+                overwrite=args.overwrite, protected=reads,
+            )
+        if args.output or not args.format:
             print(" ".join(result.report["sentences"]))
+            if any(run["is_mock_provider"] for run in result.report["runs"]):
+                print("This is test data: the mock provider isn't a real model, so the result means nothing.")
     return 0 if result.is_complete else 1

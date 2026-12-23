@@ -287,6 +287,8 @@ class ExecutionEngine:
                 pending_records.append(rec)
 
         guard = self.spend_guard
+        #: v0.6.0: the error of the first request whose API key wasn't accepted. No more are sent.
+        key_error: list[BaseException] = []
 
         def _process_one(
             record: DatasetRecord,
@@ -338,11 +340,13 @@ class ExecutionEngine:
                         total_tokens=t_tok,
                         reasoning_tokens=(cached_rec.token_usage or {}).get("reasoning_tokens"),
                     )
-                    log_entry = {
+                    log_entry: dict[str, Any] = {
                         "timestamp": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
                         "record_id": record.id,
                         "event": "cache_hit",
                         "cache_key": cached_rec.cache_key,
+                        # v0.6.0: when the model gave the answer, which may be long before this run.
+                        "cached_at": cached_rec.cached_at,
                         "prompt": redact_prompt_if_private(record.prompt, self.config.privacy_mode),
                     }
                     return item, telem, log_entry
@@ -357,6 +361,9 @@ class ExecutionEngine:
                 for attempt in range(1, max_attempts + 1):
                     if cancel_event is not None and cancel_event.is_set():
                         raise RuntimeError("Execution cancelled by caller")
+                    if key_error:
+                        last_error = key_error[0]
+                        break
 
                     ticket: Reservation | None = None
                     if guard is not None:
@@ -458,6 +465,9 @@ class ExecutionEngine:
                             ticket.failed(exc)
                         last_error = exc
                         last_error_type = classify_execution_error(exc)
+                        if getattr(exc, "key_refused", False) is True:
+                            key_error.append(exc)
+                            break
                         if last_error_type == "timeout":
                             timed_out = True
                             if not self.config.retry_policy.retry_on_timeouts:
@@ -478,11 +488,11 @@ class ExecutionEngine:
                             if delay > 0:
                                 self._sleep(delay)
 
-                if guard is not None and not sent:
+                if guard is not None and not sent and not key_error:
                     return None
                 clean_err_msg = sanitize_error_message(str(last_error)) if last_error else "Unknown error"
                 attempts = max_attempts if last_error_type != "validation_error" else 1
-                if guard is not None:
+                if guard is not None or key_error:
                     attempts = sent
                 telem = RequestTelemetry(
                     record_id=record.id,
@@ -491,7 +501,7 @@ class ExecutionEngine:
                     status="timeout" if timed_out else "failed",
                     latency_ms=None,
                     attempts=attempts,
-                    retries=attempts - 1,
+                    retries=max(attempts - 1, 0),
                     timed_out=timed_out,
                     cache_hit=False,
                     error_type=last_error_type,
@@ -504,6 +514,7 @@ class ExecutionEngine:
                     "event": "failed",
                     "error_type": last_error_type,
                     "error_message": clean_err_msg,
+                    **({"key_refused": True} if key_error else {}),
                     "prompt": redact_prompt_if_private(record.prompt, self.config.privacy_mode),
                 }
                 return None, telem, log_entry
