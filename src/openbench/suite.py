@@ -249,13 +249,20 @@ class _Fields:
         hint: str = "",
     ) -> float:
         value = self.data[key]
-        good = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        good = isinstance(value, (int, float)) and not isinstance(value, bool) and _is_finite(value)
         good = good and (above is None or value > above) and (below is None or value < below)
         good = good and (at_least is None or value >= at_least)
         if not good:
             limits = f"{at_least:g} or more" if at_least is not None else f"above {above:g} and below {below:g}"
             self.fail(key, f"must be a number, {limits}{hint}")
         return float(value)
+
+
+def _is_finite(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # a whole number with hundreds of digits
+        return False
 
 
 _WHY = {

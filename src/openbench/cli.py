@@ -2439,6 +2439,7 @@ def _handle_run(args: argparse.Namespace) -> int:
                 prompt_cost_per_1k_tokens=prompt_cost,
                 completion_cost_per_1k_tokens=completion_cost,
                 currency=curr,
+                source="cli_flags",
             )
         except ConfigurationError as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -2833,10 +2834,18 @@ def _print_runs_export(runs: list[Any], *, output_format: str, wide: bool) -> No
 
 
 def _performance_lines(perf: Any) -> tuple[str, str]:
-    """Token and cost text for `runs show` and `runs compare`; delegates to the shared formatter."""
-    from openbench.performance import format_performance_lines
+    """Token and cost text for `runs show` and `runs compare`.
 
-    return format_performance_lines(perf)
+    The text comes from the shared formatter; the cost also says where its prices and tokens
+    came from (v0.6.0).
+    """
+    from openbench.performance import format_cost_origin, format_performance_lines
+
+    tokens, cost = format_performance_lines(perf)
+    origin = format_cost_origin(perf)
+    if origin and tokens != "unavailable":
+        cost += f" ({origin})"
+    return tokens, cost
 
 
 def _latency_line(perf: Any) -> str:
@@ -3031,13 +3040,17 @@ def _handle_runs(args: argparse.Namespace) -> int:
                 args.output, ("markdown", "json", "csv", "html"),
             )
 
-        from openbench.performance import extract_run_latency_and_cost_per_item
+        from openbench.performance import (
+            extract_run_latency_and_cost_per_item,
+            price_source_columns,
+        )
 
         run_perf_rows: list[tuple[str, str, str, dict[str, Any]]] = []
         for rid, model in zip(args.run_ids, comparison.models, strict=True):
             perf_data = manager.load_performance(rid)
             tokens_line, cost_line = _performance_lines(perf_data)
             stats = extract_run_latency_and_cost_per_item(perf_data, model.evaluated_items)
+            stats.update(price_source_columns(perf_data))
             run_perf_rows.append((rid, tokens_line, cost_line, stats))
 
         if report_format == "html":
@@ -3067,6 +3080,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
                 entry["cost_per_item"] = stats["cost_per_item"]
                 if stats["currency"]:
                     entry["cost_per_item_currency"] = stats["currency"]
+                entry["price_source"] = stats["price_source"]
+                entry["price_source_file"] = stats["price_source_file"]
             json_report = json.dumps(payload, indent=2, sort_keys=False) + "\n"
             if args.output:
                 out_p = Path(args.output)
@@ -3095,6 +3110,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
                     "cost_per_item_currency",
                     "median_latency_ms",
                     "p95_latency_ms",
+                    "price_source",
+                    "price_source_file",
                 ])
                 for base_row, (_, _, _, stats) in zip(rows_in[1:], run_perf_rows, strict=True):
                     extra = [
@@ -3102,6 +3119,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
                         csv_safe(stats["cost_per_item_currency_csv"]),
                         csv_safe(stats["median_latency_csv"]),
                         csv_safe(stats["p95_latency_csv"]),
+                        csv_safe(stats["price_source"] or "n/a"),
+                        csv_safe(stats["price_source_file"] or "n/a"),
                     ]
                     writer.writerow([*base_row, *extra])
             csv_report = buf.getvalue()

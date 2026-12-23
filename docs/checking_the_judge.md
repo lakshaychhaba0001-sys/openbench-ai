@@ -245,7 +245,11 @@ intervals hold the truth in 93% to 97% of tries. The last two columns show the w
   points ahead of an equally good one. After the correction, nothing was left of that lead on average.
 - **With the numbers advised above, the 95% interval held the truth in about 93% to 97% of invented
   tests.** For 5,000 tasks, one set-up in 15 fell short.
-- **With fewer, a single model's rate suffers most.** The difference between two models holds up better.
+- **With fewer than 100 tasks, a model that solves nearly everything or nearly nothing can have an
+  interval that is too narrow.** The difference between two models holds up better. Marking more can't cure
+  this, but OpenBench warns you when fewer than five of a model's marked tasks were solved, or fewer
+  than five weren't.
+- **With fewer marked tasks than advised, a single model's rate suffers most.** The difference between two models holds up better.
 - **What breaks the interval is too few differences** between the judge and people on the marked tasks.
   OpenBench also warns you when there are fewer than five for a model.
 

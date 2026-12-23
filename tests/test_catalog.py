@@ -11,15 +11,15 @@ from openbench.dataset import DatasetLoader
 from openbench.exceptions import EmptyDatasetError
 
 
-def test_catalog_discovers_all_ten_builtin_categories() -> None:
-    """DatasetCatalog discovers thirteen dataset files across the ten built-in categories (257 examples)."""
+def test_catalog_discovers_all_eleven_builtin_categories() -> None:
+    """DatasetCatalog discovers fourteen dataset files across the eleven built-in categories (277 examples)."""
     repo_root = Path(__file__).resolve().parent.parent
     catalog = DatasetCatalog(repo_root / "datasets")
     entries = catalog.list_datasets()
 
-    assert len(entries) == 13
+    assert len(entries) == 14
     total_records = sum(e.total_records for e in entries)
-    assert total_records == 257
+    assert total_records == 277
 
     discovered_categories = {cat for e in entries for cat in e.categories}
     expected_categories = {
@@ -33,6 +33,7 @@ def test_catalog_discovers_all_ten_builtin_categories() -> None:
         "multilingual",
         "summarization",
         "structured_output",
+        "customer_support",
     }
     assert discovered_categories == expected_categories
 
@@ -69,8 +70,8 @@ def test_catalog_inspect_and_compute_stats() -> None:
     assert len(inspection["checksum"]) == 64
 
     stats = DatasetCatalog.compute_stats(repo_root / "datasets")
-    assert stats["files_count"] == 13
-    assert stats["total_records"] == 257
+    assert stats["files_count"] == 14
+    assert stats["total_records"] == 277
     assert stats["records_with_structured_validation"] == 20
     assert stats["records_with_rationale"] >= 8
     assert stats["prompt_char_length"]["min"] > 0
@@ -136,7 +137,7 @@ def test_catalog_lookup_precedence_repo_then_cwd_then_installed(
 
     # 1. With repo datasets/ present, repo datasets/ wins over CWD and installed copies.
     entries_repo = DatasetCatalog().list_datasets()
-    assert len(entries_repo) >= 13
+    assert len(entries_repo) >= 14
 
     # 2. Without repo datasets/, CWD datasets/ wins over the installed copy.
     monkeypatch.setattr(catalog_mod, "_repo_datasets_dir", lambda: None)

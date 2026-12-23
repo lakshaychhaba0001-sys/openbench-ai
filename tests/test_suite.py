@@ -399,6 +399,8 @@ OTHER = {"id": "b", "provider": "shop", "model": "other"}
     ({"gap": 10}, "gap must be a number, above 0 and below 1, for example 0.1 for 10 points"),
     ({"gap": "0.1"}, "gap must be a number"),
     ({"gap": float("nan")}, "gap must be a number"),
+    ({"gap": 10**400}, "gap must be a number"),
+    ({"max_cost": 10**400}, "max_cost must be a number"),
     ({"max_cost": float("inf")}, "max_cost must be a number, 0 or more"),
     ({"max_cost": True}, "max_cost must be a number"),
     ({"repetitions": 0}, "repetitions must be a whole number, 1 or more"),
