@@ -273,11 +273,14 @@ def _go_on(
     earlier: list[Any] = []
     for identifier in run.runs:
         members = _members(manager, identifier)
+        # A test that was looked at has every repetition. Asked again under the same name, it would get a second chance.
+        gone = identifier is not None and (not members or (run.looks_taken and len(members) < plan.repetitions))
+        if gone or (run.state == FINISHED and not members):
+            raise ConfigurationError(
+                f"Runs of this test are gone from {manager.root}, so it can't go on, and its result can't be shown. "
+                "Use --fresh to start a new test."
+            )
         if not members:
-            if run.state == FINISHED:
-                raise ConfigurationError(
-                    f"The runs of this test are gone from {manager.root}. Use --fresh to start a new test."
-                )
             earlier.append(None)
         elif run.state == FINISHED:
             earlier.append(describe_stored(manager, str(identifier), members, metric=metric))
@@ -323,6 +326,11 @@ def plan_lines(run: LookRun) -> list[str]:
         "All looks together share the usual error rate. So a close case can stay open that one look at the end would "
         "have settled.",
     ]
+    if not run.stored:
+        lines.append(
+            "Answers from earlier runs aren't used, because you may already know their result. So tasks that these models "
+            "have answered before are asked again, and paid for again."
+        )
     if run.stored:
         lines.append(f"Going on with a test that was stopped. Looks taken so far: {run.looks_taken}.")
     return lines
@@ -403,7 +411,7 @@ def run_with_looks(
                 break
             view = _look(plan, manager, run)
             if view is None:
-                problems.append("Stopped, because the answers so far can't be read back.")
+                problems.append("Stopped, because the stored runs no longer fit the plan of this test. They were changed since.")
                 break
             note(looks_taken=max(look, run.looks_taken))
             if view.outcome != CONTINUE:

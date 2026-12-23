@@ -526,6 +526,7 @@ def describe_looks(payload: Mapping[str, Any]) -> list[str]:
     """The verdict of a test with looks as sentences. It never reads like that of a full test."""
     from openbench.verdict import (
         CLOSING_SENTENCE,
+        MORE_THAN_LUCK,
         _describe_better,
         _describe_help,
         _describe_missing,
@@ -541,6 +542,12 @@ def describe_looks(payload: Mapping[str, Any]) -> list[str]:
         # "Slightly ahead" rests on the usual p-value, which isn't valid here.
         plain = {**payload, "pairs": []}
         sentences = _describe_better(plain) if payload["outcome"] == BETTER else _describe_tied(plain)
+        if looks["earlier_tests"]:
+            # The error rate is that of one test, so nothing is said to be beyond luck here.
+            sentences = [text for text in sentences if text != MORE_THAN_LUCK]
+            if payload["outcome"] == BETTER:
+                sentences.insert(1, "In a first test, that would be more than luck would explain.")
+            sentences.append(tested_before(looks["earlier_tests"]))
         if looks["stopped_early"]:
             left = looks["tasks_not_asked"]
             sentences.append(

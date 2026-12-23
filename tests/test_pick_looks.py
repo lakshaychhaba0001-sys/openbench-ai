@@ -228,6 +228,55 @@ def test_a_test_that_was_stopped_before_its_first_look_counts_too(capsys, monkey
     assert "in 3 tests with early looks" in capsys.readouterr().out
 
 
+def test_deleted_runs_dont_start_the_same_test_over(capsys, monkeypatch):
+    """New answers under the same name would be a second chance that nobody hears about."""
+    monkeypatch.setattr(Fake, "on_ask", staticmethod(_stop_after(45)))
+    assert _pick("--yes", models=("strong", "twin")) == 130
+    first = _runs()[0]
+    assert main(["runs", "delete", first, "--yes"]) == 0
+    asked = len(Fake.asked)
+    capsys.readouterr()
+    assert _pick("--yes", models=("strong", "twin")) == 2
+    shown = capsys.readouterr().err
+    assert "Runs of this test are gone" in shown and "--fresh" in shown
+    assert len(Fake.asked) == asked
+    assert _pick("--yes", "--fresh", models=("strong", "twin")) == 0
+    assert "in 1 test with early looks" in capsys.readouterr().out
+
+
+def test_a_deleted_repetition_doesnt_get_new_answers_either(capsys, monkeypatch):
+    monkeypatch.setattr(Fake, "on_ask", staticmethod(_stop_after(130)))
+    assert _pick("--yes", "--repetitions", "3", models=("strong", "twin")) == 130
+    manager = ExperimentManager("experiments")
+    member = manager.list_runs(repeat_group_id=_runs()[1])[0]
+    shutil.rmtree(member.run_dir)
+    asked = len(Fake.asked)
+    assert _pick("--yes", "--repetitions", "3", models=("strong", "twin")) == 2
+    assert "Runs of this test are gone" in capsys.readouterr().err and len(Fake.asked) == asked
+
+
+@pytest.mark.parametrize("models", [MODELS, ("strong", "twin")])
+def test_the_result_of_a_repeated_test_says_so_itself(capsys, models):
+    assert _pick("--yes", models=models) == 0
+    assert "In a first test" not in capsys.readouterr().out
+    for times in ("1 test", "2 tests"):
+        assert _pick("--yes", "--fresh", models=models) == 0
+        shown = capsys.readouterr().out
+        assert f"already asked some of these tasks in {times} with early looks" in shown
+        assert "That is more than luck would explain." not in shown
+        assert ("In a first test, that would be more than luck would explain." in shown) == (models == MODELS)
+
+
+def test_the_plan_says_that_earlier_answers_are_paid_for_again(capsys):
+    assert _pick("--dry-run") == 0
+    line = "Answers from earlier runs aren't used, because you may already know their result."
+    assert line in capsys.readouterr().out
+    assert _pick("--yes") == 0
+    capsys.readouterr()
+    assert _pick("--dry-run") == 0
+    assert line not in capsys.readouterr().out, "a finished test asks nothing"
+
+
 def test_only_tests_that_got_an_answer_on_the_same_questions_count():
     manager = ExperimentManager("experiments")
     _plan(manager).looks.store(manager)  # stored, and then nothing was asked
@@ -455,7 +504,7 @@ def test_a_judge_that_never_answers_stops_the_test_and_the_answers_are_kept(caps
 
 @pytest.mark.usefixtures("_checklists")
 def test_missing_marks_leave_a_look_open_until_they_are_there(capsys):
-    Fake.fails = {("judge", f"t{i}") for i in range(0, TASKS, 3)}
+    Fake.fails = {("judge", f"t{i}") for i in range(0, TASKS, 5)}
     assert _judged("--yes") == 0
     shown = capsys.readouterr().out
     assert "strong solved more" in shown and "That can't change the result." in shown

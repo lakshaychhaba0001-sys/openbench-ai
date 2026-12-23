@@ -1020,6 +1020,9 @@ def _headline(payload: Mapping[str, Any]) -> str:
     return _describe_no_comparison(payload)[0]
 
 
+MORE_THAN_LUCK = "That is more than luck would explain."
+
+
 def _describe_better(payload: Mapping[str, Any]) -> list[str]:
     names = _names(payload)
     best, *others = sorted(payload["models"], key=lambda m: not m["candidate"])
@@ -1027,7 +1030,7 @@ def _describe_better(payload: Mapping[str, Any]) -> list[str]:
     sentences = [
         f"{names[best['arm_id']]} solved more of these tasks: {best['solved']} of {best['tasks']}, "
         f"against {against}.",
-        "That is more than luck would explain.",
+        MORE_THAN_LUCK,
     ]
     lead = (best["solved"] - max(m["solved"] for m in others)) / best["tasks"]
     if lead < payload["gap"] - 1e-9:
