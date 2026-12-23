@@ -88,9 +88,9 @@ The tests and the wording are the same as for any other verdict. What is differe
 - **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
   evenly are left out and counted, because calling them not solved would count against a model whose answers are
   harder to mark. The review report shows the average over people instead, so its rates can differ a little.
-- **Let a third person settle the split tasks.** With two people, a quarter to a half of the tasks can be split.
+- **Let a third person settle the split tasks.** With two people, a quarter of the tasks or more can be split.
   `review report` names the answers that one more person should mark, and nothing else. Do this before you look
-  at the report or the verdict. [Add the person](checking_the_judge.md#good-to-know) with the same `--seed`.
+  at the report or the verdict. [Add the person](checking_the_judge.md#marking-step-by-step) with the same `--seed`.
 - **Watch for splits on one model.** The report counts them for each model, and warns if people disagreed much more
   often about one of them. Leaving these tasks out doesn't remove the lean completely.
 - **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
