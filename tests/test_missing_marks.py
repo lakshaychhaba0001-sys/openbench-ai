@@ -642,3 +642,21 @@ def test_a_judge_that_never_answers_stores_no_new_run(fakes, capsys, monkeypatch
     assert main(["runs", "resume", group, "--judge-model", "fake_judge=judge-y"]) == 2
     assert "down" in capsys.readouterr().err
     assert len(ExperimentManager("experiments").list_runs()) == count
+
+
+def test_it_says_when_a_judge_gets_no_key(fakes, capsys, monkeypatch) -> None:
+    _tasks(5)
+    run = _run("strong", judge={"model": "judge-y"})
+    monkeypatch.setitem(PROVIDER_REGISTRY, "openai_compatible", PROVIDER_REGISTRY["fake_judge"])
+    other = ["runs", "resume", run, "--judge-model", "openai_compatible=judge-x", "--judge-endpoint", "https://judge.example/v1"]
+    fakes.trouble = {"t01": "No idea, sorry."}
+    note = "Note: the judge judge-x at judge.example gets no API key."
+    capsys.readouterr()
+    assert main(other) == 1
+    captured = capsys.readouterr()
+    assert note in captured.err and "/judge-x at judge.example. The model" in captured.err
+    new = captured.out.split("stored as ")[1].split(",")[0]
+    fakes.trouble = {}
+    assert _again(new) == 0 and note in capsys.readouterr().err
+    assert main([*other, "--judge-api-key-env", "JUDGE_KEY"]) == 0
+    assert "gets no API key" not in capsys.readouterr().err

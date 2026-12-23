@@ -33,7 +33,7 @@ from openbench.experiments import (
     evaluation_config_from_record,
 )
 from openbench.interrupt import stop_requested
-from openbench.judging import JUDGE_METRICS, judge_metrics, with_judge
+from openbench.judging import JUDGE_METRICS, judge_key_notes, judge_metrics, with_judge
 from openbench.lineage import is_repeat_group_id, new_repeat_group_id
 from openbench.metrics.base import (
     AggregateMetricResult,
@@ -65,6 +65,8 @@ class JudgePlan:
     max_cost: float | None
     #: The cost limit of the first run, which doesn't count here.
     old_limit: str | None
+    #: Says so if this judge gets no API key.
+    key_notes: list[str]
 
 
 @dataclass(frozen=True)
@@ -226,9 +228,10 @@ def mark_with_another_judge(
         old = manager.load_performance(records[0].run_id).get("cost_limit") or manager._limit_of_group(records[0]) or {}
         on_plan(JudgePlan(
             calls=judge_calls(evaluator, ready[0][1], [answers for _, _, answers, _ in ready]),
-            endpoint=getattr(getattr(judges[0], "model", None) or judges[0].judge, "endpoint", None),
+            endpoint=getattr(getattr(judges[0], "model", None) or judges[0].judge, "endpoint", None) or judge_endpoint,
             max_cost=max_cost,
             old_limit=f"{format_cost_amount(old['limit'])} {old['currency']}" if old.get("limit") is not None else None,
+            key_notes=judge_key_notes(ready[0][3]),
         ))
     group = new_repeat_group_id() if is_repeat_group_id(run_or_group_id) else None
     # Marked first and stored after that, so that a judge that never answers leaves no half of a group.
