@@ -637,7 +637,7 @@ def test_unmarked_wrong_answers_cant_make_a_winner():
     assert payload["sentences"] == [
         "Not settled yet.",
         "20 of b's 60 answers have no mark, and that could change the result.",
-        "What helps: get the missing marks from another judge or from people.",
+        "What helps: ask the judge for the missing marks again, or get them from another judge or from people.",
         CLOSING_SENTENCE,
     ]
     assert payload["missing"] == {
@@ -678,7 +678,7 @@ def test_an_open_result_just_names_the_gaps():
     # The mark alone settles nothing, so the number of tasks is there too, but after it.
     assert payload["more_tasks"] and not payload["missing"]["could_change_result"]
     said = text(payload)
-    assert said.index("What helps: get the missing marks") < said.index(" more tasks would be needed")
+    assert said.index("What helps: ask the judge for the missing marks") < said.index(" more tasks would be needed")
 
 
 @pytest.mark.parametrize("models", [2, 3])
@@ -690,7 +690,7 @@ def test_marks_that_could_settle_it_come_instead_of_more_tasks(models):
     payload = decide(outcomes, gap=0.1, **FAST)
     assert payload["outcome"] == payload["missing"]["result_without_them"] == "not_settled"
     assert payload["missing"]["could_change_result"] and payload["more_tasks"] is None
-    assert "could change the result. What helps: get the missing marks" in text(payload)
+    assert "could change the result. What helps: ask the judge for the missing marks" in text(payload)
     assert "more tasks" not in text(payload)
 
 
@@ -732,8 +732,8 @@ def test_failed_requests_follow_the_same_rule():
     payload = decide(outcomes, gap=0.1, details=details, **FAST)
     assert payload["sentences"][1:3] == [
         "1 of a's 60 answers has no mark and 20 of b's 60 answers are missing, and that could change the result.",
-        "What helps: get the missing answers, for example by sending failed requests again, and the missing marks "
-        "from another judge or from people.",
+        "What helps: get the missing answers, for example by sending failed requests again, and ask the judge for the "
+        "missing marks again.",
     ]
 
 

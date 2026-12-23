@@ -22,6 +22,7 @@ from typing import Any
 
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
+from openbench.interrupt import stop_requested
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
 
 JUDGE_PROMPT_VERSION = "rubric-v1"
@@ -66,6 +67,12 @@ def parse_score(text: str, scale_min: int, scale_max: int) -> int | None:
         value = int(token)
         return value if scale_min <= value <= scale_max else None
     return None
+
+
+def first_error(outcome: Any) -> str:
+    """The first error of a judge's requests as a sentence, or nothing."""
+    errors = [log["error_message"] for log in outcome.execution_logs if log.get("error_message")]
+    return f". First error: {errors[0]}" if errors else ""
 
 
 class LLMJudgeMetric(BaseMetric):
@@ -260,6 +267,11 @@ class LLMJudgeMetric(BaseMetric):
 
         self._scores = {}
         self._judge_stats = {}
+        earlier = self.earlier_marks
+        if earlier is not None:
+            stored = {record.id: earlier.details.get(record.id, {}).get("judge_score") for record, _ in items}
+            self._scores = dict(stored)
+            items = [item for item in items if item[0].id in earlier.open_ids and stored[item[0].id] is None]
         if not items:
             return
 
@@ -282,7 +294,8 @@ class LLMJudgeMetric(BaseMetric):
             est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
             amount = format_cost_amount(est["estimated_total_cost"])
             message += f"; estimated cost ceiling {amount} {est['currency']} (estimate, not an invoice)"
-        print(message, file=sys.stderr)
+        if not stop_requested():
+            print(message, file=sys.stderr)
 
         dataset = Dataset(
             name=f"openbench-llm-judge/{self.judge.model_name}",
@@ -296,7 +309,12 @@ class LLMJudgeMetric(BaseMetric):
             max_requests_per_minute=self.max_requests_per_minute,
             pricing=self.pricing,
         )
-        cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True)
+
+        def helps(record_id: str, reply: str) -> bool:
+            """Whether a cached reply can be read. An unclear one is asked for again."""
+            return parse_score(reply, self.scale_min, self.scale_max) is not None
+
+        cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True, accept=helps if earlier is not None else None)
         guard = self.spend_guard if self.spend_guard is not None and self.spend_guard.covers(self.pricing) else None
         outcome = ExecutionEngine(self.judge, config, cache, spend_guard=guard).execute_dataset(dataset)
 
@@ -313,14 +331,19 @@ class LLMJudgeMetric(BaseMetric):
             usage = item.token_usage if item is not None and item.token_usage else {}
             prompt_tokens_total += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens_total += int(usage.get("completion_tokens", 0) or 0)
-        # A run that its cost limit stopped keeps its answers. They can be judged after a resume.
-        if parsed == 0 and outcome.stopped_by_limit is None:
-            raise ConfigurationError(
+        # A run that was stopped, by its cost limit or with Ctrl+C, keeps its answers. They can be
+        # judged after a resume.
+        if parsed == 0 and outcome.stopped_by_limit is None and not outcome.was_cancelled:
+            message = (
                 f"llm_judge: the judge failed on all {planned} response(s) sent (failed requests or "
-                "replies that were not a single integer within the scale); no scores to report"
+                "replies that were not a single integer within the scale)"
             )
+            if earlier is None:
+                raise ConfigurationError(f"{message}; no scores to report")
+            print(message + first_error(outcome), file=sys.stderr)
         self._judge_stats = {
-            "judge_calls": planned,
+            # Asked again, only what was really asked is added to the calls before.
+            "judge_calls": planned if earlier is None else len(outcome.execution_logs),
             "cached_judge_calls": sum(1 for log in outcome.execution_logs if log.get("event") == "cache_hit"),
             "judge_failed_items": planned - parsed,
             "judge_prompt_tokens": prompt_tokens_total,

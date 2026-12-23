@@ -909,12 +909,10 @@ def _describe_help(payload: Mapping[str, Any]) -> str:
     marks, answers = any(c["no_mark"] for c in counts), any(c[REQUEST_FAILED] for c in counts)
     send_again = "for example by sending failed requests again"
     if marks and answers:
-        return (
-            f"What helps: get the missing answers, {send_again}, and the missing marks from another judge or from people."
-        )
+        return f"What helps: get the missing answers, {send_again}, and ask the judge for the missing marks again."
     if answers:
         return f"What helps: get the missing answers, {send_again}."
-    return "What helps: get the missing marks from another judge or from people."
+    return "What helps: ask the judge for the missing marks again, or get them from another judge or from people."
 
 
 def _headline(payload: Mapping[str, Any]) -> str:
