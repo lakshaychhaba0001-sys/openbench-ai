@@ -137,9 +137,8 @@ candidates, both questions are made stricter, so that these limits hold for all 
 A task that the judge couldn't mark never helps a candidate to pass. It is counted there as a task
 that only the baseline solved.
 
-**How many tasks?** With 30 tasks and a gap of 10 points, a candidate passes only if it does exactly
-as well on every task. For models that disagree now and then, this is how often the check gives the
-right answer:
+**How many tasks?** With 30 tasks and a gap of 10 points, a single lost task already leaves the result
+open, unless the candidate wins two others. This is how often the check gives the right answer:
 
 | Tasks | Gap | They disagree on | An equal model passes | A model worse by the gap fails |
 | --- | --- | --- | --- | --- |
