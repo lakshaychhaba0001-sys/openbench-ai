@@ -64,9 +64,12 @@ from openbench.judging import (
     CostCeiling,
     JudgeOptionError,
     has_judge_prices,
+    judge_key_notes,
     judge_metrics,
     judge_options,
     judge_plans,
+    key_variable_for,
+    no_key_note,
     require_judge_model,
     why_not_limited,
     with_judge,
@@ -160,7 +163,7 @@ def _add_judge_arguments(parser: argparse.ArgumentParser) -> None:
         type=str,
         default=None,
         metavar="URL",
-        help="v0.6.0: endpoint of the judge model (default: the provider's own).",
+        help="v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself).",
     )
     parser.add_argument(
         "--judge-api-key-env",
@@ -168,7 +171,7 @@ def _add_judge_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="NAME",
         help="v0.6.0: environment variable holding the judge's API key (default: the provider's own "
-        "variable). The key itself is never stored.",
+        "variable, and only at the provider's own address). The key itself is never stored.",
     )
     parser.add_argument(
         "--pass-mark",
@@ -1003,7 +1006,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     judge_parser.add_argument(
         "--api-key-env", type=str, default=None,
-        help="Override the environment variable the provider reads for its API key.",
+        help="Environment variable that holds the judge's API key (default: the provider's own variable, and only "
+        "at the provider's own address).",
     )
     criteria_group = judge_parser.add_mutually_exclusive_group()
     criteria_group.add_argument("--criteria", type=str, default=None, help="Text file with judging criteria (replaces the default).")
@@ -2359,6 +2363,8 @@ def _with_judge_arguments(
         pricing_file=args.pricing_file,
     )
     require_judge_model(config, chosen_by_default=by_default)
+    for note in judge_key_notes(config):
+        print(f"Note: {note}", file=sys.stderr)
     return config
 
 
@@ -3152,6 +3158,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
+        _print_judge_key_notes(info, args)
         try:
             rec, _, perf = manager.resume_run(
                 args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
@@ -3378,6 +3385,16 @@ def _provider_from_stored_run(info: dict[str, Any], key_env_name: str | None = N
     )
 
 
+def _print_judge_key_notes(info: dict[str, Any], args: argparse.Namespace) -> None:
+    """Say before a resumed run which of its judges get no API key, unless one was named now."""
+    stored = info.get("metric_configuration") or {}
+    options = {k: v for k, v in (stored.get("metric_options") or {}).items() if isinstance(v, dict)}
+    if args.judge_api_key_env is None:
+        config = EvaluationConfig(metric_names=list(stored.get("metric_names") or []), metric_options=options)
+        for note in judge_key_notes(config):
+            print(f"Note: {note}", file=sys.stderr)
+
+
 def _stored_use_cache(info: dict[str, Any]) -> bool:
     """v0.4.0 runs honour their recorded cache setting on resume; v0.3.x runs keep using the cache."""
     lineage = info.get("lineage") or {}
@@ -3456,6 +3473,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
+    _print_judge_key_notes(info, args)
     try:
         result = manager.resume_group(
             group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
@@ -4338,7 +4356,12 @@ def _handle_judge(args: argparse.Namespace) -> int:
     if not eligible:
         print("Error: No record has a valid response from both models; nothing to judge", file=sys.stderr)
         return 1
-    extra = {"api_key_env": args.api_key_env} if args.api_key_env else {}
+    extra = {"api_key_env": key_variable_for(args.judge_provider, args.judge_endpoint, args.api_key_env)}
+    note = no_key_note(
+        f"the judge {args.judge_model}", args.judge_provider, args.judge_endpoint, args.api_key_env, option="--api-key-env"
+    )
+    if note is not None:
+        print(f"Note: {note}", file=sys.stderr)
     judge_adapter = _instantiate_provider_from_args_or_profile(
         provider_name=args.judge_provider, model_name=args.judge_model, model_version="latest",
         endpoint=args.judge_endpoint, gen_cfg=GenerationConfig(temperature=0.0, max_tokens=8),
