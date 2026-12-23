@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -41,14 +42,14 @@ class Fake(BaseModelAdapter):
     ``good`` solves every task, ``bad`` none, ``down`` fails on every request and ``shaky`` on
     the first two tasks. ``judge`` reads the answer, and ``broken-judge`` never answers in form.
     ``slow`` and ``slow-judge`` time out twice before each answer, and ``long`` doesn't keep to
-    the most tokens it may write.
+    the most tokens it may write. At temperature 1.5 every model is ``bad``.
     """
 
     provider_name = "fake"
     asked: list[tuple[str, str]] = []
 
     def generate_one(self, record):
-        name = self.model_name
+        name = "bad" if self.generation_config.temperature == 1.5 else self.model_name
         type(self).asked.append((name, record.id))
         if name == "down" or (name == "shaky" and record.id in {"t0", "t1"}):
             raise RuntimeError(f"{name} is not reachable")
@@ -559,3 +560,39 @@ def test_the_example_on_the_docs_page_works(capsys):
     exec(compile(code, "docs/pick.md", "exec"), {})
     out = capsys.readouterr().out
     assert "Plan: 2 models on 3 tasks" in out and "Not settled yet." in out
+
+
+# --- one model with different settings ------------------------------------------------------------
+
+
+def two_settings(first: float = 0.0, second: float = 1.5) -> list[PickModel]:
+    return [
+        PickModel(Fake(model_name="good", model_version="1", generation_config=GenerationConfig(temperature=value)),
+                  variant=name)
+        for name, value in (("calm", first), ("wild", second))
+    ]
+
+
+def test_one_model_can_be_compared_with_itself():
+    manager = ExperimentManager()
+    evaluation = EvaluationConfig(metric_names=["accuracy"])
+    plan = plan_pick(DatasetLoader.load(folder()), two_settings(), evaluation, metric="accuracy", gap=0.2, resamples=200)
+    assert [m["variant"] for m in plan.to_dict()["models"]] == ["calm", "wild"]
+    result = run_pick(plan, manager)
+    assert [run.label for run in result.runs] == ["fake/good [calm]", "fake/good [wild]"]
+    assert "good [calm] solved more of these tasks: 8 of 8, against 0 for good [wild]." in result.report["sentences"][0]
+    assert {run.lineage["variant"] for run in stored()} == {"calm", "wild"}
+
+
+@pytest.mark.parametrize(("models", "says"), [
+    (lambda: two_settings(second=0.0), r"\[calm\] and fake/good \[wild\] are the same model with the same settings"),
+    (lambda: [replace(m, variant="a") for m in two_settings()], r"fake/good \[a\] is named twice"),
+    (lambda: [replace(m, variant=None) for m in two_settings()], "fake/good is named twice"),
+    (lambda: [replace(two_settings()[0], variant="two words"), two_settings()[1]], "Invalid variant name"),
+])
+def test_variants_that_say_nothing_are_refused_before_the_first_request(models, says):
+    with pytest.raises(ConfigurationError, match=says):
+        plan_pick(
+            DatasetLoader.load(folder()), models(), EvaluationConfig(metric_names=["accuracy"]), metric="accuracy", gap=0.2
+        )
+    assert nothing_happened()

@@ -10,6 +10,7 @@ A plan makes no request and writes no file, so it can be used on its own.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import uuid
@@ -23,6 +24,7 @@ from openbench.evaluator import EvaluationConfig, Evaluator
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig
 from openbench.judging import CHECKLIST_METRICS, CostCeiling, judge_cost, judge_plans
+from openbench.lineage import validate_variant, variant_label
 from openbench.performance import PricingConfig, format_cost_amount
 from openbench.security import sanitize_error_message
 from openbench.spend_guard import SpendGuard
@@ -52,10 +54,12 @@ class PickModel:
 
     provider: BaseModelAdapter
     pricing: PricingConfig | None = None
+    #: Short name for this model's settings, so that one model can be compared with itself (#419).
+    variant: str | None = None
 
     @property
     def label(self) -> str:
-        return f"{self.provider.provider_name}/{self.provider.model_name}"
+        return variant_label(f"{self.provider.provider_name}/{self.provider.model_name}", self.variant)
 
 
 @dataclass(frozen=True)
@@ -181,6 +185,7 @@ class PickPlan:
                 {
                     "provider": m.model.provider.provider_name,
                     "model": m.model.provider.model_name,
+                    **({"variant": m.model.variant} if m.model.variant else {}),
                     "requests": m.requests,
                     "cost_ceiling": m.ceiling.model["estimated_total_cost"] if m.ceiling.model else None,
                     "currency": m.ceiling.currency,
@@ -311,12 +316,22 @@ def plan_pick(
     if len(models) < 2:
         raise ConfigurationError("a comparison needs at least two models")
     seen: set[tuple[Any, ...]] = set()
+    settings: dict[tuple[Any, ...], str] = {}
     for model in models:
         p = model.provider
-        identity = (p.provider_name, p.model_name, p.model_version, getattr(p, "endpoint", None))
+        identity = (p.provider_name, p.model_name, p.model_version, getattr(p, "endpoint", None), model.variant)
         if identity in seen:
             raise ConfigurationError(f"the model {model.label} is named twice")
         seen.add(identity)
+        validate_variant(model.variant)
+        # The same settings would also get the same answers from the cache, and look like a tie.
+        same = (
+            json.dumps(p.reproducibility_metadata(), sort_keys=True, default=str),
+            getattr(p, "endpoint", None), getattr(p, "system_prompt", None),
+        )
+        if same in settings:
+            raise ConfigurationError(f"{settings[same]} and {model.label} are the same model with the same settings")
+        settings[same] = model.label
     if isinstance(repetitions, bool) or not isinstance(repetitions, int) or repetitions < 1:
         raise ConfigurationError("repetitions must be a whole number, 1 or more")
     if max_cost is None and execution is not None:
@@ -600,6 +615,7 @@ def _ask(
             experiment_id=experiment_id,
             on_repetition=stored.append,
             spend_guard=guard,
+            variant=step.model.variant,
         )
         unmarked = sum(
             item.status == "evaluated" and item.is_valid_response and plan.metric not in item.metrics
