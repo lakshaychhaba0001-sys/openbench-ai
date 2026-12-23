@@ -50,7 +50,11 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: ask also for a task that has a checklist. The checklist stays as it is, and the draft goes "
         "next to it.",
     )
-    draft.add_argument("--provider", required=True, help="v0.6.0: provider of the model that writes the draft.")
+    draft.add_argument(
+        "--provider", required=True,
+        help="v0.6.0: provider of the model that writes the draft. 'openai' is OpenAI itself, unless --endpoint "
+        "says otherwise.",
+    )
     draft.add_argument(
         "--model", required=True, help="v0.6.0: model that writes the draft. Take one that you won't compare."
     )
@@ -101,7 +105,7 @@ def _draft(args: argparse.Namespace) -> int:
     from openbench.adapters.base import GenerationConfig
     from openbench.cli import _instantiate_provider_from_args_or_profile
     from openbench.judge import _same_model
-    from openbench.judging import key_variable_for, no_key_note
+    from openbench.judging import endpoint_for, key_variable_for, no_key_note
     from openbench.performance import load_pricing_file
 
     if args.max_tokens < 1:
@@ -125,16 +129,17 @@ def _draft(args: argparse.Namespace) -> int:
         return requests
 
     pricing = load_pricing_file(args.pricing_file, args.model) if args.pricing_file is not None else None
+    endpoint = endpoint_for(args.provider, args.endpoint)
     model = _instantiate_provider_from_args_or_profile(
         provider_name=args.provider,
         model_name=args.model,
         model_version="latest",
-        endpoint=args.endpoint,
+        endpoint=endpoint,
         gen_cfg=GenerationConfig(temperature=0.0, max_tokens=args.max_tokens),
         timeout_seconds=args.timeout,
-        extra_prov_cfg={"api_key_env": key_variable_for(args.provider, args.endpoint, args.api_key_env)},
+        extra_prov_cfg={"api_key_env": key_variable_for(args.provider, endpoint, args.api_key_env)},
     )
-    note = no_key_note("the model", args.provider, args.endpoint, args.api_key_env, option="--api-key-env")
+    note = no_key_note("the model", args.provider, endpoint, args.api_key_env, option="--api-key-env")
     if note is not None:
         _tell(f"Note: {note}")
     if not _show_plan(args, model, requests, pricing):

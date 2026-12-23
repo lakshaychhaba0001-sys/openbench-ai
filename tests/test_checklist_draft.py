@@ -201,6 +201,23 @@ def test_the_highest_cost_counts_the_prompt_from_above(folder, fake, tmp_path, c
     assert fake.prompts == []
 
 
+@pytest.mark.parametrize("target", ["refund.md", ""], ids=["task", "folder"])
+def test_openai_without_an_address_is_openai_itself(folder, capsys, target) -> None:
+    (folder / "second.md").write_text("Another question", encoding="utf-8")
+    command = ["checklist", "draft", str(folder / target), "--model", "m", "--dry-run", "--provider"]
+    assert main([*command, "openai"]) == 0
+    err = capsys.readouterr().err
+    assert "openai_compatible/m at https://api.openai.com/v1" in err and "no API key" not in err
+    assert main([*command, "openai_compatible"]) == 0
+    err = capsys.readouterr().err
+    assert "at http://localhost:8000/v1" in err and "no API key" not in err
+
+    # Somewhere else, no key goes along, and that is said before what would be sent.
+    assert main([*command, "openai", "--endpoint", "https://models.example.com/v1"]) == 0
+    err = capsys.readouterr().err
+    assert err.index("the model at models.example.com gets no API key") < err.index("This sends")
+
+
 def test_a_warning_when_the_drafting_model_is_compared_too(folder, fake, capsys) -> None:
     assert draft(folder, "--compared-models", "other", "Writer:latest", "--dry-run") == 0
     assert "Warning: writer is also one of the models you compare" in capsys.readouterr().err

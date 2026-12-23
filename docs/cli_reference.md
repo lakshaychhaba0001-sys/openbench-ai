@@ -94,7 +94,7 @@ v0.6.0: let a model propose checklists. Nothing uses them until you rename the f
 | `target` | yes |  |  | v0.6.0: the file of one task (NAME.md or NAME.txt), or a folder, for every task in it that has no checklist. The drafts go next to the tasks. |
 | `--shared` |  |  |  | v0.6.0: with a folder, draft one checklist for all its tasks in one request, instead of one for each. |
 | `--redraft` |  |  |  | v0.6.0: ask also for a task that has a checklist. The checklist stays as it is, and the draft goes next to it. |
-| `--provider` | yes |  |  | v0.6.0: provider of the model that writes the draft. |
+| `--provider` | yes |  |  | v0.6.0: provider of the model that writes the draft. 'openai' is OpenAI itself, unless --endpoint says otherwise. |
 | `--model` | yes |  |  | v0.6.0: model that writes the draft. Take one that you won't compare. |
 | `--reference` |  |  |  | v0.6.0: text file that shows what a good answer needs, such as a policy, a sample answer or your own notes. It's sent to the model too, with every request. |
 | `--compared-models` |  | `[]` |  | v0.6.0: models you will compare with this checklist; warns if the drafting model is one of them. |
