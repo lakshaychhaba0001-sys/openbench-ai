@@ -56,7 +56,7 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
-from openbench.experiments import ExperimentManager, JudgeKeyVariableError
+from openbench.experiments import ExperimentManager, JudgeKeyVariableError, JudgeNotLimitedError
 from openbench.history import ResultHistoryStore
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
@@ -68,6 +68,7 @@ from openbench.judging import (
     judge_options,
     judge_plans,
     require_judge_model,
+    why_not_limited,
     with_judge,
 )
 from openbench.lineage import validate_variant
@@ -84,6 +85,7 @@ from openbench.performance import (
 )
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
+from openbench.spend_guard import PAST_MAX_TOKENS
 
 
 def _slugify(value: str) -> str:
@@ -685,7 +687,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="v0.6.0: refuse to start the run if the estimated cost ceiling of the model and its judge "
-        "together exceeds this limit (in the run's pricing currency); requires pricing.",
+        "together exceeds this limit (in the run's pricing currency), and stop it before it would spend "
+        "more; requires pricing.",
     )
     run_parser.add_argument(
         "--output",
@@ -862,6 +865,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="v0.6.0: environment variable holding the API key of the run's judge model. The name is not "
         "stored with a run, so it is required when the judge had a variable of its own and is not local.",
+    )
+    runs_resume_p.add_argument(
+        "--max-cost",
+        type=float,
+        default=None,
+        help="v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it "
+        "was started with, if any).",
     )
 
     runs_compare_p = runs_subparsers.add_parser(
@@ -2257,6 +2267,7 @@ def _handle_export(args: argparse.Namespace) -> int:
                 keyword_coverage_score=m.get("keyword_coverage"),
                 metric_scores=dict(m.get("metric_scores", {})),
                 weighted_score=m.get("weighted_score"),
+                checklist_points=m.get("checklist_points"),
             )
             for m in payload["models"]
         ]
@@ -2683,7 +2694,7 @@ def _handle_run(args: argparse.Namespace) -> int:
 
     if max_cost is not None:
         for plan in ceiling.not_counted:
-            reason = "it has no prices" if plan.pricing is None else f"its prices are in {plan.pricing.currency}"
+            reason = why_not_limited(plan)
             # A profile's llm_judge could always run like this under a limit, so it still can.
             if plan.metric != "llm_judge" or args.judge_model is not None:
                 print(
@@ -2748,6 +2759,9 @@ def _handle_run(args: argparse.Namespace) -> int:
     # On standard error and before the first request, so nothing is spent before it was shown.
     for line in ceiling.lines():
         print(line, file=sys.stderr, flush=True)
+
+    if max_cost is not None:
+        exec_cfg = replace(exec_cfg, max_cost=max_cost)
 
     provider = _instantiate_provider_from_args_or_profile(
         provider_name=str(provider_name),
@@ -2818,11 +2832,11 @@ def _handle_run(args: argparse.Namespace) -> int:
     if seed_status and seed_status != "not_supplied":
         print(f"Generation seed status: {seed_status} (a seed does not guarantee deterministic output)")
 
-    if repeat_count > 1:
+    if len(eval_results) > 1:  # a cost limit can stop the run after the first repetition
         variance_summary = BenchmarkAnalytics.analyze_repeated_runs(eval_results)
         var_file = Path(run_records[-1].run_dir) / "repeated_runs_analysis.json"
         var_file.write_text(json.dumps(variance_summary, indent=2) + "\n", encoding="utf-8")
-        print(f"Repeated-run variance analysis (n={repeat_count}) saved to: {var_file}")
+        print(f"Repeated-run variance analysis (n={len(eval_results)}) saved to: {var_file}")
 
     if args.output:
         out_dir = Path(args.output)
@@ -2832,7 +2846,35 @@ def _handle_run(args: argparse.Namespace) -> int:
         ReportGenerator.save_json(last_eval, out_dir / f"{slug}.json")
         ReportGenerator.save_markdown(last_eval, out_dir / f"{slug}.md")
 
+    _print_cost_limit(run_records, group.performance_reports, group.repeat_group_id)
     return 0 if all(r.status == "completed" for r in run_records) else 1
+
+
+def _print_cost_limit(records: Sequence[Any], reports: Sequence[Any], group_id: str | None) -> None:
+    """Say on standard error that the cost limit stopped a run, what was used and how to go on."""
+    if not reports or not (reports[-1].cost_limit or {}).get("stopped"):
+        return
+    spend = reports[-1].cost_limit
+    used, limit, assumed = (format_cost_amount(round(spend[key], 6)) for key in ("used_in_all", "limit", "counted_at_most"))
+    print(f"Stopped by --max-cost: {spend['stopped']}.", file=sys.stderr)
+    line = f"  Used: {used} of {limit} {spend['currency']}."
+    if spend["counted_at_most"]:
+        line += (
+            f" Of that, {assumed} is counted at the most it can be, for failed attempts and answers without token counts."
+        )
+    print(line, file=sys.stderr)
+    kept = f"  {records[-1].completed_items} of {records[-1].total_items} answers are kept."
+    if PAST_MAX_TOKENS in spend["stopped"]:
+        advice = (
+            "A higher limit won't help, because every new answer can be too long again. Start a new run with a "
+            "higher max_tokens for this model, or without --max-cost."
+        )
+    else:
+        advice = (
+            f"To go on: openbench runs resume {group_id or records[-1].run_id} --max-cost LIMIT, with a limit that "
+            "includes what was used."
+        )
+    print(f"{kept} {advice}", file=sys.stderr)
 
 
 def _truncate(text: str, width: int) -> str:
@@ -2981,6 +3023,12 @@ def _handle_runs(args: argparse.Namespace) -> int:
         print(f"Deleted {len(records)} run(s).")
         return 0
 
+    if args.runs_action == "resume" and args.max_cost is not None and not (
+        math.isfinite(args.max_cost) and args.max_cost >= 0
+    ):
+        print("Error: --max-cost must be a finite number of 0 or more.", file=sys.stderr)
+        return 2
+
     if args.runs_action == "show" and args.item is not None:
         from openbench.commands._run_item import show_item
 
@@ -3049,6 +3097,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
         tokens_line, cost_line = _performance_lines(details.get("performance"))
         print(f"  Tokens        : {tokens_line}")
         print(f"  Est. cost     : {cost_line}")
+        spend = (details.get("performance") or {}).get("cost_limit")
+        if isinstance(spend, dict):
+            stopped = " (stopped the run)" if spend.get("stopped") else ""
+            used = format_cost_amount(round(float(spend.get("used_in_all") or 0.0), 6))
+            print(f"  Cost limit    : {used} of {format_cost_amount(spend.get('limit'))} {spend.get('currency')} used{stopped}")
         print(f"  Latency       : {_latency_line(details.get('performance'))}")
         print(f"  Scores        : {exp['aggregate_scores']}")
         print(f"  Integrity     : {'VALID' if integ['valid'] else 'INVALID'}")
@@ -3100,16 +3153,18 @@ def _handle_runs(args: argparse.Namespace) -> int:
             return 2
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
         try:
-            rec, _, _ = manager.resume_run(
-                args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env
+            rec, _, perf = manager.resume_run(
+                args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
+                max_cost=args.max_cost,
             )
-        except JudgeKeyVariableError as exc:
+        except (JudgeKeyVariableError, JudgeNotLimitedError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         print(
             f"Resumed run '{rec.run_id}' -> status={rec.status} "
             f"({rec.completed_items}/{rec.total_items} completed, scores={rec.aggregate_scores})"
         )
+        _print_cost_limit([rec], [perf], None)
         return 0 if rec.status == "completed" else 1
 
     if args.runs_action == "compare":
@@ -3403,9 +3458,10 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
     try:
         result = manager.resume_group(
-            group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env
+            group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
+            max_cost=args.max_cost,
         )
-    except JudgeKeyVariableError as exc:
+    except (JudgeKeyVariableError, JudgeNotLimitedError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     for rec in result.records:
@@ -3414,6 +3470,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         f"Resumed repeat group '{group_id}': {result.completed_repetitions}/{result.planned_repetitions} "
         "repetitions completed"
     )
+    _print_cost_limit(result.records, result.performance_reports, group_id)
     return 0 if result.is_complete else 1
 
 
