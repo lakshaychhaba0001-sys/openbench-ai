@@ -102,7 +102,8 @@ The tests and the wording are the same as for any other verdict. What is differe
   tasks were left out and why: nobody finished them, a point that decides was marked "unsure", or people were
   split evenly.
 - **An answer that people left open can keep the result open.** People may be unsure about the very answers that
-  one model got wrong. So "better" and "tied" are only said if they hold however these answers would have come
+  one model got wrong. An answer counts as open too if one person passed over it and another person marked it
+  without the other models' answers to the same task. So "better" and "tied" are only said if they hold however these answers would have come
   out. Otherwise it is "not settled yet", and the page says whose answers are open and which ones another person
   should look at. See [When marks are missing](#when-marks-are-missing).
 - **A task that one model has no answer to can too**, for example after a failed request. People can't mark such a

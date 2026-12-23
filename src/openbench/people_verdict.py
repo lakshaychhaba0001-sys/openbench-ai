@@ -300,7 +300,10 @@ def settle_sentence(answers: Sequence[int], people: int, *, listed_in: str = "an
         f"just ANSWER {_listed([str(number) for number in answers])} of the review file" if len(answers) <= _NAMED_ANSWERS
         else f"just the {len(answers):,} answers under '{listed_in}' in the JSON of the verdict"
     )
-    return f"To settle these tasks, let {'a third' if people == 2 else 'one more'} person mark {which}."
+    return (
+        f"To settle these tasks, let {'a third' if people == 2 else 'one more'} person mark {which}. "
+        "Mark all the answers listed, not only the empty ones."
+    )
 
 
 def people_warnings(people: Mapping[str, Any], *, tied: bool = False) -> list[dict[str, str]]:

@@ -1099,7 +1099,8 @@ def _people_results(
 
     ``left_open`` says whose answer kept a task without a result, as ``{arm_id: "solved" | "not_solved"
     | "open"}``. An answer is open if somebody left a point that matters open or "unsure", or if
-    nobody marked it although later answers in the file have marks. It is ``None`` for every other
+    nobody marked it although later answers in the file have marks. If all answers have marks, but nobody
+    marked them all, an answer that somebody passed over is open too. It is ``None`` for every other
     task. That includes the end of the file that nobody has got to yet: the file is in random order, so
     which tasks are there says nothing about a model.
 
@@ -1160,6 +1161,9 @@ def _people_results(
 
     position = {entry["task_id"]: number for number, entry in enumerate(key["tasks"])}
     last_marked = max((position[task_id] for task_id, _ in scored), default=-1)
+    span = {
+        r: (min(seen), max(seen)) for r in reviewers if (seen := [position[task_id] for task_id, who in scored if who == r])
+    }
 
     def left_open(record_id: str, rows: Mapping[str, Mapping[str, bool | None]]) -> dict[str, str] | None:
         found = {}
@@ -1176,7 +1180,15 @@ def _people_results(
             else:
                 found[arm] = SOLVED if 2 * sum(map(bool, results)) > len(results) else NOT_SOLVED
         if OPEN not in found.values():
-            return None  # for example when two people shared the answers between them
+            # Every answer has marks, but from different people. If one of them passed over an answer in
+            # the part of the file they worked on, it stays open: another person's marks for that answer
+            # alone don't settle the task. If they shared the file, which tasks are left says nothing.
+            for arm in arms:
+                for answer in (entry["task_id"] for entry in shown.get((record_id, arm), [])):
+                    if any(low < position[answer] < high and (answer, r) not in scored for r, (low, high) in span.items()):
+                        found[arm] = OPEN
+        if OPEN not in found.values():
+            return None
         return {arm: state or OPEN for arm, state in found.items()}
 
     out = []

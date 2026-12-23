@@ -293,6 +293,18 @@ def test_open_answers_cant_make_the_weaker_model_win(tmp_path, capsys, person):
     assert payload["missing"] is None and payload["tasks_compared"] == 60
 
 
+def test_marking_only_the_skipped_answers_does_not_settle_them(tmp_path):
+    """The second person marks model-b's skipped answers and passes over model-a's to the same tasks."""
+    skipped = {"action, time"}
+    manager, report = hidden_winner(tmp_path, {
+        "ana": skips(skipped), "ben": lambda _prompt, answer, point: honest(answer, point) if answer in skipped else "",
+    })
+    payload = by_people(manager, report, ["run_a1", "run_c1"])
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["people"]["open_answers"]["run_c1"] == 20
+    assert "Mark all the answers listed, not only the empty ones." in render_verdict(payload, "markdown")
+
+
 def test_open_answers_cant_make_a_tie(tmp_path):
     """Both models solve what was marked. model-b's 12 other answers are open."""
     manager = two_runs(tmp_path, 60, set(), set())
@@ -411,7 +423,9 @@ class Sheet:
     pytest.param(["y?" "yy", "?n" "yy"], [("open", "open"), None], id="each-settled-another-half"),
     pytest.param(["y?" "yy", "n?" "yy"], [("open", "open"), None], id="split-on-the-other-model"),
     pytest.param(["y?" "yy", "y?" "yy", "n?" "yy"], [("solved", "open"), None], id="most-of-three"),
-    pytest.param(["y-" "y-", "-n" "-n"], [None, None], id="shared-the-work"),
+    pytest.param(["y-" "y-", "-n" "-n"], [("solved", "open"), ("open", "not_solved")], id="one-model-each"),
+    pytest.param(["yy" "y-", "--" "-n"], [None, None], id="shared-the-file-in-halves"),
+    pytest.param(["y-" "yy", "-n" "--"], [("solved", "open"), None], id="marked-only-what-was-skipped"),
     pytest.param(["y?" "yy", "--" "--"], [("solved", "open"), None], id="blank-second-sheet"),
     pytest.param(["yy" "yy", "ny" "yy"], [None, None], id="split"),
 ])
