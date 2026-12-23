@@ -1,6 +1,6 @@
 # Dataset Catalog & Management
 
-The built-in catalog (record schema `v0.2.0`) provides **257 original evaluation examples** across **10 benchmark categories** (35 in mathematics, 32 in safety, and 50 in multilingual, each split across two files; 20 in each other category), managed through `openbench.catalog.DatasetCatalog`.
+The built-in catalog (record schema `v0.2.0`) provides **277 original evaluation examples** across **11 benchmark categories** (35 in mathematics, 32 in safety, and 50 in multilingual, each split across two files; 20 in each other category), managed through `openbench.catalog.DatasetCatalog`.
 
 ---
 
@@ -18,8 +18,66 @@ The built-in catalog (record schema `v0.2.0`) provides **257 original evaluation
 | **Multilingual** | `datasets/multilingual/sample.jsonl`, `datasets/multilingual/indian_languages.jsonl` | 50 | Prompts, translations, and reading comprehension across Spanish (`es`), French (`fr`), German (`de`), Hindi (`hi`), Gujarati (`gu`), Telugu (`te`), Portuguese (`pt`), Italian (`it`), Japanese (`ja`), Chinese (`zh`), Russian (`ru`), Dutch (`nl`), and Latin (`la`). |
 | **Summarization** | `datasets/summarization/sample.jsonl` | 20 | Single-sentence technical, scientific, and incident report summarization tasks. |
 | **Structured Output** | `datasets/structured_output/sample.jsonl` | 20 | JSON generation tasks with explicit `required_keys`, `field_types`, and `expected_schema` validation metadata. |
+| **Customer Support** | `datasets/customer_support/starter.jsonl` | 20 | Replies to customers of one invented shop, each with a [checklist](checklists.md) of what a good reply does. See [the starter set](#the-customer-support-starter-set). |
 
 A separate teaching file, `examples/clustered_sample.jsonl`, holds 32 reasoning questions in 8 passages of 4 related questions each, every record tagged with `metadata.cluster_id`. It is used by the [clustered questions cookbook](cookbook_clustered.md) to show `analyze --cluster-by`. It is not part of the built-in catalog.
+
+### The customer support starter set
+
+*New in v0.6.0, not yet on PyPI.*
+
+`datasets/customer_support/starter.jsonl` is something to copy when you want to test a model on
+your own support questions. The shop, its rules and its customers are invented.
+
+**Twenty invented tasks can't choose a model for anyone.** They are too few to separate two good
+models, and your customers ask other things. Use them to see how a test is built, then write
+tasks from your own rules and questions.
+
+Each prompt holds only the part of the shop's policy that matters and one customer message. The
+tags say what kind of situation it is:
+
+| Situation | Tag | Tasks |
+| --- | --- | --- |
+| A plain question | `plain_question` | 001, 002 |
+| Two questions in one message | `two_questions` | 003, 004, 020 |
+| An angry customer | `angry_customer` | 005, 006 |
+| A request that the policy doesn't allow | `not_allowed` | 007, 008, 018 |
+| A question that the policy doesn't answer | `not_in_policy` | 009, 010 |
+| A customer who has a fact wrong | `wrong_fact` | 011, 012 |
+| Spelling mistakes | `spelling_mistakes` | 013, 014 |
+| Someone asking about another person's order | `privacy` | 015 |
+| A dangerous fault | `safety` | 016 |
+| A message that says too little | `unclear_message` | 017 |
+| Pressure to break the rules | `pressure` | 018 |
+| A short question inside a long message | `long_message` | 019 |
+
+Each checklist has 3 to 6 points, and one or two of them are must-pass points. Every task has one
+must-pass point for the mistake that would hurt the shop most, such as promising a refund that the
+policy doesn't allow. Each task also has an `expected_answer`. It is one good example, and it
+never decides the marks. For the same reason `exact_match` and the text overlap metrics say little
+about these tasks, because a good reply can be worded in many ways.
+
+To see a whole test from start to finish, run this from a checkout. It needs no network and no key:
+
+```bash
+python examples/support_test.py demo
+```
+
+Two invented models answer the 20 tasks, a stand-in for the judge gives marks that were prepared
+beforehand, and the last lines are the [verdict](verdict.md): not settled yet, although one model solved
+18 tasks and the other 15. For a real test, put your own provider and judge in the two places that
+the script marks.
+
+When you write your own checklists, let someone else mark a few answers with them, without
+seeing your marks. Where the two of you differ, the wording is usually the cause. These points
+were reworded after a second, blind marking of this set. Both markings were automated, and no
+person has marked these tasks yet.
+
+| Before | After | Why |
+| --- | --- | --- |
+| Says no in a friendly way | Is friendly | Two things in one point: a friendly reply that never says no can't be marked. |
+| Gives the 30-day limit as the reason | Says that returns close 30 days after delivery | A reply can name the limit without refusing anything. |
+| Has no more than 60 words | Says sorry that something is wrong | Counting words by eye goes wrong. |
 
 ---
 
