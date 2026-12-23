@@ -338,6 +338,17 @@ class Dataset:
             version=self.version,
         )
 
+    def head(self, n: int) -> Dataset:
+        """Return a new Dataset with the first ``n`` records in order, or all of them if fewer (v0.6.0)."""
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ValueError(f"n must be an integer >= 1, got {n!r}")
+        return Dataset(
+            name=self.name,
+            records=self.records[:n],
+            source_path=self.source_path,
+            version=self.version,
+        )
+
     def summary(self) -> dict[str, Any]:
         """Return summary statistics for the dataset."""
         category_counts: dict[str, int] = {}

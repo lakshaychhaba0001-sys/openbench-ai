@@ -128,6 +128,8 @@ class BaseMetric(ABC):
     needs_reference: bool = True
     #: Whether the metric reads ``metadata.checklist`` (v0.6.0). Refused in the same way.
     needs_checklist: bool = False
+    #: The metric whose ``metric_options`` this one takes when it has none of its own (v0.6.0).
+    options_from: str | None = None
 
     @classmethod
     def get_metadata(cls) -> MetricMetadata:
@@ -191,6 +193,17 @@ class BaseMetric(ABC):
     ) -> JudgeCallPlan | None:
         """Return the judge calls needed for these records, or ``None`` for no judge (v0.6.0)."""
         return None
+
+    def bind_peers(self, metrics: Sequence[BaseMetric]) -> None:  # noqa: B027
+        """Optional hook, called once with all selected metrics after they are made (v0.6.0).
+
+        Metrics that need the same external work can agree here to do it once. ``metrics`` is in
+        the order selected and includes this metric. The default does nothing.
+        """
+
+    def evaluation_warnings(self, model_name: str) -> list[str]:
+        """Return warnings about using this metric on answers from ``model_name`` (v0.6.0)."""
+        return []
 
     def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:  # noqa: B027
         """Optional hook, called once per response set before any ``compute_item`` call.

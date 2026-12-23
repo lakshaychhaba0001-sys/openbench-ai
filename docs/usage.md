@@ -40,10 +40,18 @@ openbench runs resume <RUN_ID>
 openbench runs compare <RUN_ID_1> <RUN_ID_2> --output results/comparison.md
 ```
 
+For a small, cheap first look at a model or a prompt, run only the first few items with `--limit`:
+
+```bash
+openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model demo --limit 5
+```
+
+The items are the first N in dataset order, after the profile's category, difficulty, tag, language and ID filters. If fewer than N are left, all of them run. Every repetition uses the same items, `--dry-run` and `--max-cost` count only those items, and `openbench runs resume` keeps to them. The first items of a file often share a category or difficulty, so read the scores as a quick check, not as the result for the whole dataset.
+
 Preview how many model requests a run would make without calling a provider or writing cache, experiment, or report files:
 
 ```bash
 openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model demo --repetitions 3 --dry-run
 ```
 
-The total is the number of items kept by the profile's filters (all items when none are set) multiplied by repetitions. Cached answers are not looked up during a dry run, so a normal run can make fewer requests. When `llm_judge` is among the metrics, the summary also prints the most judge calls the run can make: one per counted item per repetition. Empty and invalid responses are not sent to the judge, and the cost ceiling does not include judge calls. When token prices are given via `--prompt-cost-per-1k`/`--completion-cost-per-1k` or `performance.pricing` in a profile, the summary also prints an estimated cost ceiling using locally estimated prompt tokens (including the system prompt, when one is set) and `max_tokens` per completion.
+The total is the number of items kept by the profile's filters (all items when none are set) and by `--limit`, multiplied by repetitions. Cached answers are not looked up during a dry run, so a normal run can make fewer requests. When `llm_judge` is among the metrics, the summary also prints the most judge calls the run can make: one per counted item per repetition. Empty and invalid responses are not sent to the judge, and the cost ceiling does not include judge calls. When token prices are given via `--prompt-cost-per-1k`/`--completion-cost-per-1k` or `performance.pricing` in a profile, the summary also prints an estimated cost ceiling using locally estimated prompt tokens (including the system prompt, when one is set) and `max_tokens` per completion.
