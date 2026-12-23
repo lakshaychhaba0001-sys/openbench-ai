@@ -17,7 +17,7 @@
 
 OpenBench AI strictly distinguishes three token usage states in `token_usage_summary["source"]`:
 1. **`"provider_reported"`**: Exact token counts returned directly by the model provider (e.g., Ollama's `prompt_eval_count` and `eval_count`).
-2. **`"locally_estimated"`**: Heuristic word-based estimates (`~1.3 tokens/word`), computed **only** when `estimate_missing_tokens: true` is explicitly enabled in configuration, and accompanied by an explicit `estimation_disclaimer`.
+2. **`"locally_estimated"`**: Heuristic word-based estimates (`~1.3 tokens/word`), computed **only** when `estimate_missing_tokens: true` is explicitly enabled in configuration, and accompanied by an explicit `estimation_disclaimer`. Since v0.6.0 the label is stored with each estimated answer (`"token_source": "locally_estimated"` in the response cache and in `responses.json`), so it stays when an answer comes from the cache, when a run is resumed, or when a stored `responses.json` is evaluated again. Estimates stored before v0.6.0 carry no label and can't be told apart from reported counts, so they still show as `provider_reported` when they are reused. To get the right label, run again with `--no-cache`, which calls the model again.
 3. **`"unavailable"`**: Reported as `null` when the provider does not return token counts and estimation is disabled. OpenBench AI never fabricates missing token numbers.
 
 When an OpenAI-compatible provider reports reasoning tokens, `total_reasoning_tokens` sums only the reported counts. `runs show` displays this subtotal within completion tokens, so the estimated cost stays the same.
