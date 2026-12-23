@@ -127,6 +127,17 @@ def resume_command(manager: ExperimentManager, run_or_group_id: str, *, marks: b
     return command_line(command)
 
 
+def what_to_fill_in(commands: Sequence[str]) -> list[str]:
+    """A sentence for each word in these commands of :func:`resume_command` that only the user knows."""
+    return [
+        text for part, text in (
+            (" --api-key-env NAME", "In --api-key-env, write the variable that holds the model's key."),
+            (" --judge-api-key-env NAME", "In --judge-api-key-env, write the variable that holds the judge's key."),
+            (" --experiments-dir FOLDER", "In --experiments-dir, write the folder with your runs."),
+        ) if any(part in command for command in commands)
+    ]
+
+
 def mark_missing(
     manager: ExperimentManager,
     run_or_group_id: str,

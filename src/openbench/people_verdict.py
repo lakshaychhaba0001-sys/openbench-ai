@@ -29,7 +29,8 @@ from typing import TYPE_CHECKING, Any
 from openbench.exceptions import ConfigurationError
 from openbench.judge_check import SIMPLE_RANDOM_TASKS
 from openbench.metrics.base import AggregateMetricResult, MetricResult
-from openbench.review import NOT_SOLVED, OPEN, SOLVED
+from openbench.review import NO_ANSWER, NOT_SOLVED, OPEN, SOLVED
+from openbench.verdict import LEFT_OPEN, NOT_MARKED
 
 if TYPE_CHECKING:
     from openbench.paired import ComparisonArm
@@ -94,6 +95,7 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
         marked = [row for row in tasks.values() if row["people"]]
         split_tasks = [row for row in marked if row["reason"] == "split"]
         open_tasks = [row for row in tasks.values() if row["left_open"]]
+        unanswered = _unanswered(data["left_out"], tasks, there)
         sampling = data["sampling"]
         if sampling["method"] != SIMPLE_RANDOM_TASKS:
             raise ValueError(f"tasks drawn in an unknown way, {sampling['method']!r}")
@@ -107,7 +109,11 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
             "tasks_picked": len(tasks),
             "tasks_counted": len(marked) - len(split_tasks),
             "not_marked": sum(row["reason"] == "not_marked" for row in tasks.values()),
-            "could_not_be_marked": {str(reason): int(count) for reason, count in data["left_out"].items()},
+            "could_not_be_marked": {
+                str(reason): int(count) for reason, count in data["left_out"].items() if not isinstance(count, dict)
+            },
+            "tasks_not_answered": int(data["left_out"][NO_ANSWER]["tasks"]) if unanswered else 0,
+            "not_answered": unanswered,
             "undecided": sum(row["reason"] == "undecided" for row in tasks.values()),
             "tasks_with_a_result": len(marked),
             "tasks_with_two_people": sum(row["people"] > 1 for row in marked),
@@ -146,6 +152,35 @@ def _is_left_open(row: Mapping[str, Any], arm_ids: set[str]) -> bool:
     }
 
 
+def _unanswered(left_out: Mapping[str, Any], tasks: Mapping[str, Any], arm_ids: set[str]) -> list[dict[str, Any]]:
+    """The tasks of the random part that some model had no answer to. A review of before has only their number."""
+    found = left_out.get(NO_ANSWER)
+    if not isinstance(found, dict):
+        return []
+    seen = set(tasks)
+    for row in found["drawn"]:
+        missing = row["no_answer_from"]
+        if row["record_id"] in seen or not missing or not set(missing) <= arm_ids:
+            raise ValueError(f"task {row['record_id']!r}")
+        seen.add(row["record_id"])
+    if not found["drawn"] or not _is_count(found["tasks"]) or found["tasks"] < len(found["drawn"]):
+        raise ValueError(f"tasks under {NO_ANSWER!r}")
+    return list(found["drawn"])
+
+
+def why_missing(people: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    """``{arm_id: {task_id: why people gave no result}}``, for the models that this is about."""
+    why: dict[str, dict[str, str]] = {arm: {} for arm in people["open_answers"]}
+    for row in people["results"]:
+        for arm, state in (row["left_open"] or {}).items():
+            if state == OPEN:
+                why[arm][row["record_id"]] = LEFT_OPEN
+    for row in people["not_answered"]:
+        for arm in row["no_answer_from"]:
+            why[arm][row["record_id"]] = NOT_MARKED
+    return why
+
+
 def not_asked(people: Mapping[str, Any]) -> set[str]:
     """Tasks without a result that say nothing about a model: people split, or didn't get to them."""
     return {row["record_id"] for row in people["results"] if row["reason"] and not row["left_open"]}
@@ -154,19 +189,24 @@ def not_asked(people: Mapping[str, Any]) -> set[str]:
 def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -> list[ComparisonArm]:
     """Return copies of the runs that hold the drawn tasks only, with people's results and no others.
 
+    The tasks that a model had no answer to are there too, without a result.
+
     A judge's results are taken out, so that the two can never mix. ``openbench review create``
     already checked that every model got the same prompt and the same checklist for each of these
     tasks. Changes elsewhere in the tasks don't matter here, so the checks for them are left out.
     """
     rows = {row["record_id"]: row for row in people["results"]}
+    names = rows.keys() | {row["record_id"] for row in people["not_answered"]}
     out = []
     for arm in arms:
         evaluations = []
         for evaluation in arm.evaluations:
-            items = [item for item in evaluation.individual_results if item.id in rows]
-            if len(items) != len(rows):
+            items = [item for item in evaluation.individual_results if item.id in names]
+            if len(items) != len(names):
                 raise ConfigurationError(f"{people['path']} names tasks that {arm.arm_id} doesn't have.")
-            items = [replace(item, metrics=_result(rows[item.id], arm.arm_id)) for item in items]
+            items = [
+                replace(item, metrics=_result(rows[item.id], arm.arm_id) if item.id in rows else {}) for item in items
+            ]
             passed = sum(any(m.passed for m in item.metrics.values()) for item in items)
             scored = sum(bool(item.metrics) for item in items)
             evaluations.append(replace(
@@ -207,6 +247,11 @@ def people_sentences(people: Mapping[str, Any]) -> list[str]:
     out = [f"Marked by {who}, without a judge, from files that don't say which model wrote an answer."]
     if picked < available:
         out.append(f"The {picked:,} tasks were drawn at random from {available:,}.")
+        if people["not_answered"]:
+            out.append(
+                f"{people['tasks_not_answered']:,} more couldn't be marked, because not every model has an answer. The "
+                f"same share of those counts as open here: {len(people['not_answered']):,}."
+            )
     else:
         out.append(
             "All tasks that every model answered were included. If you chose those tasks yourself, the result speaks "

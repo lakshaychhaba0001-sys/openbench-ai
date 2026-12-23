@@ -73,6 +73,8 @@ NO_RESULT = "no_result"
 REQUEST_FAILED = "request_failed"
 #: People left the answer open or were unsure about it. Like the other two, this is a gap.
 LEFT_OPEN = "left_open"
+#: The answer came after the review file was made, so people haven't seen it. A gap too.
+NOT_MARKED = "not_marked"
 #: Nobody was asked for a result, for example because people marked a random part of the tasks. Such
 #: a task is left out and says nothing about any model, so it isn't a gap.
 NOT_ASKED = "not_asked"
@@ -103,11 +105,12 @@ class OutcomeDetails:
     labels: Mapping[str, str] = field(default_factory=dict)
     #: ``{arm_id: {task_id: share of the marks earned, 0 to 1}}``.
     marks_share: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
-    #: ``{arm_id: {task_id: "no_result" | "request_failed" | "left_open" | "not_asked"}}`` for tasks
+    #: ``{arm_id: {task_id: "no_result" | "request_failed" | "left_open" | "not_marked" | "not_asked"}}`` for tasks
     #: without an outcome.
     reasons: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     #: ``{arm_id: {"answers": ..., "no_mark": ..., "request_failed": ...}}``, where every repetition is
-    #: an answer. With people's marks, ``left_open`` stands beside them, and each task is one answer.
+    #: an answer. With people's marks, ``left_open`` and ``not_marked`` stand beside them, and each task
+    #: is one answer.
     #: Without all this, :func:`decide` counts each task as one answer.
     answers: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     warnings: tuple[Mapping[str, str], ...] = ()
@@ -119,7 +122,11 @@ class OutcomeDetails:
 
 
 def outcomes_from_arms(
-    arms: Sequence[ComparisonArm], metric: str, *, not_asked: Collection[str] = (), by_people: bool = False
+    arms: Sequence[ComparisonArm],
+    metric: str,
+    *,
+    not_asked: Collection[str] = (),
+    by_people: Mapping[str, Mapping[str, str]] | None = None,
 ) -> tuple[dict[str, dict[str, float | None]], OutcomeDetails]:
     """Turn stored runs into the input of :func:`decide`.
 
@@ -130,8 +137,10 @@ def outcomes_from_arms(
       the task has none either.
     * ``not_asked`` names tasks that are left out on purpose, such as tasks that weren't given to
       people. They have no result, and that says nothing about a model.
-    * ``by_people`` says that the results are people's. They are for a task as a whole, not for each
-      repetition, and one that is missing was left open by people.
+    * ``by_people`` says that the results are people's, so they are for a task as a whole, not for each
+      repetition. It holds why a result is missing: ``{arm_id: {task_id: "left_open" | "not_marked"}}``.
+      A model that isn't there for a task isn't named as the cause: people couldn't mark its answer,
+      because another model had none.
 
     Raises :class:`ConfigurationError` for a metric that isn't solved-or-not, and
     :class:`IncompatibleComparisonError` when the runs can't be compared fairly.
@@ -177,23 +186,32 @@ def outcomes_from_arms(
     for arm in arms:
         outcomes[arm.arm_id], reasons[arm.arm_id] = {}, {}
         counts = answers[arm.arm_id] = {"answers": 0, "no_mark": 0, REQUEST_FAILED: 0}
-        if by_people:
-            counts[LEFT_OPEN] = 0
+        why = None if by_people is None else by_people.get(arm.arm_id, {})
+        if why is not None:
+            counts.update({LEFT_OPEN: 0, NOT_MARKED: 0})
         for task_id, seen in collect_item_scores(arm.evaluations, metric).items():
-            asked = [s for s in seen.statuses[: 1 if by_people else None] if s != ABSENT]
+            asked = [s for s in seen.statuses if s != ABSENT]
             failed, unmarked = asked.count(MISSING), asked.count(METRIC_UNAVAILABLE)
-            if task_id in shared:
-                counts["answers"] += len(asked)
-                counts[LEFT_OPEN if by_people else "no_mark"] += unmarked
-                counts[REQUEST_FAILED] += failed
             solved = None if task_id in left_alone else _solved(seen, metric)
             outcomes[arm.arm_id][task_id] = solved
+            reason = (
+                NOT_ASKED if task_id in left_alone
+                else REQUEST_FAILED if not unmarked
+                else NO_RESULT if why is None
+                else why.get(task_id, NOT_MARKED)
+            )
             if solved is None:
-                reasons[arm.arm_id][task_id] = (
-                    NOT_ASKED if task_id in left_alone
-                    else REQUEST_FAILED if not unmarked
-                    else LEFT_OPEN if by_people else NO_RESULT
-                )
+                reasons[arm.arm_id][task_id] = reason
+            if task_id not in shared:
+                continue
+            if why is None:
+                counts["answers"] += len(asked)
+                counts["no_mark"] += unmarked
+                counts[REQUEST_FAILED] += failed
+                continue
+            counts["answers"] += 1
+            if solved is None and (reason == REQUEST_FAILED or task_id in why):
+                counts[reason] += 1
         if show_marks:
             marks[arm.arm_id] = {}
             for task_id, seen in collect_item_scores(arm.evaluations, "checklist").items():
@@ -786,7 +804,7 @@ def _missing(
         count = details.answers.get(
             a, {"answers": len(asked), "no_mark": len(gaps) - failed, REQUEST_FAILED: failed}
         )
-        if count["no_mark"] or count[REQUEST_FAILED] or count.get(LEFT_OPEN):
+        if any(count.get(reason) for reason in ("no_mark", REQUEST_FAILED, LEFT_OPEN, NOT_MARKED)):
             by_model[a] = {**count, "tasks_open": len(gaps)}
     if not by_model:
         return None
@@ -914,17 +932,44 @@ def _describe_missing(payload: Mapping[str, Any]) -> str:
         if count["no_mark"]:
             verb = "has" if count["no_mark"] == 1 else "have"
             parts.append(f"{count['no_mark']:,} of {names[a]}'s {count['answers']:,} answers {verb} no mark")
-        if count[REQUEST_FAILED]:
+        if count.get(NOT_MARKED):
+            parts.append(f"People haven't marked {names[a]}'s answer to {count[NOT_MARKED]:,} of {count['answers']:,} tasks")
+        if count[REQUEST_FAILED] and LEFT_OPEN not in count:
             verb = "is" if count[REQUEST_FAILED] == 1 else "are"
             parts.append(f"{count[REQUEST_FAILED]:,} of {names[a]}'s {count['answers']:,} answers {verb} missing")
+    unanswered = {names[a]: c[REQUEST_FAILED] for a, c in by_model.items() if c[REQUEST_FAILED] and LEFT_OPEN in c}
+    if unanswered:
+        parts.append(no_answer_text(
+            unanswered, payload["missing"]["tasks_asked"],
+            some=any(w["code"] == "repetitions_by_majority" for w in payload["warnings"]),
+        ))
     return _join(parts)
+
+
+def no_answer_text(counts: Mapping[str, int], tasks: int, *, some: bool = False) -> str:
+    """Which models have no answer to how many tasks. ``some``: they may have too few repetitions."""
+    first, *others = counts.items()
+    what = "no answer, or too few," if some else "no answer"
+    return _join([
+        f"{first[0]} has {what} to {first[1]:,} of {tasks:,} {'task' if tasks == 1 else 'tasks'}",
+        *(f"{name} to {count:,}" for name, count in others),
+    ])
 
 
 def _describe_help(payload: Mapping[str, Any]) -> str:
     """How to get the missing results."""
     counts = payload["missing"]["by_model"].values()
-    if any(c.get(LEFT_OPEN) for c in counts):
-        return "What helps: have another person look at those answers."
+    if any(LEFT_OPEN in c for c in counts):
+        left_open = any(c[LEFT_OPEN] for c in counts)
+        what = "have another person look at " + (
+            "the open ones" if any(c[REQUEST_FAILED] or c[NOT_MARKED] for c in counts) else "those answers"
+        )
+        steps = [what] if left_open else []
+        if any(c[REQUEST_FAILED] for c in counts):
+            steps.append("get the missing answers, and then let people mark them in a new review")
+        elif any(c[NOT_MARKED] for c in counts):
+            steps.append("let people mark those answers in a new review")
+        return f"What helps: {'. Also, '.join(steps)}."
     marks, answers = any(c["no_mark"] for c in counts), any(c[REQUEST_FAILED] for c in counts)
     send_again = "for example by sending failed requests again"
     if marks and answers:

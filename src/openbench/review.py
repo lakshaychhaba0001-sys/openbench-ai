@@ -58,6 +58,7 @@ from openbench.preferences import (
 )
 from openbench.reporting import escape_markdown_cell
 from openbench.security import validate_safe_output_path
+from openbench.verdict import _never_answered, no_answer_text
 
 SCHEMA_VERSION = "0.6.0"
 TASK_KIND = "checklist_review_task"
@@ -129,9 +130,13 @@ def solved_in_most(results: Iterable[bool | None]) -> bool | None:
 # ---------------------------------------------------------------------------
 
 
+#: Some models answered the task and others have no answer, for example after a failed request.
+NO_ANSWER = "no_answer_from_every_model"
 #: Why a task can't be drawn, in words.
 LEFT_OUT_REASONS = {
-    "no_answer_from_every_model": "not answered by every model",
+    NO_ANSWER: "not answered by every model",
+    "no_answer_from_any_model": "not answered by any model",
+    "not_in_every_run": "not in every run",
     "prompt_differs": "asked with different prompts",
     "no_checklist": "no checklist found",
     "checklist_differs": "different checklists",
@@ -314,24 +319,25 @@ class _Checklists:
             self._loaded[path] = records
         return self._loaded[path]
 
-    def find(self, arm: ComparisonArm, answers: Sequence[_Answer]) -> tuple[ChecklistPoint, ...]:
+    def find(
+        self, arm: ComparisonArm, record_id: str, prompt: str, answers: Sequence[_Answer]
+    ) -> tuple[ChecklistPoint, ...]:
         from openbench.lineage import canonical_record_sha256
 
         run = arm.run_records[0] if arm.run_records else {}
         path = self.override or run.get("dataset_path")
-        first = answers[0]
-        record = self._records(str(path)).get(first.record_id) if path else None
+        record = self._records(str(path)).get(record_id) if path else None
         if record is not None:
             stored = ((run.get("lineage") or {}).get("record_content_sha256") or {}).get(record.id)
             same = stored is None or stored == canonical_record_sha256(record.to_dict())
-            if not same or record.prompt != first.prompt:
+            if not same or record.prompt != prompt:
                 self.changed.add(record.id)
             elif record.checklist:
                 return tuple(record.checklist)
         saved = None
         for evaluation in arm.evaluations:
             for item in evaluation.individual_results:
-                if item.id == first.record_id and item.metadata.get("checklist"):
+                if item.id == record_id and item.metadata.get("checklist"):
                     saved = item.metadata["checklist"]
                     break
         judged = next((answer.judge_points for answer in answers if answer.judge_points), None)
@@ -381,6 +387,10 @@ def build_review(
     Without ``tasks``, :func:`openbench.judge_check.recommended_marked_tasks` gives the number,
     from how many can be drawn. Without a ``seed`` a secret one is drawn. It is stored in the key only. With it, someone who
     marks could work out which answers stood next to each other before the shuffle.
+
+    A task for which some model has no answer can't be marked. The key says under ``left_out`` which
+    models lack how many answers. If only a part of the tasks is drawn, the same share of these tasks
+    goes with it, rounded up, so that a verdict can count them as open.
     """
     if seed is None:
         seed = secrets.randbits(64)  # too many to try one by one
@@ -404,20 +414,33 @@ def build_review(
     finder = _Checklists(dataset_path)
     checklists: dict[str, tuple[ChecklistPoint, ...]] = {}
     left_out: Counter[str] = Counter()
-    seen_ids = {item.id for arm in arms for ev in arm.evaluations for item in ev.individual_results}
-    for record_id in sorted(seen_ids):
-        reason, points = _eligible(record_id, arms, by_arm, finder)
+    prompts = {arm.arm_id: {item.id: item.prompt for ev in arm.evaluations for item in ev.individual_results} for arm in arms}
+    never_answered = _never_answered(arms)
+    unanswered: dict[str, list[str]] = {}
+    for record_id in sorted(set().union(*prompts.values())):
+        if record_id in never_answered:
+            left_out["no_answer_from_any_model"] += 1
+            continue
+        reason, points = _eligible(record_id, arms, by_arm, prompts, finder)
+        if reason == NO_ANSWER:
+            unanswered[record_id] = [arm_id for arm_id in arm_ids if record_id not in by_arm[arm_id]]
         if reason:
             left_out[reason] += 1
         else:
             checklists[record_id] = points
     if not checklists:
-        raise ConfigurationError(_nothing_to_mark(left_out, finder))
+        message = _nothing_to_mark(left_out, finder)
+        if unanswered:
+            named = _labels({"models": [{"arm_id": arm.arm_id, **arm.model_identity} for arm in arms]})
+            message += f" {no_answer_text(_count_by_model(unanswered, named), sum(left_out.values()))}."
+        raise ConfigurationError(message)
 
     available = sorted(checklists)
     if tasks is None:
         tasks = recommended_marked_tasks(len(available))
     picked = random.Random(_seed_int(f"{seed}|review_tasks")).sample(available, min(tasks, len(available)))
+    share = -(-len(unanswered) * len(picked) // len(available))
+    unanswered_drawn = random.Random(_seed_int(f"{seed}|review_unanswered")).sample(sorted(unanswered), share)
     answers: list[_Answer] = []
     not_shown: list[dict[str, Any]] = []
     for record_id in sorted(picked):
@@ -480,12 +503,28 @@ def build_review(
             for arm in arms
         ],
         "judge": _judge_block(arms, by_arm, checklists, pass_mark),
-        "left_out": dict(sorted(left_out.items())),
+        "left_out": {
+            reason: count if reason != NO_ANSWER else {
+                "tasks": count,
+                "by_model": _count_by_model(unanswered, {arm_id: arm_id for arm_id in arm_ids}),
+                "drawn": [
+                    {"record_id": record_id, "no_answer_from": unanswered[record_id]}
+                    for record_id in sorted(unanswered_drawn)
+                ],
+            }
+            for reason, count in sorted(left_out.items())
+        },
         "not_shown": not_shown,
         "leak_warnings": _leak_check(review.tasks, arms),
         "tasks": key_tasks,
     }
     return review
+
+
+def _count_by_model(unanswered: Mapping[str, Sequence[str]], names: Mapping[str, str]) -> dict[str, int]:
+    """How many tasks each model has no answer to, by its name in ``names``. Models with none aren't there."""
+    counts = Counter(arm_id for missing in unanswered.values() for arm_id in missing)
+    return {names[arm_id]: counts[arm_id] for arm_id in names if counts[arm_id]}
 
 
 def _identity(answer: _Answer) -> dict[str, Any]:
@@ -501,15 +540,20 @@ def _eligible(
     record_id: str,
     arms: Sequence[ComparisonArm],
     by_arm: Mapping[str, Mapping[str, list[_Answer]]],
+    prompts: Mapping[str, Mapping[str, str]],
     finder: _Checklists,
 ) -> tuple[str | None, tuple[ChecklistPoint, ...]]:
-    """Return why a task can't be drawn (or None) and its checklist."""
+    """Return why a task can't be drawn (or None) and its checklist.
+
+    ``NO_ANSWER`` is for a task that could have been marked if every model had answered it.
+    """
+    if not all(record_id in prompts[arm.arm_id] for arm in arms):
+        return "not_in_every_run", ()
     answers = [by_arm[arm.arm_id].get(record_id, []) for arm in arms]
-    if not all(answers):
-        return "no_answer_from_every_model", ()
-    if len({answer.prompt for group in answers for answer in group}) > 1:
+    asked = [group[0].prompt if group else prompts[arm.arm_id][record_id] for arm, group in zip(arms, answers, strict=True)]
+    if len({*asked, *(answer.prompt for group in answers for answer in group)}) > 1:
         return "prompt_differs", ()
-    found = [finder.find(arm, group) for arm, group in zip(arms, answers, strict=True)]
+    found = [finder.find(arm, record_id, asked[0], group) for arm, group in zip(arms, answers, strict=True)]
     if not all(found):
         return "no_checklist", ()
     views = {tuple(_point_view(point.to_dict()) for point in points) for points in found}
@@ -521,7 +565,7 @@ def _eligible(
     }
     if len(views | judged) > 1:
         return "checklist_differs", ()
-    return None, found[0]
+    return None if all(answers) else NO_ANSWER, found[0]
 
 
 def _nothing_to_mark(left_out: Counter[str], finder: _Checklists) -> str:

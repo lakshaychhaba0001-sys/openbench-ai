@@ -119,7 +119,7 @@ def handle(args: argparse.Namespace) -> int:
 def _create(args: argparse.Namespace) -> int:
     from openbench.experiments import ExperimentManager
     from openbench.paired import ComparisonArm
-    from openbench.review import build_review, check_reviewers, write_review
+    from openbench.review import NO_ANSWER, build_review, check_reviewers, write_review
 
     check_reviewers(args.reviewers)
     manager = ExperimentManager(experiments_root=args.experiments_dir)
@@ -152,7 +152,10 @@ def _create(args: argparse.Namespace) -> int:
     if review.key["not_shown"]:
         print(f"{len(review.key['not_shown'])} empty or unusable answer(s) count as not solved and aren't shown.")
     for reason, count in review.key["left_out"].items():
-        print(f"Warning: {count} task(s) left out ({reason.replace('_', ' ')}).", file=sys.stderr)
+        if reason != NO_ANSWER:
+            print(f"Warning: {count} task(s) left out ({reason.replace('_', ' ')}).", file=sys.stderr)
+        else:
+            _warn_unanswered(review.key, manager)
     lines = sorted({line for warning in review.key["leak_warnings"] for line in warning["lines"]})
     if lines:
         print(
@@ -161,6 +164,30 @@ def _create(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     return 0
+
+
+def _warn_unanswered(key: dict[str, Any], manager: Any) -> None:
+    """Say it before anyone marks: which models have no answer to a task, and how to get those answers."""
+    from openbench.missing_marks import resume_command, what_to_fill_in
+    from openbench.review import NO_ANSWER, _labels
+    from openbench.verdict import no_answer_text
+
+    found, labels = key["left_out"][NO_ANSWER], _labels(key)
+    text = no_answer_text(
+        {labels[arm]: count for arm, count in found["by_model"].items()},
+        found["tasks"] + key["sampling"]["tasks_available"],
+    )
+    print(
+        f"Warning: {text}. Those tasks can't be marked, and that can keep a verdict from being settled.",
+        file=sys.stderr,
+    )
+    commands = [c for arm in found["by_model"] if (c := resume_command(manager, arm, marks=False))]
+    if commands:
+        hints = what_to_fill_in(commands)
+        print("To get the missing answers before anyone marks:", file=sys.stderr)
+        for command in commands:
+            print(f"  {command}", file=sys.stderr)
+        print(" ".join([*hints, "Then make the review again."]), file=sys.stderr)
 
 
 def _why(asked: int | None, picked: int, available: int) -> str:

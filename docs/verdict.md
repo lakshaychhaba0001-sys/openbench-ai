@@ -105,6 +105,11 @@ The tests and the wording are the same as for any other verdict. What is differe
   one model got wrong. So "better" and "tied" are only said if they hold however these answers would have come
   out. Otherwise it is "not settled yet", and the page says whose answers are open and which ones another person
   should look at. See [When marks are missing](#when-marks-are-missing).
+- **A task that one model has no answer to can too**, for example after a failed request. People can't mark such a
+  task. `review create` names the model before anyone marks, with the command that gets the answers. If you go on
+  without them, the verdict counts these tasks as open and says "model-b has no answer to 5 of 60 tasks". What helps
+  is `openbench runs resume RUN` and then a new review. If you drew a part of the tasks, the same share of these
+  tasks counts, rounded up.
 - **While marking isn't finished**, the report says so at the top, with the number of answers that are marked.
 - **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
   evenly are left out and counted, because calling them not solved would count against a model whose answers are
@@ -341,7 +346,7 @@ fields:
 | `pairs[].open_tasks` | Tasks where at least one of the two models has no result, though both were asked |
 | `pairs[].p_difference_worst` | `p_difference` with every missing result counted against the model that is ahead |
 | `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
-| `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. With `--people` it also has `left_open`, the tasks for which people left the model's answer open. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
+| `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. With `--people` it also has `left_open`, the tasks for which people left the model's answer open, and `not_marked`, those for which the model had no answer when the review was made. There, `request_failed` counts tasks too. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
 | `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
 | `recommended_because` | `solved_more`, `costs_less` or `null` |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |

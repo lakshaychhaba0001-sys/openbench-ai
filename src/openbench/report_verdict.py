@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.judge_check import FEW_TASKS
+from openbench.missing_marks import what_to_fill_in
 from openbench.people_verdict import (
     load_people,
     marked_by_people,
@@ -35,6 +36,7 @@ from openbench.people_verdict import (
     people_sentences,
     people_warnings,
     unfinished_sentence,
+    why_missing,
 )
 from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
@@ -116,7 +118,9 @@ def verdict_report(
         arms = marked_by_people(arms, by_hand)
     # What people are split on, or didn't get to, says nothing about a model. It is told in their own words.
     left_out = not_asked(by_hand) if by_hand else ()
-    outcomes, details = outcomes_from_arms(arms, metric, not_asked=left_out, by_people=by_hand is not None)
+    outcomes, details = outcomes_from_arms(
+        arms, metric, not_asked=left_out, by_people=why_missing(by_hand) if by_hand else None
+    )
     arms = sorted(arms, key=lambda a: a.arm_id)
     judges = _judges(arms, metric)
     # Read first: a wrong file is told before the tests, which can take a while.
@@ -142,6 +146,7 @@ def verdict_report(
         **({"people_sha256": by_hand["sha256"]} if by_hand else {}),
     }
     if by_hand:
+        by_hand["tasks_counted"] = len(tasks)  # fewer than people settled if some repetitions have no answer
         # Said below in the words that fit people's marks.
         payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(
             by_hand, tied=payload["outcome"] == "tied"
@@ -149,7 +154,7 @@ def verdict_report(
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
     payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
     notes = _user_notes(arms)
-    commands = _commands_for_gaps(payload, arms, manager) if manager is not None and not by_hand else []
+    commands = _commands_for_gaps(payload, arms, manager) if manager is not None else []
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
     return {
@@ -615,13 +620,11 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
 
 def _gap_blocks(p: Mapping[str, Any]) -> list[Block]:
     """What gets the missing results: commands ready to copy, or the answers that a person should mark."""
-    if p.get("people"):
-        settle = open_sentence(p["people"]) if missing_results_help(p) else None
-        return [("text", settle)] if settle else []
+    settle = open_sentence(p["people"]) if p.get("people") and missing_results_help(p) else None
+    out: list[Block] = [("text", settle)] if settle else []
     commands = p.get("commands_for_gaps", [])
     if not commands:
-        return []
-    out: list[Block] = []
+        return out
     for gets, what in (
         ("answers", "This sends only the failed requests again:"),
         ("marks", "This asks the judge again, only about the answers without a mark:"),
@@ -629,14 +632,10 @@ def _gap_blocks(p: Mapping[str, Any]) -> list[Block]:
         chosen = [c["command"] for c in commands if c["gets"] == gets]
         if chosen:
             out += [("text", what), *(("command", command) for command in chosen)]
-    fill_in = [
-        text for part, text in (
-            (" --api-key-env NAME", "In --api-key-env, write the variable that holds the model's key."),
-            (" --judge-api-key-env NAME", "In --judge-api-key-env, write the variable that holds the judge's key."),
-            (" --experiments-dir FOLDER", "In --experiments-dir, write the folder with your runs."),
-        ) if any(part in c["command"] for c in commands)
-    ]
+    fill_in = what_to_fill_in([c["command"] for c in commands])
     after = ["Then make this report again."]
+    if p.get("people"):
+        after = ["Then make a new review with 'openbench review create', because people haven't seen those answers."]
     if any(c["gets"] == "marks" for c in commands):
         after.append(
             "If marks are still missing then, another judge can mark all answers: use --judge-model PROVIDER=NAME in "

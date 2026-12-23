@@ -787,7 +787,8 @@ difference is off by 14 points in the first setting.
   for any model is left out for all models. An answer that people left open or "unsure" is a gap, as above under
   "Missing results": a result is only said if it holds for every way the open answers could have come out. If
   another model's answer to the same task is known, that is used, as far as everyone who marked it settled it and
-  most of them agree. Tasks at the end of the file that nobody got to are left out. The file is in random order, so
+  most of them agree. A task that some model has no answer to is a gap too, although nobody could mark it. When only
+  a part of the tasks was drawn, the same share of these tasks is drawn with it, rounded up. Tasks at the end of the file that nobody got to are left out. The file is in random order, so
   that is a random part, as long as people go through it from the start. *Checked* against every filling of up to 3
   open answers in 24 invented tests (`tests/test_people_verdict.py`). If the marking is blind and people slip equally often for every
   model, the difference test keeps its meaning for the tasks that count. 2,000 invented tests per row, with

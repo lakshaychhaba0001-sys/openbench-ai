@@ -362,7 +362,9 @@ def test_tasks_that_cant_be_compared_are_left_out_and_counted(tmp_path: Path) ->
     store_run(tmp_path / "e", second, MODEL_B, "B", RUNS[1], replies={5: None})
     key = build_review(arms(tmp_path / "e"), tasks=50).key
     assert key["left_out"] == {
-        "checklist_differs": 1, "no_answer_from_every_model": 1, "no_checklist": 1, "prompt_differs": 1,
+        "checklist_differs": 1, "no_checklist": 1, "prompt_differs": 1, "no_answer_from_every_model": {
+            "tasks": 1, "by_model": {RUNS[1]: 1}, "drawn": [{"record_id": rid(5), "no_answer_from": [RUNS[1]]}],
+        },
     }
     assert key["sampling"]["record_ids"] == [rid(1), rid(6)]
     assert key["judge"] is None

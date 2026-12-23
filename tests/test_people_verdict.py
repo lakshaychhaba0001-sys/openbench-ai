@@ -263,7 +263,7 @@ def test_open_answers_cant_make_the_weaker_model_win(tmp_path, capsys, person):
     assert payload["outcome"] == "not_settled" and payload["recommended"] is None
     assert payload["missing"]["could_change_result"] and payload["missing"]["result_without_them"] == "better"
     assert payload["missing"]["by_model"] == {
-        "run_c1": {"answers": 60, "no_mark": 0, "request_failed": 0, "left_open": 20, "tasks_open": 20},
+        "run_c1": {"answers": 60, "no_mark": 0, "request_failed": 0, "left_open": 20, "not_marked": 0, "tasks_open": 20},
     }
     assert payload["sentences"][:3] == [
         "Not settled yet.",
@@ -369,7 +369,7 @@ def test_splits_and_open_answers_stay_apart(tmp_path):
     payload = by_people(manager, report)
     assert payload["tasks_compared"] == 35 and payload["people"]["split_answers"] == {"run_a1": 3, "run_b1": 0}
     assert payload["missing"]["by_model"] == {
-        "run_b1": {"answers": 37, "no_mark": 0, "request_failed": 0, "left_open": 2, "tasks_open": 2},
+        "run_b1": {"answers": 37, "no_mark": 0, "request_failed": 0, "left_open": 2, "not_marked": 0, "tasks_open": 2},
     }
 
 
@@ -462,6 +462,184 @@ def test_no_result_is_said_that_the_open_answers_could_change():
         else:
             held_back += 1
     assert said >= 5 and held_back >= 5
+
+
+# --- tasks that a model has no answer to ------------------------------------------------------
+
+
+class Failing(ex.Invented):
+    """Its requests fail for the tasks in ``down``, given as numbers."""
+
+    down: frozenset[int] = frozenset()
+
+    def generate_one(self, record):
+        if int(record.id[-3:]) in self.down:
+            raise RuntimeError("the model is down")
+        return super().generate_one(record)
+
+
+def runs_with_failures(folder: Path, count: int, answers: dict[str, dict[int, str]], down: dict[str, set[int]], **options):
+    """Runs named ``run_a1``, ``run_b1`` and so on. ``answers`` says what each model gets wrong."""
+    manager = ExperimentManager(folder / "exp")
+    tasks = ex.write_tasks(folder / "tasks.jsonl", count)
+    models = {}
+    for letter, wrong in answers.items():
+        texts = {**ex.replies(count, set()), **{f"support_{i:03d}": text for i, text in wrong.items()}}
+        models[letter] = Failing(f"model-{letter}", texts)
+        models[letter].down = frozenset(down.get(letter, ()))
+        ex.store_run(manager, tasks, f"run_{letter}1", models[letter], metrics=("exact_match",), **options)
+    return manager, models
+
+
+def test_failed_requests_cant_hide_the_better_model(tmp_path, capsys):
+    """model-b would have got 20 of 60 tasks wrong, but its requests for exactly these failed."""
+    answers = {"a": dict.fromkeys(range(8), "action"), "b": dict.fromkeys(range(30, 50), "action, time")}
+    manager, models = runs_with_failures(tmp_path, 60, answers, {"b": set(range(30, 50))})
+    report = mark(manager, tmp_path, {"ana": one_person})
+    printed = capsys.readouterr().err
+    assert (
+        "Warning: model-b has no answer to 20 of 60 tasks. Those tasks can't be marked, and that can keep a verdict from "
+        "being settled.\nTo get the missing answers before anyone marks:\n  openbench runs resume run_b1"
+    ) in printed
+    payload = by_people(manager, report)
+    # On the 40 tasks that both answered, model-b solved all and model-a 32.
+    assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {"model-b": (40, 40), "model-a": (32, 40)}
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["missing"]["could_change_result"] and payload["missing"]["result_without_them"] == "better"
+    assert payload["missing"]["by_model"] == {"run_b1": {
+        "answers": 60, "no_mark": 0, "request_failed": 20, "left_open": 0, "not_marked": 0, "tasks_open": 20,
+    }}
+    assert payload["sentences"][:3] == [
+        "Not settled yet.",
+        "model-b has no answer to 20 of 60 tasks, and that could change the result.",
+        "What helps: get the missing answers, and then let people mark them in a new review.",
+    ]
+    assert "tasks_that_could_not_be_marked" not in warnings(payload)
+    for style in ("markdown", "html"):
+        page = render_verdict(payload, style)
+        assert "openbench runs resume run_b1" in page and "40 of 40 (100%), 20 more without a result" in page
+        assert "Then make a new review with " in page and "--missing-marks" not in page
+
+    # The run is finished now, but people have seen none of the new answers.
+    models["b"].down = frozenset()
+    manager.resume_run("run_b1", provider=models["b"])
+    payload = by_people(manager, report)
+    assert payload["outcome"] == "not_settled"
+    assert payload["sentences"][1:3] == [
+        "People haven't marked model-b's answer to 20 of 60 tasks, and that could change the result.",
+        "What helps: let people mark those answers in a new review.",
+    ]
+    assert "openbench runs resume" not in render_verdict(payload, "markdown")
+
+    (tmp_path / "review").rename(tmp_path / "first")
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, RUNS, "--tasks", "60"))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1" and payload["missing"] is None
+
+
+def test_a_few_missing_answers_that_cant_matter_are_a_note(tmp_path):
+    answers = {"a": {1: "action"}, "b": dict.fromkeys(range(20), "action")}
+    manager, _ = runs_with_failures(tmp_path, 40, answers, {"a": {30}, "b": {30, 31}})
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1" and payload["tasks_compared"] == 38
+    assert ("model-a has no answer to 1 of 40 tasks and model-b to 2. That can't change the result."
+            in payload["sentences"])
+    assert "openbench runs resume" not in render_verdict(payload, "markdown")
+
+
+def test_missing_answers_cant_make_a_tie(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 60, {"a": {}, "b": {}}, {"b": set(range(12))})
+    report = mark(manager, tmp_path, {"ana": one_person}, RUNS, "--tasks", "60")
+    payload = by_people(manager, report, gap=0.15)
+    assert payload["outcome"] == "not_settled" and payload["missing"]["result_without_them"] == "tied"
+
+
+def test_missing_and_open_answers_together(tmp_path):
+    answers = {"a": dict.fromkeys(range(8), "action"), "b": dict.fromkeys(range(30, 40), "action, time")}
+    manager, _ = runs_with_failures(tmp_path, 60, answers, {"b": set(range(40, 50))})
+    person = {"ana": not_sure_about({"action, time"})}
+    payload = by_people(manager, mark(manager, tmp_path, person, RUNS, "--tasks", "60"))
+    assert payload["sentences"][1:3] == [
+        "People left model-b's answer open or unsure on 10 of 60 tasks and model-b has no answer to 10 of 60 tasks, "
+        "and that could change the result.",
+        "What helps: have another person look at the open ones. Also, get the missing answers, and then let people mark "
+        "them in a new review.",
+    ]
+    page = render_verdict(payload, "markdown")
+    assert page.index("To settle these tasks") < page.index("openbench runs resume run_b1")
+
+
+def test_a_random_part_takes_the_same_share_of_the_unanswered_tasks(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 60, {"a": {}, "b": {}}, {"b": set(range(10))})
+    report = mark(manager, tmp_path, {"ana": one_person}, RUNS, "--tasks", "25")
+    payload = by_people(manager, report)
+    assert payload["tasks_compared"] == 25
+    assert payload["missing"]["by_model"]["run_b1"]["request_failed"] == 5  # 10 of 50, so 5 beside 25
+    assert payload["missing"]["tasks_asked"] == 30
+    assert (
+        "The 25 tasks were drawn at random from 50. 10 more couldn't be marked, because not every model has an answer. "
+        "The same share of those counts as open here: 5."
+    ) in render_verdict(payload, "markdown")
+
+
+def test_three_models_of_which_two_lack_answers(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 30, {"a": {}, "b": {}, "c": {}}, {"b": {1, 2}, "c": {2, 3, 4}})
+    runs = ["run_a1", "run_b1", "run_c1"]
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, runs), runs)
+    assert payload["tasks_compared"] == 26
+    assert "model-b has no answer to 2 of 30 tasks and model-c to 3." in payload["sentences"]
+
+
+def test_repetitions_without_an_answer(tmp_path):
+    """With one answer of three, the other two could still turn the task around."""
+    groups = ["grp_" + "a" * 12, "grp_" + "b" * 12]
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 10)
+    calls: Counter[str] = Counter()
+
+    class Tired(ex.Invented):
+        def generate_one(self, record):
+            calls[record.id] += 1
+            if record.id == "support_004" or (record.id == "support_005" and calls[record.id] > 1):
+                raise RuntimeError("the model is down")
+            return super().generate_one(record)
+
+    for group, provider in zip(groups, (ex.Invented, Tired), strict=True):
+        model = provider(f"model-{group[4]}", ex.replies(10, set()))
+        ex.store_run(manager, tasks, group, model, metrics=("exact_match",), repetitions=3)
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, groups), groups)
+    assert payload["missing"]["by_model"] == {groups[1]: {
+        "answers": 10, "no_mark": 0, "request_failed": 2, "left_open": 0, "not_marked": 0, "tasks_open": 2,
+    }}
+    assert "model-b has no answer, or too few, to 2 of 10 tasks." in payload["sentences"]
+    assert payload["tasks_compared"] == payload["people"]["tasks_counted"] == 8
+
+
+def test_a_review_from_before_names_no_model_and_still_works(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 40, {"a": {}, "b": dict.fromkeys(range(20), "action")}, {"b": {30, 31}})
+    mark(manager, tmp_path, {"ana": one_person})
+    folder = tmp_path / "review"
+    key = json.loads((folder / "tasks.key.json").read_text(encoding="utf-8"))
+    key["left_out"] = {"no_answer_from_every_model": 2}
+    (folder / "tasks.key.json").write_text(json.dumps(key), encoding="utf-8")
+    assert main(["review", "report", str(folder), "--resamples", "200", "--overwrite"]) == 0
+    payload = by_people(manager, folder / "report.json")
+    assert payload["outcome"] == "better" and payload["tasks_compared"] == 38 and payload["missing"] is None
+    assert "2 not answered by every model" in warnings(payload)["tasks_that_could_not_be_marked"]
+
+
+def test_damaged_names_of_unanswered_tasks_are_refused(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 10, {"a": {}, "b": {}}, {"b": {3}})
+    report = mark(manager, tmp_path, {"ana": one_person})
+    found = json.loads(report.read_text(encoding="utf-8"))["left_out"]["no_answer_from_every_model"]
+    assert found == {"tasks": 1, "by_model": {"run_b1": 1}, "drawn": [{"record_id": "support_003", "no_answer_from": ["run_b1"]}]}
+    row = found["drawn"][0]
+    for bad in (
+        {"drawn": []}, {"drawn": [row, row]}, {"tasks": 0}, {"drawn": [{**row, "no_answer_from": []}]},
+        {"drawn": [{**row, "no_answer_from": ["run_c1"]}]}, {"drawn": [{**row, "record_id": "support_004"}]},
+    ):
+        damaged = changed(report, lambda data, bad=bad: data["left_out"].update(no_answer_from_every_model={**found, **bad}))
+        with pytest.raises(ConfigurationError, match="damaged review report"):
+            by_people(manager, damaged)
 
 
 # --- several people ---------------------------------------------------------------------------
