@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -18,6 +19,7 @@ from openbench.exceptions import ConfigurationError
 from openbench.experiments import ExperimentManager
 from openbench.metrics.base import AggregateMetricResult, MetricResult
 from openbench.paired import ComparisonArm
+from openbench.preferences import _seed_int
 from openbench.review import (
     build_report,
     build_review,
@@ -215,8 +217,41 @@ def test_same_seed_same_files_whatever_the_order_of_the_runs(two_runs: Path) -> 
     ]
 
 
+def test_nobody_can_rebuild_the_order_from_the_files_they_get(two_runs: Path, tmp_path: Path, capsys) -> None:
+    """The code is public, so the seed must stay in the key, and even a known seed gives no order."""
+    seeds = set()
+    for extra in ([], [], ["--seed", "987654321"]):
+        folder = tmp_path / f"review{len(seeds)}"
+        assert create(two_runs, folder, "--reviewers", "lc", *extra) == 0
+        captured = capsys.readouterr()
+        key = load_key(folder / "tasks.key.json")
+        seeds.add(key["seed"])
+        for path in folder.iterdir():
+            if path.name != "tasks.key.json":
+                assert str(key["seed"]) not in path.read_text(encoding="utf-8"), path.name
+        assert ("Don't tell them the --seed" in captured.out) is bool(extra)
+        if not extra:
+            assert str(key["seed"]) not in captured.out + captured.err
+
+        # Undo the shuffle as someone could who knows the code and the seed, but no run ID.
+        # Success would put the two answers to each task side by side, model A always first.
+        prompts = [task["prompt"] for task in rows(folder / "tasks.jsonl")]
+
+        def pairs_side_by_side(text: str, prompts: list[str] = prompts) -> int:
+            order = list(range(len(prompts)))
+            random.Random(_seed_int(text)).shuffle(order)
+            before = [prompt for _, prompt in sorted(zip(order, prompts, strict=True))]
+            return sum(a == b for a, b in zip(before[::2], before[1::2], strict=True))
+
+        for text in (f"{key['seed']}|review_order", f"{key['seed']}|review_order|", "0|review_order"):
+            assert pairs_side_by_side(text) < 6
+        assert pairs_side_by_side(f"{key['seed']}|review_order|{'|'.join(RUNS)}") == 12  # the attack itself works
+    assert len(seeds) == 3
+    assert max(seeds) > 2**40  # a small one could be found by trying them all
+
+
 def test_answers_of_one_model_dont_stand_together(two_runs: Path) -> None:
-    order = [entry["arm_id"] for entry in build_review(arms(two_runs), tasks=12).key["tasks"]]
+    order = [entry["arm_id"] for entry in build_review(arms(two_runs), tasks=12, seed=0).key["tasks"]]
     assert order != sorted(order) and order != sorted(order, reverse=True)
     changes = sum(a != b for a, b in zip(order, order[1:], strict=False))
     assert 4 <= changes < len(order) - 1
@@ -237,7 +272,47 @@ def test_more_tasks_than_there_are_takes_all(two_runs: Path, tmp_path: Path, cap
     assert create(two_runs, tmp_path / "review") == 0
     out = capsys.readouterr().out
     assert "Drew 12 of 12 tasks at random: 24 answers to mark." in out
-    assert "Only 12 task(s) could be drawn" in out
+    assert "That is every task that could be drawn." in out
+
+
+def test_number_of_tasks_follows_the_size_of_the_test(tmp_path: Path, capsys) -> None:
+    dataset = write_dataset(tmp_path / "d.jsonl", 210)
+    store_run(tmp_path / "e", dataset, MODEL_A, "A", RUNS[0])
+    store_run(tmp_path / "e", dataset, MODEL_B, "B", RUNS[1], replies={i: None for i in range(201, 211)})
+    # 200 tasks have an answer from both models, 210 have one from model A.
+    for name, runs, extra, expected in (
+        ("r1", RUNS, [], ["Drew 50 of 200 tasks at random: 100 answers", "With 200 tasks to draw from, 50 are advised"]),
+        ("r2", RUNS[:1], [], ["Drew 100 of 210", "With 210 tasks to draw from, 100 are advised"]),
+        ("r3", RUNS[:1], ["--tasks", "30"], ["Drew 30 of 210", "You asked for 30. For 210 tasks, 100 are advised. With fewer"]),
+        ("r4", RUNS[:1], ["--tasks", "120"], ["Drew 120 of 210", "You asked for 120. For 210 tasks, 100 are advised."]),
+    ):
+        assert create(tmp_path / "e", tmp_path / name, *extra, runs=runs) == 0
+        out = capsys.readouterr().out
+        for part in expected:
+            assert part in out
+
+
+@pytest.mark.parametrize(("tasks", "sure"), [(19, False), (20, True)])
+def test_no_claim_about_a_lead_below_20_marked_tasks(tmp_path: Path, capsys, tasks: int, sure: bool) -> None:
+    """The judge puts B ahead, people put A ahead on every task: as clear as it gets."""
+    dataset = write_dataset(tmp_path / "d.jsonl", 40)
+    everything = range(1, 41)
+    store_run(tmp_path / "e", dataset, MODEL_A, "A", RUNS[0], {i: BAD if i % 8 else GOOD for i in everything})
+    store_run(tmp_path / "e", dataset, MODEL_B, "B", RUNS[1], {i: GOOD if i % 8 else BAD for i in everything})
+    folder = tmp_path / "r"
+    create(tmp_path / "e", folder, "--tasks", str(tasks), "--reviewers", "lc", "--seed", "0")
+    fill(folder, "lc", lambda text, point: says_good(text, point) if "Reply A" in text else "no")
+    capsys.readouterr()
+    assert main(["review", "report", str(folder), "--resamples", "1000"]) == 0
+    printed = capsys.readouterr()
+    markdown = (folder / "report.md").read_text(encoding="utf-8")
+    data = (folder / "report.json").read_text(encoding="utf-8")
+    for text in (printed.out + printed.err, markdown, data):
+        assert ("changes who is ahead" in text) is sure
+        assert ("Too few marked tasks to say how sure that is" in text) is not sure
+        assert ("far too narrow" in text) is not sure
+        if not sure:
+            assert "more than chance" not in text and "% interval" not in text
 
 
 def test_reading_copy_follows_the_sheet_line_by_line(two_runs: Path, tmp_path: Path) -> None:

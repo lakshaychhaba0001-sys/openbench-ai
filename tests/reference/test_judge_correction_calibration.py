@@ -5,8 +5,8 @@ answer solved with probability ``sees_solved``, and an unsolved one solved with 
 ``too_kind``, so it can be kinder to one model than to the other. People mark a random part.
 
 A 95% interval passes when it holds the truth in 93% to 97% of 2,000 tries. ``RECORDED`` holds what
-came out, including the settings that fall short; ``docs/checking_the_judge.md`` prints the same
-numbers. The full grid takes about 20 minutes:
+came out, including the settings that fall short; ``docs/statistical_methodology.md`` prints the
+same numbers, next to a wider study. The full grid takes about 20 minutes:
 
     OPENBENCH_RUN_CALIBRATION=1 python -m pytest tests/reference/test_judge_correction_calibration.py
 
@@ -25,7 +25,7 @@ import pytest
 
 from openbench.judge_check import corrected_rates
 
-DOCS = Path(__file__).resolve().parents[2] / "docs" / "checking_the_judge.md"
+DOCS = Path(__file__).resolve().parents[2] / "docs" / "statistical_methodology.md"
 SEED = 20261223
 TRIES = 2_000
 RESAMPLES = 1_000

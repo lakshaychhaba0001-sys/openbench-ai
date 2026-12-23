@@ -39,8 +39,9 @@ CHECKLIST = [
 ]
 SOLVED = "all points met"
 UNMARKABLE = "the judge can't mark this"
-#: Replies that aren't solved, used in turn: lost marks, lost marks, a broken must-pass point.
-FAILURES = ("time, polite", "action", "no_promise")
+#: Replies that aren't solved, used in turn: mostly the missing time, and now and then
+#: another point or a broken must-pass point.
+FAILURES = ("time, polite", "action", "time", "time", "no_promise")
 
 FROZEN = {
     "openbench_version": "0.6.0", "python_version": "3.12.0", "platform": "Example",
@@ -176,7 +177,7 @@ def reviewed(manager: ExperimentManager, runs: Sequence[str], folder: Path) -> P
     person also slips on every 40th answer.
     """
     assert main(["review", "create", "--runs", *runs, "--experiments-dir", str(manager.root),
-                 "--output", str(folder), "--reviewers", "lc", "mk"]) == 0
+                 "--output", str(folder), "--reviewers", "lc", "mk", "--seed", "0"]) == 0
     key = json.loads((folder / "tasks.key.json").read_text(encoding="utf-8"))
     answers = {entry["task_id"]: entry for entry in key["tasks"]}
     solved_by_b = sorted(
