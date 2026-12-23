@@ -333,17 +333,7 @@ class ExperimentManager:
                 status = "partial"  # every task has its answer, but the judging isn't finished
             earlier = self.load_performance(resolved_run_id).get("cost_limit")  # when resumed
             used_before = float(earlier.get("used_by_run") or 0.0) if isinstance(earlier, dict) else 0.0
-            perf_report.cost_limit = {
-                "budget_id": spend_guard.budget_id,
-                "limit": spend_guard.limit,
-                "currency": spend_guard.currency,
-                "used_by_run": round(used_before + spend_guard.spent - spent_before, 9),
-                "used_in_all": round(spend_guard.spent, 9),
-                "counted_at_most": round(spend_guard.assumed, 9),
-                "stopped": spend_guard.reason,
-                # Finer than completed_at, to tell which limit of a repeat group was given last.
-                "updated_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
-            }
+            perf_report.cost_limit = spend_guard.to_dict(used_by_run=used_before + spend_guard.spent - spent_before)
 
         failure_info = {
             "failed_record_ids": list(outcome.failed_record_ids),
@@ -1219,6 +1209,34 @@ class ExperimentManager:
         if not members:
             raise KeyError(f"Repeat group '{repeat_group_id}' has no member runs in {self.root}")
         return [self.load_evaluation(m.run_id) for m in members]
+
+    def update_evaluation(
+        self, record: ExperimentRecord, evaluation: EvaluationResult, performance: dict[str, Any], event: dict[str, Any]
+    ) -> None:
+        """Store new marks for a run whose answers stay as they are (v0.6.0).
+
+        Rewrites the run's record, evaluation and performance, adds ``event`` to its log and renews
+        the checksums. The answers and what is known about the model aren't touched.
+        """
+        run_dir = self._run_dir(record.run_id)
+        paths = {
+            "config_sha256": run_dir / "config.json",
+            "evaluation_sha256": run_dir / "evaluation.json",
+            "performance_sha256": run_dir / "performance.json",
+        }
+        paths["config_sha256"].write_text(json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8")
+        ReportGenerator.save_json(evaluation, paths["evaluation_sha256"])
+        paths["performance_sha256"].write_text(json.dumps(performance, indent=2) + "\n", encoding="utf-8")
+        with (run_dir / "logs.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(event, ensure_ascii=False) + "\n")
+        repro_path = run_dir / "reproducibility.json"
+        repro = json.loads(repro_path.read_text(encoding="utf-8"))
+        repro["artifact_checksums"].update({name: compute_file_sha256(path) for name, path in paths.items()})
+        repro_path.write_text(json.dumps(repro, indent=2) + "\n", encoding="utf-8")
+        if self.history_store is not None:
+            self.history_store.record(evaluation, report_path=paths["evaluation_sha256"])
+        if record.repeat_group_id is not None:
+            self.rebuild_group_index(record.repeat_group_id)
 
     def resume_group(
         self,

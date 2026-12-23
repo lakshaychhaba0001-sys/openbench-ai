@@ -134,12 +134,15 @@ class ResponseCache:
         cache_dir: str | Path | None = None,
         enabled: bool = True,
         lock_timeout_seconds: float = 30.0,
+        refresh: bool = False,
     ) -> None:
+        """``refresh`` (v0.6.0) looks nothing up, so every request is sent. New replies are stored."""
         if cache_dir is not None:
             self.cache_dir = Path(cache_dir)
         else:
             self.cache_dir = Path.cwd() / ".openbench_cache"
         self.enabled = enabled
+        self.refresh = refresh
         self.hits = 0
         self.misses = 0
         self._index_path = self.cache_dir / "cache_entries.jsonl"
@@ -256,7 +259,7 @@ class ResponseCache:
         repetition_context: tuple[str, int] | None = None,
     ) -> CacheRecord | None:
         """Look up a cached response for the exact request parameters."""
-        if not self.enabled:
+        if not self.enabled or self.refresh:
             self.misses += 1
             return None
 

@@ -839,6 +839,7 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench runs resume run_<id>",
             "openbench runs resume run_<id> --experiments-dir experiments",
             "openbench runs resume run_<id> --api-key-env MY_PROVIDER_KEY",
+            "openbench runs resume run_<id> --missing-marks",
         ),
     )
     runs_resume_p.add_argument("run_id", type=str, help="Run ID (run_...) or repeat group ID (grp_...) to resume.")
@@ -872,6 +873,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it "
         "was started with, if any).",
+    )
+    runs_resume_p.add_argument(
+        "--missing-marks",
+        action="store_true",
+        help="v0.6.0: ask the run's judge again, but only about answers without a mark. The model isn't asked, and "
+        "marks that are there stay. Also works for imported and pasted answers.",
     )
 
     runs_compare_p = runs_subparsers.add_parser(
@@ -3028,6 +3035,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
     ):
         print("Error: --max-cost must be a finite number of 0 or more.", file=sys.stderr)
         return 2
+
+    if args.runs_action == "resume" and args.missing_marks:
+        from openbench.commands._missing_marks import ask_for_missing_marks
+
+        return ask_for_missing_marks(args, manager)
 
     if args.runs_action == "show" and args.item is not None:
         from openbench.commands._run_item import show_item

@@ -39,6 +39,7 @@ If an execution run is interrupted or experiences partial provider failures (`st
 - The resumed run keeps the stored settings: timeout, concurrency, retries, cache use, token prices, the request-rate limit and the `Retry-After` cap.
 - A run with a cost limit keeps that too, and what it already used counts. Give a higher one with `--max-cost` (see [performance_monitoring.md](performance_monitoring.md#the-limit-also-holds-during-the-run)).
 - For an `openai_compatible` run against a remote endpoint, pass `--api-key-env NAME`: the name of the key variable is not stored with a run (see [providers.md](providers.md)).
+- If all answers are there and only marks of a judge are missing, `openbench runs resume run_<id> --missing-marks` asks the judge again for those marks, and nothing else (see [verdict.md](verdict.md#when-marks-are-missing)).
 
 ---
 

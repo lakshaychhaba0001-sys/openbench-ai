@@ -240,6 +240,7 @@ Resume an interrupted or partial provider-executed experiment run.
 | `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible or anthropic run. The name is not stored with a run, so it is required only when the stored endpoint is neither local nor the provider's own API host (default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the API key of the run's judge model. The name is not stored with a run, so it is required when the judge had a variable of its own and is not local. |
 | `--max-cost` |  |  |  | v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it was started with, if any). |
+| `--missing-marks` |  |  |  | v0.6.0: ask the run's judge again, but only about answers without a mark. The model isn't asked, and marks that are there stay. Also works for imported and pasted answers. |
 
 ## `openbench runs compare`
 

@@ -143,6 +143,11 @@ another provider, so are its endpoint and its key variable.
 - **Resuming.** A run doesn't store the name of the judge's key variable. If you gave one and the
   judge isn't on this machine, `openbench runs resume` asks for it before any request:
   `openbench runs resume run_<id> --judge-api-key-env JUDGE_API_KEY`.
+- **Asking again for missing marks (v0.6.0).** `openbench runs resume run_<id> --missing-marks` asks
+  the judge only about the answers it gave no mark for. The model isn't asked, and other marks stay.
+  It also takes a repeat group, and runs from imported or pasted answers. The judge's cache isn't
+  read, so an unusable reply isn't served again. The cost limit of the run holds (`--max-cost` sets
+  a new one). The calls, tokens and cost in `details` then cover all the times the judge was asked.
 
 ## Limits
 
