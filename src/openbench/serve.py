@@ -246,10 +246,13 @@ class Dashboard:
         t = v.tr
         metrics = metric_names(runs)
         heads = [t("created"), t("run"), *map(metric_name, metrics), t("est_cost")]
+        many_providers = len({r.model_provider for r in runs}) > 1
         rows = []
         before: ExperimentRecord | None = None
         for r in runs:
             name = f'<a href="{v.url("/runs/" + r.run_id)}"><code>{esc(r.run_id)}</code></a>'
+            if many_providers:
+                name += f'<span class="rep">{esc(r.model_provider)}</span>'
             if r.repeat_group_id:
                 name += f'<span class="rep">{t("rep_number", number=r.repetition_index + 1)}</span>'
             if r.variant:

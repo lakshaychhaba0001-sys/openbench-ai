@@ -169,6 +169,10 @@ Open **Filters** and choose one model and one dataset. When at least two complet
 **Trend** table appears above the runs, with the oldest run first. It shows each score, the change
 from the run before, and the estimated cost.
 
+Runs with another system prompt, temperature or other settings stand in the same table, so a
+change can come from the settings and not from the model. The provider is shown beside each run when
+there is more than one, and so is a [variant name](model_comparison.md) if the run has one.
+
 A dash in place of a change means that the two runs can't be compared: they answered other tasks,
 or the metric's version, its options or the text normalization changed. A new price for a judge
 model doesn't matter. A change can also be luck: `openbench analyze` tells you how sure it is.

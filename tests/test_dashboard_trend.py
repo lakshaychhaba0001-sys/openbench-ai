@@ -176,6 +176,16 @@ def test_repetitions_and_variants_are_named(tmp_path) -> None:
     assert section.count('<span class="rep">short</span>') == 2
 
 
+def test_the_provider_is_named_only_when_there_is_more_than_one(runs) -> None:
+    runs()
+    runs()
+    assert "mock" not in (_trend(runs) or "")
+    other = runs(None, model_provider="<other>")
+    assert [row[1] for row in _rows(_trend(runs))][0] == f"{other}&lt;other&gt;"
+    assert (_trend(runs) or "").count('<span class="rep">mock</span>') == 2
+    assert "mock" not in (_trend(runs, **FILTERS, provider="mock") or "")
+
+
 def test_values_are_escaped_and_the_page_loads_nothing(runs) -> None:
     for _ in range(2):
         name = runs({"<script>x</script>": 0.5}, *PRICES, created_at='2026-12-01"><script>T09:30:00')
