@@ -177,10 +177,8 @@ def _warn_unanswered(key: dict[str, Any], manager: Any) -> None:
         {labels[arm]: count for arm, count in found["by_model"].items()},
         found["tasks"] + key["sampling"]["tasks_available"],
     )
-    print(
-        f"Warning: {text}. Those tasks can't be marked, and that can keep a verdict from being settled.",
-        file=sys.stderr,
-    )
+    verdict = ", and that can keep a verdict from being settled" if len(labels) > 1 else ""
+    print(f"Warning: {text}. Those tasks can't be marked{verdict}.", file=sys.stderr)
     commands = [c for arm in found["by_model"] if (c := resume_command(manager, arm, marks=False))]
     if commands:
         hints = what_to_fill_in(commands)

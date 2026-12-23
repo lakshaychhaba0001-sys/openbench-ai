@@ -561,6 +561,14 @@ def test_failed_requests_cant_hide_the_better_model(tmp_path, capsys):
     assert payload["outcome"] == "better" and payload["recommended"] == "run_a1" and payload["missing"] is None
 
 
+def test_a_review_of_one_model_doesnt_talk_of_a_verdict(tmp_path, capsys):
+    manager, _ = runs_with_failures(tmp_path, 5, {"a": {}}, {"a": {1}})
+    mark(manager, tmp_path, {"ana": one_person}, ["run_a1"])
+    printed = capsys.readouterr().err
+    assert "Warning: model-a has no answer to 1 of 5 tasks. Those tasks can't be marked.\n" in printed
+    assert "openbench runs resume run_a1" in printed
+
+
 def test_a_few_missing_answers_that_cant_matter_are_a_note(tmp_path):
     answers = {"a": {1: "action"}, "b": dict.fromkeys(range(20), "action")}
     manager, _ = runs_with_failures(tmp_path, 40, answers, {"a": {30}, "b": {30, 31}})
