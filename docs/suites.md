@@ -168,7 +168,8 @@ counts as ok, because it could be what a model gets wrong. So each of these give
 - a model didn't answer every task in every repetition
 - answers have no mark, for example because the judge failed, and these marks could change the
   result. The check counts every one of them against the candidate. If all candidates still pass, it
-  gives 0, and a note says how many marks are missing
+  gives 0, and a note says how many marks are missing. Otherwise it prints the command that asks the
+  judge again, only for the missing marks
 - the last `suite run` stopped before it stored anything. The check never falls back to an older run.
   A run that was refused before it started, for example because a price is missing, doesn't count
 - the baseline solved no task, so that nothing could be worse

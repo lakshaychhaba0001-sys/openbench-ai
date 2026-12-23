@@ -194,7 +194,7 @@ def test_printed_commands_work_for_a_folder_with_a_space(shop, capsys, monkeypat
 
     def commands() -> list[list[str]]:
         said = "".join(capsys.readouterr())
-        return [shlex.split(line)[1:] for line in re.findall(r"openbench suite [^\n]*?(?=\.?$)", said, re.M)]
+        return [shlex.split(line)[1:] for line in re.findall(r"openbench suite [^\n]*?$", said, re.M)]
 
     main(["suite", "report", path])
     assert commands() == [["suite", "run", path]]

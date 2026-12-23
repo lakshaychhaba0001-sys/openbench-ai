@@ -978,6 +978,7 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     """
     from openbench.gate import BETTER, PASSING, compare_with_baseline
     from openbench.gate import WORSE as CANDIDATE_WORSE
+    from openbench.missing_marks import resume_command
     from openbench.verdict import NO_RESULT, outcomes_from_arms
 
     baseline = test.suite.baseline
@@ -1050,6 +1051,10 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
         })
     elif outcome != PASS:
         problems += gaps
+        for arm_id in (arm.arm_id for arm in arms.values() if gaps and details.answers[arm.arm_id]["no_mark"]):
+            command = resume_command(manager, arm_id, marks=True)
+            if command:
+                problems.append(f"to ask the judge again, only for the missing marks: {command}")
     return {
         "schema_version": "0.6.0",
         "analysis": "suite_check",
@@ -1082,6 +1087,7 @@ def describe_check(payload: Mapping[str, Any]) -> list[str]:
     lines += [
         describe_row(row, name=row["model"], baseline=payload["baseline"], gap=gap, alpha=alpha) for row in rows
     ]
-    lines += [f"Incomplete: {problem}." for problem in payload["problems"]]
+    # A command at the end of a line has to work when it is pasted, so no full stop follows it.
+    lines += [f"Incomplete: {problem}{'' if ': openbench ' in problem else '.'}" for problem in payload["problems"]]
     lines += [f"Note: {warning['message']}" for warning in payload["warnings"] if warning["code"] != "mock_provider"]
     return [*lines, *what_it_rests_on(rows, gap=gap, alpha=alpha)]

@@ -429,6 +429,19 @@ def test_missing_marks_for_one_candidate_and_another_that_isnt_settled(judge, tm
     assert "Incomplete: new2 has 1 task with answers that checklist_solved couldn't mark." in capsys.readouterr().out
 
 
+def test_the_check_names_the_command_that_gets_the_missing_marks(judge, tmp_path, capsys):
+    judge["fails"] = lambda number, wrong: number % 2 == 0
+    suite = judged_suite(tmp_path, "good", "same")
+    capsys.readouterr()
+    assert check(suite) == 2
+    commands = re.findall(r"only for the missing marks: openbench (runs resume .*)$", capsys.readouterr().out, re.M)
+    assert len(commands) == 2
+    judge["fails"] = lambda number, wrong: False
+    for command in commands:
+        assert main(shlex.split(command)) == 0
+    assert check(suite) == 0
+
+
 def test_missing_marks_in_some_repetitions_cant_hide_wrong_answers(judge, tmp_path, capsys):
     suite = judged_suite(tmp_path, "good", "flaky", repetitions=3)
     assert check(suite) == 1
