@@ -13,6 +13,7 @@ from openbench.exceptions import ConfigurationError
 
 if TYPE_CHECKING:
     from openbench.performance import PricingConfig
+    from openbench.spend_guard import SpendGuard
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,9 @@ class BaseMetric(ABC):
     needs_checklist: bool = False
     #: The metric whose ``metric_options`` this one takes when it has none of its own (v0.6.0).
     options_from: str | None = None
+    #: The cost limit of the run, set by the evaluator (v0.6.0). A metric that sends requests at
+    #: prices the guard covers hands it to its ``ExecutionEngine``.
+    spend_guard: SpendGuard | None = None
 
     @classmethod
     def get_metadata(cls) -> MetricMetadata:

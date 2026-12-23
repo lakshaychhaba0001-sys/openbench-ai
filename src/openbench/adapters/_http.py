@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email.utils
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -63,6 +64,16 @@ def extract_error_detail(body: str) -> str:
     return sanitize_error_message(str(body)[:300])
 
 
+#: The provider didn't accept the request: wrong key, wrong model, bad or too large a request.
+_REFUSED_STATUSES = frozenset({400, 401, 402, 403, 404, 405, 413, 415, 422})
+
+
+def _refused(error: OpenBenchError) -> OpenBenchError:
+    """Mark an error of a request that no answer was written for (v0.6.0)."""
+    error.request_refused = True
+    return error
+
+
 def handle_json_response(
     url: str,
     status: int,
@@ -86,13 +97,12 @@ def handle_json_response(
             if api_key_env
             else ""
         )
-        raise connection_error_cls(
-            f"Request to {url} was rejected (HTTP {status}): {extract_error_detail(body)}.{hint}"
+        raise _refused(
+            connection_error_cls(f"Request to {url} was rejected (HTTP {status}): {extract_error_detail(body)}.{hint}")
         )
     if status >= 400:
-        raise connection_error_cls(
-            f"Request to {url} failed with HTTP {status}: {extract_error_detail(body)}"
-        )
+        error = connection_error_cls(f"Request to {url} failed with HTTP {status}: {extract_error_detail(body)}")
+        raise _refused(error) if status in _REFUSED_STATUSES else error
     try:
         return json.loads(body)
     except json.JSONDecodeError as exc:
@@ -157,4 +167,7 @@ def request_json(
         reason = sanitize_error_message(str(exc.reason))
         if "timed out" in reason.lower():
             raise TimeoutError(f"Request to {url} timed out after {timeout_seconds}s") from exc
-        raise connection_error_cls(unreachable_template.format(reason=reason)) from exc
+        error = connection_error_cls(unreachable_template.format(reason=reason))
+        if isinstance(exc.reason, (ConnectionRefusedError, socket.gaierror)):
+            _refused(error)  # nobody was there, so the request never arrived
+        raise error from exc
