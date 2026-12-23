@@ -1,23 +1,24 @@
-# Tests you can repeat: the suite file
+# Tests you can repeat
 
-A **suite** is one test kept in a file: which tasks, which models, how the answers are marked and
+Keep a test in a file: which tasks, which models, how the answers are marked and
 which gap matters to you. Run the file today and again next month, and it is the same test both
 times.
 
 `openbench suite run` asks every model all of the tasks and says which one did better.
 `openbench suite report` writes the full report on the last run. It calls no model.
+`openbench suite check` fails when a model is worse than the one you use now, so a build can stop.
 
 To compare models just once, [`openbench pick`](pick.md) does the same without a file.
 
 ## Write the file
 
-`openbench init` writes a suite file and three example tasks that run right away. Change them, or write your own.
+`openbench init` writes a test file and three example tasks that run right away. Change them, or write your own.
 
-Put the suite file next to your tasks:
+Put the test file next to your tasks:
 
 ```text
 support/
-  support.json          the suite file
+  support.json          the test file
   prices.json           your prices
   my_tasks/             the tasks, as text files
 ```
@@ -37,7 +38,7 @@ support/
 | `suite_version` | yes | `1` |
 | `name` | yes | What you call this test. It is stored with every run |
 | `tasks` | yes | A [folder of text files](task_folders.md), a `.jsonl` file or a folder of them |
-| `gap` | yes | The smallest difference in solved tasks that matters to you: `0.1` is 10 points. [Choose it before you see results](verdict.md#choose-the-gap-first) |
+| `gap` | yes | The smallest difference in solved tasks that matters to you: `0.1` is 10 percentage points. [Choose it before you see results](verdict.md#choose-the-gap-first) |
 | `models` | yes | Two or more models, see below |
 | `metrics` | no | How answers are scored. The first one that says solved or not solved decides, such as `checklist_solved` or `accuracy`. Without this field it is the checklist metrics if every task has a [checklist](checklists.md), and `accuracy` if none has |
 | `judge` | for the checklist metrics | The model that marks the answers. It takes the options of the [checklist judge](checklists.md), such as `provider`, `model`, `endpoint`, `api_key_env`, `pass_mark` and `per_point` |
@@ -46,14 +47,21 @@ support/
 | `system_prompt_file` | no | A text file with a system prompt for every model |
 | `pricing_file` | no | [Your prices](performance_monitoring.md), with an entry for every model, and one for the judge if there is one |
 | `max_cost` | no | The most that one run may cost, for all models and the judge together. It needs prices |
-| `baseline` | no | The `id` of the model you use now |
+| `baseline` | for `suite check` | The `id` of the model you use now |
 
 Each model has an `id` (your short name for it), a `provider` and a `model`. It can also have a
-`model_version`, an `endpoint` and an `api_key_env`.
+`model_version`, an `endpoint` and an `api_key_env`. A model of the provider `mock` can have a
+`mock_error_rate` from 0 to 1, the share of answers it gets wrong, to try out a suite for free.
 
-- **Paths are read from the suite file's folder**, wherever you start the command.
+- **Paths are read from the test file's folder**, wherever you start the command.
 - **A key never goes in the file.** `api_key_env` holds the name of the environment variable that
   has the key.
+- **`openai` without an `endpoint` is OpenAI itself**, for the models and for the judge.
+  `openai_compatible` without one is a server on your computer.
+- **Each service gets only its own key.** By itself, the key in `OPENAI_API_KEY` goes to OpenAI and
+  to a server on this computer, and nowhere else. For any other address, name the variable in
+  `api_key_env`. Without that, a model or judge there gets no key, and the plan says so. More under
+  [providers](providers.md).
 - **A field that isn't in the table is an error**, so a typing mistake can't change the test
   without a word.
 - A setting that a provider would ignore, such as a system prompt for Ollama, is an error too.
@@ -71,12 +79,45 @@ openbench suite run support/support.json
 
 The dry run shows the number of requests and judge calls, the highest cost at your prices, and who
 gets your tasks. It sends nothing. A real run shows the same plan first, and stops before the first
-request if the cost could pass `max_cost`.
+request if the cost could pass `max_cost`. If a model or judge that isn't on your computer has no
+price, it asks "Go on? (y/n)" first. `--yes` skips the question, and a script is never asked.
+
+At the end, one line says what the run really cost at your prices, and how much of `max_cost` that
+is. Marks that come from the judge's cache aren't in it, because nothing was paid for them.
 
 If one model fails, the others still run. The command then names it and exits with code 1. You can
 finish its run with `openbench runs resume RUN`.
 
-**Every run asks the models again.** A stored answer can't show that a model has changed. While you
+### Stop it and go on later
+
+Press Ctrl+C once. No more requests are sent, answers that are on their way are waited for, and
+everything is stored:
+
+```text
+Stopped. What is stored: current (12 of 12 answered), candidate (7 of 12 answered, 0 marked).
+To go on without paying for them again: openbench suite run support/support.json
+```
+
+The same command then asks only for what is missing. It says so first, with the time of the stopped
+run. A run that reached `max_cost`, or whose judge or key failed, is finished the same way. For a
+higher `max_cost`, change it in the file. What was used before still counts.
+
+- `--restart` asks everything again instead. **Use it in scheduled jobs that keep their
+  `experiments/` folder.** A job then never goes on with the answers of an older one, and never waits
+  for someone to say what happened to it.
+- Press Ctrl+C twice to stop without waiting. The answers on their way are then lost, and you may
+  still pay for them.
+
+**If a run didn't say how it ended,** it may still be running in another window, or the computer went
+off. Then `suite run` sends nothing, says so and ends with exit code 2, because going on with a run
+that is still going would pay for the same answers twice. Once you know that it isn't running:
+
+- `--go-on` finishes it. Models that were complete are kept. The one that was being asked starts again.
+- `--restart` starts over.
+
+### Every run is a new test
+
+**A run that ended asks the models again next time.** A stored answer can't show that a model has changed. While you
 are still writing your tasks, `--use-cache` takes the answers that an earlier run with
 `--use-cache` stored. That works with one repetition only. The judge's marks are always taken from its own cache when it has marked the
 very same answer before, so equal answers get equal marks.
@@ -85,7 +126,8 @@ very same answer before, so equal answers get equal marks.
 | --- | --- |
 | 0 | Every model answered every task |
 | 1 | Some answers are missing |
-| 2 | Something is wrong with the file, the tasks or the limit. Nothing was sent |
+| 2 | Something is wrong with the file, the tasks, a key or the limit, you said no, or the last run may still be going. No task was sent |
+| 130 | You stopped it with Ctrl+C |
 
 ## Read the report
 
@@ -97,8 +139,83 @@ It is the report of [`openbench verdict`](verdict.md) for the models of the last
 from the file. It can also be Markdown or JSON. The runs are looked up in `experiments/` in the
 current folder, so start both commands in the same place or give both the same `--experiments-dir`.
 
+`--output` replaces a page that this command made. Any other file is refused, unless you add
+`--overwrite`. The test file, your prices and your tasks are never replaced.
+
 To add [people's marks](checking_the_judge.md), take the run IDs from the report and use
 `openbench verdict --review`.
+
+## Fail when a model got worse
+
+```bash
+openbench suite run support/support.json
+openbench suite check support/support.json
+```
+
+The check compares every other model of the last run with the `baseline`, and tells you in words
+what it found. It calls no model.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every candidate is better than the baseline, or not worse by your gap or more |
+| 1 | A candidate is worse |
+| 2 | It can't be checked: a wrong file, no run that matches, missing answers, or missing marks that matter |
+| 3 | Not settled yet: too few tasks to say either |
+
+`--not-settled ok` turns 3 into 0, and `--not-settled fail` turns it into 1. Whatever is missing never
+counts as ok, because it could be what a model gets wrong. So each of these gives 2:
+
+- a model didn't answer every task in every repetition
+- answers have no mark, for example because the judge failed, and these marks could change the
+  result. The check counts every one of them against the candidate. If all candidates still pass, it
+  gives 0, and a note says how many marks are missing. Otherwise it prints the command that asks the
+  judge again, only for the missing marks
+- the last `suite run` stopped before it stored anything. The check never falls back to an older run.
+  A run that was refused before it started, for example because a price is missing, doesn't count
+- the baseline solved no task, so that nothing could be worse
+
+A candidate that is worse however the missing results come out gives 1.
+
+**What "worse" rests on.** Two questions are asked about each candidate:
+
+1. **Worse?** Look only at the tasks that exactly one of the two models solved. Did the baseline win
+   more of them than luck would explain? A model that does equally well is called worse at most 5%
+   of the time.
+2. **Not worse by the gap or more?** Can a loss that large be ruled out? A model that really is worse
+   by the gap passes at most 5% of the time.
+
+A candidate passes on the second question, even if a smaller loss was found. The text then says that
+it is behind. If it doesn't pass and
+the first answer is yes, it is worse. If neither is answered, it isn't settled. Seeing no loss is
+not enough to pass: with ten tasks, even a much worse model can look the same. With several
+candidates, both questions are made stricter, so that these limits hold for all of them together.
+
+**How many tasks?** With 30 tasks and a gap of 10 percentage points, a single lost task already leaves the result
+open, unless the candidate wins two others. This is how often the check gives the right answer:
+
+| Tasks | Gap | They disagree on | An equal model passes | A model worse by the gap fails |
+| --- | --- | --- | --- | --- |
+| 40 | 20 percentage points | 20% of tasks | 82% | 92% |
+| 60 | 10 percentage points | 10% | 67% | 73% |
+| 100 | 10 percentage points | 10% | 89% | 98% |
+| 100 | 10 percentage points | 20% | 69% | 68% |
+
+In the other cases the result is mostly "not settled yet". With `--not-settled ok` those get through
+too: with 30 tasks and a gap of 10 percentage points, a model that is worse by 10 percentage points gets through about 8
+times in 10. Above 500 tasks, only a candidate that is
+better than the baseline can pass, because the second question can't be answered there.
+
+If you check at every push, each check is a new chance for luck. Up to one in 20 checks can fail
+although nothing got worse. Run it again on more tasks before you act on it, not on the same ones.
+Adding tasks until the result pleases you gives luck new chances too: see
+[`openbench verdict`](verdict.md).
+
+### In GitHub Actions
+
+[`examples/github_actions/`](https://github.com/lakshaychhaba0001-sys/openbench-ai/tree/main/examples/github_actions)
+has a workflow to copy. It runs a suite, keeps the report and fails when the candidate is worse. It
+needs no secret as it is, because it uses mock models. It does need the first release after 0.5.1:
+older versions have no `openbench suite`.
 
 ## Which runs belong to the suite
 
@@ -139,4 +256,10 @@ print(" ".join(suite_report(test, manager)["sentences"]))
 
 `suite_runs(test, manager)` gives the run ID of each model in the last run (`arms`), the models that
 have none (`missing`) and the runs that don't match (`not_matching`). The JSON report has the same
-in its `suite` block.
+in its `suite` block. `suite_check(test, manager)` gives the result of the check as data.
+
+`stopped = stopped_suite(test, manager)` is the last run if it was stopped, or `None`. Give it to
+both `plan_suite(test, stopped=stopped)` and `run_suite(..., stopped=stopped)` to finish it. It raises
+`SuiteStillOpenError` if the last run may still be going; `go_on=True` says that it isn't. In
+Python, Ctrl+C raises `KeyboardInterrupt` as usual, unless the run is inside
+`with openbench.interrupt.finish_on_ctrl_c():`.

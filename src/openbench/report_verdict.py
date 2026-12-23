@@ -699,7 +699,7 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))
     if p.get("suite"):  # added by openbench.suite
         when = p["suite"]["started_at"][:16].replace("T", " ")
-        out.append(("text", f"Test: the suite {p['suite']['name']}, last run on {when} UTC."))
+        out.append(("text", f"Test: {p['suite']['name']}, last run on {when} UTC."))
     out += _gap_blocks(p)
     if p["outcome"] == BETTER:
         out.append(("text", "To be surer, run the models once more on new tasks and see whether the lead holds."))
@@ -811,10 +811,14 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
         if s["arm_id"] in p.get("user_notes", {}):
             notes.append(f"Note on {name}, written by the person who added its answers and not checked: "
                          f"\"{p['user_notes'][s['arm_id']]}\"")
-    judge = [f"{_money(s['judge_cost'], s['judge_currency'])} for all answers of {names[s['arm_id']]}"
-             for s in p["spend"] if s["judge_cost"] is not None]
+    marking = [s for s in p["spend"] if s["judge_cost"] is not None]
+    judge = [f"{_money(s['judge_cost'], s['judge_currency'])} for all answers of {names[s['arm_id']]}" for s in marking]
     if judge:
         notes.append(f"The judge cost {', '.join(judge)}. That comes on top of the costs above.")
+    kept = [f"{'all' if s['judge_calls_cached'] >= s['judge_calls'] else s['judge_calls_cached']} of the "
+            f"{s['judge_calls']} calls for {names[s['arm_id']]}" for s in marking if s.get("judge_calls_cached")]
+    if kept:
+        notes.append(f"Not paid again, because the marks were in the cache: {', '.join(kept)}.")
     if p.get("repriced"):
         notes.append(
             f"The cost of {', '.join(names[a] for a in p['repriced'])} uses the prices given for this report, not "
