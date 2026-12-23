@@ -470,3 +470,25 @@ def test_warning_follows_the_number_of_tasks():
     # Marking every task of a small test is all that anyone can do, but fewer than 20 stay too few.
     assert "few_marked_tasks" not in codes(one_sided_correction(30, total=30))
     assert "few_marked_tasks" in codes(one_sided_correction(15, total=15))
+
+
+@pytest.mark.parametrize(("solved", "kind"), [(4, "solved"), (0, "solved"), (26, "not solved"), (30, "not solved"), (5, None), (25, None)])
+def test_nearly_all_results_alike_gives_a_warning(solved, kind):
+    """Thirty tasks, all marked, as in a small test where one model solves nearly everything."""
+    row = {f"t{i:02d}": float(i < solved) for i in range(30)}
+    even = {f"t{i:02d}": float(i % 2) for i in range(30)}
+    result = corrected_rates({"a": even, "b": row}, {"a": dict(even), "b": dict(row)}, **RANDOM)
+    messages = [w["message"] for w in result["warnings"] if w["code"] == "nearly_all_alike"]
+    if kind is None:
+        assert messages == []
+    else:
+        assert len(messages) == 1
+        assert f"fewer than 5 marked tasks were {kind} for b" in messages[0]
+        assert "own rate can be too narrow" in messages[0]
+
+
+def test_nearly_all_alike_counts_people_not_the_judge():
+    judge = {"a": {f"t{i:02d}": 1.0 for i in range(40)}}
+    people = {"a": {f"t{i:02d}": float(i % 2) for i in range(40)}}
+    assert "nearly_all_alike" not in codes(corrected_rates(judge, people, **RANDOM))
+    assert "nearly_all_alike" in codes(corrected_rates(people, judge, **RANDOM))

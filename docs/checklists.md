@@ -218,6 +218,33 @@ scores 0 and isn't sent.
 only a must-pass point with 0 marks is open, the share of marks is known, but whether the task is
 solved isn't. Such an answer counts as not passed in `checklist`.
 
+### See why an answer passed or failed
+
+`openbench runs show RUN_ID --item TASK_ID` prints one task of a stored run: the prompt, the
+answer, and every point with its marks.
+
+```text
+Points (checklist_solved, checklist, marked by my-judge-model):
+  Not solved: 1 must-pass point broken (6 of 6 marks, 5 needed).
+
+  kept        3 of 3      Says the extra payment will be returned
+                          In the answer: "We will return the second payment"
+  kept        2 of 2      Gives the time as 5 to 7 working days
+                          In the answer: "5 to 7 working days"
+  kept        1 of 1      Polite and easy to read
+  broken                  Must not: Promises something the policy doesn't allow
+                          In the answer: "today if you call us"
+```
+
+Only words that are really in the answer are shown as a quote. A point that couldn't be marked
+says why instead. Add `--format json` for the stored entry. The option also works for a run
+without checklists, and then shows the task, the answer and the scores.
+
+The Markdown report of an evaluation has a **Points** section with the points missed most often
+and one line for each answer. `openbench runs compare` shows the points missed most often side by
+side, in Markdown and HTML. Points of different tasks are counted together when their texts are
+the same, whatever their IDs.
+
 ### Limits
 
 - The marks are another model's opinion. Check a sample yourself before you rely on them.
