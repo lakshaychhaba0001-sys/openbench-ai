@@ -102,7 +102,7 @@ The figure is a **ceiling**, not a forecast. Prompt tokens are estimated locally
 
 ### 2. Run it
 
-Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way:
+Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way. Pass `--max-cost LIMIT` to refuse the run before any model request if that estimated cost ceiling exceeds `LIMIT` (in the run's pricing currency):
 
 ```bash
 openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model m \
@@ -152,3 +152,5 @@ A cached response keeps the token counts it was generated with, and those counts
 ## 5. Viewing Tokens and Cost for a Stored Run
 
 `openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied.
+
+A `Latency` line follows `Est. cost` with the run's median and 95th-percentile request latency in milliseconds (for example `median 12.5 ms, p95 48.25 ms`), read the same way as `runs compare`, and shows `unavailable` when the run has no usable latency data.

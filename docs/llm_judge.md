@@ -19,6 +19,10 @@ Unless you pass `--format`, the judge writes JSON for `.json`, CSV for `.csv`, H
 to explicitly select a self-contained report with warnings and per-pair verdicts. In HTML,
 a missing confidence interval appears as `n/a`.
 
+Use `--dry-run` to count eligible pairs and judge requests without contacting the provider or
+writing a report. Add `--limit N` to judge only the first N eligible pairs in record ID order;
+the report records how many pairs were selected out of the total. The options can be combined.
+
 ## What it does
 
 1. **Both orders.** Each pair is judged twice: A shown first, then B shown first. A verdict

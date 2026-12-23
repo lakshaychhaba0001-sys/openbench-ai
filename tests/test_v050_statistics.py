@@ -825,6 +825,45 @@ def test_judge_consistent_correctness_judge():
     assert out["win_rate_a"] == pytest.approx((1 + 0 + 0.5 + 0) / 4)
 
 
+def test_cli_judge_dry_run_and_limit(tmp_path, capsys, monkeypatch):
+    dataset = write_dataset(tmp_path / "dataset.jsonl", 4)
+    a = evaluate(dataset, correct_answers(4), "model-a", tmp_path / "a.json")
+    b = evaluate(dataset, correct_answers(4), "model-b", tmp_path / "b.json")
+    args = ["judge", "--results", str(a), str(b), "--judge-provider", "local_callable",
+            "--judge-model", "offline", "--no-cache", "--resamples", "200"]
+    output = tmp_path / "report.json"
+
+    def fail_provider(*args, **kwargs):
+        raise AssertionError("dry run must not create a provider")
+
+    monkeypatch.setattr("openbench.cli.create_provider", fail_provider)
+    assert main([*args, "--dry-run", "--limit", "2", "--output", str(output)]) == 0
+    text = capsys.readouterr().out
+    assert "2 of 4 matched pairs" in text and "Judge requests: 4" in text
+    assert not output.exists()
+
+    calls = []
+    adapter = LocalCallableAdapter("offline", lambda prompt: calls.append(prompt) or "tie")
+    monkeypatch.setattr("openbench.cli.create_provider", lambda *args, **kwargs: adapter)
+    assert main([*args, "--limit", "2", "--output", str(output)]) == 0
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["pairs_judged"] == 2 and result["pairs_available"] == 4
+    assert [t["record_id"] for t in result["tasks"]] == sorted(t["record_id"] for t in result["tasks"])
+    assert len(calls) == 4
+    from openbench.reporting_v050 import render_judge
+
+    assert "2 of 4 matched pairs" in render_judge(result, "markdown")
+    assert "2 of 4 matched pairs" in render_judge(result, "html")
+    assert "pairs_judged,pairs_available" in render_judge(result, "csv")
+    calls.clear()
+    assert main([*args, "--limit", "99", "--output", str(output)]) == 0
+    assert json.loads(output.read_text(encoding="utf-8"))["pairs_judged"] == 4
+    assert len(calls) == 8
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--limit", "0"])
+    assert exc.value.code == 2
+
+
 def test_judge_criteria_presets_change_the_prompt_hash():
     a, b = _sources()
     adapter = LocalCallableAdapter("judge-x", _correctness_judge)

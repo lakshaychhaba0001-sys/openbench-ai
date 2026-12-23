@@ -146,6 +146,15 @@ class PairwiseJudgeResult:
         return {t["record_id"]: t["verdict"] for t in self.payload["tasks"]}
 
 
+def eligible_record_ids(source_a: PreferenceSource, source_b: PreferenceSource) -> list[str]:
+    """Return eligible shared pairs in record ID order."""
+    return [
+        rid for rid in sorted(set(source_a.items) & set(source_b.items))
+        if source_a.items[rid]["valid"] and source_b.items[rid]["valid"]
+        and source_a.items[rid]["prompt"] == source_b.items[rid]["prompt"]
+    ]
+
+
 class PairwiseJudge:
     """Judge two preference sources with a judge model, in both orders."""
 
@@ -183,14 +192,10 @@ class PairwiseJudge:
         return hashlib.sha256(template.encode("utf-8")).hexdigest()
 
     def judge_sources(self, source_a: PreferenceSource, source_b: PreferenceSource, record_ids: Sequence[str] | None = None) -> PairwiseJudgeResult:
-        shared = sorted(set(source_a.items) & set(source_b.items))
+        eligible = eligible_record_ids(source_a, source_b)
         if record_ids is not None:
             wanted = set(record_ids)
-            shared = [r for r in shared if r in wanted]
-        eligible = [
-            r for r in shared
-            if source_a.items[r]["valid"] and source_b.items[r]["valid"] and source_a.items[r]["prompt"] == source_b.items[r]["prompt"]
-        ]
+            eligible = [r for r in eligible if r in wanted]
         if not eligible:
             raise ConfigurationError("No record has a valid response from both models; nothing to judge")
         records: list[DatasetRecord] = []

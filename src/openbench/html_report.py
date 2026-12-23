@@ -772,6 +772,8 @@ def render_judge_html(p: dict[str, Any]) -> str:
         _table(["A", "B", "Tie", "Inconsistent pairs included in ties"],
                [[p["outcome_counts"][key] for key in ("A", "B", "tie")] + [p["inconsistent_pairs_scored_as_tie"]]]),
     ]
+    if "pairs_available" in p:
+        body.insert(4, f"<p>Coverage: {esc(p['pairs_judged'])} of {esc(p['pairs_available'])} matched pairs</p>")
     agreement = p.get("human_agreement")
     if agreement:
         body.extend([

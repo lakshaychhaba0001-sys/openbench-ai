@@ -180,10 +180,13 @@ def render_judge(payload: dict[str, Any], fmt_name: str) -> str:
     if fmt_name == "json":
         return to_json(payload)
     if fmt_name == "csv":
+        limited = "pairs_available" in payload
         return _csv(
-            ["record_id", "category", "verdict_order_ab", "verdict_order_ba", "status", "verdict", "length_a", "length_b"],
+            ["record_id", "category", "verdict_order_ab", "verdict_order_ba", "status", "verdict", "length_a", "length_b"]
+            + (["pairs_judged", "pairs_available"] if limited else []),
             [[t["record_id"], t["category"], t["verdict_order_ab"], t["verdict_order_ba"], t["status"], t["verdict"],
-              t["response_lengths"]["A"], t["response_lengths"]["B"]] for t in payload["tasks"]],
+              t["response_lengths"]["A"], t["response_lengths"]["B"]]
+             + ([payload["pairs_judged"], payload["pairs_available"]] if limited else []) for t in payload["tasks"]],
         )
     j = payload["judge"]
     lines = [
@@ -197,6 +200,8 @@ def render_judge(payload: dict[str, Any], fmt_name: str) -> str:
         f"- Pairs judged: {payload['pairs_judged']} ({payload['judge_calls']} judge calls, {payload['cached_judge_calls']} from cache)",
         "",
     ]
+    if "pairs_available" in payload:
+        lines.insert(-1, f"- Coverage: {payload['pairs_judged']} of {payload['pairs_available']} matched pairs")
     lines += _table(
         ["Measure", "Value", "95% CI"],
         [
