@@ -206,7 +206,8 @@ def test_built_in_records_are_stored_and_hashed_exactly_as_before() -> None:
             hasher.update(json.dumps(expected, sort_keys=True, ensure_ascii=False).encode("utf-8") + b"\n")
         dataset = DatasetLoader.load_file(path)
         assert dataset.checksum == hasher.hexdigest(), path
-        assert all(record.has_reference and not record.checklist for record in dataset)
+        assert all(record.has_reference for record in dataset)
+        assert all(bool(record.checklist) == (record.category == "customer_support") for record in dataset)
 
 
 # -- which metrics can score which records -------------------------------------------------
@@ -446,10 +447,10 @@ def test_commands_that_read_a_dataset_work(tmp_path, capsys) -> None:
 
 def test_run_command_refuses_with_the_message_and_exit_code_1(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    path = str(_write(tmp_path / "t.jsonl", TASK))
+    path = str(_write(tmp_path / "t.jsonl", TASK, _plain("m1")))
     assert main(["run", "--provider", "mock", "--model", "m", "--dataset", path,
                  "--experiments-dir", str(tmp_path / "runs")]) == 1
-    assert "'exact_match' needs an expected answer, but 1 of 1 task(s)" in capsys.readouterr().err
+    assert "'exact_match' needs an expected answer, but 1 of 2 task(s)" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
 
 

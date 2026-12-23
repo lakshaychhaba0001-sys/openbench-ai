@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# After a merge, only the newest commit on the branch waits; a run that has started still finishes.
+# Every pull request run has a group of its own, so none is ever dropped or held back.
+concurrency:
+  group: tests-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   lint:
     name: Lint & syntax warnings (Python 3.12)
@@ -126,7 +132,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest", "macos-latest"]
+        os: ["windows-latest"]  # macOS runs in macos.yml, after a merge and once a day
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

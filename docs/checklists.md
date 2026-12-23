@@ -29,7 +29,8 @@ to read.
 ```
 
 `openbench validate-dataset` checks the file, and names the line, the task and the point when
-something is wrong.
+something is wrong. The [customer support starter set](dataset_catalog.md#the-customer-support-starter-set)
+has 20 complete tasks to copy.
 
 ## The fields of a point
 
@@ -56,8 +57,10 @@ still needs an `expected_answer`.
 A metric that compares with an expected answer can't score a task that has none. OpenBench stops
 with an error before the first request, so nothing is spent and no run is stored. That includes a
 dataset where only some of the tasks have no answer: the message says how many. The default
-metrics are `exact_match`, `accuracy` and `keyword_coverage`, so choose the metrics yourself for
-these tasks.
+metrics are `exact_match`, `accuracy` and `keyword_coverage`. When **every** selected task has a
+checklist and you name no metrics, `openbench run` and `openbench evaluate` use `checklist_solved`
+and `checklist` instead, and ask for a [judge model](#let-a-judge-model-mark-the-points). For a
+mixed dataset, choose the metrics yourself.
 
 Some metrics can also work from a field of their own in `metadata`, and then accept the task:
 
@@ -105,6 +108,46 @@ Both replies earn 8 of 10 marks, which is above the pass mark. Model A promised 
 which the policy doesn't allow. For the shop that is worse than leaving a step out, so its reply
 isn't solved. Its 8 marks still show how close it came.
 
+## Let a model write the first draft
+
+A blank page is the hard part. Give OpenBench a task from a [task folder](task_folders.md), and a
+model proposes a checklist for you to change:
+
+```bash
+openbench checklist draft my_tasks/refund.md --provider openai_compatible --model MODEL \
+  --reference policy.md --pricing-file prices.json
+```
+
+1. The command says what it sends, to which model, and what that can cost at most. Add `--dry-run`
+   to stop there, or `--max-cost 0.05` to stop only when it could cost more. Without
+   `--pricing-file` it says that the cost is unknown.
+2. It writes the draft to `my_tasks/refund.checklist.draft.md`. No command reads that file.
+3. You change the points and the marks, delete what doesn't matter to you and add what is missing.
+4. You rename the file to `refund.checklist.md`. That is your approval, and only now does the task
+   have a checklist.
+
+`--reference` takes one text file that shows what a good answer needs: a policy, a sample answer, or
+a few notes of your own about what matters to you. The task and the reference are sent to the
+provider. A `refund.answer.md` in the folder isn't sent unless you name it here.
+
+**What to look for.** The draft is one model's idea of a good answer. The command points out some
+things that often go wrong, on the screen and as `# Check:` lines in the file: a "not" point that
+says "not" twice, a point that no words from an answer could prove, too many must points, a point
+without marks in brackets, or a reply that was cut off. It can't tell whether a point is true, or
+whether you care about it. A line that starts with `# Question:` asks for something that the model
+didn't find in the task.
+
+**Lines that can't be read** stay in the draft as they came, with the reason above them. OpenBench
+doesn't guess what they meant. If you rename the file before you correct them, it is refused with
+the number of the line.
+
+An existing draft is never replaced, because it may have your changes in it. Rename or delete it to
+get a new one.
+
+**Draft with a model that you won't compare.** A model's checklist can favour the way it answers
+itself. With `--compared-models MODEL-A MODEL-B`, the command warns when the drafting model is one of
+them.
+
 ## When a point can't be marked
 
 A judge can fail to answer, and a person can leave a point open. Such a point is **unscored**. It
@@ -129,7 +172,21 @@ Two metrics ask another model, the judge, whether each answer does what each poi
 | `checklist_solved` | 1 when the answer is solved, else 0 | Choosing between models: how many tasks does each one solve? |
 | `checklist` | The share of the marks earned, 0 to 1 | Seeing how close each model came |
 
-Set them up in a [YAML profile](configuration.md):
+Name the judge on the command line. The two metrics are chosen for you when every task has a
+checklist:
+
+```bash
+openbench run --dataset my_tasks.jsonl --provider ollama --model llama3.2 \
+  --judge-model openai_compatible=my-judge-model --judge-endpoint https://api.example.com/v1 \
+  --judge-api-key-env JUDGE_API_KEY --pricing-file prices.json --dry-run
+```
+
+`--dry-run` shows the number of judge calls and, with prices, the most they can cost. Leave it out
+to run, and add `--max-cost` to set a [limit for the model and the judge
+together](performance_monitoring.md#the-judge-is-part-of-the-ceiling). `--pass-mark` changes the
+share of the marks an answer needs.
+
+Or set the judge up in a [YAML profile](configuration.md). The options above win over it:
 
 ```yaml
 metrics:
@@ -233,7 +290,6 @@ the same, whatever their IDs.
 
 - The marks are another model's opinion. Check a sample yourself before you rely on them.
 - Use a judge that isn't one of the models you compare. OpenBench warns when it is.
-- `openbench run --dry-run` and `--max-cost` don't count these judge calls yet.
 
 ## In Python
 
