@@ -118,9 +118,9 @@ openbench checklist draft my_tasks/refund.md --provider openai_compatible --mode
   --reference policy.md --pricing-file prices.json
 ```
 
-1. The command says what it sends, to which model, and what that can cost at most. Add `--dry-run`
+1. The command says what it sends, to which model and address, and what that can cost at most. Add `--dry-run`
    to stop there, or `--max-cost 0.05` to stop only when it could cost more. Without
-   `--pricing-file` it says that the cost is unknown.
+   `--pricing-file` it says that the cost isn't known.
 2. It writes the draft to `my_tasks/refund.checklist.draft.md`. No command reads that file.
 3. You change the points and the marks, delete what doesn't matter to you and add what is missing.
 4. You rename the file to `refund.checklist.md`. That is your approval, and only now does the task
@@ -142,7 +142,39 @@ doesn't guess what they meant. If you rename the file before you correct them, i
 the number of the line.
 
 An existing draft is never replaced, because it may have your changes in it. Rename or delete it to
-get a new one.
+get a new one. For a task that already has a checklist, nothing is sent unless you add `--redraft`.
+The draft then goes next to the checklist, which stays in use.
+
+### All tasks of a folder at once
+
+Give the folder instead of one file:
+
+```bash
+openbench checklist draft my_tasks/ --provider openai_compatible --model MODEL --pricing-file prices.json
+```
+
+Each task without a checklist gets its own draft, in one request for each. The number of requests and
+the highest cost of all of them together come first, and `--max-cost` is for all of them. Tasks that
+have a checklist or a draft are left out, and named.
+
+Each draft is saved as soon as it arrives. If you stop with Ctrl+C, or a request fails, the drafts
+so far stay, and the same command goes on with the rest without paying for them again.
+
+### One checklist for all tasks
+
+Often most points are the same for every task: a clear answer, a polite tone, nothing made up. Then
+one [shared checklist](task_folders.md), `ALL.checklist.md`, is enough for the folder:
+
+```bash
+openbench checklist draft my_tasks/ --shared --provider openai_compatible --model MODEL
+```
+
+The model sees up to 20 of the tasks at once, with their file names, spread evenly over the folder.
+It proposes points that fit all of them, in one request, and the draft goes to
+`ALL.checklist.draft.md`. Only tasks with no checklist and no sample answer of their own are sent,
+because only those use the shared one. A shared checklist can't say what the right answer to one task
+is. Give a task its own checklist where that matters; a `# Question:` line in the draft may name such
+tasks.
 
 **Draft with a model that you won't compare.** A model's checklist can favour the way it answers
 itself. With `--compared-models MODEL-A MODEL-B`, the command warns when the drafting model is one of
