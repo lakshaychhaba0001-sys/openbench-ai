@@ -15,7 +15,7 @@ from openbench import ExperimentManager
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.metrics import METRIC_REGISTRY
-from openbench.people_verdict import METRIC, UNEVEN_SPLITS, _result, not_asked
+from openbench.people_verdict import METRIC, _result, _uneven, not_asked
 from openbench.report_verdict import render_verdict, verdict_report
 from openbench.review import _people_results
 from openbench.stats import mcnemar_exact
@@ -263,7 +263,7 @@ def test_open_answers_cant_make_the_weaker_model_win(tmp_path, capsys, person):
     assert payload["outcome"] == "not_settled" and payload["recommended"] is None
     assert payload["missing"]["could_change_result"] and payload["missing"]["result_without_them"] == "better"
     assert payload["missing"]["by_model"] == {
-        "run_c1": {"answers": 60, "no_mark": 0, "request_failed": 0, "left_open": 20, "not_marked": 0, "tasks_open": 20},
+        "run_c1": {"answers": 60, "no_mark": 0, "request_failed": 0, "left_open": 20, "split": 0, "not_marked": 0, "tasks_open": 20},
     }
     assert payload["sentences"][:3] == [
         "Not settled yet.",
@@ -381,7 +381,7 @@ def test_splits_and_open_answers_stay_apart(tmp_path):
     payload = by_people(manager, report)
     assert payload["tasks_compared"] == 35 and payload["people"]["split_answers"] == {"run_a1": 3, "run_b1": 0}
     assert payload["missing"]["by_model"] == {
-        "run_b1": {"answers": 37, "no_mark": 0, "request_failed": 0, "left_open": 2, "not_marked": 0, "tasks_open": 2},
+        "run_b1": {"answers": 37, "no_mark": 0, "request_failed": 0, "left_open": 2, "split": 0, "not_marked": 0, "tasks_open": 2},
     }
 
 
@@ -521,7 +521,7 @@ def test_failed_requests_cant_hide_the_better_model(tmp_path, capsys):
     assert payload["outcome"] == "not_settled" and payload["recommended"] is None
     assert payload["missing"]["could_change_result"] and payload["missing"]["result_without_them"] == "better"
     assert payload["missing"]["by_model"] == {"run_b1": {
-        "answers": 60, "no_mark": 0, "request_failed": 20, "left_open": 0, "not_marked": 0, "tasks_open": 20,
+        "answers": 60, "no_mark": 0, "request_failed": 20, "left_open": 0, "split": 0, "not_marked": 0, "tasks_open": 20,
     }}
     assert payload["sentences"][:3] == [
         "Not settled yet.",
@@ -622,7 +622,7 @@ def test_repetitions_without_an_answer(tmp_path):
         ex.store_run(manager, tasks, group, model, metrics=("exact_match",), repetitions=3)
     payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, groups), groups)
     assert payload["missing"]["by_model"] == {groups[1]: {
-        "answers": 10, "no_mark": 0, "request_failed": 2, "left_open": 0, "not_marked": 0, "tasks_open": 2,
+        "answers": 10, "no_mark": 0, "request_failed": 2, "left_open": 0, "split": 0, "not_marked": 0, "tasks_open": 2,
     }}
     assert "model-b has no answer, or too few, to 2 of 10 tasks." in payload["sentences"]
     assert payload["tasks_compared"] == payload["people"]["tasks_counted"] == 8
@@ -698,15 +698,61 @@ def split_report(report: Path, splits: dict[str, set[int]]) -> Path:
 def test_a_split_on_one_model_leaves_the_task_out_for_all(tmp_path):
     manager = two_runs(tmp_path, 40, set(range(30, 40)), set(range(20, 40)))
     report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person})
+    payload = by_people(manager, split_report(report, {"run_a1": {0, 1, 2, 3}, "run_b1": {6}}))
+    # Counted as not solved, the four splits would speak against model-a only: 26 of 40 instead of 25 of 35.
+    assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {"model-a": (25, 35), "model-b": (15, 35)}
+    assert payload["people"]["split_answers"] == {"run_a1": 4, "run_b1": 1}
+    assert payload["missing"] is None and payload["outcome"] == "better"
+    message = warnings(payload)["people_split_evenly"]
+    assert "much more often" not in message and "let a third person mark just ANSWER" in message
+
+
+def test_uneven_splits_count_as_open(tmp_path):
+    manager = two_runs(tmp_path, 40, set(range(30, 40)), set(range(20, 40)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person})
     payload = by_people(manager, split_report(report, {"run_a1": {0, 1, 2, 3, 4, 5}, "run_b1": {6}}))
-    # Before, the six splits counted against model-a only: 24 of 40 instead of 23 of 33.
     assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {"model-a": (23, 33), "model-b": (13, 33)}
     assert payload["people"]["split_answers"] == {"run_a1": 6, "run_b1": 1}
+    pair = payload["pairs"][0]
+    assert pair["open_tasks"] == 7 and (pair["only_a"], pair["only_b"]) == (10, 0)
+    assert payload["missing"]["by_model"]["run_a1"]["split"] == 6 and payload["missing"]["result_without_them"] == "better"
+    assert payload["outcome"] == "not_settled"
+    assert payload["sentences"][1:3] == [
+        "People were split evenly on model-a's answer to 6 of 40 tasks and model-b's answer to 1 of 40 tasks, and that "
+        "could change the result.",
+        "What helps: have another person look at those answers.",
+    ]
     message = warnings(payload)["people_split_evenly"]
     assert "People were split evenly on 6 answers of run_a1 and 1 of run_b1." in message
     assert "People disagreed much more often about run_a1 than about run_b1. That can count against run_a1 or for it" in message
     assert "tasks split" not in message  # 7 of 40 are fewer than one in five
-    assert "much more often about model-a than about model-b" in render_verdict(payload, "markdown")
+    page = render_verdict(payload, "markdown")
+    assert "much more often about model-a than about model-b" in page
+    answers = payload["people"]["open_answers_to_settle"]
+    assert len(answers) == 14 and page.count("let a third person mark just ANSWER") == 1
+
+
+def test_a_person_who_takes_wrong_answers_for_right_cant_crown_the_weaker_model(tmp_path):
+    """model-b got 20 of 60 tasks wrong and model-a 8. One of two people takes all 20 for right."""
+    answers = {"a": dict.fromkeys(range(8), "action"), "b": dict.fromkeys(range(30, 50), "action, time")}
+    manager, _ = runs_with_failures(tmp_path, 60, answers, {})
+    fooled = {"ana": one_person, "ben": lambda _prompt, answer, point: honest(
+        ex.SOLVED if answer == "action, time" else answer, point)}
+    payload = by_people(manager, mark(manager, tmp_path, fooled, RUNS, "--tasks", "60"))
+    assert payload["people"]["split_answers"] == {"run_a1": 0, "run_b1": 20}
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["missing"]["result_without_them"] == "better"
+
+
+def test_a_split_beside_a_known_answer_uses_the_known_one(tmp_path):
+    """model-b failed 20 tasks. People are split on model-a's answers to five of them, which can only help model-a."""
+    manager = two_runs(tmp_path, 40, set(), set(range(20)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person})
+    payload = by_people(manager, split_report(report, {"run_a1": set(range(5))}))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1"
+    assert ("People were split evenly on model-a's answer to 5 of 40 tasks. That can't change the result."
+            in payload["sentences"])
+    assert "To settle these tasks" not in render_verdict(payload, "markdown")
 
 
 def test_many_splits_are_named_and_even_ones_blame_no_model(tmp_path):
@@ -827,7 +873,7 @@ def simulated(sims: int, count: int, slips: list[dict[str, float]], seed: int) -
         if mcnemar_exact(pairs.count((True, False)), pairs.count((False, True))).p_value <= 0.05:
             split = [sum(row["reason"] == "split" and 2 * row["solved"][arm] == row["people"] for row in rows) for arm in "ab"]
             wrong += 1
-            silent += not (max(split) >= UNEVEN_SPLITS and max(split) >= 2 * min(split))
+            silent += not _uneven(dict(zip("ab", split, strict=True)))
     return wrong, silent
 
 

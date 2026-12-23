@@ -314,7 +314,7 @@ def _report(args: argparse.Namespace) -> int:
         split = [row for row in report["people_results"] if row["reason"] == "split"]
         if split:
             print(
-                f"People were split evenly on {len(split)} task(s), and a verdict leaves them out. "
+                f"People were split evenly on {len(split)} task(s), so those can't show which model is better. "
                 + settle_sentence(
                     sorted(number for row in split for number in row["answers"]),
                     sum(1 for row in report["reviewers"].values() if row["answers_marked"]),

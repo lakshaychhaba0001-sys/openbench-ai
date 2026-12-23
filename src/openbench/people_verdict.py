@@ -6,7 +6,8 @@ those results. The verdict, its tests and its report then work as for any other 
 
 Who counts for a task, and how several people are combined, is decided in :mod:`openbench.review`.
 A task counts when, for every model, more than half or less than half of the people who count for it
-found it solved. A task on which they are split evenly for any model is left out for all models.
+found it solved. A task on which they are split evenly for any model is left out for all models, unless
+people disagreed much more often about one model than about another: then these answers count as open.
 Calling it not solved would be unfair to a model whose right answers are harder to recognize: one
 slip by either of two people would be enough. For repetitions, exactly half does count as not
 solved, because there it says something about the model and here it says something about the people.
@@ -30,7 +31,7 @@ from openbench.exceptions import ConfigurationError
 from openbench.judge_check import SIMPLE_RANDOM_TASKS
 from openbench.metrics.base import AggregateMetricResult, MetricResult
 from openbench.review import NO_ANSWER, NOT_SOLVED, OPEN, SOLVED
-from openbench.verdict import LEFT_OPEN, NOT_MARKED
+from openbench.verdict import LEFT_OPEN, NOT_MARKED, SPLIT
 
 if TYPE_CHECKING:
     from openbench.paired import ComparisonArm
@@ -96,6 +97,8 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
         split_tasks = [row for row in marked if row["reason"] == "split"]
         open_tasks = [row for row in tasks.values() if row["left_open"]]
         unanswered = _unanswered(data["left_out"], tasks, there)
+        split_answers = {arm: sum(2 * row["solved"][arm] == row["people"] for row in split_tasks) for arm in arm_ids}
+        uneven = _uneven(split_answers)
         sampling = data["sampling"]
         if sampling["method"] != SIMPLE_RANDOM_TASKS:
             raise ValueError(f"tasks drawn in an unknown way, {sampling['method']!r}")
@@ -119,13 +122,14 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
             "tasks_with_two_people": sum(row["people"] > 1 for row in marked),
             "tasks_disagreed": sum(any(0 < n < row["people"] for n in row["solved"].values()) for row in marked),
             "tasks_split_evenly": len(split_tasks),
-            "split_answers": {
-                arm: sum(2 * row["solved"][arm] == row["people"] for row in split_tasks) for arm in arm_ids
-            },
+            "split_answers": split_answers,
+            "split_counts_as_open": uneven,
             "answers_to_settle": sorted(number for row in split_tasks for number in row["answers"]),
             "tasks_left_open": len(open_tasks),
             "open_answers": {arm: sum(row["left_open"][arm] == OPEN for row in open_tasks) for arm in arm_ids},
-            "open_answers_to_settle": sorted(number for row in open_tasks for number in row["answers"]),
+            "open_answers_to_settle": sorted(
+                number for row in [*open_tasks, *(split_tasks if uneven else [])] for number in row["answers"]
+            ),
             "pass_mark": float(data["pass_mark"]),
             "warnings": [
                 {"code": str(w["code"]), "message": str(w["message"])} for w in data["warnings"] if w["code"] in _WARNINGS
@@ -136,6 +140,12 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
         if isinstance(exc, ConfigurationError):
             raise
         raise ConfigurationError(f"{target} is a damaged review report ({type(exc).__name__}: {exc}).") from exc
+
+
+def _uneven(split_answers: Mapping[str, int]) -> bool:
+    """Whether people disagreed much more often about one model than about another."""
+    most, least = max(split_answers.values()), min(split_answers.values())
+    return most >= UNEVEN_SPLITS and most >= 2 * least
 
 
 def _is_count(value: Any) -> bool:
@@ -175,6 +185,10 @@ def why_missing(people: Mapping[str, Any]) -> dict[str, dict[str, str]]:
         for arm, state in (row["left_open"] or {}).items():
             if state == OPEN:
                 why[arm][row["record_id"]] = LEFT_OPEN
+        if people["split_counts_as_open"] and row["reason"] == "split":
+            for arm, solved in row["solved"].items():
+                if 2 * solved == row["people"]:
+                    why[arm][row["record_id"]] = SPLIT
     for row in people["not_answered"]:
         for arm in row["no_answer_from"]:
             why[arm][row["record_id"]] = NOT_MARKED
@@ -183,7 +197,11 @@ def why_missing(people: Mapping[str, Any]) -> dict[str, dict[str, str]]:
 
 def not_asked(people: Mapping[str, Any]) -> set[str]:
     """Tasks without a result that say nothing about a model: people split, or didn't get to them."""
-    return {row["record_id"] for row in people["results"] if row["reason"] and not row["left_open"]}
+    split_is_open = people.get("split_counts_as_open", False)
+    return {
+        row["record_id"] for row in people["results"]
+        if row["reason"] and not row["left_open"] and not (split_is_open and row["reason"] == "split")
+    }
 
 
 def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -> list[ComparisonArm]:
@@ -205,7 +223,9 @@ def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -
             if len(items) != len(names):
                 raise ConfigurationError(f"{people['path']} names tasks that {arm.arm_id} doesn't have.")
             items = [
-                replace(item, metrics=_result(rows[item.id], arm.arm_id) if item.id in rows else {}) for item in items
+                replace(item, metrics=(
+                    _result(rows[item.id], arm.arm_id, split_is_open=people["split_counts_as_open"]) if item.id in rows else {}
+                )) for item in items
             ]
             passed = sum(any(m.passed for m in item.metrics.values()) for item in items)
             scored = sum(bool(item.metrics) for item in items)
@@ -227,10 +247,13 @@ def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -
     return out
 
 
-def _result(row: Mapping[str, Any], arm_id: str) -> dict[str, MetricResult]:
+def _result(row: Mapping[str, Any], arm_id: str, *, split_is_open: bool = False) -> dict[str, MetricResult]:
     if row["left_open"] and row["left_open"][arm_id] != OPEN:
         # Another model's answer was left open. The task isn't compared, but this result is known.
         solved = row["left_open"][arm_id] == SOLVED
+        return {METRIC: MetricResult(METRIC, float(solved), solved, {})}
+    if row["reason"] == "split" and split_is_open and 2 * row["solved"][arm_id] != row["people"]:
+        solved = 2 * row["solved"][arm_id] > row["people"]  # known too, and the split is on another model
         return {METRIC: MetricResult(METRIC, float(solved), solved, {})}
     if row["reason"]:  # nobody settled it, or people are split evenly on some model's answer
         return {}
@@ -289,7 +312,7 @@ def unfinished_sentence(people: Mapping[str, Any]) -> str | None:
 
 
 def open_sentence(people: Mapping[str, Any]) -> str | None:
-    """Which answers another person should look at, or ``None`` if none was left open."""
+    """Which answers another person should look at, or ``None`` if none counts as open."""
     answers = people["open_answers_to_settle"]
     return settle_sentence(answers, people["people"], listed_in="open_answers_to_settle") if answers else None
 
@@ -351,17 +374,18 @@ def _split_message(people: Mapping[str, Any]) -> str:
     (first, answers), *others = by_model
     counts = [f"{answers:,} {'answer' if answers == 1 else 'answers'} of {first}", *(f"{n:,} of {arm}" for arm, n in others)]
     text = [f"People were split evenly on {_listed(counts)}."]
-    (most, highest), (least, lowest) = by_model[0], by_model[-1]
-    if highest >= UNEVEN_SPLITS and highest >= 2 * lowest:
+    if people["split_counts_as_open"]:
+        most, least = by_model[0][0], by_model[-1][0]
         text.append(
             f"People disagreed much more often about {most} than about {least}. That can count against {most} or for it, "
-            "and leaving these tasks out doesn't remove it completely."
+            "so these answers count as open: a result is only given if it holds whichever way they are settled."
         )
     if people["tasks_counted"] and split >= MANY_SPLIT * marked:
         text.append(
             f"With {split:,} of {marked:,} tasks split, the result rests on the tasks that are easier to mark."
         )
-    text.append(settle_sentence(people["answers_to_settle"], people["people"]))
+    if not people["split_counts_as_open"]:  # otherwise they stand with the open answers, under the verdict
+        text.append(settle_sentence(people["answers_to_settle"], people["people"]))
     return " ".join(text)
 
 

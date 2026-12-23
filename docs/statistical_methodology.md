@@ -784,7 +784,7 @@ difference is off by 14 points in the first setting.
 - **People's marks alone (`--people`).** The same tests on a yes or no for each task and model: solved when
   more than half of the people who count for the task found it solved, not solved when less than half did. A
   person counts for a task only with a result for every model's answer. A task on which people are split evenly
-  for any model is left out for all models. An answer that people left open or "unsure" is a gap, as above under
+  for any model is left out for all models, unless the splits are mostly about one model (below). An answer that people left open or "unsure" is a gap, as above under
   "Missing results": a result is only said if it holds for every way the open answers could have come out. If
   nobody marked all answers to a task, an answer is open as soon as one person passed over it, which means that
   their marks before and after it are there. Another person's marks for that answer alone don't settle the task. If
@@ -808,13 +808,23 @@ difference is off by 14 points in the first setting.
 | 100 | 2 (10%, 25%), a third (10%) for the split tasks | 97% | 0.031 |
 | 100 | 3 (10%, 25%, 10%) | 83% | 0.024 |
 
-  **No rule removes a lean in the marking.** If people miss 20% of one model's right answers and 5% of the
-  other's, two equal models (60% solved, 100 tasks, two people) get a wrong "better" in 17% of the tests, and in
+  **No rule removes a lean in the marking.** With all splits left out, if people miss 20% of one model's right
+  answers and 5% of the other's, two equal models (60% solved, 100 tasks, two people) get a wrong "better" in 17% of the tests, and in
   14% after a third person who slips in the same way. Counting a split as not solved is much worse, because a
-  slip by either person is then enough. So the report counts the split answers of each model, and warns if one
-  has at least 5 and at least twice as many as another. In that simulation the warning was missing from a
-  wrong "better" in only 2% of the tests. With even slips it appeared in 2% to 15% of them. The report also
-  says so when 20% or more of the tasks are split. Both limits are rules of thumb.
+  slip by either person is then enough. So the report counts the split answers of each model. If one model
+  has at least 5 and at least twice as many as another, every split answer counts as open, like an answer that people
+  left open, and the report says so. This takes back most of the wrong results, not all of them. The report also says
+  so when 20% or more of the tasks are split. These limits are rules of thumb. 2,000 invented tests per row, two
+  people, 100 tasks, without open answers. "Always open" isn't an option: honest slips alone split so many tasks that
+  two people could hardly settle anything.
+
+| Solved | How people slip | "Better", all splits left out | "Better", as it is |
+| --- | --- | --- | --- |
+| 60% and 60% | Take 1 in 3 of the second model's wrong answers for right, 5% elsewhere | 42%, always the second model | 11% |
+| 60% and 60% | Miss 1 in 5 of the second model's right answers, 5% elsewhere | 13%, nearly always the first model | 3% |
+| 60% and 60% | 10% for both models | 3% | 3% |
+| 85% and 60% | 5% for both models | 96%, always the first model | 90% |
+| 85% and 60% | 10% for both models | 90%, always the first model | 88% |
 
   **What open answers cost.** 400 invented tests per row, 60 tasks, one person, without slips. "Before" leaves
   open tasks out:
