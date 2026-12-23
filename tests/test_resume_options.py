@@ -145,13 +145,15 @@ def test_a_run_can_be_resumed_twice(tmp_path, dataset, server):
     ("generation", "provider", "named"),
     [
         ({"extra_options": {"top_k": 7, "user_token": SECRET}}, {}, "extra_options.user_token"),
+        ({"extra_options": {"hfToken": SECRET}}, {}, "extra_options.hfToken"),
+        ({"extra_options": {"accesstoken": SECRET}}, {}, "extra_options.accesstoken"),
         ({"extra_options": {"extra_body": {"routes": [{"password": SECRET}]}}}, {}, "extra_options.extra_body.routes[0].password"),
         ({"extra_options": {"metadata": {"note": f"api_key={SECRET}"}}}, {}, "extra_options.metadata.note"),
         ({"extra_options": {"safety_identifier": "sk-abcdefgh12345678"}}, {}, "extra_options.safety_identifier"),
         ({"stop_sequences": ["END", f"secret={SECRET}"]}, {}, "stop_sequences[1]"),
         ({}, {"system_prompt": f"Never say password={SECRET}"}, "system_prompt"),
     ],
-    ids=["name", "deep", "inside-a-text", "token-prefix", "stop-sequence", "system-prompt"],
+    ids=["name", "camel-case-name", "one-word-name", "deep", "inside-a-text", "token-prefix", "stop-sequence", "system-prompt"],
 )
 def test_a_setting_that_could_be_a_secret_stops_the_resume(generation, provider, named, tmp_path, dataset, server, capsys):
     server.down = {"2+2"}
@@ -173,6 +175,33 @@ def test_a_setting_that_could_be_a_secret_stops_the_resume(generation, provider,
     for secret in (SECRET, "sk-abcdefgh12345678"):
         assert secret not in err
         assert secret.encode() not in stored
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "hfToken", "myAPIKey", "clientSecret", "tokenValue", "hf_token", "X-Api-Key",
+        "accesstoken", "hftoken", "HFTOKEN", "userpassword", "clientsecret", "myapikey", "api_keys", "db_passwords",
+    ],
+)
+def test_an_option_named_like_a_secret_is_not_stored(name):
+    options = {name: SECRET, "nested": [{name: {"value": SECRET}}]}
+    stored = GenerationConfig(extra_options=options).to_dict()["extra_options"]
+    assert stored == {name: "[REDACTED]", "nested": [{name: "[REDACTED]"}]}
+    assert options[name] == SECRET
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "max_tokens", "maxTokens", "maxtokens", "maxOutputTokens", "max_completion_tokens", "budget_tokens",
+        "min_new_tokens", "skip_special_tokens", "tokens", "tokenizer", "top_k", "monkey", "secretary", "passwordless",
+        "thinkingConfig", "include_reasoning",
+    ],
+)
+def test_other_option_names_are_stored(name):
+    options = {name: 5, "nested": [{name: {"value": 5}}]}
+    assert GenerationConfig(extra_options=options).to_dict()["extra_options"] == options
 
 
 def test_a_new_run_takes_the_answers_the_stopped_one_had_from_the_cache(tmp_path, dataset, server):
