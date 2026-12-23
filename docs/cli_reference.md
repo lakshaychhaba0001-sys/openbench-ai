@@ -159,6 +159,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--max-cost` |  |  |  | v0.6.0: refuse to start the run if the estimated cost ceiling exceeds this limit (in the run's pricing currency); requires pricing. |
 | `--output` |  |  |  | Optional output directory to also write top-level .json/.md/.csv reports. |
 | `--repetitions` |  |  |  | *(v0.4.0)* number of independent repetitions (>= 2 creates a repeat group; overrides options.repeat_count). |
+| `--limit` |  |  |  | v0.6.0: run only the first N items (>= 1), in dataset order, after the profile's filters; all of them if fewer than N are left. |
 | `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned request count (and llm_judge calls) without calling the model or writing files. |
 | `--seed` |  |  |  | *(v0.4.0)* generation base seed (repetition i uses seed + i); overrides generation.seed. |
 | `--experiment-id` |  |  |  | *(v0.4.0)* optional experiment ID recorded in run lineage. |
