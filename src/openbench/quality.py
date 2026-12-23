@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from openbench.checklist import ChecklistError, parse_checklist
+from openbench.exceptions import DatasetValidationError
 from openbench.lineage import canonical_record_sha256
 
 AUDIT_SCHEMA_VERSION = "0.4.0"
@@ -284,6 +285,8 @@ class DatasetAuditor:
 
     def _parse(self, target: Path) -> tuple[list[_RawRecord], list[AuditFinding], dict[str, Any]]:
         files, is_dir = self._files(target)
+        if is_dir and not files:
+            return self._parse_task_folder(target)
         records: list[_RawRecord] = []
         findings: list[AuditFinding] = []
         file_info = []
@@ -319,6 +322,21 @@ class DatasetAuditor:
                     findings.append(AuditFinding("DQ012", "error", f"{path.name}:{line_no}: 'metadata' must be an object.", record_ids=(rid.strip(),), details={"file": str(path), "line": line_no}, remediation="Make metadata a JSON object."))
                 records.append(_RawRecord(str(path), line_no, payload, rid.strip(), parent))
         return records, findings, {"files": file_info}
+
+    def _parse_task_folder(self, target: Path) -> tuple[list[_RawRecord], list[AuditFinding], dict[str, Any]]:
+        """Read a folder of text files as the loader does (v0.6.0). A folder with none has no records."""
+        from openbench.taskfolder import load_task_folder, task_folder_files
+
+        try:
+            paths = task_folder_files(target)
+            dataset = load_task_folder(target) if paths else None
+        except DatasetValidationError as exc:
+            return [], [AuditFinding("DQ012", "error", f"The task folder does not load: {exc}.", details={"file": exc.file_path, "line": exc.line_number}, remediation="Fix the file; docs/task_folders.md describes the format.")], {"files": []}
+        records = [
+            _RawRecord(str(r.source_file), 1, r.to_dict(), r.id, None) for r in (dataset.records if dataset else [])
+        ]
+        file_info = [{"path": str(p), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in paths]
+        return records, [], {"files": file_info}
 
     # -- checks -------------------------------------------------------------
 

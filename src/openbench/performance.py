@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +32,62 @@ def compute_percentile(sorted_values: list[float], percentile: float) -> float:
 def estimate_local_tokens(text: str) -> int:
     """Estimate token count locally from whitespace-separated words."""
     return max(1, int(round(len(text.split()) * 1.3)))
+
+
+#: Letters and digits, text outside ASCII, runs of spaces, and every other sign by itself.
+_CEILING_PIECES = re.compile(r"[A-Za-z0-9]+|[^\x00-\x7f]+| +|.", re.DOTALL)
+#: The parts of a word such as ``parseJSONReply``.
+_CASE_PARTS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+")
+#: What a provider adds around each prompt, such as the marks for a message and its role.
+_WRAPPING_TOKENS = 8
+
+
+def ceiling_tokens(text: str) -> int:
+    """Count the tokens of one prompt for a cost ceiling: an upper estimate (v0.6.0).
+
+    :func:`estimate_local_tokens` is a middle estimate for what was used. A ceiling must not come
+    out too low, so this one counts from above:
+
+    * a word, one token for every three letters it has or begins;
+    * a digit, a punctuation mark, a line break and a run of spaces, one each, and so is every
+      character of a piece that mixes letters and digits, such as a key;
+    * everything outside ASCII, one token for each byte. A token of a byte-level tokenizer never
+      holds less, and scripts such as Tamil come close to that with some of them.
+
+    Compared with seven real tokenizers, this was enough for prompts, code, tables of numbers,
+    packed data and 21 scripts. Newer models need fewer: about half for English and code, and
+    down to a ninth for Hindi (see ``docs/performance_monitoring.md``).
+    """
+    tokens = _WRAPPING_TOKENS
+    for match in _CEILING_PIECES.finditer(text):
+        piece = match.group()
+        if not piece[0].isascii():
+            tokens += len(piece.encode("utf-8", "surrogatepass"))
+        elif piece[0] == " ":
+            following = text[match.end() : match.end() + 1]
+            # A single space is part of the word after it, but not of a number or a sign.
+            if len(piece) > 1 or not (following.isascii() and following.isalpha()):
+                tokens += 1
+        elif piece.isalpha():
+            tokens += sum((len(part) + 2) // 3 for part in _CASE_PARTS.findall(piece))
+        else:
+            tokens += len(piece)
+    return tokens
+
+
+def is_counted_high(texts: Iterable[str]) -> bool:
+    """Whether most of the text is in a script that :func:`ceiling_tokens` counts far from above.
+
+    That is every script but the Latin one: newer models need two to nine times fewer tokens.
+    """
+    high = other = 0
+    for text in texts:
+        for character in text:
+            if character >= "\u0370" and not "\u2000" <= character <= "\u206f":
+                high += 1
+            elif not character.isspace():
+                other += 1
+    return high > other
 
 
 def token_source_of(token_usage: dict[str, Any] | None, token_source: str | None) -> str:
