@@ -44,7 +44,7 @@ from openbench.judging import comparable_options
 from openbench.lineage import is_variant_name, variant_label
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reporting_v040 import fmt
-from openbench.security import redact_sensitive_data
+from openbench.security import hidden_setting_names, redact_sensitive_data
 from openbench.stats import (
     BinaryPairedCounts,
     EquivalenceResult,
@@ -254,6 +254,7 @@ def settings_differences(arms: Sequence[ComparisonArm]) -> list[dict[str, Any]]:
 
     One entry for each model with two or more stored arms, if its settings differ or an arm has a
     variant name. A system prompt is only said to differ: its text never enters a report.
+    ``hidden`` lists settings that look the same, but from which a possible secret was cut.
     """
     groups: dict[str, list[ComparisonArm]] = {}
     for arm in arms:
@@ -266,6 +267,7 @@ def settings_differences(arms: Sequence[ComparisonArm]) -> list[dict[str, Any]]:
         differences: list[dict[str, Any]] = []
         same: list[str] = []
         not_stored: list[str] = []
+        hidden: list[str] = []
         for setting in COMPARED_SETTINGS:
             known, values = zip(*(_stored_setting(a.run_records[0], setting) for a in members), strict=True)
             if setting in _STORED_WHEN_SET and all(value is None for value in values):
@@ -275,15 +277,19 @@ def settings_differences(arms: Sequence[ComparisonArm]) -> list[dict[str, Any]]:
             elif any(value != values[0] for value in values):
                 shown = {} if setting == "system_prompt" else {"values": list(values)}
                 differences.append({"setting": setting, **shown})
+            elif hidden_setting_names(values[0]):
+                hidden.append(setting)
             else:
                 same.append(setting)
-        if differences or any(a.variant for a in members):
+        if differences or hidden or any(a.variant for a in members):
             entries.append({
                 "model_name": members[0].evaluations[0].model_name,
                 "arms": [a.arm_id for a in members],
                 "differences": differences,
                 "same": same,
                 "not_stored": not_stored,
+                # Only when there is one, so other reports stay as they are.
+                **({"hidden": hidden} if hidden else {}),
             })
     return entries
 
@@ -525,6 +531,10 @@ def check_compatibility(
         opts_b = (ev_b.config.get("metric_options") or {}).get(metric)
         if comparable_options(opts_a) != comparable_options(opts_b):
             report.add("hard", "metric_options_differ", f"Options of metric '{metric}' differ between arms.", metric=metric, baseline=opts_a, challenger=opts_b)
+        elif isinstance(opts_a, dict) and (
+            cut := hidden_setting_names({k: v for k, v in opts_a.items() if k != "api_key_env"})
+        ):
+            report.add("warning", "metric_options_hidden", f"Options of metric '{metric}' look the same, but a possible secret was cut from {', '.join(cut)}, so a difference there can't be seen.", metric=metric, options=cut)
     if ev_a.config.get("normalization") != ev_b.config.get("normalization"):
         report.add("hard", "normalization_differs", "Text normalization configuration differs between arms.", baseline=ev_a.config.get("normalization"), challenger=ev_b.config.get("normalization"))
 
@@ -541,6 +551,9 @@ def check_compatibility(
     differing_keys = sorted(k for k in set(gen_a) | set(gen_b) if gen_a.get(k) != gen_b.get(k))
     if differing_keys:
         report.add("warning", "generation_configuration_differs", "Generation configuration differs: " + ", ".join(differing_keys), differences={k: {"baseline": gen_a.get(k), "challenger": gen_b.get(k)} for k in differing_keys})
+    cut = hidden_setting_names({k: v for k, v in gen_a.items() if k not in differing_keys})
+    if cut:
+        report.add("warning", "generation_configuration_hidden", f"Generation settings look the same, but a possible secret was cut from {', '.join(cut)}, so a difference there can't be seen.", settings=cut)
 
     for arm in (baseline, challenger):
         if arm.is_mock:
