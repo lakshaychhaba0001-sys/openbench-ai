@@ -450,3 +450,74 @@ def test_review_report_offers_the_verdict_only_without_a_judge(tmp_path, capsys)
     manager = two_runs(tmp_path, 10, set(), {1}, judge=True)
     mark(manager, tmp_path, {"ana": one_person})
     assert "--people" not in capsys.readouterr().out
+
+
+# --- one task, and marking that isn't finished ------------------------------------------------
+
+
+def test_one_task_shows_each_point_as_the_person_marked_it(tmp_path):
+    manager = two_runs(tmp_path, 1, {0}, set())
+    page = render_verdict(by_people(manager, mark(manager, tmp_path, {"ana": one_person})), "markdown")
+    assert "**model-b solved this task, and model-a didn't.** One task can't show which model is better." in page
+    assert "| Point of the checklist | model-b | model-a |" in page
+    assert "| Says what the shop will do next | kept | kept |" in page
+    assert "| Gives the time as 5 to 7 working days | kept | missed |" in page
+    assert "| Task solved | yes | no |" in page and "can't be compared" not in page
+
+
+def test_a_few_tasks_with_an_empty_reply_and_a_point_left_open(tmp_path):
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 2)
+    for run, answers in (("run_a1", {"support_000": "  ", "support_001": ex.SOLVED}), ("run_b1", ex.replies(2, ()))):
+        ex.store_run(manager, tasks, run, ex.Invented(run, answers), metrics=("exact_match",))
+
+    def unsure_about_tone(_prompt, answer, point):
+        return "unsure" if point == "polite" else honest(answer, point)
+
+    page = render_verdict(by_people(manager, mark(manager, tmp_path, {"ana": unsure_about_tone})), "markdown")
+    assert "| Says what the shop will do next | kept | no usable reply |" in page
+    assert "| Polite and easy to read | not marked | not marked |" in page
+
+
+def test_marking_that_is_not_finished_is_said_first(tmp_path):
+    manager = two_runs(tmp_path, 15, {1}, {2})
+    seen = 0
+
+    def person(_prompt, answer, point):
+        """Fills in the first 20 answers of the sheet, with 4 points each."""
+        nonlocal seen
+        seen += 1
+        return honest(answer, point) if seen <= 20 * 4 else ""
+
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": person}))
+    page = render_verdict(payload, "markdown")
+    compared = payload["tasks_compared"]
+    said = f"Marking isn't finished: 20 of 30 answers are marked. This result is about {compared} of the 15 tasks."
+    assert 0 < compared < 15 and page.index(said) < page.index("Not settled yet")
+    assert "without a result" not in page
+
+
+def test_two_people_who_have_not_finished(tmp_path):
+    manager = two_runs(tmp_path, 10, {1}, {2})
+    first = "When do I get the second payment back?"
+
+    def person(prompt, answer, point):
+        return "" if first in prompt else honest(answer, point)
+
+    page = render_verdict(by_people(manager, mark(manager, tmp_path, {"ana": person, "bo": person})), "markdown")
+    assert "Marking isn't finished: on 3 of the 10 tasks, nobody has marked every model's answer." in page
+
+
+def test_no_folder_is_shown_and_the_marks_are_never_replaced(tmp_path, capsys):
+    home = tmp_path / "jane-doe"
+    home.mkdir()
+    manager = two_runs(home, 10, {1}, {2})
+    report = mark(manager, home, {"ana": one_person})
+    options = ["verdict", "--runs", *RUNS, "--experiments-dir", str(manager.root), "--gap", "0.1", "--resamples", "200",
+               "--people", str(report)]
+    for name in ("page.md", "page.html", "page.json"):
+        assert main([*options, "--output", str(tmp_path / name)]) == 0
+        assert "jane-doe" not in (tmp_path / name).read_text(encoding="utf-8")
+    before = report.read_bytes()
+    assert main([*options, "--output", str(report), "--overwrite"]) == 2
+    assert "never replaced" in capsys.readouterr().err and report.read_bytes() == before

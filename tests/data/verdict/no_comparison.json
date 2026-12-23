@@ -2,10 +2,9 @@
   "schema_version": "0.6.0",
   "analysis": "verdict",
   "outcome": "no_comparison",
-  "headline": "These runs can't be compared.",
+  "headline": "These runs can't be compared: there is no task that every model has a result for.",
   "sentences": [
-    "These runs can't be compared: they share fewer than two tasks.",
-    "This is about these tasks. Other tasks can come out differently."
+    "These runs can't be compared: there is no task that every model has a result for."
   ],
   "metric": "checklist_solved",
   "gap": 0.1,
@@ -88,7 +87,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_a1/evaluation.json"
+        "run_a1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -115,7 +114,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_b1/evaluation.json"
+        "run_b1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -179,6 +178,7 @@
     "often_failed": [],
     "shown": []
   },
+  "task_by_task": [],
   "judges": [
     "example/judge-1"
   ],
@@ -196,13 +196,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_a1/evaluation.json",
+            "path": "run_a1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_3/support",
+            "support",
             "0.1.0",
             "54c68098de57245b6fb995b7927994afb2a0fe86e7a2dfd56048ef17af3678ab"
           ]
@@ -243,13 +243,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_b1/evaluation.json",
+            "path": "run_b1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_3/returns",
+            "returns",
             "0.1.0",
             "4caba18827a8bc02cde798344ea93dd3b4a7210d243eea06f204bc034e6c32d4"
           ]

@@ -374,6 +374,12 @@ def test_people_can_mark_pasted_answers_and_get_a_verdict(checklist_tasks, paste
     output = paste(answers("No", "Sorry 4", "Never"), model="Model B")
     assert all(run["aggregate_scores"] == {} for run in runs().values())
     command = next(line.split() for line in output.splitlines() if "openbench review create" in line)
+    # Someone who asks for the verdict too early is sent to the same step.
+    assert main(["verdict", "--runs", *runs(), "--gap", "0.1"]) == 1
+    err = capsys.readouterr().err
+    assert "Nobody has marked these answers yet" in err
+    advice = next(line.split() for line in err.splitlines() if "openbench review create" in line)
+    assert advice[:4] == command[:4] and set(advice[4:6]) == set(runs())
     assert main(command[1:]) == 0
     sheet = Path("review/marks-me.jsonl")
     lines = [json.loads(line) for line in sheet.read_text(encoding="utf-8").splitlines()]

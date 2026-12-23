@@ -78,7 +78,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_b1/evaluation.json"
+        "run_b1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -105,7 +105,7 @@
         "completed"
       ],
       "source_paths": [
-        "experiments/run_a1/evaluation.json"
+        "run_a1/evaluation.json"
       ],
       "input_sha256": [
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -455,11 +455,12 @@
       }
     ]
   },
+  "task_by_task": [],
   "judges": [
     "example/judge-1"
   ],
   "review": {
-    "path": "review/report.json",
+    "path": "report.json",
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "judge_check": {
       "schema_version": "0.6.0",
@@ -779,13 +780,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_a1/evaluation.json",
+            "path": "run_a1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_0/tasks",
+            "tasks",
             "0.1.0",
             "94c526408224bbcb969031d1d9cfe95ba12db123958f4e71455744c563e0325b"
           ]
@@ -826,13 +827,13 @@
         "source": "run",
         "files": [
           {
-            "path": "experiments/run_b1/evaluation.json",
+            "path": "run_b1/evaluation.json",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ],
         "datasets": [
           [
-            "test_each_outcome_matches_its_0/tasks",
+            "tasks",
             "0.1.0",
             "94c526408224bbcb969031d1d9cfe95ba12db123958f4e71455744c563e0325b"
           ]
