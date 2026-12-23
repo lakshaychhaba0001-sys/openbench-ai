@@ -551,6 +551,18 @@ Analyse validated annotations (win rates, agreement, optional Elo).
 | `--output` |  |  |  | Write the report to this file instead of stdout. |
 | `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. If omitted, infer it from --output (.md, .markdown, .csv, .json, .html or .htm). Stdout and filenames without a recognized extension default to JSON. v0.6.0: HTML writes a self-contained, unblinded report. |
 
+## `openbench init`
+
+v0.6.0: Write a small test that runs right away: three example tasks and a file that compares two models.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--dir` |  | `.` |  | v0.6.0: Folder to write into (default: the current folder). |
+| `--provider` |  |  |  | v0.6.0: Provider of the models that name none (default: mock, which stands in for a real model). |
+| `--model, --models` |  |  |  | v0.6.0: The two or more models to compare. A NAME alone uses --provider. |
+| `--endpoint` |  |  |  | v0.6.0: Address of the models, if they all use one provider. |
+| `--api-key-env` |  |  |  | v0.6.0: Name of the environment variable with the models' API key, if they all use one provider. Never the key itself. |
+
 ## `openbench pick`
 
 v0.6.0: Ask two or more models your own tasks and say which one did better, in one go.
