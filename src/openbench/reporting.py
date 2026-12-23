@@ -6,11 +6,23 @@ import csv
 import io
 import json
 import platform
+import re
 from pathlib import Path
 from typing import Any
 
 from openbench.comparison import ComparisonResult
 from openbench.evaluator import EvaluationResult
+from openbench.points import (
+    MISSED_POINTS_SHOWN,
+    NOT_MARKED,
+    compare_missed_points,
+    evidence,
+    marks_by_metric,
+    point_label,
+    point_summary,
+    shorten,
+    task_list,
+)
 from openbench.security import csv_safe, redact_sensitive_data
 
 
@@ -19,6 +31,12 @@ def escape_markdown_cell(value: Any) -> str:
     text = str(value) if value is not None else ""
     text = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
     return text.replace("|", r"\|")
+
+
+def _plain_cell(value: Any) -> str:
+    """Escape a table cell so that text from a task or a model shows as written, with no formatting."""
+    text = re.sub(r"([\\`*_\[\]<>~])", r"\\\1", str(redact_sensitive_data(value)))
+    return escape_markdown_cell(text)
 
 
 class _SafeCsvWriter:
@@ -376,6 +394,8 @@ class ReportGenerator:
                     f"{d_info['missing_items']} | " + " | ".join(m_cells) + " |"
                 )
 
+        lines.extend(ReportGenerator._points_markdown(result))
+
         if result.warnings:
             lines.extend(["", "## Warnings", ""])
             for warn in result.warnings:
@@ -394,6 +414,79 @@ class ReportGenerator:
             ["", ReportGenerator.format_reproducibility_card_markdown(result), "", report_doc_markdown("evaluation"), ""]
         )
         return "\n".join(lines)
+
+    @staticmethod
+    def _points_markdown(result: EvaluationResult) -> list[str]:
+        """v0.6.0: why answers passed or failed. Empty for a result without checklist marks."""
+        summary = point_summary(result)
+        if summary is None:
+            return []
+        from openbench.reporting_v040 import MD_DISPLAY_LIMIT
+
+        answers = marks_by_metric(result)[summary["metric"]]
+        judge = f" by `{escape_markdown_cell(summary['judge'])}`" if summary["judge"] else ""
+        counts = [f"{summary['solved']} solved", f"{summary['not_solved']} not solved"]
+        if summary["no_result"]:
+            counts.append(f"{summary['no_result']} with no result, because a point that decides it couldn't be marked")
+        if summary["tasks"] > len(answers):
+            counts.append(f"{summary['tasks'] - len(answers)} with no answer")
+        lines = [
+            "",
+            "## Points",
+            "",
+            f"Marked{judge}. Of {summary['tasks']} task(s): {', '.join(counts)}.",
+            "",
+            "### Points missed most often",
+            "",
+        ]
+        missed = [row for row in summary["points"] if row["missed"]]
+        if missed:
+            lines.extend(["| Point | Missed | Not marked | Marks lost | Missed in |", "| :--- | ---: | ---: | ---: | :--- |"])
+            for row in missed[:MISSED_POINTS_SHOWN]:
+                lines.append(
+                    f"| {_plain_cell(point_label(row, 90))} | {row['missed']} of {row['marked']} | "
+                    f"{row['not_marked']} | {row['marks_lost']} | {_plain_cell(task_list(row['missed_in']))} |"
+                )
+            if len(missed) > MISSED_POINTS_SHOWN:
+                lines.extend(["", f"The first {MISSED_POINTS_SHOWN} of {len(missed)} missed points are shown."])
+        else:
+            lines.append("No marked answer missed a point.")
+        if summary["not_judged"]:
+            lines.extend(["", f"{summary['not_judged']} empty or invalid answer(s) had no point marked and aren't in these counts."])
+
+        lines.extend(["", "### Each answer", "", "| Task | Result | Marks | Why |", "| :--- | :--- | ---: | :--- |"])
+        order: dict[bool | None, int] = {False: 0, None: 1, True: 2}
+        ranked = sorted(answers.items(), key=lambda entry: order[entry[1]["solved"]])
+        for task_id, marks in ranked[:MD_DISPLAY_LIMIT]:
+            solved = {True: "Solved", False: "Not solved", None: "No result"}[marks["solved"]]
+            lines.append(
+                f"| `{escape_markdown_cell(task_id)}` | {solved} | {marks['marks_earned']} of {marks['marks_available']} | "
+                f"{'; '.join(ReportGenerator._reasons(marks))} |"
+            )
+        if len(ranked) > MD_DISPLAY_LIMIT:
+            lines.extend(["", f"The first {MD_DISPLAY_LIMIT} of {len(ranked)} answers are shown, unsolved ones first."])
+        lines.extend(["", "For a stored run, `openbench runs show RUN_ID --item TASK_ID` shows one answer with all its points."])
+        return lines
+
+    @staticmethod
+    def _reasons(marks: dict[str, Any]) -> list[str]:
+        """What held an answer back, must-pass points first, as escaped Markdown."""
+        if marks.get("judged") is False:
+            return ["Empty or invalid answer"]
+        broken, missed, not_marked = [], [], []
+        for point in marks["points"]:
+            label = _plain_cell(point_label(point, 90))
+            if point["kept"] is None:
+                reason = NOT_MARKED.get(str(point.get("reason")), "no decision")
+                not_marked.append(f"Not marked: {label} ({reason})")
+            elif not point["kept"]:
+                quote = evidence(point)
+                proof = f' (in the answer: "{_plain_cell(shorten(quote, 90))}")' if quote else ""
+                if point.get("must_pass"):
+                    broken.append(f"**Broken:** {label}{proof}")
+                else:
+                    missed.append(f"Missed: {label}{proof}")
+        return [*broken, *missed, *not_marked] or ["Every point kept"]
 
     @staticmethod
     def _statistics_markdown(stats: dict[str, Any]) -> list[str]:
@@ -514,6 +607,15 @@ class ReportGenerator:
             lines.append(
                 f"| `{escape_markdown_cell(m_name)}` | {leader.highest_score:.4f} | {pct:.2f}% | {margin_str} | {models_str} |"
             )
+
+        missed = compare_missed_points([(entry.model_name, entry.checklist_points) for entry in comparison.models])
+        if missed is not None:
+            headers, rows, note = missed
+            lines.extend(["", "## Points Missed Most Often", "", _plain_cell(note)])
+            if rows:
+                lines.extend(["", "| " + " | ".join(_plain_cell(h) for h in headers) + " |"])
+                lines.append("| :--- |" + " ---: |" * (len(headers) - 2) + " :--- |")
+                lines.extend("| " + " | ".join(_plain_cell(cell) for cell in row) + " |" for row in rows)
 
         if comparison.relative_performance:
             lines.extend(["", "## Relative Performance Summary", ""])
