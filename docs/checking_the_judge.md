@@ -224,7 +224,7 @@ judge's rate on all tasks:
 `corrected rate = judge's rate on all tasks + average of (people - judge) on the marked tasks`
 
 By hand: the judge calls 77% of model B's 200 tasks solved. On the 50 marked tasks it says 76% and
-people say 66%, so it is 10 points too kind. The corrected rate is 77 - 10 = 67%.
+people say 66%, so it is 10 percentage points too kind. The corrected rate is 77 - 10 = 67%.
 
 > model-a: 71.0% solved by the judge's marks, 75.0% after the correction (95% interval 67.5% to
 > 82.5%).

@@ -109,7 +109,7 @@ def item_text(run_id: str, result: EvaluationResult, item: ItemEvaluationResult)
             lines.append(f"  {'Scores        :' if position == 0 else ' ' * 15} {name} {shown}")
     lines += _block("Prompt", item.prompt)
     if item.expected_answer:
-        lines += _block("Expected answer", item.expected_answer)
+        lines += _block("Sample answer", item.expected_answer)
     if item.model_response is not None:
         lines += _block("Answer", item.model_response or "(empty)")
 

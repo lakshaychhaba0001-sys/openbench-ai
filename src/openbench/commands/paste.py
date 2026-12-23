@@ -42,7 +42,7 @@ def register(subparsers: Any) -> None:
         ),
     )
     parser.add_argument("--tasks", required=True, metavar="PATH",
-                        help="v0.6.0: Your tasks: a folder of text files, or a JSONL dataset.")
+                        help="v0.6.0: Your tasks: a folder of text files, or a JSONL file.")
     parser.add_argument("--model-name", required=True, metavar="NAME",
                         help="v0.6.0: The name of the model whose answers you paste, as you want to see it in reports.")
     parser.add_argument("--model-version", default=None, metavar="TEXT",

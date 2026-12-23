@@ -46,7 +46,7 @@ openbench suite run my_test.json
 ```
 
 It writes `my_tasks/`, with three example tasks as [text files](task_folders.md), and `my_test.json`, a
-[suite file](suites.md) that compares two models. The first run uses the mock provider: it needs no key, costs nothing
+[test file](suites.md) that compares two models. The first run uses the mock provider: it needs no key, costs nothing
 and asks no real model. `my_tasks/README.md` then shows how to use real models and your own tasks.
 
 If you know which models to compare, name them at the start:

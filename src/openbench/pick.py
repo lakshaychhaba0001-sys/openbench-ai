@@ -269,7 +269,7 @@ class PickPlan:
         if self.metric == "checklist_solved":
             lines.append("Solved means: a judge model finds enough of the checklist in the answer (checklist_solved)")
         elif self.metric == "accuracy":
-            lines.append("Solved means: the expected answer appears in the reply (accuracy)")
+            lines.append("Solved means: the sample answer appears in the reply (accuracy)")
         else:
             lines.append(f"Solved means: whatever the metric {self.metric} counts as solved")
         if self.gap is not None:
@@ -277,7 +277,7 @@ class PickPlan:
         rows = [
             (m.model.label, "nothing to ask" if m.requests == 0 else f"{m.requests} requests",
              _stored_in_words(m.stored) if m.stored else
-             _up_to(m.ceiling.model["estimated_total_cost"], m.ceiling.currency) if m.ceiling.model else "no price")
+             _up_to(m.ceiling.model["estimated_total_cost"], m.ceiling.currency) if m.ceiling.model else "no price given")
             for m in self.models
         ]
         judges: dict[str, tuple[int, float | None, str | None]] = {}
@@ -291,7 +291,7 @@ class PickPlan:
                     plan.pricing.currency if plan.pricing else None,
                 )
         rows += [
-            (f"{judge} (judge)", f"up to {calls} calls", "no price" if cost is None else _up_to(round(cost, 6), currency))
+            (f"{judge} (judge)", f"up to {calls} calls", "no price given" if cost is None else _up_to(round(cost, 6), currency))
             for judge, (calls, cost, currency) in judges.items()
         ]
         if self.total is not None and self.currencies:
@@ -554,7 +554,7 @@ def _try_metric(scorer: BaseMetric, records: Dataset) -> list[str]:
         return []
     message = (
         f"the metric '{scorer.name}' can't score {len(without)} of {len(records)} tasks (for example "
-        f"'{without[0]}'), because their expected answer doesn't fit it"
+        f"'{without[0]}'), because their sample answer doesn't fit it"
     )
     if len(records) - len(without) < 2:
         raise ConfigurationError(message)

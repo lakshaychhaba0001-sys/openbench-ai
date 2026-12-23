@@ -577,12 +577,12 @@ def _nothing_to_mark(left_out: Counter[str], finder: _Checklists) -> str:
     counts = ", ".join(f"{LEFT_OUT_REASONS[name]}: {count}" for name, count in sorted(left_out.items()))
     message = f"No task can be marked ({counts or 'the runs hold no tasks'})."
     if left_out["no_checklist"]:
-        message += " The checklists are read from the dataset of the run."
+        message += " The checklists are read from the tasks of the run."
         if finder.unread:
-            message += f" It couldn't be read: {'; '.join(finder.unread.values())}."
+            message += f" They couldn't be read: {'; '.join(finder.unread.values())}."
         if finder.changed:
             message += f" {len(finder.changed)} task(s) have changed there since the run."
-        message += " Name the dataset as it was with --dataset."
+        message += " Name the tasks as they were with --dataset."
     return message
 
 

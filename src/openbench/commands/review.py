@@ -59,7 +59,7 @@ def register(subparsers: Any) -> None:
     )
     create.add_argument(
         "--dataset", default=None,
-        help="v0.6.0: the dataset with the checklists, if it isn't where the run found it.",
+        help="v0.6.0: the tasks with the checklists, if they aren't where the run found them.",
     )
     create.add_argument(
         "--key-output", default=None,

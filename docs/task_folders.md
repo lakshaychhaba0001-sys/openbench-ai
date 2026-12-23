@@ -34,7 +34,7 @@ A reply to a customer has no single right wording, so `refund.checklist.md` list
 - [must not] Promises something the policy doesn't allow
 ```
 
-Every command that takes a dataset takes the folder:
+Every command that takes tasks or a dataset takes the folder:
 
 ```bash
 openbench validate-dataset my_tasks/
@@ -138,7 +138,7 @@ that has no answer. The default metrics can't.
 - The category of every task is `tasks`.
 - The same files give the same dataset checksum on Linux, macOS and Windows.
 - `openbench runs resume` reads the folder again. If you changed, added or removed a task since the
-  run started, it isn't the same dataset any more, so start a new run.
+  run started, these aren't the same tasks any more, so start a new run.
 
 ## In Python
 

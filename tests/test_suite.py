@@ -396,7 +396,7 @@ OTHER = {"id": "b", "provider": "shop", "model": "other"}
     ({"suite_version": True}, "suite_version must be 1"),
     ({"name": " "}, "name must be text"),
     ({"name": "two\nlines"}, "name must be one line"),
-    ({"gap": 10}, "gap must be a number, above 0 and below 1, for example 0.1 for 10 points"),
+    ({"gap": 10}, "gap must be a number, above 0 and below 1, for example 0.1 for 10 percentage points"),
     ({"gap": "0.1"}, "gap must be a number"),
     ({"gap": float("nan")}, "gap must be a number"),
     ({"gap": 10**400}, "gap must be a number"),

@@ -54,8 +54,8 @@ still needs an `expected_answer`.
 
 ## Which metrics can score these tasks
 
-A metric that compares with an expected answer can't score a task that has none. OpenBench stops
-with an error before the first request, so nothing is spent and no run is stored. That includes a
+A metric that compares with a sample answer (`expected_answer`) can't score a task that has none.
+OpenBench stops with an error before the first request, so nothing is spent and no run is stored. That includes a
 dataset where only some of the tasks have no answer: the message says how many. The default
 metrics are `exact_match`, `accuracy` and `keyword_coverage`. When **every** selected task has a
 checklist and you name no metrics, `openbench run` and `openbench evaluate` use `checklist_solved`
@@ -74,7 +74,7 @@ Some metrics can also work from a field of their own in `metadata`, and then acc
 | `structured_output` | `required_keys`, `field_types` or `expected_schema` |
 
 [`checklist_solved` and `checklist`](#let-a-judge-model-mark-the-points) are made for these tasks.
-[`llm_judge`](llm_judge.md) needs no expected answer either. It gives one overall score and
+[`llm_judge`](llm_judge.md) needs no sample answer either. It gives one overall score and
 doesn't read the checklist.
 
 A custom metric is refused in the same way, unless its class sets `needs_reference = False`. Set
@@ -345,4 +345,4 @@ print(result["unscored_points"])  # ['time']
 ```
 
 A loaded task has its points in `record.checklist`, and `record.has_reference` says whether it has
-an expected answer.
+a sample answer.

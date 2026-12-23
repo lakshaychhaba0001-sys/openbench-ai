@@ -194,7 +194,7 @@ def parse_suite(data: Any, path: str | Path) -> Suite:
         path=path,
         name=name,
         tasks=tasks if tasks.startswith("plugin:") else str(folder / tasks),
-        gap=read.number("gap", above=0.0, below=1.0, hint=", for example 0.1 for 10 points"),
+        gap=read.number("gap", above=0.0, below=1.0, hint=", for example 0.1 for 10 percentage points"),
         models=models,
         repetitions=read.whole("repetitions", 1, at_least=1),
         metrics=_parse_metrics(data.get("metrics"), read),
@@ -278,7 +278,7 @@ def _is_finite(value: float) -> bool:
 
 
 _WHY = {
-    "gap": " It is the smallest difference in solved tasks that would matter to you: 0.1 means 10 points, such as "
+    "gap": " It is the smallest difference in solved tasks that would matter to you: 0.1 means 10 percentage points, such as "
            "70% against 80% solved. There is no default, and it should be chosen before you see results.",
 }
 

@@ -43,7 +43,7 @@ def register(subparsers: Any) -> None:
     )
     add = parser.add_argument
     add("--tasks", required=True, metavar="PATH",
-        help="v0.6.0: Your tasks: a folder of text files, or anything that `openbench run --dataset` takes.")
+        help="v0.6.0: Your tasks: a folder of text files, a JSONL file or a folder of JSONL files.")
     add("--models", nargs="+", required=True, metavar="[PROVIDER=]NAME",
         help="v0.6.0: Two or more models, or one with two --variant. A NAME alone uses --provider. Split at the "
              "first '='.")
@@ -53,7 +53,7 @@ def register(subparsers: Any) -> None:
              "max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model.")
     add("--provider", default=None, help="v0.6.0: Provider of the models that name none.")
     add("--gap", type=_gap, default=None,
-        help="v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. "
+        help="v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 percentage points. "
              "Needed, except with --dry-run; there is no default.")
     add("--metric", default=None,
         help="v0.6.0: The metric that says solved or not solved (default: checklist_solved when every task has a "
