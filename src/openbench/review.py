@@ -64,7 +64,7 @@ TASK_KIND = "checklist_review_task"
 KEY_KIND = "checklist_review_key"
 #: The two checklist metrics share one set of judge decisions. The first one present is read.
 JUDGE_METRICS = ("checklist_solved", "checklist")
-ANSWERS = {"yes": True, "no": False, "unsure": None}
+ANSWERS = {"yes": True, "y": True, "no": False, "n": False, "unsure": None, "u": None}
 MAX_NOTE_CHARS = 5_000
 
 TASKS_FILE = "tasks.jsonl"
@@ -168,7 +168,8 @@ class ReviewSet:
             "\n".join(
                 [
                     f"{total} answers to mark. {INSTRUCTIONS}",
-                    f"Answer 1 here is line 1 of your {_marks_name('NAME')} file, and so on.",
+                    "Mark them one at a time with 'openbench review mark', or fill in your file by hand. "
+                    f"Answer 1 here is line 1 of {_marks_name('NAME')}, and so on.",
                 ]
             )
         ]
@@ -195,20 +196,24 @@ class ReviewSet:
             )
         return "\n\n".join(blocks) + "\n"
 
-    def blank_sheet(self, reviewer_id: str) -> str:
-        """Return a marks file for one person with every mark left empty."""
-        return "".join(
-            _json_line(
-                {
-                    "schema_version": SCHEMA_VERSION,
-                    "task_id": task["task_id"],
-                    "reviewer_id": reviewer_id,
-                    "points": {point["id"]: "" for point in task["points"]},
-                    "note": "",
-                }
-            )
-            for task in self.tasks
-        )
+    def sheet(self, reviewer_id: str, marks: Mapping[str, Mapping[str, Any]] | None = None) -> str:
+        """Return a marks file for one person, blank but for ``{task_id: fields of the row}``."""
+        rows = []
+        for task in self.tasks:
+            row, old = blank_row(task, reviewer_id), (marks or {}).get(task["task_id"], {})
+            rows.append({**row, **old, "points": {**row["points"], **old.get("points", {})}})
+        return "".join(map(_json_line, rows))
+
+
+def blank_row(task: Mapping[str, Any], reviewer_id: str) -> dict[str, Any]:
+    """Return the line of a marks file for one answer, with every mark left empty."""
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "task_id": task["task_id"],
+        "reviewer_id": reviewer_id,
+        "points": {point["id"]: "" for point in task["points"]},
+        "note": "",
+    }
 
 
 def _visible(text: str) -> str:
@@ -650,16 +655,18 @@ def write_review(
     reviewers: Sequence[str],
     key_path: str | Path | None = None,
     overwrite: bool = False,
+    marks: Mapping[str, Mapping[str, Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Write the review folder and return the paths.
 
+    ``marks`` holds marks that are known already, as in :class:`openbench.marking.CarriedMarks`.
     ``overwrite`` replaces the files made here, but never a marks file that has marks in it, nor
     the tasks that such a file belongs to.
     """
     names = check_reviewers(reviewers)
     folder = validate_safe_output_path(output_dir)
     key_file = validate_safe_output_path(key_path) if key_path else folder / KEY_FILE
-    sheets = {folder / _marks_name(name): review.blank_sheet(name) for name in names}
+    sheets = {folder / _marks_name(name): review.sheet(name, (marks or {}).get(name)) for name in names}
     files = {folder / TASKS_FILE: review.tasks_jsonl(), folder / READING_FILE: review.reading_text(), **sheets}
     if key_file.resolve() in {path.resolve() for path in files}:
         raise ConfigurationError(f"The key needs a file of its own, not {key_file}")
@@ -670,12 +677,15 @@ def write_review(
     marked = [path for path in find_marks(folder) if _has_marks(path)]
     in_the_way = [str(path) for path in marked if path in sheets]
     if in_the_way:
-        raise ConfigurationError(f"Marks are never overwritten. Move these files first: {', '.join(in_the_way)}")
+        raise ConfigurationError(
+            f"Marks are never overwritten, and these files have some: {', '.join(in_the_way)}. Use another folder. "
+            "--marks-from takes over the marks that still fit."
+        )
     tasks_file = folder / TASKS_FILE
     if marked and tasks_file.exists() and tasks_file.read_bytes() != files[tasks_file].encode("utf-8"):
         raise ConfigurationError(
             f"{', '.join(str(path) for path in marked)} has marks for the tasks that are in {folder} now. "
-            "Use another folder for new tasks. To add a person for the same ones, use the same --seed, which is in the key."
+            "Use another folder for new tasks. --marks-from takes over the marks that still fit."
         )
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -701,13 +711,10 @@ def find_marks(folder: str | Path) -> list[Path]:
 # ---------------------------------------------------------------------------
 
 
-def load_task_points(path: str | Path) -> dict[str, tuple[str, ...]]:
-    """Read ``tasks.jsonl`` and return ``{task_id: point IDs}``, which is all that a check needs.
-
-    A person can check their own marks with it, without the key.
-    """
+def load_tasks(path: str | Path) -> list[dict[str, Any]]:
+    """Read ``tasks.jsonl``: the answers as people see them, in their order."""
     target = Path(path)
-    points: dict[str, tuple[str, ...]] = {}
+    tasks: dict[str, dict[str, Any]] = {}
     for number, line in enumerate(_read(target).split("\n"), start=1):
         if not line.strip():
             continue
@@ -715,18 +722,27 @@ def load_task_points(path: str | Path) -> dict[str, tuple[str, ...]]:
             row = json.loads(line)
             if row["kind"] != TASK_KIND or row["schema_version"] != SCHEMA_VERSION:
                 raise ValueError("not a checklist review task")
-            tid, ids = row["task_id"], tuple(point["id"] for point in row["points"])
-            if not isinstance(tid, str) or not ids or tid in points:
+            tid, ids = row["task_id"], [point["id"] for point in row["points"]]
+            texts = [tid, row["prompt"], row["answer"], *ids, *(point["text"] for point in row["points"])]
+            if not all(isinstance(text, str) for text in texts) or not ids or len(set(ids)) != len(ids) or tid in tasks:
                 raise ValueError("bad or repeated task_id")
         except (ValueError, KeyError, TypeError) as exc:
             raise ConfigurationError(
                 f"{target}, line {number}: not a task written by 'openbench review create'. "
                 "Marks go in the marks file; this file stays as it is."
             ) from exc
-        points[tid] = ids
-    if not points:
+        tasks[tid] = row
+    if not tasks:
         raise ConfigurationError(f"{target} holds no tasks")
-    return points
+    return list(tasks.values())
+
+
+def load_task_points(path: str | Path) -> dict[str, tuple[str, ...]]:
+    """Read ``tasks.jsonl`` and return ``{task_id: point IDs}``, which is all that a check needs.
+
+    A person can check their own marks with it, without the key.
+    """
+    return {task["task_id"]: tuple(point["id"] for point in task["points"]) for task in load_tasks(path)}
 
 
 def load_key(path: str | Path) -> dict[str, Any]:
@@ -1008,6 +1024,7 @@ def _parse_mark(
 
 #: How many rows the Markdown report shows. The JSON report has them all.
 MAX_ROWS = 10
+_TITLES = ("# People and the judge", "# What people marked")
 
 
 def _labels(key: Mapping[str, Any]) -> dict[str, str]:
@@ -1303,14 +1320,7 @@ def _report_warnings(
     ]
     if unfinished:
         out.append({"code": "unfinished_marks", "message": f"Not every answer is marked: {', '.join(unfinished)}."})
-    if key["judge"] is None:
-        out.append(
-            {
-                "code": "no_judge",
-                "message": "No judge marked these answers, so this report compares people with each other only.",
-            }
-        )
-    elif len(set(key["judge"]["judges"].values())) > 1:
+    if key["judge"] is not None and len(set(key["judge"]["judges"].values())) > 1:
         out.append(
             {"code": "different_judges", "message": "The models were marked by different judges. See 'judges' in the JSON."}
         )
@@ -1322,14 +1332,36 @@ def _report_warnings(
                 "message": f"{len(lines)} answer(s) name a model, provider or run in their text, so they weren't fully blind.",
             }
         )
+    uneven = (key.get("carried_over") or {}).get("uneven_tasks")
+    if uneven:
+        out.append(
+            {
+                "code": "uneven_marks_carried_over",
+                "message": f"For {uneven} task(s), marks from an earlier review covered only some of the models. Whoever "
+                "marked the rest could work out that those answers came from the same model, so they weren't fully blind.",
+            }
+        )
     if any(model["is_mock_provider"] for model in key["models"]):
         out.append({"code": "mock_provider", "message": "A mock model is included. Its results don't describe a real model."})
+    if corrected is None:
+        # The warnings about agreement are about how far to trust a judge, and there is none.
+        return out
     seen = set()
-    for warning in [*agreement["warnings"], *(corrected["warnings"] if corrected else [])]:
+    for warning in [*agreement["warnings"], *corrected["warnings"]]:
         if warning["message"] not in seen:
             seen.add(warning["message"])
             out.append(warning)
     return out
+
+
+def main_sentences(report: Mapping[str, Any]) -> list[str]:
+    """Return what the report comes to: the corrected rates, or how far people agree without a judge."""
+    if report["corrected_rates"]:
+        return list(report["corrected_rates"]["sentences"])
+    pair = report["judge_check"]["person_with_person"]
+    if pair["agreement"] is None:
+        return []
+    return [f"Two people gave the same mark {100 * pair['agreement']:.1f}% of the time ({pair['points']} checklist points)."]
 
 
 def _md(value: Any) -> str:
@@ -1346,7 +1378,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     sampling, agreement, corrected = report["sampling"], report["judge_check"], report["corrected_rates"]
     names = ", ".join(_md(label) for label in labels.values())
     lines = [
-        "# People and the judge" if corrected else "# What people marked",
+        _TITLES[0] if corrected else _TITLES[1],
         "",
         f"{names}. {sampling['tasks_picked']} of {sampling['tasks_available']} tasks were drawn at random, "
         f"with {report['answers_to_mark']} answers to mark. Marked by {', '.join(report['reviewers'])}.",
@@ -1371,15 +1403,11 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             lines += [f"- {_md(text)}" for text in agreement["must_pass"]["sentences"]]
         lines += ["", agreement["note"], ""]
     else:
-        pair = agreement["person_with_person"]
-        if pair["agreement"] is None:
-            lines += ["No point was marked by two people, so there is nothing to compare.", ""]
-        else:
-            lines += [
-                f"Two people gave the same mark {100 * pair['agreement']:.1f}% of the time "
-                f"({pair['points']} checklist points).",
-                "",
-            ]
+        lines += [
+            *(main_sentences(report) or ["Each point was marked by one person, so there is nothing to compare."]),
+            "No judge marked these answers.",
+            "",
+        ]
 
     differences = report["differences"]
     lines += ["## Points marked differently", ""]
@@ -1437,13 +1465,29 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _is_own_report(path: Path) -> bool:
+    try:
+        text = _read(path)
+        if path.suffix == ".md":
+            return text.startswith(tuple(f"{title}\n" for title in _TITLES))
+        return json.loads(text)["analysis"] == "checklist_review"
+    except (ConfigurationError, OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def write_report(report: Mapping[str, Any], output_dir: str | Path, *, overwrite: bool = False) -> list[str]:
-    """Write ``report.md`` and ``report.json`` and return their paths."""
+    """Write ``report.md`` and ``report.json`` and return their paths.
+
+    An earlier report of this function is replaced. Any other file needs ``overwrite``.
+    """
     folder = validate_safe_output_path(output_dir)
     markdown, data = (folder / name for name in REPORT_FILES)
-    existing = [str(path) for path in (markdown, data) if path.exists()]
-    if existing and not overwrite:
-        raise ConfigurationError(f"These files already exist: {', '.join(existing)}. Use --overwrite to replace them.")
+    foreign = [str(path) for path in (markdown, data) if path.exists() and not _is_own_report(path)]
+    if foreign and not overwrite:
+        raise ConfigurationError(
+            f"'openbench review report' didn't write {' and '.join(foreign)}. Choose another folder with --output, "
+            "or use --overwrite to replace what is there."
+        )
     folder.mkdir(parents=True, exist_ok=True)
     _write(markdown, render_markdown(report))
     _write(data, json.dumps(report, indent=2, ensure_ascii=False) + "\n")

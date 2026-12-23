@@ -159,7 +159,7 @@ def says_good(_text: str, point: str) -> str:
 
 def test_blind_file_has_only_what_people_need(two_runs: Path, tmp_path: Path, capsys) -> None:
     folder = tmp_path / "review"
-    assert create(two_runs, folder, "--tasks", "5", "--reviewers", "lc", "ab") == 0
+    assert create(two_runs, folder, "--sample", "5", "--reviewers", "lc", "ab") == 0
     assert sorted(path.name for path in folder.iterdir()) == [
         "marks-ab.jsonl", "marks-lc.jsonl", "tasks.jsonl", "tasks.key.json", "tasks.txt",
     ]
@@ -283,8 +283,8 @@ def test_number_of_tasks_follows_the_size_of_the_test(tmp_path: Path, capsys) ->
     for name, runs, extra, expected in (
         ("r1", RUNS, [], ["Drew 50 of 200 tasks at random: 100 answers", "With 200 tasks to draw from, 50 are advised"]),
         ("r2", RUNS[:1], [], ["Drew 100 of 210", "With 210 tasks to draw from, 100 are advised"]),
-        ("r3", RUNS[:1], ["--tasks", "30"], ["Drew 30 of 210", "You asked for 30. For 210 tasks, 100 are advised. With fewer"]),
-        ("r4", RUNS[:1], ["--tasks", "120"], ["Drew 120 of 210", "You asked for 120. For 210 tasks, 100 are advised."]),
+        ("r3", RUNS[:1], ["--sample", "30"], ["Drew 30 of 210", "You asked for 30. For 210 tasks, 100 are advised. With fewer"]),
+        ("r4", RUNS[:1], ["--sample", "120"], ["Drew 120 of 210", "You asked for 120. For 210 tasks, 100 are advised."]),
     ):
         assert create(tmp_path / "e", tmp_path / name, *extra, runs=runs) == 0
         out = capsys.readouterr().out
@@ -300,7 +300,7 @@ def test_no_claim_about_a_lead_below_20_marked_tasks(tmp_path: Path, capsys, tas
     store_run(tmp_path / "e", dataset, MODEL_A, "A", RUNS[0], {i: BAD if i % 8 else GOOD for i in everything})
     store_run(tmp_path / "e", dataset, MODEL_B, "B", RUNS[1], {i: GOOD if i % 8 else BAD for i in everything})
     folder = tmp_path / "r"
-    create(tmp_path / "e", folder, "--tasks", str(tasks), "--reviewers", "lc", "--seed", "0")
+    create(tmp_path / "e", folder, "--sample", str(tasks), "--reviewers", "lc", "--seed", "0")
     fill(folder, "lc", lambda text, point: says_good(text, point) if "Reply A" in text else "no")
     capsys.readouterr()
     assert main(["review", "report", str(folder), "--resamples", "1000"]) == 0
@@ -317,7 +317,7 @@ def test_no_claim_about_a_lead_below_20_marked_tasks(tmp_path: Path, capsys, tas
 
 def test_reading_copy_follows_the_sheet_line_by_line(two_runs: Path, tmp_path: Path) -> None:
     folder = tmp_path / "review"
-    create(two_runs, folder, "--tasks", "4", "--reviewers", "lc")
+    create(two_runs, folder, "--sample", "4", "--reviewers", "lc")
     text = (folder / "tasks.txt").read_text(encoding="utf-8")
     for number, row in enumerate(rows(folder / "marks-lc.jsonl"), start=1):
         assert f"ANSWER {number} of 8    task_id {row['task_id']}" in text
@@ -438,7 +438,7 @@ def test_different_pass_marks_are_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
-        (["--tasks", "0"], "at least 1"),
+        (["--sample", "0"], "at least 1"),
         (["--reviewers", "lc@example.com"], "email"),
         (["--reviewers", "lc", "LC"], "twice"),
         (["--reviewers", "../lc"], "letters, digits"),
@@ -544,7 +544,7 @@ def test_good_lines(tmp_path: Path) -> None:
         (line(task_id="DROP"), "unknown_task_id", "None"),
         (line(points="yes"), "invalid_points", "refund"),
         (line(points={"Refund": "yes"}), "unknown_point", "Its points: refund, time"),
-        (line(points={"refund": "y"}), "invalid_mark", "'y'"),
+        (line(points={"refund": "yep"}), "invalid_mark", "'yep'"),
         (line(points={"refund": True}), "invalid_mark", "True"),
         (line(points={"refund": ["yes"]}), "invalid_mark", "yes"),
         (line(note=3), "invalid_note", "text"),
@@ -614,7 +614,7 @@ def test_files_saved_by_windows_editors(tmp_path: Path) -> None:
 
 def test_a_person_can_check_without_the_key(two_runs: Path, tmp_path: Path, capsys) -> None:
     folder = tmp_path / "review"
-    create(two_runs, folder, "--tasks", "3", "--reviewers", "lc")
+    create(two_runs, folder, "--sample", "3", "--reviewers", "lc")
     (folder / "tasks.key.json").unlink()
     capsys.readouterr()
     assert main(["review", "validate", str(folder)]) == 0
@@ -639,7 +639,7 @@ def test_validate_says_what_is_missing(two_runs: Path, tmp_path: Path, capsys) -
     assert main(["review", "validate", str(tmp_path)]) == 1
     assert "--marks" in capsys.readouterr().err
     folder = tmp_path / "review"
-    create(two_runs, folder, "--tasks", "2", "--reviewers", "lc")
+    create(two_runs, folder, "--sample", "2", "--reviewers", "lc")
     lines = (folder / "tasks.jsonl").read_text(encoding="utf-8").split("\n")
     lines[1] = lines[1].replace('"kind"', '"kin"')
     (folder / "tasks.jsonl").write_text("\n".join(lines), encoding="utf-8")
@@ -653,7 +653,7 @@ def test_validate_says_what_is_missing(two_runs: Path, tmp_path: Path, capsys) -
 
 def test_create_two_people_validate_report(two_runs: Path, tmp_path: Path, capsys) -> None:
     folder = tmp_path / "review"
-    assert create(two_runs, folder, "--tasks", "8", "--reviewers", "lc", "ab") == 0
+    assert create(two_runs, folder, "--sample", "8", "--reviewers", "lc", "ab") == 0
     fill(folder, "lc", says_good)
     # ab is stricter with model A about one point.
     fill(folder, "ab", lambda text, point: "no" if point == "time" and "Reply A" in text else says_good(text, point))
@@ -681,8 +681,14 @@ def test_create_two_people_validate_report(two_runs: Path, tmp_path: Path, capsy
     assert "Gives the time as 5 to 7 working days" in markdown and "(must-pass)" in markdown
     assert "lc | 16 of 16" in markdown
 
+    # Its own report is replaced, as more marks come in. Nobody else's file is.
+    assert main(["review", "report", str(folder), "--resamples", "1000"]) == 0
+    (folder / "report.md").write_text("# My own notes\n", encoding="utf-8")
+    capsys.readouterr()
     assert main(["review", "report", str(folder)]) == 1
-    assert "--overwrite" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "--overwrite" in error and "report.md" in error and "report.json" not in error
+    assert (folder / "report.md").read_text(encoding="utf-8") == "# My own notes\n"
     assert main(["review", "report", str(folder), "--output", str(tmp_path / "out"), "--resamples", "1000"]) == 0
 
 
@@ -743,11 +749,12 @@ def test_without_a_judge_people_are_compared_with_each_other(tmp_path: Path, cap
     capsys.readouterr()
     assert main(["review", "report", str(folder), "--resamples", "1000"]) == 0
     captured = capsys.readouterr()
-    assert "compares people with each other only" in captured.err
+    assert captured.err == ""
+    assert captured.out.startswith("ab: 8 of 8 answers marked\nlc: 8 of 8 answers marked\nTwo people gave the same mark 66.7%")
     markdown = (folder / "report.md").read_text(encoding="utf-8")
     assert "Two people gave the same mark 66.7% of the time (24 checklist points)." in markdown
     assert f"| {MODEL_A} | 4 | 50.0% |" in markdown
-    assert "judge" not in markdown.split("## Warnings")[0].lower()
+    assert "No judge marked these answers." in markdown and "## Warnings" not in markdown
     assert json.loads((folder / "report.json").read_text(encoding="utf-8"))["corrected_rates"] is None
 
 
@@ -766,7 +773,7 @@ def test_report_refuses_bad_or_missing_marks(two_runs: Path, tmp_path: Path, cap
 
 def test_report_says_when_the_tasks_file_was_changed(two_runs: Path, tmp_path: Path, capsys) -> None:
     folder = tmp_path / "review"
-    create(two_runs, folder, "--tasks", "2", "--reviewers", "lc")
+    create(two_runs, folder, "--sample", "2", "--reviewers", "lc")
     fill(folder, "lc", says_good)
     text = (folder / "tasks.jsonl").read_text(encoding="utf-8")
     (folder / "tasks.jsonl").write_text(text.replace("we return it", "we keep it"), encoding="utf-8")

@@ -11,6 +11,8 @@ To compare models just once, [`openbench pick`](pick.md) does the same without a
 
 ## Write the file
 
+`openbench init` writes a suite file and three example tasks that run right away. Change them, or write your own.
+
 Put the suite file next to your tasks:
 
 ```text

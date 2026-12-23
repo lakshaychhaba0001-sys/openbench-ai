@@ -430,7 +430,7 @@ def test_answers_can_be_stored_without_a_judge_and_marked_by_people(work, capsys
 
     out = capsys.readouterr().out
     assert "Stored without marks" in out
-    assert main(["review", "create", "--runs", first.run_id, "--output", "review", "--tasks", "3"]) == 0
+    assert main(["review", "create", "--runs", first.run_id, "--output", "review", "--sample", "3"]) == 0
     assert "Drew 3 of 3 tasks" in capsys.readouterr().out
 
 
@@ -450,7 +450,7 @@ def test_a_judge_is_checked_on_answers_that_openbench_did_not_make(work, judge, 
     assert scores == {"good": 0.8, "bad": 0.133333}
 
     ids = [runs["good"].run_id, runs["bad"].run_id]
-    assert main(["review", "create", "--runs", *ids, "--output", "review", "--reviewers", "ana", "--tasks", "12"]) == 0
+    assert main(["review", "create", "--runs", *ids, "--output", "review", "--reviewers", "ana", "--sample", "12"]) == 0
     tasks = [json.loads(line) for line in (work / "review/tasks.jsonl").read_text(encoding="utf-8").splitlines()]
     marks = [
         {"schema_version": "0.6.0", "task_id": task["task_id"], "reviewer_id": "ana",
