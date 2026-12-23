@@ -36,7 +36,8 @@ from openbench.people_verdict import (
 )
 from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
-from openbench.spend import NOT_MEASURED, arm_spend
+from openbench.reuse import AnswerDays, answer_days
+from openbench.spend import NOT_MEASURED, arm_spend, stored_rates
 from openbench.stats import BINARY_EXACT_MAX_N
 from openbench.verdict import (
     BETTER,
@@ -53,6 +54,7 @@ from openbench.verdict import (
 if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager
     from openbench.paired import ComparisonArm
+    from openbench.performance import PricingConfig
 
 FORMATS = ("markdown", "json", "html")
 #: How many tasks "Where the models differed" shows.
@@ -90,6 +92,7 @@ def verdict_report(
     analysis_seed: int = 0,
     review: str | Path | None = None,
     people: str | Path | None = None,
+    prices: Mapping[str, PricingConfig] | None = None,
 ) -> dict[str, Any]:
     """Return the verdict on stored runs with everything the report shows.
 
@@ -100,6 +103,9 @@ def verdict_report(
 
     ``people`` is the JSON report of people's marks too, but here their marks alone decide, and
     a judge's marks aren't used. It can't be combined with ``review``.
+
+    ``prices``, by arm ID, take the place of the prices stored with the runs. They make runs from
+    different days comparable, and they can be added when the runs had none.
     """
     by_hand: dict[str, Any] | None = None
     if people is not None:
@@ -120,7 +126,11 @@ def verdict_report(
     # Read first: a wrong file is told before the tests, which can take a while.
     checked = _load_review(review, metric, [a.arm_id for a in arms], judges) if review is not None else None
     tasks = sorted(set.intersection(*({t for t, v in o.items() if v is not None} for o in outcomes.values())))
-    spend = {a.arm_id: arm_spend(a, manager, metric=metric, task_ids=set(tasks) or None) for a in arms}
+    prices = prices or {}
+    spend = {
+        a.arm_id: arm_spend(a, manager, metric=metric, task_ids=set(tasks) or None, pricing=prices.get(a.arm_id))
+        for a in arms
+    }
     costs: dict[str, CostView] = {
         arm_id: (row["cost_per_task"], row["currency"])
         for arm_id, row in spend.items()
@@ -150,11 +160,23 @@ def verdict_report(
     commands = _commands_for_gaps(payload, arms, manager) if manager is not None and not by_hand else []
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
+    added: dict[str, Any] = {}
+    # Answers that someone pasted in or imported have no price and no day.
+    asked = [a for a in order if manager is not None and requested_by_openbench(by_id[a])]
+    repriced = [a for a in asked if a in prices and _is_new_price(by_id[a], manager, prices[a])]
+    if repriced:
+        parameters["prices"] = {a: prices[a].to_dict() for a in repriced}
+        added["repriced"] = repriced
+    days = {a: answer_days(by_id[a].run_records) for a in asked}
+    if any(d.undated for d in days.values()) or len({day for d in days.values() for day in d.days}) > 1:
+        added["answered_on"] = [{"arm_id": a, "days": list(d.days), "undated": d.undated} for a, d in days.items()]
+        payload["warnings"].append(_days_warning(days, _names(payload)))
     return {
         **payload,
         **({"user_notes": notes} if notes else {}),
         **({"commands_for_gaps": commands} if commands else {}),
         **({"people": by_hand} if by_hand else {}),
+        **added,
         "runs": [
             {
                 **by_id[a].summary(), "source_paths": _without_folders(by_id[a]),
@@ -224,6 +246,30 @@ def _commands_for_gaps(
                 if command:
                     found.append({"arm_id": arm.arm_id, "gets": gets, "command": command})
     return found
+
+
+def requested_by_openbench(arm: ComparisonArm) -> bool:
+    """Whether OpenBench asked for some of these answers itself, instead of reading them from a file."""
+    return any(record.get("execution_origin") == "provider_executed" for record in arm.run_records)
+
+
+def _is_new_price(arm: ComparisonArm, manager: ExperimentManager | None, pricing: PricingConfig) -> bool:
+    """Whether some run of this arm was stored with other prices, or with none."""
+    if manager is None:
+        return False
+    now = stored_rates({"estimated_cost": pricing.to_dict()}, None)
+    return any(
+        stored_rates(manager.load_performance(str(r["run_id"])), r.get("execution_configuration")) != now
+        for r in arm.run_records
+    )
+
+
+def _days_warning(days: Mapping[str, AnswerDays], names: Mapping[str, str]) -> dict[str, str]:
+    given = ", ".join(f"{names[a]} on {d}" for a, d in days.items())
+    return _warning(
+        "answers_from_different_days",
+        f"Not all answers are from the same day: {given}. A hosted model can change behind the same name.",
+    )
 
 
 def _spend_warnings(
@@ -708,6 +754,11 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
              for s in p["spend"] if s["judge_cost"] is not None]
     if judge:
         notes.append(f"The judge cost {', '.join(judge)}. That comes on top of the costs above.")
+    if p.get("repriced"):
+        notes.append(
+            f"The cost of {', '.join(names[a] for a in p['repriced'])} uses the prices given for this report, not "
+            "those stored with the run."
+        )
     notes.append("Costs come from the prices you gave, not from an invoice. Typical time is the median per answer.")
     return [("list", notes)]
 

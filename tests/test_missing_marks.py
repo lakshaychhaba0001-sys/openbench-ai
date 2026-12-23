@@ -20,6 +20,7 @@ from openbench.execution import ExecutionConfig
 from openbench.metrics.checklist_judge import ChecklistMetric
 from openbench.missing_marks import answers_without_mark
 from openbench.performance import PricingConfig
+from openbench.reuse import answer_days
 from openbench.shell import command_line
 from openbench.spend_guard import SpendGuard
 
@@ -446,7 +447,7 @@ def test_pick_prints_the_command_too(fakes, capsys) -> None:
     fakes.wrong = {f"t{i:02}" for i in range(15)}
     fakes.trouble = dict.fromkeys(fakes.wrong, "No idea, sorry.")
     pick = ["pick", "--tasks", "tasks.jsonl", "--models", "fake_model=strong", "fake_model=weak", "--judge-model",
-            "fake_judge=judge-x", "--gap", "0.1"]
+            "fake_judge=judge-x", "--gap", "0.1", "--format", "markdown"]
     main(pick)
     page = capsys.readouterr().out
     commands = [line for line in page.splitlines() if line.startswith("openbench runs resume")]
@@ -589,6 +590,7 @@ def test_a_stop_while_another_judge_marks(fakes, capsys, times, repetitions) -> 
     marked = 4 - times  # with a second Ctrl+C, the third reply is lost
     new = err.split(" answers are marked and stored in ")[1].split(".")[0]
     assert new != run and f"Stopped. {marked} of {5 * repetitions} answers" in err
+    assert "partial" in {r.status for r in ExperimentManager("experiments").list_runs()}
     assert f"To go on without paying for them again: openbench runs resume {new} --missing-marks\n" in err
     assert len(fakes.judged) == 3
     assert _again(new) == 0
@@ -596,6 +598,10 @@ def test_a_stop_while_another_judge_marks(fakes, capsys, times, repetitions) -> 
     manager = ExperimentManager("experiments")
     stored = [r for r in manager.list_runs() if new in (r.run_id, r.repeat_group_id)]
     assert len(stored) == repetitions
+    assert {r.status for r in stored} == {"completed"}
+    days = answer_days([r.to_dict() for r in stored])  # when the model answered, not when it was marked
+    assert days == answer_days([r.to_dict() for r in manager.list_runs() if run in (r.run_id, r.repeat_group_id)])
+    assert days.days and not days.undated
     limits = [manager.load_performance(r.run_id)["cost_limit"] for r in stored]
     lost = max(limit["counted_at_most"] for limit in limits)
     assert (lost > 0) == (times == 2)
