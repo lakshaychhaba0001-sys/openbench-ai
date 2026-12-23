@@ -199,7 +199,7 @@ def _judges_to_come(
     """Who will mark the answers, and where they go. Raises if ``--max-cost`` couldn't be kept."""
     from openbench.answer_import import judge_calls
     from openbench.evaluator import ModelResponseSet, ResponseItem
-    from openbench.judging import JudgeOptionError, judge_metrics
+    from openbench.judging import JudgeOptionError, judge_key_notes, judge_metrics
 
     if args.max_cost is not None:
         if not (math.isfinite(args.max_cost) and args.max_cost >= 0):
@@ -217,6 +217,7 @@ def _judges_to_come(
         cost = "" if plan.pricing or local else " The cost isn't known, because no prices were given (--pricing-file)."
         lines.append(f"At the end, {plan.judge}{where} gets the tasks and the answers to mark them: up to {plan.calls} "
                      f"call(s).{cost}")
+    lines += [f"Note: {note}" for note in judge_key_notes(evaluator.config)]
     return [*lines, ""] if lines else []
 
 

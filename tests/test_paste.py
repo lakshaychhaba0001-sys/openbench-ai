@@ -501,8 +501,10 @@ def test_who_marks_and_the_cost_are_said_before_the_first_task(checklist_tasks, 
     hosted = before("https://judge.example/v1")
     assert "judge-x at https://judge.example/v1 gets the tasks and the answers to mark them: up to 3 call(s)" in hosted
     assert "The cost isn't known, because no prices were given" in hosted
+    assert "Note: " in hosted and "--judge-api-key-env" in hosted  # no key goes to an address nobody named one for
     local = before("http://localhost:9/v1")
-    assert "judge-x at http://localhost:9/v1 (this computer) gets the tasks" in local and "cost" not in local
+    assert "judge-x at http://localhost:9/v1 (this computer) gets the tasks" in local
+    assert "cost" not in local and "Note: " not in local
 
 
 def test_a_cost_limit_for_the_judge(checklist_tasks, paste, monkeypatch) -> None:
