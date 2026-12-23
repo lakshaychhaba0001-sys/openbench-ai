@@ -27,7 +27,14 @@ from urllib.parse import urlparse
 from openbench.evaluator import EvaluationConfig, Evaluator
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig
-from openbench.judging import CHECKLIST_METRICS, CostCeiling, judge_cost, judge_plans
+from openbench.judging import (
+    CHECKLIST_METRICS,
+    CostCeiling,
+    judge_cost,
+    judge_plans,
+    no_key_note,
+    takes_key_variable,
+)
 from openbench.lineage import validate_variant, variant_label
 from openbench.performance import PricingConfig, format_cost_amount
 from openbench.reuse import AnswerDays, StoredAnswers, StoredRuns, days_of
@@ -46,6 +53,7 @@ if TYPE_CHECKING:
 #: Providers that refuse to send a request without an API key.
 _KEY_NEEDED = ("anthropic", "gemini")
 _KEY_NEEDED_HOSTS = ("api.openai.com",)
+_NO_KEY = " No key was sent, because none is named for this address. Name its variable with {option}."
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
@@ -559,13 +567,22 @@ def _where(provider: BaseModelAdapter) -> str:
     return f"{endpoint} (this computer)" if local else str(endpoint)
 
 
+def _key_option(who: str) -> str:
+    option = "--judge-api-key-env" if who.endswith(" (judge)") else "--api-key-env"
+    return f"{option}, or with api_key_env in a test file"
+
+
 def _key_notes(services: Sequence[tuple[str, BaseModelAdapter, str]]) -> tuple[list[str], list[str]]:
     """Return what is certain to fail without an API key, and what may fail."""
     missing, warnings = [], []
     for who, provider, _ in services:
         variable = getattr(provider, "_api_key_env", None)
         endpoint = getattr(provider, "endpoint", None)
-        if not variable or os.environ.get(variable, "").strip():
+        if not variable:
+            note = no_key_note(who, provider.provider_name, endpoint, option=_key_option(who))
+            warnings += [note] if note else []
+            continue
+        if os.environ.get(variable, "").strip():
             continue
         host = urlparse(str(endpoint)).hostname if endpoint else None
         if provider.provider_name in _KEY_NEEDED or host in _KEY_NEEDED_HOSTS:
@@ -701,7 +718,11 @@ def run_pick(
         if guard is not None and guard.stopped:
             problems.append(guard.message())
         elif run.key_refused:
-            problems.append(f"Stopped, because the API key for {run.label} wasn't accepted.")
+            variable = getattr(step.model.provider, "_api_key_env", None)
+            problems.append(
+                f"Stopped, because the API key for {run.label} wasn't accepted." if variable else
+                f"Stopped, because {run.label} asks for an API key.{_NO_KEY.format(option=_key_option(run.label))}"
+            )
         elif failure is not None:
             problems.append(f"Stopped at {run.label}: {failure}")
     if not_asked:
@@ -761,12 +782,12 @@ def refused_keys(plan: PickPlan) -> list[str]:
     for who, provider in services:
         variable = getattr(provider, "_api_key_env", None)
         account = (provider.provider_name, getattr(provider, "endpoint", None), variable)
-        if not variable or account in seen:
+        if not takes_key_variable(provider.provider_name) or account in seen:
             continue
         seen.add(account)
         health = provider.check_connection()
         if not health.available and "was rejected (HTTP 401)" in health.message:
-            found.append(f"{who}: {health.message}")
+            found.append(f"{who}: {health.message}" + ("" if variable else _NO_KEY.format(option=_key_option(who))))
     return found
 
 

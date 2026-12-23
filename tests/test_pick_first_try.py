@@ -20,6 +20,7 @@ from openbench.adapters.openai_compatible import (
 from openbench.cli import build_parser, main
 from openbench.dataset import DatasetRecord
 
+ELSEWHERE = "https://api.example.com/v1"
 KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY")
 
 
@@ -95,6 +96,10 @@ def pick(*words: str, models=("a", "b"), provider: str = "openai_compatible") ->
                  "--provider", provider, *words])
 
 
+def at(service: str) -> tuple[str, ...]:
+    return "--endpoint", service, "--api-key-env", "OPENAI_API_KEY"
+
+
 def asked() -> list[str]:
     return [model for kind, model in _Service.seen if kind == "POST"]
 
@@ -104,7 +109,7 @@ def asked() -> list[str]:
 
 def test_a_wrong_key_is_told_before_any_task_is_sent(service, capsys, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "wrong")
-    assert pick("--endpoint", service) == 2
+    assert pick(*at(service)) == 2
     err = capsys.readouterr().err
     assert "Error: openai_compatible/a: Request to" in err and "was rejected (HTTP 401): Incorrect API key" in err
     assert "OPENAI_API_KEY" in err and "No task was sent." in err
@@ -114,14 +119,14 @@ def test_a_wrong_key_is_told_before_any_task_is_sent(service, capsys, monkeypatc
 
 def test_a_right_key_changes_nothing(service, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "right")
-    assert pick("--endpoint", service) == 0
+    assert pick(*at(service)) == 0
     assert asked() == ["a"] * 6 + ["b"] * 6
 
 
 def test_a_key_that_shows_as_wrong_only_later_is_tried_once(service, capsys, monkeypatch):
     monkeypatch.setattr(_Service, "lists_need_key", False)
     monkeypatch.setenv("OPENAI_API_KEY", "wrong")
-    assert pick("--endpoint", service) == 1
+    assert pick(*at(service)) == 1
     err = capsys.readouterr().err
     assert "Stopped, because the API key for openai_compatible/a wasn't accepted. Not asked: openai_compatible/b." in err
     assert "Not complete: openai_compatible/a (0 of 6 answered)" in err
@@ -131,7 +136,7 @@ def test_a_key_that_shows_as_wrong_only_later_is_tried_once(service, capsys, mon
 def test_a_refusal_in_the_middle_stops_there(service, capsys, monkeypatch):
     monkeypatch.setattr(_Service, "refuses", ("b",))
     monkeypatch.setenv("OPENAI_API_KEY", "right")
-    assert pick("--endpoint", service, "--max-cost", "5", "--pricing-file", prices(), models=("a", "b", "c")) == 1
+    assert pick(*at(service), "--max-cost", "5", "--pricing-file", prices(), models=("a", "b", "c")) == 1
     assert asked() == ["a"] * 6 + ["b"]
     assert "the API key for openai_compatible/b wasn't accepted. Not asked: openai_compatible/c." in capsys.readouterr().err
 
@@ -157,11 +162,83 @@ def models_of(*words: str) -> list[tuple[str, str, str]]:
 def test_openai_means_openai():
     assert models_of("openai=x", "openai_compatible=y") == [
         ("openai_compatible/x", "https://api.openai.com/v1", "OPENAI_API_KEY"),
-        ("openai_compatible/y", DEFAULT_OPENAI_COMPATIBLE_ENDPOINT, "OPENAI_API_KEY"),
+        ("openai_compatible/y", DEFAULT_OPENAI_COMPATIBLE_ENDPOINT, None),  # that key is for OpenAI
     ]
     assert [m[1] for m in models_of("openai=x", "openai=y", "--endpoint", "https://api.example.com/v1")] == [
         "https://api.example.com/v1"
     ] * 2
+
+
+def test_one_key_never_goes_to_two_places(capsys, monkeypatch):
+    monkeypatch.setenv("MY_KEY", "k")
+    assert pick("--api-key-env", "MY_KEY", models=("openai=x", "openai_compatible=y")) == 2
+    err = capsys.readouterr().err
+    assert "--api-key-env names one key, and these models are not all in one place" in err
+    assert "with an api_key_env for each" in err
+    # In one place, one key is right.
+    assert {m[1:] for m in models_of("openai=x", "openai=y", "--api-key-env", "MY_KEY")} == {
+        ("https://api.openai.com/v1", "MY_KEY")
+    }
+    assert {m[1:] for m in models_of("openai=x", "openai_compatible=y", "--endpoint", ELSEWHERE,
+                                     "--api-key-env", "MY_KEY")} == {(ELSEWHERE, "MY_KEY")}
+
+
+def keys_of(*words: str) -> tuple[set[str | None], str | None]:
+    """The key variables of the models and of the judge."""
+    from openbench.cache import ResponseCache
+    from openbench.commands.pick import _plan
+    from openbench.evaluator import Evaluator
+    from openbench.experiments import ExperimentManager
+    from openbench.pick import _judge_adapters
+
+    args = build_parser().parse_args(["pick", "--tasks", "tasks", *words])
+    plan = _plan(args, ExperimentManager(), ResponseCache(enabled=False))
+    [judge] = _judge_adapters(Evaluator(config=plan.evaluation)).values()
+    return {m.model.provider._api_key_env for m in plan.models}, judge._api_key_env
+
+
+@pytest.mark.parametrize(("words", "models", "judge"), [
+    # OpenAI's key goes to OpenAI, whoever is there.
+    (["--models", "openai=x", "openai=y", "--judge-model", "j"], "OPENAI_API_KEY", None),
+    (["--models", "openai=x", "openai=y", "--judge-model", "openai=j"], "OPENAI_API_KEY", "OPENAI_API_KEY"),
+    (["--models", "openai_compatible=x", "openai_compatible=y", "--judge-model", "openai=j"], None, "OPENAI_API_KEY"),
+    (["--models", "openai=x", "openai=y", "--judge-model", "j", "--judge-endpoint", ELSEWHERE], "OPENAI_API_KEY", None),
+    # A key named for one of them stays there, unless both are in one place.
+    (["--models", "openai=x", "openai=y", "--api-key-env", "MINE", "--judge-model", "j"], "MINE", None),
+    (["--models", "openai=x", "openai=y", "--api-key-env", "MINE", "--judge-model", "openai=j"], "MINE", "MINE"),
+    (["--models", "openai=x", "openai=y", "--endpoint", ELSEWHERE, "--api-key-env", "MINE", "--judge-model", "j",
+      "--judge-endpoint", ELSEWHERE + "/v2"], "MINE", "MINE"),
+    (["--models", "openai=x", "openai=y", "--endpoint", ELSEWHERE, "--judge-model", "openai=j",
+      "--judge-api-key-env", "HERS"], None, "HERS"),
+])
+def test_each_key_goes_only_where_it_belongs(words, models, judge, monkeypatch):
+    checklists()
+    assert keys_of(*words) == ({models}, judge)
+
+
+def test_the_plan_says_who_gets_no_key(capsys):
+    checklists()
+    words = ("--endpoint", ELSEWHERE, "--judge-model", "j", "--judge-endpoint", ELSEWHERE, "--dry-run")
+    assert pick(*words) == 0
+    out = capsys.readouterr().out
+    assert ("Note: openai_compatible/a at api.example.com gets no API key. If it needs one, name its variable with "
+            "--api-key-env, or with api_key_env in a test file.") in out
+    assert "Note: openai_compatible/j (judge) at api.example.com gets no API key." in out and "--judge-api-key-env" in out
+    assert pick(*words, "--api-key-env", "MINE") == 0
+    assert "gets no API key. If" not in capsys.readouterr().out
+    assert pick("--dry-run", "--judge-model", "j") == 0  # on this computer, no key is needed
+    assert "gets no API key" not in capsys.readouterr().out
+
+
+def test_a_service_that_asks_for_a_key_and_got_none(service, capsys, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "right")  # but nobody said that it is for this address
+    assert pick("--endpoint", service) == 2
+    err = capsys.readouterr().err
+    assert "No key was sent, because none is named for this address. Name its variable with --api-key-env" in err
+    monkeypatch.setattr(_Service, "lists_need_key", False)
+    assert pick("--endpoint", service) == 1
+    assert "Stopped, because openai_compatible/a asks for an API key. No key was sent" in capsys.readouterr().err
+    assert asked() == ["a"]
 
 
 def test_openai_without_a_key_stops_before_anything_is_sent(capsys):
@@ -221,7 +298,7 @@ def hosted(monkeypatch):
 def test_an_unknown_cost_is_asked_about_at_a_terminal(typed, goes_on, service, hosted, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", Terminal(typed))
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
-    assert pick("--endpoint", service) == (0 if goes_on else 2)
+    assert pick(*at(service)) == (0 if goes_on else 2)
     err = capsys.readouterr().err
     assert "There is no price for openai_compatible/a, openai_compatible/b, so nobody can say what this will cost." in err
     assert "Go on? (y/n)" in err
@@ -234,7 +311,7 @@ def test_no_question_when_there_is_nothing_to_ask(words, service, hosted, monkey
     prices()
     monkeypatch.setattr(sys, "stdin", Terminal("n\n"))
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
-    assert pick("--endpoint", service, *words) == 0
+    assert pick(*at(service), *words) == 0
     assert "Go on?" not in capsys.readouterr().err
 
 
@@ -242,10 +319,10 @@ def test_no_question_in_a_script_or_for_a_model_on_this_computer(service, monkey
     monkeypatch.setenv("OPENAI_API_KEY", "right")
     monkeypatch.setattr(sys, "stdin", Terminal("n\n"))
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
-    assert pick("--endpoint", service) == 0  # on this computer
+    assert pick(*at(service)) == 0  # on this computer
     monkeypatch.setattr("openbench.pick._LOCAL_HOSTS", ())
     monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))  # not a terminal
-    assert pick("--endpoint", service, "--fresh") == 0
+    assert pick(*at(service), "--fresh") == 0
     assert "Go on?" not in capsys.readouterr().err
 
 
@@ -260,7 +337,7 @@ def checklists() -> None:
 def test_a_judge_that_fails_isnt_blamed_on_the_model(service, capsys, monkeypatch):
     checklists()
     monkeypatch.setenv("OPENAI_API_KEY", "right")
-    assert pick("--endpoint", service, "--judge-model", "judge", "--judge-endpoint", service) == 1
+    assert pick(*at(service), "--judge-model", "judge", "--judge-endpoint", service) == 1
     err = capsys.readouterr().err  # this judge only ever says "Paris"
     assert "Not complete: openai_compatible/a (6 of 6 answered, 0 marked)" in err
 
