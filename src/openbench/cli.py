@@ -63,6 +63,7 @@ from openbench.experiments import (
     ResumeSettingsError,
 )
 from openbench.history import ResultHistoryStore
+from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
     CHECKLIST_METRICS,
@@ -93,7 +94,8 @@ from openbench.performance import (
 )
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.security import sanitize_error_message
-from openbench.spend_guard import PAST_MAX_TOKENS
+from openbench.shell import command_line
+from openbench.spend_guard import PAST_MAX_TOKENS, SpendGuard
 
 
 def _slugify(value: str) -> str:
@@ -847,6 +849,8 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench runs resume run_<id>",
             "openbench runs resume run_<id> --experiments-dir experiments",
             "openbench runs resume run_<id> --api-key-env MY_PROVIDER_KEY",
+            "openbench runs resume run_<id> --missing-marks",
+            "openbench runs resume run_<id> --judge-model PROVIDER=NAME",
         ),
     )
     runs_resume_p.add_argument("run_id", type=str, help="Run ID (run_...) or repeat group ID (grp_...) to resume.")
@@ -880,6 +884,25 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it "
         "was started with, if any).",
+    )
+    runs_resume_p.add_argument(
+        "--missing-marks",
+        action="store_true",
+        help="v0.6.0: ask the run's judge again, but only about answers without a mark. The model isn't asked, and "
+        "marks that are there stay. Also works for imported and pasted answers.",
+    )
+    runs_resume_p.add_argument(
+        "--judge-model",
+        default=None,
+        metavar="NAME",
+        help="v0.6.0: let another judge (NAME or PROVIDER=NAME) mark all answers of the run, and store that as a new "
+        "run. The model isn't asked, and the first run stays. With --max-cost, the limit is for this judge.",
+    )
+    runs_resume_p.add_argument(
+        "--judge-endpoint", default=None, help="v0.6.0: with --judge-model, the endpoint of that judge."
+    )
+    runs_resume_p.add_argument(
+        "--pricing-file", default=None, help="v0.6.0: with --judge-model, read that judge's token prices from this JSON file."
     )
 
     runs_compare_p = runs_subparsers.add_parser(
@@ -2803,19 +2826,22 @@ def _handle_run(args: argparse.Namespace) -> int:
             if reason:
                 print(f"  {rec.failed_items} item(s) failed. First error: {reason}", file=sys.stderr)
 
-    group = manager.execute_repeated(
-        dataset=dataset,
-        provider=provider,
-        repetitions=repeat_count,
-        generation_base_seed=base_seed,
-        evaluation_config=eval_cfg,
-        execution_config=exec_cfg,
-        cache=cache,
-        experiment_id=getattr(args, "experiment_id", None),
-        parent_experiment_id=getattr(args, "parent_experiment_id", None),
-        on_repetition=_report,
-        variant=variant,
-    )
+    guard = SpendGuard(max_cost, exec_cfg.pricing.currency) if exec_cfg.pricing is not None else None
+    with finish_on_ctrl_c() as stop:
+        group = manager.execute_repeated(
+            dataset=dataset,
+            provider=provider,
+            repetitions=repeat_count,
+            generation_base_seed=base_seed,
+            evaluation_config=eval_cfg,
+            execution_config=exec_cfg,
+            cache=cache,
+            experiment_id=getattr(args, "experiment_id", None),
+            parent_experiment_id=getattr(args, "parent_experiment_id", None),
+            on_repetition=_report,
+            spend_guard=guard,
+            variant=variant,
+        )
     run_records = group.records
     eval_results = group.evaluations
     if group.repeat_group_id:
@@ -2841,8 +2867,32 @@ def _handle_run(args: argparse.Namespace) -> int:
         ReportGenerator.save_json(last_eval, out_dir / f"{slug}.json")
         ReportGenerator.save_markdown(last_eval, out_dir / f"{slug}.md")
 
+    if guard is not None and not guard.stopped:
+        judges = [plan.judge for plan in ceiling.judges if plan.calls and not guard.covers(plan.pricing)]
+        print(guard.cost_line(without=list(dict.fromkeys(f"the judge {judge}" for judge in judges))), file=sys.stderr)
+    if stop.requested and _print_interrupted(run_records, repeat_count, group.repeat_group_id, exp_dir):
+        return EXIT_CODE
     _print_cost_limit(run_records, group.performance_reports, group.repeat_group_id)
     return 0 if all(r.status == "completed" for r in run_records) else 1
+
+
+def _print_interrupted(
+    records: Sequence[Any], repetitions: int, group_id: str | None, experiments_dir: str | None = None
+) -> bool:
+    """After Ctrl+C, say on standard error what is stored and how to go on. ``False`` if nothing is missing."""
+    if len(records) == repetitions and all(record.status == "completed" for record in records):
+        return False
+    identifier = group_id or records[-1].run_id
+    answered = sum(record.completed_items for record in records)
+    folder = ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
+    asked = records[0].total_items * repetitions
+    marks = ", but not all of them are marked" if answered == asked else ""
+    print(f"Stopped. {answered} of {asked} answers are stored in {identifier}{marks}.", file=sys.stderr)
+    print(
+        ("To go on without paying for them again: " if answered else "To go on: ")
+        + command_line(["openbench", "runs", "resume", identifier, *folder]), file=sys.stderr,
+    )
+    return True
 
 
 def _print_cost_limit(records: Sequence[Any], reports: Sequence[Any], group_id: str | None) -> None:
@@ -3024,6 +3074,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
         print("Error: --max-cost must be a finite number of 0 or more.", file=sys.stderr)
         return 2
 
+    if args.runs_action == "resume" and (args.missing_marks or args.judge_model or args.judge_endpoint or args.pricing_file):
+        from openbench.commands._missing_marks import handle
+
+        return handle(args, manager)
+
     if args.runs_action == "show" and args.item is not None:
         from openbench.commands._run_item import show_item
 
@@ -3149,10 +3204,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
         _print_judge_key_notes(info, args)
         try:
-            rec, _, perf = manager.resume_run(
-                args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
-                max_cost=args.max_cost,
-            )
+            with finish_on_ctrl_c() as stop:
+                rec, _, perf = manager.resume_run(
+                    args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
+                    max_cost=args.max_cost,
+                )
         except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
@@ -3160,6 +3216,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
             f"Resumed run '{rec.run_id}' -> status={rec.status} "
             f"({rec.completed_items}/{rec.total_items} completed, scores={rec.aggregate_scores})"
         )
+        if stop.requested and _print_interrupted([rec], 1, None, args.experiments_dir):
+            return EXIT_CODE
         _print_cost_limit([rec], [perf], None)
         return 0 if rec.status == "completed" else 1
 
@@ -3453,10 +3511,11 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
     _print_judge_key_notes(info, args)
     try:
-        result = manager.resume_group(
-            group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
-            max_cost=args.max_cost,
-        )
+        with finish_on_ctrl_c() as stop:
+            result = manager.resume_group(
+                group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
+                max_cost=args.max_cost,
+            )
     except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -3466,6 +3525,10 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         f"Resumed repeat group '{group_id}': {result.completed_repetitions}/{result.planned_repetitions} "
         "repetitions completed"
     )
+    if stop.requested and _print_interrupted(
+        result.records, result.planned_repetitions, group_id, args.experiments_dir
+    ):
+        return EXIT_CODE
     _print_cost_limit(result.records, result.performance_reports, group_id)
     return 0 if result.is_complete else 1
 
@@ -4657,6 +4720,13 @@ def _exit_quietly_after_closed_stdout() -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Main entry point for the `openbench` CLI."""
+    code = _main(argv)
+    if argv is None:  # the program itself, not a call from Python
+        end_program(code)
+    return code
+
+
+def _main(argv: Sequence[str] | None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -4742,6 +4812,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except BrokenPipeError:
         # v0.4.0: output piped into a command that closed early (e.g. `| head`); exit quietly.
         return _exit_quietly_after_closed_stdout()
+    except KeyboardInterrupt:  # v0.6.0: outside of a run, or pressed again while a run was stopping
+        print("\nStopped.", file=sys.stderr)
+        return EXIT_CODE
     except FileNotFoundError as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 1

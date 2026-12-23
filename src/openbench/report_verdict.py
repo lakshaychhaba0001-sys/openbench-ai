@@ -27,12 +27,19 @@ from typing import TYPE_CHECKING, Any
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.judge_check import FEW_TASKS
+from openbench.missing_marks import what_to_fill_in
+from openbench.people_verdict import METRIC as PEOPLE
 from openbench.people_verdict import (
+    lean_sentence,
+    leans_to,
     load_people,
     marked_by_people,
+    not_asked,
+    open_sentence,
     people_sentences,
     people_warnings,
     unfinished_sentence,
+    why_missing,
 )
 from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
@@ -47,7 +54,9 @@ from openbench.verdict import (
     decide,
     describe,
     fewest_tasks,
+    missing_results_help,
     outcomes_from_arms,
+    winner_holds,
 )
 
 if TYPE_CHECKING:
@@ -116,10 +125,13 @@ def verdict_report(
             raise ConfigurationError(f"--people takes the place of a metric, so it can't be combined with '{metric}'.")
         by_hand = load_people(people, [a.arm_id for a in arms])
         by_hand["judges_not_used"] = _judges(arms, metric)
-        arms = marked_by_people(arms, by_hand)
-    # What people didn't mark, or are split on, says nothing about a model. It is told in their own words.
-    left_out = {row["record_id"] for row in by_hand["results"] if row["reason"]} if by_hand else ()
-    outcomes, details = outcomes_from_arms(arms, metric, not_asked=left_out)
+        runs = arms
+        arms = marked_by_people(runs, by_hand)
+    # What people are split on, or didn't get to, says nothing about a model. It is told in their own words.
+    left_out = not_asked(by_hand) if by_hand else ()
+    outcomes, details = outcomes_from_arms(
+        arms, metric, not_asked=left_out, by_people=why_missing(by_hand) if by_hand else None
+    )
     arms = sorted(arms, key=lambda a: a.arm_id)
     judges = _judges(arms, metric)
     # Read first: a wrong file is told before the tests, which can take a while.
@@ -140,7 +152,7 @@ def verdict_report(
         analysis_seed=analysis_seed, details=details,
     )
     if checked:
-        checked["in_doubt"] = _in_doubt(checked["corrected_rates"], payload)
+        checked.update(_doubt(checked["corrected_rates"], payload))
     order = [m["arm_id"] for m in payload["models"]]
     by_id = {a.arm_id: a for a in arms}
     parameters = {
@@ -149,6 +161,8 @@ def verdict_report(
         **({"people_sha256": by_hand["sha256"]} if by_hand else {}),
     }
     if by_hand:
+        by_hand["rests_on_splits"] = _rests_on_splits(payload, by_hand, runs)
+        by_hand["tasks_counted"] = len(tasks)  # fewer than people settled if some repetitions have no answer
         # Said below in the words that fit people's marks.
         payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(
             by_hand, tied=payload["outcome"] == "tied"
@@ -156,6 +170,7 @@ def verdict_report(
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
     payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
     notes = _user_notes(arms)
+    commands = _commands_for_gaps(payload, arms, manager) if manager is not None else []
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
     added: dict[str, Any] = {}
@@ -172,6 +187,7 @@ def verdict_report(
     return {
         **payload,
         **({"user_notes": notes} if notes else {}),
+        **({"commands_for_gaps": commands} if commands else {}),
         **({"people": by_hand} if by_hand else {}),
         **added,
         "runs": [
@@ -191,6 +207,17 @@ def verdict_report(
         "review": checked,
         "provenance": provenance_block(parameters=parameters, inputs=_inputs(arms), analysis_seed=analysis_seed),
     }
+
+
+def _rests_on_splits(payload: Mapping[str, Any], people: Mapping[str, Any], arms: Sequence[ComparisonArm]) -> bool:
+    """Whether the winner wins only because split tasks are left out, and most of the splits are about it."""
+    if payload["outcome"] != BETTER or not leans_to(people, payload["recommended"]):
+        return False
+    people = {**people, "split_counts_as_open": True}
+    outcomes, details = outcomes_from_arms(
+        marked_by_people(arms, people), PEOPLE, not_asked=not_asked(people), by_people=why_missing(people)
+    )
+    return not winner_holds(payload, outcomes, details)
 
 
 def _without_folders(arm: ComparisonArm) -> list[str]:
@@ -223,6 +250,25 @@ def _user_notes(arms: Sequence[ComparisonArm]) -> dict[str, str]:
         texts = [text for text in dict.fromkeys(given) if isinstance(text, str) and text.strip()]
         if texts:
             found[arm.arm_id] = "; ".join(texts)
+    return found
+
+
+def _commands_for_gaps(
+    payload: Mapping[str, Any], arms: Sequence[ComparisonArm], manager: ExperimentManager
+) -> list[dict[str, str]]:
+    """The commands that get the missing results, where these may help."""
+    from openbench.missing_marks import resume_command
+
+    if not missing_results_help(payload):
+        return []
+    missing = payload["missing"]
+    found = []
+    for gets, count in (("answers", "request_failed"), ("marks", "no_mark")):
+        for arm in arms:
+            if missing["by_model"].get(arm.arm_id, {}).get(count):
+                command = resume_command(manager, arm.arm_id, marks=gets == "marks")
+                if command:
+                    found.append({"arm_id": arm.arm_id, "gets": gets, "command": command})
     return found
 
 
@@ -488,39 +534,58 @@ def _load_review(
             "judge_check": check, "corrected_rates": corrected, "warnings": warnings,
         }
         # Everything the report prints is read once here, so that a damaged file fails now.
-        trial = {"judges": judges, "metric": metric, "review": {**review, "in_doubt": True}}
+        trial = {"judges": judges, "metric": metric, "review": {**review, "in_doubt": True, "not_confirmed_yet": False}}
         names = {arm_id: arm_id for arm_id in arm_ids}
         _judge_blocks(trial, names)
         _judge_details(trial, names)
         if corrected is not None:
             for a, b in combinations(sorted(here), 2):
-                _in_doubt(corrected, {"pairs": [{"a": a, "b": b, "result": ""}]})
+                _doubt(corrected, {"pairs": [{"a": a, "b": b, "result": ""}]})
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ConfigurationError(f"{target} is a damaged review report ({type(exc).__name__}: {exc}).") from exc
     return review
 
 
-def _in_doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> bool:
-    """Whether people's marks no longer support what the verdict says about some pair.
+def _doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> dict[str, bool]:
+    """Whether people's marks speak against what the verdict says about some pair, or only can't confirm it.
 
-    That is so when they put another model ahead, when a "better" could be chance after the
+    They speak against it when they put another model ahead, when a "better" could be chance after the
     correction, or when a pair that isn't "better" shows a lead that chance doesn't explain. With
     very few marked tasks nobody can say, and the judge section warns about that instead.
+
+    Answers that people left open make the correction vague. If a "better" could be chance only for that
+    reason, and not on the tasks that people settled, it is ``not_confirmed_yet`` and not ``in_doubt``.
     """
+    found = {"in_doubt": False, "not_confirmed_yet": False}
     if not corrected or corrected["tasks_marked"] < FEW_TASKS:
-        return False
+        return found
     after = {(q["a"], q["b"]): q for q in corrected["pairs"]}
     for pair in payload["pairs"]:
         if pair.get("gaps_decide"):
             continue  # held back for missing marks, which the correction doesn't have either
         row = after[pair["a"], pair["b"]]
-        if row["order_changed"]:
-            return True
-        if row["interval"] is not None:
-            low, high = row["interval"]
-            if (low > 0 or high < 0) != (pair["result"] == "better"):
-                return True
-    return False
+        better = pair["result"] == "better"
+        if not _contradicts(row, better):
+            continue
+        settled = row.get("without_open_tasks")
+        vague = settled is not None and better and not row["order_changed"] and not _contradicts(settled, better)
+        found["not_confirmed_yet" if vague else "in_doubt"] = True
+    return {**found, "not_confirmed_yet": found["not_confirmed_yet"] and not found["in_doubt"]}
+
+
+def _contradicts(row: Mapping[str, Any], better: bool) -> bool:
+    if row["order_changed"]:
+        return True
+    if row["interval"] is None:
+        return False
+    low, high = row["interval"]
+    return bool((low > 0 or high < 0) != better)
+
+
+def _not_confirmed_sentence(corrected: Mapping[str, Any]) -> str:
+    answers = sum(model["open_answers"] for model in corrected["models"])
+    count, those = ("1 answer", "that answer") if answers == 1 else (f"{answers:,} answers", "those answers")
+    return f"People left {count} open, so their marks can't confirm this result yet. Mark {those} first."
 
 
 def _mismatch(review: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> list[dict[str, str]]:
@@ -608,15 +673,20 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if p["review"] and p["review"]["in_doubt"]:
         out.append(("banner", "People checked the judge, and their marks put this result in doubt. Read "
                               "\"How the judge was checked\" before you rely on it."))
+    elif p["review"] and p["review"].get("not_confirmed_yet"):
+        out.append(("banner", _not_confirmed_sentence(p["review"]["corrected_rates"])))
     if p.get("people") and (unfinished := unfinished_sentence(p["people"])):
         out.append(("banner", unfinished))
     out.append(("verdict", *describe(p)))
+    if p.get("people") and p["people"]["rests_on_splits"]:
+        out.append(("banner", lean_sentence(p["people"], names[p["recommended"]])))
     scored = "marked by people with the checklist" if p.get("people") else f"scored by {p['metric']}"
     out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, {scored}."
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))
     if p.get("suite"):  # added by openbench.suite
         when = p["suite"]["started_at"][:16].replace("T", " ")
-        out.append(("text", f"Test: the suite {p['suite']['name']}, last run on {when} UTC."))
+        out.append(("text", f"Test: {p['suite']['name']}, last run on {when} UTC."))
+    out += _gap_blocks(p)
     if p["outcome"] == BETTER:
         out.append(("text", "To be surer, run the models once more on new tasks and see whether the lead holds."))
     if p["task_by_task"]:
@@ -632,6 +702,35 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
         *_test_blocks(p, names), *_judge_details(p, names), *_provenance_blocks(p),
     ]))
     return out
+
+
+def _gap_blocks(p: Mapping[str, Any]) -> list[Block]:
+    """What gets the missing results: commands ready to copy, or the answers that a person should mark."""
+    settle = open_sentence(p["people"]) if p.get("people") and missing_results_help(p) else None
+    out: list[Block] = [("text", settle)] if settle else []
+    commands = p.get("commands_for_gaps", [])
+    if not commands:
+        return out
+    for gets, what in (
+        ("answers", "This sends only the failed requests again:"),
+        ("marks", "This asks the judge again, only about the answers without a mark:"),
+    ):
+        chosen = [c["command"] for c in commands if c["gets"] == gets]
+        if chosen:
+            out += [("text", what), *(("command", command) for command in chosen)]
+    fill_in = what_to_fill_in([c["command"] for c in commands])
+    after = ["Then make this report again."]
+    if p.get("people"):
+        after = [
+            "Then make a new review with 'openbench review create', because people haven't seen those answers. Its "
+            "--marks-from keeps the marks you have."
+        ]
+    if any(c["gets"] == "marks" for c in commands):
+        after.append(
+            "If marks are still missing then, another judge can mark all answers: use --judge-model PROVIDER=NAME in "
+            "place of --missing-marks, for every run in this report."
+        )
+    return [*out, ("text", " ".join([*fill_in, *after]))]
 
 
 def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
@@ -698,10 +797,14 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
         if s["arm_id"] in p.get("user_notes", {}):
             notes.append(f"Note on {name}, written by the person who added its answers and not checked: "
                          f"\"{p['user_notes'][s['arm_id']]}\"")
-    judge = [f"{_money(s['judge_cost'], s['judge_currency'])} for all answers of {names[s['arm_id']]}"
-             for s in p["spend"] if s["judge_cost"] is not None]
+    marking = [s for s in p["spend"] if s["judge_cost"] is not None]
+    judge = [f"{_money(s['judge_cost'], s['judge_currency'])} for all answers of {names[s['arm_id']]}" for s in marking]
     if judge:
         notes.append(f"The judge cost {', '.join(judge)}. That comes on top of the costs above.")
+    kept = [f"{'all' if s['judge_calls_cached'] >= s['judge_calls'] else s['judge_calls_cached']} of the "
+            f"{s['judge_calls']} calls for {names[s['arm_id']]}" for s in marking if s.get("judge_calls_cached")]
+    if kept:
+        notes.append(f"Not paid again, because the marks were in the cache: {', '.join(kept)}.")
     if p.get("repriced"):
         notes.append(
             f"The cost of {', '.join(names[a] for a in p['repriced'])} uses the prices given for this report, not "
@@ -851,7 +954,7 @@ def _judge_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
         out.append(("table", ["Model", "Solved, by the judge", "Solved, corrected",
                               f"{100 * corrected['confidence_level']:g}% interval"],
                     _corrected_rows(corrected, names), {1, 2, 3}))
-        if p["review"]["in_doubt"]:
+        if p["review"]["in_doubt"] or p["review"].get("not_confirmed_yet"):
             # The first sentences repeat the table, one for each model. The others compare the models.
             out.append(("text", " ".join(_with_names(corrected["sentences"][len(corrected["models"]):], names))))
         elif corrected["unavailable_reason"]:
@@ -887,8 +990,12 @@ def _corrected_rows(corrected: Mapping[str, Any], names: Mapping[str, str]) -> l
         text = " to ".join(_percent(v) for v in row["interval"])
         return "too few marked tasks" if corrected["tasks_marked"] < FEW_TASKS else text
 
+    def corrected_rate(row: Mapping[str, Any]) -> str:
+        ends = row.get("corrected_range") if row.get("open_answers") else None  # both are new in reports with open answers
+        return " to ".join(_percent(v) for v in ends or [row["corrected_rate"]])
+
     return [
-        [names[a], _percent(rates[a]["judge_rate"]), _percent(rates[a]["corrected_rate"]), interval(rates[a])]
+        [names[a], _percent(rates[a]["judge_rate"]), corrected_rate(rates[a]), interval(rates[a])]
         for a in names
     ]
 

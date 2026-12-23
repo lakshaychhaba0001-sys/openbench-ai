@@ -156,7 +156,7 @@ def _create(args: argparse.Namespace) -> int:
     from openbench.experiments import ExperimentManager
     from openbench.marking import CarriedMarks, carry_over, reviewers_of
     from openbench.paired import ComparisonArm
-    from openbench.review import build_review, check_reviewers, find_marks, write_review
+    from openbench.review import NO_ANSWER, build_review, check_reviewers, find_marks, write_review
 
     earlier = args.marks_from
     if earlier is not None and not find_marks(earlier):
@@ -209,7 +209,10 @@ def _create(args: argparse.Namespace) -> int:
     if review.key["not_shown"]:
         print(f"{len(review.key['not_shown'])} empty or unusable answer(s) count as not solved and aren't shown.")
     for reason, count in review.key["left_out"].items():
-        print(f"Warning: {count} task(s) left out ({reason.replace('_', ' ')}).", file=sys.stderr)
+        if reason != NO_ANSWER:
+            print(f"Warning: {count} task(s) left out ({reason.replace('_', ' ')}).", file=sys.stderr)
+        else:
+            _warn_unanswered(review.key, manager)
     if carried.uneven_tasks:
         print(
             f"Warning: for {carried.uneven_tasks} task(s), only some of the models' answers are left to mark. Someone who "
@@ -225,6 +228,28 @@ def _create(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     return 0
+
+
+def _warn_unanswered(key: dict[str, Any], manager: Any) -> None:
+    """Say it before anyone marks: which models have no answer to a task, and how to get those answers."""
+    from openbench.missing_marks import resume_command, what_to_fill_in
+    from openbench.review import NO_ANSWER, _labels
+    from openbench.verdict import no_answer_text
+
+    found, labels = key["left_out"][NO_ANSWER], _labels(key)
+    text = no_answer_text(
+        {labels[arm]: count for arm, count in found["by_model"].items()},
+        found["tasks"] + key["sampling"]["tasks_available"],
+    )
+    verdict = ", and that can keep a verdict from being settled" if len(labels) > 1 else ""
+    print(f"Warning: {text}. Those tasks can't be marked{verdict}.", file=sys.stderr)
+    commands = [c for arm in found["by_model"] if (c := resume_command(manager, arm, marks=False))]
+    if commands:
+        hints = what_to_fill_in(commands)
+        print("To get the missing answers before anyone marks:", file=sys.stderr)
+        for command in commands:
+            print(f"  {command}", file=sys.stderr)
+        print(" ".join([*hints, "Then make the review again."]), file=sys.stderr)
 
 
 def _shell(*words: Any) -> str:
@@ -493,12 +518,24 @@ def _report(args: argparse.Namespace) -> int:
             print(f"Warning: {warning['message']}", file=sys.stderr)
     print(f"Report: {markdown} and {data}")
     print("It names the models. Don't show it to anyone who is still marking.")
+    left_open = [row for row in report["people_results"] if row["left_open"]]
+    if left_open and (key["judge"] is not None or len(report["models"]) > 1):
+        harm = "can keep a verdict from being settled" if key["judge"] is None else "makes the corrected rates less exact"
+        print(
+            f"People left an answer open or unsure on {len(left_open)} task(s), and that {harm}. "
+            + settle_sentence(
+                sorted(number for row in left_open for number in row["answers"]),
+                sum(1 for row in report["reviewers"].values() if row["answers_marked"]),
+                folder=_shell(args.folder),
+            )
+            + "\nDo that before you look at the report or the verdict."
+        )
     if key["judge"] is None and len(report["models"]) > 1 and any(row["people"] for row in report["people_results"]):
         runs = [model["arm_id"] for model in report["models"]]
         split = [row for row in report["people_results"] if row["reason"] == "split"]
         if split:
             print(
-                f"People were split evenly on {len(split)} task(s), and a verdict leaves them out. "
+                f"People were split evenly on {len(split)} task(s), so those can't show which model is better. "
                 + settle_sentence(
                     sorted(number for row in split for number in row["answers"]),
                     sum(1 for row in report["reviewers"].values() if row["answers_marked"]),

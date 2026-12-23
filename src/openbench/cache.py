@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -136,12 +137,18 @@ class ResponseCache:
         cache_dir: str | Path | None = None,
         enabled: bool = True,
         lock_timeout_seconds: float = 30.0,
+        accept: Callable[[str, str], bool] | None = None,
     ) -> None:
+        """``accept(record_id, response)`` (v0.6.0) says whether a stored response is good enough.
+
+        If not, the request is sent, and the new response takes its place.
+        """
         if cache_dir is not None:
             self.cache_dir = Path(cache_dir)
         else:
             self.cache_dir = Path.cwd() / ".openbench_cache"
         self.enabled = enabled
+        self.accept = accept
         self.hits = 0
         self.misses = 0
         self._noted: set[tuple[str, str]] = set()
@@ -297,7 +304,7 @@ class ResponseCache:
         )
         with self._lock:
             store = self._ensure_loaded()
-            if key in store:
+            if key in store and (self.accept is None or self.accept(record_id, store[key].response)):
                 self.hits += 1
                 return store[key]
             self.misses += 1

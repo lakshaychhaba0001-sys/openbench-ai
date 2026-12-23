@@ -290,14 +290,14 @@ def test_runs_from_before_a_change_are_named_and_not_compared(shop, tmp_path, ca
     capsys.readouterr()
     assert main(["suite", "report", str(suite)]) == 1
     err = capsys.readouterr().err
-    assert "matches the suite 'support bot' as it is now" in err and "2 stored runs were left out" in err
+    assert "matches the test 'support bot' as it is now" in err and "2 stored runs were left out" in err
 
     main(["suite", "run", str(suite)])
     capsys.readouterr()
     assert main(["suite", "report", str(suite)]) == 0
     text = capsys.readouterr().out.replace("\\", "")
-    assert f"2 stored runs were left out ({old[0]}, {old[1]}): the suite file or its tasks have changed since." in text
-    assert "Test: the suite support bot, last run on 20" in text
+    assert f"2 stored runs were left out ({old[0]}, {old[1]}): the test file or its tasks have changed since." in text
+    assert "Test: support bot, last run on 20" in text
     payload = report_json(suite, capsys)
     assert [r["run_id"] for r in payload["suite"]["not_matching"]] == old
 
@@ -449,7 +449,7 @@ def test_a_file_that_cant_be_read_exits_with_2(shop, tmp_path, capsys, text, mes
 
 
 @pytest.mark.parametrize(("changes", "message"), [
-    ({"tasks": "elsewhere"}, "Paths are read from the suite file's folder"),
+    ({"tasks": "elsewhere"}, "Paths are read from the test file's folder"),
     ({"system_prompt_file": "no.txt"}, "cannot read the system prompt file"),
     ({"pricing_file": "no.json"}, "pricing file not found"),
     ({"metrics": ["f1"]}, "doesn't say solved or not solved"),
@@ -479,7 +479,7 @@ def test_a_system_prompt_must_reach_every_model(shop, tmp_path, capsys):
 
 def test_a_missing_file_exits_with_2(tmp_path, capsys):
     assert main(["suite", "report", str(tmp_path / "no.json")]) == 2
-    assert "suite file not found" in capsys.readouterr().err
+    assert "test file not found" in capsys.readouterr().err
 
 
 def test_yaml_and_a_byte_order_mark_read_the_same(shop, tmp_path):

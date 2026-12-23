@@ -33,6 +33,8 @@ Every failed request is classified into one of five diagnostic categories in `pe
 
 ## 3. Interrupted Run Recovery (`openbench runs resume`)
 
+**Ctrl+C keeps what was answered (v0.6.0).** Press it once during `run`, `pick`, `suite run` or `runs resume`. No more requests are sent, the answers on their way are waited for, and the run is stored. Two lines say how many answers are stored and which command goes on. The exit code is 130. A second Ctrl+C doesn't wait. Before v0.6.0, Ctrl+C stored nothing.
+
 If an execution run is interrupted or experiences partial provider failures (`status = "partial"`):
 - Completed responses are saved in `experiments/run_<id>/responses.json`.
 - Running `openbench runs resume run_<id>` reloads all previously completed items and dispatches only the remaining failed/missing dataset records.
@@ -40,6 +42,7 @@ If an execution run is interrupted or experiences partial provider failures (`st
 - It also sends the same model settings, including the profile's `extra_options` and the reasoning effort (v0.6.0; earlier versions left `extra_options` out). A run never stores a value that could be a secret, such as an option called `user_token` or a key inside the system prompt. A run with such a setting is not continued: the command names the setting and stops with exit code 2, before any request. The same holds for a metric option, such as a judge's rubric with a password in it. Start a new run instead. It asks for every answer again, because such a run isn't cached either (see [section 4](#4-configuration-aware-deterministic-response-cache-responsecache)).
 - A run with a cost limit keeps that too, and what it already used counts. Give a higher one with `--max-cost` (see [performance_monitoring.md](performance_monitoring.md#the-limit-also-holds-during-the-run)).
 - For an `openai_compatible` run against a remote endpoint, pass `--api-key-env NAME`: the name of the key variable is not stored with a run (see [providers.md](providers.md)).
+- If all answers are there and only marks of a judge are missing, `openbench runs resume run_<id> --missing-marks` asks the judge again for those marks, and nothing else (see [verdict.md](verdict.md#when-marks-are-missing)).
 
 ---
 

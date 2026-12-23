@@ -15,6 +15,7 @@ from openbench.cache import ResponseCache
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError, ProviderRateLimitError
+from openbench.interrupt import active_event, leave_open_requests
 from openbench.performance import (
     PerformanceMonitor,
     PerformanceReport,
@@ -240,8 +241,14 @@ class ExecutionEngine:
         - Duplicate request protection across dataset records.
         - Deterministic configuration-aware caching via `self.cache`.
         - Configurable thread-pool concurrency and exponential retry backoff.
-        - Cooperative cancellation via `cancel_event`.
+        - Cooperative cancellation via `cancel_event`: no more requests are sent, and what was answered
+          is returned. Inside `openbench.interrupt.finish_on_ctrl_c`, Ctrl+C does the same (v0.6.0).
         """
+        cancel_event = cancel_event or active_event()
+
+        def _cancelled() -> bool:
+            return cancel_event is not None and cancel_event.is_set()
+
         started_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         run_start_perf = time.perf_counter()
 
@@ -298,7 +305,7 @@ class ExecutionEngine:
         def _process_one(
             record: DatasetRecord,
         ) -> tuple[ResponseItem | None, RequestTelemetry, dict[str, Any]] | None:
-            """Answer one record. ``None`` means that the cost limit kept it from being sent."""
+            """Answer one record. ``None`` means that it wasn't sent: the cost limit or a stop came first."""
             # Duplicate in-flight protection
             with lock:
                 if record.id in in_flight_ids:
@@ -364,12 +371,11 @@ class ExecutionEngine:
                 sent = 0
 
                 for attempt in range(1, max_attempts + 1):
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise RuntimeError("Execution cancelled by caller")
+                    if _cancelled():
+                        break
                     if key_error:
                         last_error = key_error[0]
                         break
-
                     ticket: Reservation | None = None
                     if guard is not None:
                         try:
@@ -378,8 +384,9 @@ class ExecutionEngine:
                             break
                     if limiter is not None:
                         limiter.acquire()
-                        if guard is not None and ticket is not None and guard.stopped:
-                            ticket.not_sent()  # stopped by another answer while this one waited
+                        if _cancelled() or (guard is not None and guard.stopped):
+                            if ticket is not None:
+                                ticket.not_sent()  # stopped while this one waited
                             break
                     sent = attempt
                     call_start = time.perf_counter()
@@ -465,6 +472,10 @@ class ExecutionEngine:
                         }
                         return final_item, telem, log_entry
 
+                    except KeyboardInterrupt:
+                        if ticket is not None and active_event() is not None:
+                            ticket.failed()  # the run goes on without the answer, but it may be billed
+                        raise
                     except Exception as exc:
                         if ticket is not None:
                             ticket.failed(exc)
@@ -493,11 +504,11 @@ class ExecutionEngine:
                             if delay > 0:
                                 self._sleep(delay)
 
-                if guard is not None and not sent and not key_error:
+                if not sent and not key_error and (guard is not None or _cancelled()):
                     return None
                 clean_err_msg = sanitize_error_message(str(last_error)) if last_error else "Unknown error"
                 attempts = max_attempts if last_error_type != "validation_error" else 1
-                if guard is not None or key_error:
+                if guard is not None or key_error or _cancelled():
                     attempts = sent
                 telem = RequestTelemetry(
                     record_id=record.id,
@@ -527,41 +538,59 @@ class ExecutionEngine:
                 with lock:
                     in_flight_ids.discard(record.id)
 
-        if self.config.concurrency == 1:
-            for rec in pending_records:
-                if cancel_event is not None and cancel_event.is_set():
-                    was_cancelled = True
-                    break
-                answered = _process_one(rec)
-                if answered is None:
-                    continue
-                item, telem, log_entry = answered
+        def _keep(
+            rec: DatasetRecord, answered: tuple[ResponseItem | None, RequestTelemetry, dict[str, Any]] | None
+        ) -> None:
+            if answered is None:
+                return
+            item, telem, log_entry = answered
+            with lock:
                 telemetry_by_id[rec.id] = telem
                 logs.append(log_entry)
                 if item is not None:
                     responses_by_id[rec.id] = item
                 if on_item_complete is not None:
                     on_item_complete(item, telem)
+
+        def _stopped_at_once() -> bool:
+            """A second Ctrl+C: keep what is there. Without `finish_on_ctrl_c` it isn't ours to handle."""
+            stop = active_event()
+            if stop is not None:
+                stop.set()
+            return stop is not None
+
+        if self.config.concurrency == 1:
+            for rec in pending_records:
+                if _cancelled():
+                    was_cancelled = True
+                    break
+                try:
+                    answered = _process_one(rec)
+                except KeyboardInterrupt:
+                    if not _stopped_at_once():
+                        raise
+                    was_cancelled = True
+                    break
+                _keep(rec, answered)
         else:
-            with ThreadPoolExecutor(max_workers=self.config.concurrency) as pool:
-                future_to_rec = {
-                    pool.submit(_process_one, rec): rec for rec in pending_records
-                }
+            pool = ThreadPoolExecutor(max_workers=self.config.concurrency)
+            future_to_rec = {pool.submit(_process_one, rec): rec for rec in pending_records}
+            wait = True
+            try:
                 for fut in as_completed(future_to_rec):
-                    rec = future_to_rec[fut]
-                    if cancel_event is not None and cancel_event.is_set():
-                        was_cancelled = True
                     answered = fut.result()
-                    if answered is None:
-                        continue
-                    item, telem, log_entry = answered
-                    with lock:
-                        telemetry_by_id[rec.id] = telem
-                        logs.append(log_entry)
-                        if item is not None:
-                            responses_by_id[rec.id] = item
-                        if on_item_complete is not None:
-                            on_item_complete(item, telem)
+                    was_cancelled = was_cancelled or (answered is None and _cancelled())
+                    _keep(future_to_rec[fut], answered)
+            except KeyboardInterrupt:
+                if not _stopped_at_once():
+                    raise
+                was_cancelled, wait = True, False
+                leave_open_requests()
+                for fut, rec in future_to_rec.items():
+                    if rec.id not in telemetry_by_id and fut.done() and not fut.cancelled():
+                        _keep(rec, fut.result())
+            finally:
+                pool.shutdown(wait=wait, cancel_futures=not wait)
 
         total_duration_ms = (time.perf_counter() - run_start_perf) * 1000.0
         completed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()

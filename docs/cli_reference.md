@@ -354,16 +354,17 @@ v0.6.0: Paste a model's answers from a chat window and store them as a run. Need
 | `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL dataset. |
 | `--model-name` | yes |  |  | v0.6.0: The name of the model whose answers you paste, as you want to see it in reports. |
 | `--model-version` |  |  |  | v0.6.0: Its version, if the chat tells you (default: unspecified). |
-| `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json). |
+| `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json, with a number after TASKS if another test has a folder of that name). |
 | `--redo` |  | `[]` |  | v0.6.0: Ask for these tasks again, for example after a wrong paste. |
 | `--note` |  |  |  | v0.6.0: A remark about what this took, such as "a tenth of my weekly limit". Reports show it as your own words. Without it you are asked once at the end. |
 | `--end-line` |  |  |  | v0.6.0: The line that ends an answer (default: /end). Change it if an answer has such a line. |
-| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: accuracy when every task has an expected answer; for tasks with a checklist, checklist_solved and checklist if you name a judge model, otherwise none, so that people can mark them). |
+| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: accuracy when every task has a sample answer; for tasks with a checklist, checklist_solved and checklist if you name a judge model, otherwise none, so that people can mark them). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--pricing-file` |  |  |  | v0.6.0: Read the judge model's token prices from a JSON file keyed by model name. |
+| `--max-cost` |  |  |  | v0.6.0: Stop before the first judge call if the judge could cost more than this, in the currency of its prices. Your answers stay saved. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 
 ## `openbench pick`
@@ -714,6 +715,10 @@ Resume an interrupted or partial provider-executed experiment run.
 | `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible or anthropic run. The name is not stored with a run, so it is required only when the stored endpoint is neither local nor the provider's own API host (default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the API key of the run's judge model. The name is not stored with a run, so it is required when the judge had a variable of its own and is not local. |
 | `--max-cost` |  |  |  | v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it was started with, if any). |
+| `--missing-marks` |  |  |  | v0.6.0: ask the run's judge again, but only about answers without a mark. The model isn't asked, and marks that are there stay. Also works for imported and pasted answers. |
+| `--judge-model` |  |  |  | v0.6.0: let another judge (NAME or PROVIDER=NAME) mark all answers of the run, and store that as a new run. The model isn't asked, and the first run stays. With --max-cost, the limit is for this judge. |
+| `--judge-endpoint` |  |  |  | v0.6.0: with --judge-model, the endpoint of that judge. |
+| `--pricing-file` |  |  |  | v0.6.0: with --judge-model, read that judge's token prices from this JSON file. |
 
 ## `openbench runs compare`
 
@@ -745,12 +750,15 @@ v0.6.0: Keep a test in a file, run it the same way every time and compare its mo
 
 ## `openbench suite run`
 
-v0.6.0: Ask every model of the suite all of its tasks, and say which did better.
+v0.6.0: Ask every model of the test all of its tasks, and say which did better.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `suite_file` | yes |  |  | v0.6.0: The suite file (JSON, or YAML with the config extra). |
+| `suite_file` | yes |  |  | v0.6.0: The test file (JSON, or YAML with the config extra). |
 | `--dry-run` |  |  |  | v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then stop. Nothing is sent. |
+| `--yes` |  |  |  | v0.6.0: Don't ask "Go on?" when the cost isn't known. |
+| `--go-on` |  |  |  | v0.6.0: Finish a run that didn't say how it ended, for example because the computer went off. Make sure that it isn't still running in another window: both would then be paid for. |
+| `--restart` |  |  |  | v0.6.0: Ask every model everything again, also if the last run was stopped. Without it, a stopped run is finished, and its answers aren't asked for again. |
 | `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
 | `--timeout` |  | `30.0` |  | v0.6.0: Seconds to wait for one answer (default: 30). |
 | `--max-requests-per-minute` |  |  |  | v0.6.0: Upper limit on requests per minute, for each model. |
@@ -760,14 +768,26 @@ v0.6.0: Ask every model of the suite all of its tasks, and say which did better.
 
 ## `openbench suite report`
 
-v0.6.0: Compare the models of the suite's last run. Calls no model.
+v0.6.0: Compare the models of the test's last run. Calls no model.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `suite_file` | yes |  |  | v0.6.0: The suite file. |
+| `suite_file` | yes |  |  | v0.6.0: The test file. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
+| `--overwrite` |  |  |  | v0.6.0: Replace the --output file even if this command didn't make it. Files that the command reads are never replaced. |
 | `--format` |  |  | `markdown`, `json`, `html` | v0.6.0: Report format. Default: chosen from the --output extension (.html/.htm, .json), otherwise markdown. |
+
+## `openbench suite check`
+
+v0.6.0: Fail if a model of the last run is worse than the baseline. Calls no model.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `suite_file` | yes |  |  | v0.6.0: The test file. It has to name a baseline. |
+| `--not-settled` |  |  | `ok`, `fail` | v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. Default: exit code 3. Missing answers, or marks that matter, never count as ok. |
+| `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
+| `--format` |  | `text` | `text`, `json` | v0.6.0: Output format. |
 
 ## `openbench validate-dataset`
 

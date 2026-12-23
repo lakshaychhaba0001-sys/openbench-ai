@@ -85,7 +85,9 @@ openbench verdict --runs run_a1 run_b1 --gap 0.1 --review review/report.json --o
 The report then shows the solved rates that people's marks correct beside the judge's own rates. The
 verdict itself still uses the judge's marks. If people's marks no longer support it, for example
 because the lead could be chance after the correction, a notice at the top says so
-(`review.in_doubt` in the JSON). The review report must be about the same runs.
+(`review.in_doubt` in the JSON). If the lead is only vague because people left answers open, and the tasks that they
+settled support the verdict, the notice says that instead: "People left 8 answers open, so their marks can't confirm
+this result yet. Mark those answers first." (`review.not_confirmed_yet`). The review report must be about the same runs.
 
 ### Let people's marks decide, without a judge
 
@@ -106,15 +108,32 @@ The tests and the wording are the same as for any other verdict. What is differe
   that number. A task counts if at least one person settled every model's answer to it. The report says how many
   tasks were left out and why: nobody finished them, a point that decides was marked "unsure", or people were
   split evenly.
+- **An answer that people left open can keep the result open.** People may be unsure about the very answers that
+  one model got wrong. An answer counts as open too if one person passed over it and another person marked it
+  without the other models' answers to the same task. So "better" and "tied" are only said if they hold however
+  these answers would have come out. Otherwise it is "not settled yet", and the page says whose answers are open
+  and which ones another person should look at. See [When marks are missing](#when-marks-are-missing).
+- **A task that one model has no answer to can too**, for example after a failed request. People can't mark such a
+  task. `review create` names the model before anyone marks, with the command that gets the answers. If you go on
+  without them, the verdict counts these tasks as open and says "model-b has no answer to 5 of 60 tasks". What helps
+  is `openbench runs resume RUN` and then a new review, with `--marks-from` to keep the marks you have. If you drew a part of the tasks, the same share of these
+  tasks counts, rounded up.
 - **While marking isn't finished**, the report says so at the top, with the number of answers that are marked.
 - **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
-  evenly are left out and counted, because calling them not solved would count against a model whose answers are
-  harder to mark. The review report shows the average over people instead, so its rates can differ a little.
+  evenly are left out and counted, unless most of the splits are about one model (see below). Calling them not
+  solved would count against a model whose answers are harder to mark. The review report shows the average over
+  people instead, so its rates can differ a little.
 - **Let a third person settle the split tasks.** With two people, a quarter of the tasks or more can be split.
   `review report` prints the command for just those answers, `openbench review mark` with `--only`. Do this before
   you look at the report or the verdict.
-- **Watch for splits on one model.** The report counts them for each model, and warns if people disagreed much more
-  often about one of them. Leaving these tasks out doesn't remove the lean completely.
+- **Splits on one model count as open.** If people disagreed much more often about one model (at least 5 of its
+  answers, and at least twice as many as for another model), one of the people may take its wrong answers for right.
+  Then every split answer is treated like one that was left open: "better" and "tied" are only said if they hold
+  whichever way it is settled. The page names the model and the answers for one more person.
+- **Below that limit, the splits can still have picked the winner.** Then the page says right under the verdict: "This
+  rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, the model that
+  is ahead." Let a third person settle them before you rely on the result. No rule can see it when two people are
+  fooled by the same answers.
 - **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
   `--review` is the other way round: the judge decides, and people check it.
 - **Choose the gap before you open the review report**, because that report shows the solved rates.
@@ -124,7 +143,10 @@ The tests and the wording are the same as for any other verdict. What is differe
 - **Mark once.** Decide how many tasks to mark before you start, as with any other test.
 
 In the JSON, `people` holds the number of people, the tasks that were left out, and what they found for each
-task. A result from one person rests on that person's reading of the checklist, and the report says so.
+task. In `results`, `left_open` says for a task without a result whether each model's answer was `solved`,
+`not_solved` or `open`. It is `null` if the task isn't open in this sense. `rests_on_splits` is `true` if the
+winner wouldn't win with the split answers settled against it, and more of the splits are about it. A result from one
+person rests on that person's reading of the checklist, and the report says so.
 
 ## Use it from Python
 
@@ -190,8 +212,8 @@ slightly ahead of model-a: it solved 13 more of 300 tasks, which is more than lu
 others wrong, and the judge could mark none of those 20.
 
 > Not settled yet. 20 of model-b's 60 answers have no mark, and that could change the result. What
-> helps: get the missing marks from another judge or from people. This is about these tasks. Other
-> tasks can come out differently.
+> helps: ask the judge for the missing marks again, or get them from another judge or from people. This
+> is about these tasks. Other tasks can come out differently.
 
 On the 40 tasks with a mark, `model-b` solved all 40 and `model-a` 32. That looks like a clear win for
 the wrong model.
@@ -252,13 +274,44 @@ if they hold however the missing results would have come out.
 - **They can't change it:** the result stands, with a note such as "3 of model-b's 60 answers have no
   mark. That can't change the result." The solved rates still cover the other tasks only.
 
-What helps:
+Without a result, the report prints the commands that get them, ready to copy:
 
+- **Answers without a mark:** this asks the judge again, and only about these answers.
+
+  ```bash
+  openbench runs resume RUN --missing-marks
+  ```
+
+  The model isn't asked, and marks that are there stay as they are. It works for runs and repeat
+  groups, and also for answers you imported or pasted. The run's cost limit still holds, and
+  `--max-cost` sets a new one. If the tasks or the judge's instructions have changed since the run,
+  nothing is sent.
+
+  You can stop it with Ctrl+C. It waits for the replies on their way, and stores them and their cost.
+  The same command then asks only for the rest. A second Ctrl+C doesn't wait. The replies on their way
+  then count toward the cost limit at the most that they can cost.
 - **Missing answers:** for failed requests, `openbench runs resume RUN` sends them again and keeps the
   other answers. For answers from elsewhere, add the ones that are missing and import them again.
-- **Answers the judge couldn't mark:** use another judge, reword a point that it can't decide, or let
-  people mark them. Asking the same judge again gives the same reply, because clear replies and unclear
-  ones are both kept in its cache. Only a judge request that failed is sent again.
+
+Then make the report again. Asking again helps when requests failed. A judge that gave an unusable
+reply may give the same one again. Then let another judge mark the answers, reword a point that it can't
+decide, or let people mark them.
+
+**Another judge marks all answers, not only the open ones:**
+
+```bash
+openbench runs resume RUN --judge-model PROVIDER=NAME
+```
+
+Two judges can be strict in different ways. If the second one marked only what the first couldn't, one
+model's result could rest on other standards than the other's. So its marks are stored as a new run,
+and the first run stays as it is. The model isn't asked again. Its answers, their cost and their times
+are taken over. Do this for every run you compare: a report on runs with different judges is refused.
+
+Before the first request, it prints where the answers go, how many calls that is, and the most that
+they can cost at the prices in `--pricing-file`, or that the cost isn't known. The cost limit of the
+first run doesn't count for this judge. Set one with `--max-cost`. Ctrl+C works here too: the new run is
+stored with the marks so far, and the command for the rest is printed.
 
 One missing mark in a hundred rarely matters. More do, because the verdict can't know that they are
 missing by chance. In invented tests of 100 tasks, where one model solves 85% and the other 65%, a
@@ -268,8 +321,24 @@ marks before you add tasks.
 
 Some tasks aren't missing in this sense, because nobody asked for a result: tasks outside the random
 part that people marked, or tasks that imported answers leave out for every model. They say nothing
-about any model and are simply left out. Tasks on which people are split, or that they left open, are
-left out too, and the page counts them.
+about any model and are simply left out. Tasks on which people are split are left out too, and the page
+counts them.
+
+**People's marks (`--people`)** follow the same rule. An answer is open if somebody marked a point that
+decides "unsure" or left it empty, or if nobody marked the answer although later answers in the file have
+marks. For example, a person marks 60 tasks and is unsure about 20 answers, all from `model-b`:
+
+> Not settled yet. People left model-b's answer open or unsure on 20 of 60 tasks, and that could change
+> the result. What helps: have another person look at those answers. This is about these tasks. Other
+> tasks can come out differently.
+
+The page and `openbench review report` then name the answers for that person, without saying which model
+wrote them. These are all answers to the open tasks, because a person counts for a task only after marking
+every model's answer to it. If someone else already settled the task, it isn't open.
+
+The end of the file that nobody has got to yet is different. The file is in random order, so which
+answers are there says nothing about a model, and these tasks are left out. This needs people to go
+through the file from the start, so don't skip the answers that are hard to mark: mark them "unsure".
 
 ## Three or more models
 
@@ -294,7 +363,8 @@ fields:
 | `pairs[].open_tasks` | Tasks where at least one of the two models has no result, though both were asked |
 | `pairs[].p_difference_worst` | `p_difference` with every missing result counted against the model that is ahead |
 | `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
-| `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
+| `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. With `--people` it also has `left_open`, the tasks for which people left the model's answer open, `split`, those on which they were split evenly if that counts as open, and `not_marked`, those for which the model had no answer when the review was made. There, `request_failed` counts tasks too. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
+| `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
 | `recommended_because` | `solved_more`, `costs_less` or `null` |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |

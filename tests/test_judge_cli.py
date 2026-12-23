@@ -328,7 +328,8 @@ def test_a_run_with_prices_shows_the_dry_runs_ceiling_first_on_standard_error(tm
     line = next(row for row in capsys.readouterr().out.splitlines() if row.startswith("Estimated cost ceiling"))
     assert main(command) == 0
     captured = capsys.readouterr()
-    assert captured.err.splitlines() == [line]
+    first, last = captured.err.splitlines()
+    assert first == line and last.startswith("This run cost about ")
     assert "Estimated" not in captured.out and captured.out.startswith("Run 'run_")
 
 

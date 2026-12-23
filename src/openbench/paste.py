@@ -13,14 +13,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
+from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.evaluator import ModelResponseSet, ResponseItem, ResponseLoader
-from openbench.exceptions import ConfigurationError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.security import validate_safe_output_path
 
 if TYPE_CHECKING:
@@ -66,7 +68,8 @@ class AnswerFile:
     """The pasted answers of one model.
 
     Each answer is stored with a checksum of the prompt it was given for. If the prompt changes
-    later, the answer no longer counts and the task is asked again.
+    later, the answer no longer counts and the task is asked again. The file also knows which test
+    it belongs to: two tests can be in folders of the same name (see :meth:`fit`).
     """
 
     def __init__(
@@ -85,6 +88,10 @@ class AnswerFile:
         #: The run made from this file last: ``run_id``, ``content`` (see :meth:`fingerprint`),
         #: ``tasks_checksum`` and ``scoring``. Two runs can be compared if the last two are the same.
         self.stored: dict[str, Any] | None = None
+        #: The test: checksums of all its prompts, and where it is (see :func:`place_of`). ``None``
+        #: in a file from before OpenBench kept them.
+        self.tasks: dict[str, str] | None = None
+        self.place: str | None = None
         self._on_disk: str | None = None
 
     @classmethod
@@ -104,7 +111,10 @@ class AnswerFile:
             file.entries |= {item.id: (item.response, str(prompts[item.id])) for item in answers.responses}
             file.note = None if extra["note"] is None else str(extra["note"])
             file.stored = dict(extra["stored"]) if extra["stored"] is not None else None
-        except (KeyError, TypeError, ValueError) as exc:
+            if extra.get("test") is not None:
+                file.tasks = {str(rid): str(prompt) for rid, prompt in extra["test"]["prompt_sha256"].items()}
+                file.place = str(extra["test"]["place"])
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(
                 f"{target} isn't an answer file of 'openbench paste', or it is damaged. "
                 "Name another file with --answers."
@@ -133,6 +143,7 @@ class AnswerFile:
                 "prompt_sha256": {rid: prompt for rid, (_, prompt) in self.entries.items()},
                 "note": self.note,
                 "stored": self.stored,
+                "test": None if self.tasks is None else {"place": self.place, "prompt_sha256": self.tasks},
             },
         }
         text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
@@ -141,6 +152,29 @@ class AnswerFile:
         temporary.write_text(text, encoding="utf-8")
         os.replace(temporary, self.path)
         self._on_disk = text
+
+    def fit(self, records: Sequence[DatasetRecord], place: str) -> str:
+        """Say whether these tasks are the test that the file belongs to.
+
+        ``same``: the same test, perhaps with a few tasks changed or added since. ``copy``: exactly
+        the same tasks in another place, such as a copied or a moved folder. ``other``: another test.
+        """
+        now = {record.id: _digest(record.prompt) for record in records}
+        # An older file knows only the tasks that were answered, and not where the test is.
+        known = {rid: prompt for rid, (_, prompt) in self.entries.items()} if self.tasks is None else self.tasks
+        in_common = any(now.get(rid) == prompt for rid, prompt in known.items())
+        if self.place in (None, place):
+            return "same" if in_common or not known else "other"
+        return "copy" if known == now else "other"
+
+    def belongs_to(self, records: Sequence[DatasetRecord], place: str) -> None:
+        """Note the test as it is now. It is written with the next answer."""
+        self.tasks, self.place = {record.id: _digest(record.prompt) for record in records}, place
+
+    def take_over(self, other: AnswerFile) -> None:
+        """Start with the answers of another file for the same tasks. That file stays as it is."""
+        self.model_version, self.started = other.model_version, other.started
+        self.entries, self.note, self.stored = dict(other.entries), other.note, other.stored
 
     def is_done(self, record: DatasetRecord) -> bool:
         """Whether this task was answered or skipped, with the prompt it has now."""
@@ -185,19 +219,91 @@ class AnswerFile:
         return _digest(json.dumps(content, sort_keys=True, ensure_ascii=True))
 
 
-def files_beside(file: AnswerFile) -> list[AnswerFile]:
-    """The answer files of other models in the same folder. Other files are passed over."""
-    found = []
+def place_of(tasks: str | Path, answers: str | Path) -> str:
+    """A checksum of where the tasks are, seen from the folder with the answers.
+
+    So a test stays the same when the folder around both is moved or renamed. It is a checksum
+    because the path can hold a person's name.
+    """
+    target, start = os.path.realpath(tasks), os.path.realpath(Path(answers).parent)
+    try:
+        target = os.path.relpath(target, start)
+    except ValueError:  # another drive on Windows
+        pass
+    return _digest(os.path.normcase(target).replace("\\", "/"))
+
+
+def choose_file(
+    root: Path, folder: str, name: str, records: Sequence[DatasetRecord], place: str
+) -> tuple[Path, AnswerFile | None, bool]:
+    """Find the answer file of a model for this test, below ``root``.
+
+    Returns its path, a file for the same tasks in another place whose answers can be taken over,
+    and whether another test already uses the plain folder name. Every test has its own folder
+    (``my_tasks``, ``my_tasks_2``), so that no test can replace the answers of another one.
+    """
+    copy, new, taken = None, None, False
+    for number in count(1):
+        beside = root / (folder if number == 1 else f"{folder}_{number}")
+        path = beside / name
+        fits = {}
+        for found in sorted(beside.glob("*.json")):
+            try:
+                fits[found.name] = AnswerFile.load(found).fit(records, place)
+            except (OSError, ValueError, OpenBenchError):
+                continue
+        mine = fits.get(name)
+        if mine == "same":
+            return path, None, taken
+        if mine == "copy" and copy is None:
+            copy = AnswerFile.load(path)
+        # A file of this model that can't be read is this test's, unless the others say it isn't.
+        if mine is None and new is None and ("same" in fits.values() or not fits):
+            new = path
+            if path.exists():
+                return path, None, taken
+        if not beside.exists():
+            break
+        taken = taken or (number == 1 and new is None)
+    assert new is not None
+    return new, copy, taken
+
+
+def files_beside(
+    file: AnswerFile, records: Sequence[DatasetRecord], place: str
+) -> tuple[list[AnswerFile], list[Path]]:
+    """The answer files of other models for this test, and those that can't be read.
+
+    A file that someone else put there is passed over. A damaged one must not stop this model.
+    """
+    found, damaged = [], []
     for path in sorted(file.path.parent.glob("*.json")):
         if path.name == file.path.name:
             continue
         try:
             other = AnswerFile.load(path)
-        except (OSError, ValueError, ConfigurationError):
+        except (OSError, ValueError, OpenBenchError):
+            if _may_be_ours(path):
+                damaged.append(path)
             continue
-        if other.tasks_name == file.tasks_name:
+        if other.fit(records, place) != "other":
             found.append(other)
-    return found
+    return found, damaged
+
+
+def _may_be_ours(path: Path) -> bool:
+    """Whether a file that can't be read could be an answer file: it is no JSON, or it says so."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return isinstance(payload, dict) and "paste" in payload
+
+
+def in_reading_order(records: Sequence[DatasetRecord]) -> list[DatasetRecord]:
+    """Sort tasks from a folder the way people number them: q2 before q10."""
+    return sorted(records, key=lambda r: [(not part.isdigit(), int(part) if part.isdigit() else 0, part)
+                                          for part in re.findall(r"[0-9]+|[^0-9]+", r.id)])
 
 
 # ---------------------------------------------------------------------------
@@ -318,12 +424,12 @@ class PasteSession:
         while True:
             line = self._line()
             word = line.strip()
-            if word == self.end_line:
+            if self._is_end(word):
                 break
             # Commands count only before the answer starts: after that, a line is part of it.
-            if not any(lines) and word in commands:
-                return word, None
-            if word.endswith(self.end_line):
+            if not any(lines) and word.lower() in commands:
+                return word.lower(), None
+            if self._ends_with_end(word):
                 self._write(f"(To finish the answer, type {self.end_line} on a line of its own.)")
             lines.append(line if word else "")
         while lines and not lines[0]:
@@ -332,9 +438,16 @@ class PasteSession:
             lines.pop()
         return "", "\n".join(lines) or None
 
+    def _is_end(self, word: str) -> bool:
+        """``/END`` ends an answer too: a phone or a habit writes capitals."""
+        return word.lower() == self.end_line.lower()
+
+    def _ends_with_end(self, text: str) -> bool:
+        return self._is_end(text[-len(self.end_line):])
+
     def _without_glued_end(self, answer: str) -> str | None:
         """Take off an end line that was typed right behind the last word, if the user says so."""
-        if not answer.endswith(self.end_line):
+        if not self._ends_with_end(answer):
             return answer
         last = _short(answer.rsplit("\n", 1)[-1][-40:])
         if self._yes(f"The answer ends with \"{last}\". Take {self.end_line} off the end?"):
