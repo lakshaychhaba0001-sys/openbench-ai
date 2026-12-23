@@ -79,7 +79,7 @@ def _draft(args: argparse.Namespace) -> int:
     from openbench.cli import _instantiate_provider_from_args_or_profile
     from openbench.exceptions import ResponseValidationError
     from openbench.judge import _same_model
-    from openbench.performance import estimate_local_tokens, format_cost_amount, load_pricing_file
+    from openbench.performance import ceiling_tokens, format_cost_amount, load_pricing_file
 
     if args.max_tokens < 1:
         print("Error: --max-tokens must be at least 1.", file=sys.stderr)
@@ -108,9 +108,9 @@ def _draft(args: argparse.Namespace) -> int:
 
     # What is sent and what it can cost comes before the request, on stderr like other progress.
     sent = f"{files.task.name} and {args.reference}" if reference is not None else files.task.name
-    tokens = estimate_local_tokens(prompt)
+    tokens = ceiling_tokens(prompt)
     print(f"This sends {sent} to {name}, in one request.", file=sys.stderr)
-    size = f"about {tokens} tokens in, at most {args.max_tokens} out"
+    size = f"at most about {tokens} tokens in, at most {args.max_tokens} out"
     if pricing is None:
         print(f"Cost: unknown without --pricing-file ({size}).", file=sys.stderr)
     else:
