@@ -36,7 +36,7 @@ support/
 | `suite_version` | yes | `1` |
 | `name` | yes | What you call this test. It is stored with every run |
 | `tasks` | yes | A [folder of text files](task_folders.md), a `.jsonl` file or a folder of them |
-| `gap` | yes | The smallest difference in solved tasks that matters to you: `0.1` is 10 points. [Choose it before you see results](verdict.md#choose-the-gap-first) |
+| `gap` | yes | The smallest difference in solved tasks that matters to you: `0.1` is 10 percentage points. [Choose it before you see results](verdict.md#choose-the-gap-first) |
 | `models` | yes | Two or more models, see below |
 | `metrics` | no | How answers are scored. The first one that says solved or not solved decides, such as `checklist_solved` or `accuracy`. Without this field it is the checklist metrics if every task has a [checklist](checklists.md), and `accuracy` if none has |
 | `judge` | for the checklist metrics | The model that marks the answers. It takes the options of the [checklist judge](checklists.md), such as `provider`, `model`, `endpoint`, `api_key_env`, `pass_mark` and `per_point` |
@@ -126,7 +126,7 @@ counts as ok, because it could be what a model gets wrong. So every one of these
 - the last `suite run` stopped before it stored anything. The check never falls back to an older run
 - the baseline solved no task, so that nothing could be worse
 
-A candidate that is clearly worse gives 1, also when something is missing.
+A candidate that is worse however the missing results come out gives 1.
 
 **What "worse" rests on.** Two questions are asked about each candidate:
 
@@ -142,18 +142,18 @@ the first answer is yes, it is worse. If neither is answered, it isn't settled. 
 not enough to pass: with ten tasks, even a much worse model can look the same. With several
 candidates, both questions are made stricter, so that these limits hold for all of them together.
 
-**How many tasks?** With 30 tasks and a gap of 10 points, a single lost task already leaves the result
+**How many tasks?** With 30 tasks and a gap of 10 percentage points, a single lost task already leaves the result
 open, unless the candidate wins two others. This is how often the check gives the right answer:
 
 | Tasks | Gap | They disagree on | An equal model passes | A model worse by the gap fails |
 | --- | --- | --- | --- | --- |
-| 40 | 20 points | 20% of tasks | 82% | 92% |
-| 60 | 10 points | 10% | 67% | 73% |
-| 100 | 10 points | 10% | 89% | 98% |
-| 100 | 10 points | 20% | 69% | 68% |
+| 40 | 20 percentage points | 20% of tasks | 82% | 92% |
+| 60 | 10 percentage points | 10% | 67% | 73% |
+| 100 | 10 percentage points | 10% | 89% | 98% |
+| 100 | 10 percentage points | 20% | 69% | 68% |
 
 In the other cases the result is mostly "not settled yet". With `--not-settled ok` those get through
-too: with 30 tasks and a gap of 10 points, a model that is worse by 10 points gets through about 8
+too: with 30 tasks and a gap of 10 percentage points, a model that is worse by 10 percentage points gets through about 8
 times in 10. Above 500 tasks, only a candidate that is
 better than the baseline can pass, because the second question can't be answered there.
 

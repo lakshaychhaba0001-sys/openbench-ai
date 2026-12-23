@@ -808,7 +808,7 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     """
     from openbench.gate import BETTER, PASSING, compare_with_baseline
     from openbench.gate import WORSE as CANDIDATE_WORSE
-    from openbench.verdict import outcomes_from_arms
+    from openbench.verdict import NO_RESULT, outcomes_from_arms
 
     baseline = test.suite.baseline
     if baseline is None:
@@ -836,10 +836,9 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
         warnings = [dict(w) for w in details.warnings] + warnings
         by_arm = found
         for model_id, arm in arms.items():
-            open_tasks = _tasks_with_open_marks(arm, test.metric)
-            if open_tasks:
-                found[arm.arm_id].update(dict.fromkeys(open_tasks))
-                tasks = "1 task" if len(open_tasks) == 1 else f"{len(open_tasks)} tasks"
+            number = list(details.reasons[arm.arm_id].values()).count(NO_RESULT)
+            if number:
+                tasks = "1 task" if number == 1 else f"{number} tasks"
                 problems.append(f"{model_id} has {tasks} with answers that {test.metric} couldn't mark")
     # Every model of the suite is in the family, also one without answers.
     outcomes = {m.id: by_arm.get(runs.arms.get(m.id, ""), {}) for m in test.models}
@@ -872,24 +871,6 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
         "problems": problems,
         "warnings": warnings,
     }
-
-
-def _tasks_with_open_marks(arm: ComparisonArm, metric: str) -> list[str]:
-    """Tasks with an answer that has no mark, if that mark could change whether the task is solved.
-
-    With repetitions, a task is solved when more than half of them solved it.
-    """
-    from openbench.itemscores import MISSING, collect_item_scores
-    from openbench.verdict import _values
-
-    found = []
-    for task_id, seen in collect_item_scores(arm.evaluations, metric).items():
-        solved, marked = sum(_values(seen)), len(_values(seen))
-        without = len(seen.statuses) - marked - seen.statuses.count(MISSING)  # failed requests are told apart
-        settled = 2 * solved > marked + without or 2 * (solved + without) <= marked + without
-        if without and not settled:
-            found.append(task_id)
-    return found
 
 
 def describe_check(payload: Mapping[str, Any]) -> list[str]:

@@ -17,8 +17,9 @@ isn't worse by the gap or more passes (``no_worse``), even if a real loss smalle
 found. Otherwise it is worse if the first test says so, and otherwise the result isn't settled. "No
 loss found" alone never passes.
 
-A task without a mark can't help a candidate to pass: there it counts as solved by the baseline
-only. For "worse" it is left out.
+A task without a result can't change the answer. "Better" and "no worse" are tested as if every such
+task had gone against the candidate, as far as the marks that are there allow it, and "worse" as if
+every one had gone for it (:func:`openbench.verdict.pair_counts`).
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from openbench.exceptions import ConfigurationError
 from openbench.stats import BINARY_EXACT_MAX_N, adjust_p_values, binary_exact_p_lower
 from openbench.stats.equivalence import NonMonotoneRejectionRegionError
 from openbench.stats.tests import _binary_sign_probabilities
-from openbench.verdict import _ROUGH_TOLERANCE, _check_number, _points, _round_up
+from openbench.verdict import _ROUGH_TOLERANCE, _check_number, _points, _round_up, pair_counts
 
 SCHEMA_VERSION = "0.6.0"
 
@@ -73,29 +74,42 @@ def compare_with_baseline(
     for model in candidates:
         pairs = [(outcomes[baseline].get(t), outcomes[model].get(t)) for t in tasks]
         marked = [(b, c) for b, c in pairs if b is not None and c is not None]
+        counts = pair_counts(
+            {t: b for t, (b, _) in zip(tasks, pairs, strict=True)},
+            {t: c for t, (_, c) in zip(tasks, pairs, strict=True)},
+        )
         rows.append({
             "model": model,
             "tasks": len(marked),
             "solved": sum(c == 1.0 for _, c in marked),
             "baseline_solved": sum(b == 1.0 for b, _ in marked),
-            "only_baseline": sum(b == 1.0 and c == 0.0 for b, c in marked),
-            "only_candidate": sum(b == 0.0 and c == 1.0 for b, c in marked),
-            "without_result": len(pairs) - len(marked),
+            "only_baseline": counts.only_a[0],
+            "only_candidate": counts.only_b[0],
+            "without_result": counts.open_tasks,
+            # If every open task went against the candidate, or against the baseline.
+            "only_baseline_most": counts.only_a[1],
+            "only_candidate_most": counts.only_b[1],
         })
-    p_better = _holm([
-        _binary_sign_probabilities(row["only_candidate"], row["only_baseline"] + row["without_result"])[1]
-        for row in rows
-    ])
-    p_worse = _holm([_binary_sign_probabilities(row["only_candidate"], row["only_baseline"])[2] for row in rows])
-    p_no_worse = [_p_no_worse(row, gap, alpha, len(rows)) for row in rows]
+    # "Better" and "no worse" have to hold in the worst case for the candidate, "worse" in the best one.
+    p_better = _holm([_binary_sign_probabilities(r["only_candidate"], r["only_baseline_most"])[1] for r in rows])
+    p_worse = _holm([_binary_sign_probabilities(r["only_candidate_most"], r["only_baseline"])[2] for r in rows])
+    p_no_worse = [_p_no_worse(r["only_baseline_most"], r["only_candidate"], _asked(r), gap, alpha, len(rows)) for r in rows]
     adjusted = _holm([1.0 if p is None else p for p in p_no_worse])
-    for row, better, worse, raw, no_worse in zip(rows, p_better, p_worse, p_no_worse, adjusted, strict=True):
+    could_pass = [False] * len(rows)
+    if any(r["without_result"] for r in rows) and any(p <= alpha for p in p_worse):
+        # A small loss that is real passes when a loss of the gap is ruled out. If the open tasks could
+        # still do that, it isn't called worse.
+        best = [_p_no_worse(r["only_baseline"], r["only_candidate_most"], _asked(r), gap, alpha, len(rows)) for r in rows]
+        could_pass = [p <= alpha for p in _holm([1.0 if p is None else p for p in best])]
+    for row, better, worse, raw, no_worse, open_to_pass in zip(
+        rows, p_better, p_worse, p_no_worse, adjusted, could_pass, strict=True
+    ):
         row["p_worse"], row["p_no_worse"] = worse, None if raw is None else no_worse
         if better <= alpha:
             row["result"] = BETTER
         elif raw is not None and no_worse <= alpha:
             row["result"] = NO_WORSE
-        elif worse <= alpha:
+        elif worse <= alpha and not open_to_pass:
             row["result"] = WORSE
         else:
             row["result"] = NOT_SETTLED
@@ -107,16 +121,20 @@ def _holm(p_values: list[float]) -> tuple[float, ...]:
     return adjust_p_values(p_values, "holm").adjusted
 
 
-def _p_no_worse(row: Mapping[str, Any], gap: float, alpha: float, candidates: int = 1) -> float | None:
+def _asked(row: Mapping[str, Any]) -> int:
+    return int(row["tasks"] + row["without_result"])
+
+
+def _p_no_worse(lost: int, won: int, n: int, gap: float, alpha: float, candidates: int = 1) -> float | None:
     """The p-value for a loss of ``gap`` or more, or ``None`` when the test can't be run.
+
+    ``lost`` and ``won`` are the tasks that only the baseline and only the candidate solved, of ``n``.
 
     Digits that can't change the decision aren't worked out, because that can take long. Holm's method
     only asks how many p-values are at or below ``alpha / 1``, ``alpha / 2`` and so on. The first pass
     gives an upper bound at most ``_ROUGH_TOLERANCE`` above the exact value, so it is enough unless one
     of those levels lies in between.
     """
-    lost, won = row["only_baseline"] + row["without_result"], row["only_candidate"]
-    n = row["tasks"] + row["without_result"]
     if not 1 <= n <= BINARY_EXACT_MAX_N:
         return None
     try:

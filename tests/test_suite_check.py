@@ -8,9 +8,11 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import random
 import re
 import shlex
 import shutil
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -80,7 +82,7 @@ def test_a_loss_smaller_than_the_gap_that_isnt_ruled_out_is_worse_and_says_so():
     found = row(100, 8, 1)
     assert found["result"] == WORSE
     text = describe_row(found, name="new", baseline="base", gap=0.1, alpha=0.05)
-    assert "The loss seen here is smaller than 10 points" in text
+    assert "The loss seen here is smaller than 10 percentage points" in text
 
 
 def test_the_check_never_contradicts_the_verdict():
@@ -112,7 +114,7 @@ def test_a_small_loss_that_is_more_than_luck_is_told():
     found = row(300, 16, 3)
     assert found["result"] == NO_WORSE and found["p_worse"] < 0.01
     text = describe_row(found, name="new", baseline="base", gap=0.1, alpha=0.05)
-    assert text.startswith("new isn't worse than base by 10 points or more.")
+    assert text.startswith("new isn't worse than base by 10 percentage points or more.")
     assert text.endswith("It is behind by a smaller amount, and that is more than luck would explain.")
 
 
@@ -122,9 +124,8 @@ def test_the_short_way_to_a_p_value_gives_the_same_decision(candidates):
     levels = [0.05 / k for k in range(1, candidates + 1)]
     kept = 0
     for lost, won in itertools.product(range(0, 9, 2), range(0, 5, 2)):
-        counted = {"tasks": 40, "without_result": 0, "only_baseline": lost, "only_candidate": won}
         exact = binary_exact_p_lower(won, lost, 40, -0.1).p_value
-        found = gate._p_no_worse(counted, 0.1, 0.05, candidates)
+        found = gate._p_no_worse(lost, won, 40, 0.1, 0.05, candidates)
         assert exact - 1e-9 <= found <= exact + 1e-3 + 1e-9
         assert [found <= level for level in levels] == [exact <= level for level in levels]
         kept += found != exact
@@ -145,6 +146,40 @@ def test_a_task_without_a_mark_cant_help_to_pass():
     assert found["p_no_worse"] == pytest.approx(row(40, 3, 0)["p_no_worse"])
     assert found["p_worse"] == 1.0  # and it isn't held against the candidate as a loss either
     assert row(20, 0, 6, unmarked=6)["result"] != BETTER and row(20, 0, 6)["result"] == BETTER
+
+
+def test_a_gap_that_cant_be_a_loss_isnt_counted_as_one():
+    """The candidate is known to have solved, or the baseline to have missed, the task that is open."""
+    solved = {t: 1.0 for t in range(40)}
+    found, = compare_with_baseline(
+        {"base": {**solved, 0: None, 1: 0.0}, "new": {**solved, 1: None}}, baseline="base", gap=0.1
+    )
+    assert (found["only_baseline"], found["only_baseline_most"]) == (0, 0)
+    assert (found["only_candidate"], found["only_candidate_most"]) == (0, 2)
+    assert found["result"] == NO_WORSE and found["without_result"] == 2
+
+
+@pytest.mark.parametrize("gap", [0.1, 0.3])
+def test_no_way_to_fill_the_gaps_changes_a_result(gap):
+    """Invented tests with up to 4 open results: every way to fill them agrees with what was said."""
+    rng, said = random.Random(425), Counter()
+    for _ in range(150):
+        n = rng.choice([12, 25, 40, 60])
+        solved = {m: rng.choice([0.3, 0.6, 0.9, 1.0]) for m in ("base", "new", "other")}
+        full = {m: {t: float(rng.random() < p) for t in range(n)} for m, p in solved.items()}
+        open_ = [(rng.choice(["base", "new"]), rng.randrange(n)) for _ in range(rng.randint(1, 4))]
+        for model, task in open_:
+            full[model][task] = None
+        open_ = [(m, t) for m, row in full.items() for t, value in row.items() if value is None]
+        before = [r["result"] for r in compare_with_baseline(full, baseline="base", gap=gap)]
+        said.update(before)
+        for values in itertools.product((0.0, 1.0), repeat=len(open_)):
+            for (model, task), value in zip(open_, values, strict=True):
+                full[model][task] = value
+            for was, now in zip(before, compare_with_baseline(full, baseline="base", gap=gap), strict=True):
+                allowed = {BETTER: {BETTER}, NO_WORSE: {BETTER, NO_WORSE}, WORSE: {WORSE}}
+                assert was == NOT_SETTLED or now["result"] in allowed[was]
+    assert min(said[BETTER], said[WORSE], said[NOT_SETTLED]) > 5
 
 
 def test_above_500_tasks_only_a_better_candidate_passes():
@@ -249,7 +284,7 @@ def test_the_output_says_what_worse_rests_on(down, tmp_path, capsys):
     for line in what_it_rests_on([{}], gap=0.1, alpha=0.05):
         assert line in out
     assert '"Worse" means' in out and "one-sided exact paired test" in out and "at most 5% of the time" in out
-    assert "Isn't worse by 10 points or more" in out
+    assert "Isn't worse by 10 percentage points or more" in out
     assert "Holm" not in out  # one candidate
     assert "(Holm)" in what_it_rests_on([{}, {}], gap=0.1, alpha=0.05)[1]
 
