@@ -68,6 +68,7 @@ def fakes(monkeypatch, tmp_path) -> Fakes:
 
         def __init__(self, api_key_env=None, endpoint=None, **kwargs) -> None:
             super().__init__(**kwargs)
+            self.endpoint = endpoint or "http://localhost:1/v1"
 
         def generate_one(self, record) -> ResponseItem:
             with state.lock:
@@ -626,13 +627,12 @@ def test_it_says_where_the_answers_go_before_the_first_request(fakes, capsys, mo
     other = ["runs", "resume", run, "--judge-model", "fake_judge=judge-y"]
     assert main(other) == 0
     assert f"This sends all answers of {run}, with their tasks, to fake_judge/judge-y. The model isn't asked.\n" in seen[0]
-    assert "5 with fake_judge/judge-y\n" in seen[0]
-    assert "What this can cost isn't known, because there is no price for this judge. Give one with --pricing-file." in seen[0]
+    assert "5 with fake_judge/judge-y, at http://localhost:1/v1 (this computer). The cost isn't known" in seen[0]
     assert f"The cost limit of {run}, 9.0 USD, doesn't count for this judge. Set one with --max-cost." in seen[0]
     capsys.readouterr()
     assert main([*other, "--pricing-file", "prices.json", "--max-cost", "9"]) == 0
     err = capsys.readouterr().err if len(seen) == 5 else seen[5]
-    assert "with fake_judge/judge-y, at most about " in err and "USD at your prices" in err
+    assert "with fake_judge/judge-y, at http://localhost:1/v1 (this computer), at most about " in err and "USD at your prices" in err
     assert "isn't known" not in err and "doesn't count" not in err
 
 
@@ -660,7 +660,7 @@ def test_it_says_when_a_judge_gets_no_key(fakes, capsys, monkeypatch) -> None:
     capsys.readouterr()
     assert main(other) == 1
     captured = capsys.readouterr()
-    assert note in captured.err and "/judge-x at judge.example. The model" in captured.err
+    assert note in captured.err and "/judge-x, at https://judge.example/v1. The cost" in captured.err
     new = captured.out.split("stored as ")[1].split(",")[0]
     fakes.trouble = {}
     assert _again(new) == 0 and note in capsys.readouterr().err

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import sys
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager
@@ -96,17 +95,12 @@ def _tell_key_notes(notes: list[str]) -> None:
 
 def _tell_plan(run_id: str, plan: JudgePlan) -> None:
     """Before the first request: where the answers go, how many calls, and what they can cost."""
-    from openbench.commands.import_answers import _show_judge_calls
+    from openbench.commands.import_answers import _judge_addresses, _show_judge_calls
 
-    host = urlparse(str(plan.endpoint)).hostname if plan.endpoint else None
-    where = " on this computer" if host in {"localhost", "127.0.0.1", "::1"} else f" at {host}" if host else ""
     judges = " and ".join(dict.fromkeys(call.judge for call in plan.calls))
-    print(f"This sends all answers of {run_id}, with their tasks, to {judges}{where}. The model isn't asked.", file=sys.stderr)
+    print(f"This sends all answers of {run_id}, with their tasks, to {judges}. The model isn't asked.", file=sys.stderr)
     _tell_key_notes(plan.key_notes)
-    _show_judge_calls(plan.calls, None)
-    if any(call.pricing is None for call in plan.calls):
-        print("What this can cost isn't known, because there is no price for this judge. Give one with --pricing-file.",
-              file=sys.stderr)
+    _show_judge_calls(plan.calls, _judge_addresses(plan.evaluator), None)
     if plan.old_limit and plan.max_cost is None:
         print(f"The cost limit of {run_id}, {plan.old_limit}, doesn't count for this judge. Set one with --max-cost.",
               file=sys.stderr)
