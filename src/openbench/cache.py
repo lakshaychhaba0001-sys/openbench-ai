@@ -36,6 +36,8 @@ class CacheRecord:
     cached_at: str
     repeat_group_id: str | None = None
     repetition_index: int | None = None
+    #: v0.6.0: ``"locally_estimated"`` when ``token_usage`` is an estimate, else ``None``.
+    token_source: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
@@ -58,6 +60,9 @@ class CacheRecord:
         if self.repeat_group_id is not None:
             payload["repeat_group_id"] = self.repeat_group_id
             payload["repetition_index"] = self.repetition_index
+        # v0.6.0: written only for estimated token counts; other entries are unchanged.
+        if self.token_source is not None:
+            payload["token_source"] = self.token_source
         return payload
 
 
@@ -235,6 +240,7 @@ class ResponseCache:
             cached_at=str(data["cached_at"]),
             repeat_group_id=data.get("repeat_group_id"),
             repetition_index=data.get("repetition_index"),
+            token_source=data.get("token_source"),
         )
 
     def get(
@@ -315,6 +321,7 @@ class ResponseCache:
             cached_at=now_iso,
             repeat_group_id=repetition_context[0] if repetition_context else None,
             repetition_index=repetition_context[1] if repetition_context else None,
+            token_source=response_item.token_source,
         )
         if not self.enabled:
             return rec
