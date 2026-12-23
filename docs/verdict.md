@@ -38,9 +38,12 @@ appears in the terminal as Markdown. All three hold the same content, from top t
 2. **The models:** tasks solved, marks, cost per task, cost per solved task and typical time.
    Costs and times cover the compared tasks only, so every model is priced for the same work.
 3. **What more tasks would settle**, if the result is open.
-4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed.
+4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed. If one
+   point is behind most of the tasks that a model didn't solve, it is named above the table.
 5. **How the judge was checked**, or "This judge hasn't been checked against people."
-6. **Warnings**, the tests behind the verdict, and which files it came from.
+6. **Warnings.**
+7. **Details for checking:** the tests, everything the judge check says, and which files the numbers
+   came from. On the web page this part is closed until you click it.
 
 The metric is `checklist_solved` unless you choose another one with `--metric`. It must say solved
 or not solved for each task (`score_kind = "binary"`, such as `exact_match` or `accuracy`). For a

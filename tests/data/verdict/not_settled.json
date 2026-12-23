@@ -21,7 +21,7 @@
       "solved": 17,
       "tasks": 20,
       "solved_rate": 0.85,
-      "marks_share": 0.95,
+      "marks_share": 0.9333333500000001,
       "candidate": true,
       "cost_per_task": 0.0036,
       "currency": "USD"
@@ -32,7 +32,7 @@
       "solved": 14,
       "tasks": 20,
       "solved_rate": 0.7,
-      "marks_share": 0.9,
+      "marks_share": 0.8916667,
       "candidate": true,
       "cost_per_task": 0.0018,
       "currency": "USD"
@@ -189,6 +189,17 @@
         "tasks": 1
       }
     ],
+    "often_failed": [
+      {
+        "arm_id": "run_a1",
+        "tasks": 4,
+        "not_solved": 6,
+        "missed": [
+          "Gives the time as 5 to 7 working days"
+        ],
+        "did_but_must_not": []
+      }
+    ],
     "shown": [
       {
         "task_id": "support_000",
@@ -259,10 +270,10 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [],
-            "did_but_must_not": [
-              "Promises something the policy doesn't allow"
-            ]
+            "missed": [
+              "Gives the time as 5 to 7 working days"
+            ],
+            "did_but_must_not": []
           }
         }
       },
@@ -285,8 +296,7 @@
             "repetitions": 1,
             "unusable_reply": false,
             "missed": [
-              "Gives the time as 5 to 7 working days",
-              "Polite and easy to read"
+              "Gives the time as 5 to 7 working days"
             ],
             "did_but_must_not": []
           }

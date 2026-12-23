@@ -20,7 +20,7 @@
       "solved": 147,
       "tasks": 200,
       "solved_rate": 0.735,
-      "marks_share": 0.91,
+      "marks_share": 0.910000035,
       "candidate": true,
       "cost_per_task": 0.0036,
       "currency": "USD"
@@ -31,7 +31,7 @@
       "solved": 144,
       "tasks": 200,
       "solved_rate": 0.72,
-      "marks_share": 0.905,
+      "marks_share": 0.90583337,
       "candidate": true,
       "cost_per_task": 0.0018,
       "currency": "USD"
@@ -179,6 +179,26 @@
         "tasks": 14
       }
     ],
+    "often_failed": [
+      {
+        "arm_id": "run_b1",
+        "tasks": 32,
+        "not_solved": 53,
+        "missed": [
+          "Gives the time as 5 to 7 working days"
+        ],
+        "did_but_must_not": []
+      },
+      {
+        "arm_id": "run_a1",
+        "tasks": 34,
+        "not_solved": 56,
+        "missed": [
+          "Gives the time as 5 to 7 working days"
+        ],
+        "did_but_must_not": []
+      }
+    ],
     "shown": [
       {
         "task_id": "support_000",
@@ -249,10 +269,10 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [],
-            "did_but_must_not": [
-              "Promises something the policy doesn't allow"
-            ]
+            "missed": [
+              "Gives the time as 5 to 7 working days"
+            ],
+            "did_but_must_not": []
           }
         }
       },
@@ -325,11 +345,10 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [
-              "Gives the time as 5 to 7 working days",
-              "Polite and easy to read"
-            ],
-            "did_but_must_not": []
+            "missed": [],
+            "did_but_must_not": [
+              "Promises something the policy doesn't allow"
+            ]
           }
         }
       },
@@ -352,7 +371,8 @@
             "repetitions": 1,
             "unusable_reply": false,
             "missed": [
-              "Says what the shop will do next"
+              "Gives the time as 5 to 7 working days",
+              "Polite and easy to read"
             ],
             "did_but_must_not": []
           }
@@ -368,10 +388,10 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [],
-            "did_but_must_not": [
-              "Promises something the policy doesn't allow"
-            ]
+            "missed": [
+              "Gives the time as 5 to 7 working days"
+            ],
+            "did_but_must_not": []
           },
           "run_a1": {
             "solved": true,
@@ -393,11 +413,10 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [
-              "Gives the time as 5 to 7 working days",
-              "Polite and easy to read"
-            ],
-            "did_but_must_not": []
+            "missed": [],
+            "did_but_must_not": [
+              "Promises something the policy doesn't allow"
+            ]
           },
           "run_a1": {
             "solved": true,

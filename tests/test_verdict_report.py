@@ -127,10 +127,33 @@ def test_the_order_of_the_runs_changes_nothing(few):
     assert ex.freeze(one) == ex.freeze(other)
 
 
-def test_failed_points_are_named(few):
-    page = render_verdict(report(*few), "markdown")
+def test_failed_points_are_named(sixty):
+    page = render_verdict(report(*sixty[:2]), "markdown")
     assert "not solved. Missed: Says what the shop will do next" in page
     assert "not solved. Did what it must not: Promises something the policy doesn't allow" in page
+
+
+def test_a_point_behind_most_misses_is_named(tmp_path):
+    page = render_verdict(report(*ex.better(tmp_path)), "markdown")
+    line = "model-a most often missed: Gives the time as 5 to 7 working days (16 of the 27 tasks it didn't solve)."
+    assert page.index(line) < page.index("| Task | Question |")
+
+
+@pytest.mark.parametrize(
+    ("fails", "expected"),
+    [
+        (["time"] * 2, None),  # too few to say "most often"
+        (["time", "time", "time", "action", "action", "action"], None),  # half isn't most
+        (["time, polite"] * 4 + ["action"], (4, 5, ["Gives the time as 5 to 7 working days", "Polite and easy to read"], [])),
+        (["no_promise"] * 3, (3, 3, [], ["Promises something the policy doesn't allow"])),
+    ],
+)
+def test_when_a_point_counts_as_failed_most_often(tmp_path, fails, expected):
+    answers = ex.replies(20, set()) | {f"support_{i:03d}": failed for i, failed in enumerate(fails)}
+    payload = report(*two_runs(tmp_path, 20, ex.Invented("model-a", answers), ex.Invented("model-b", ex.replies(20, set()))))
+    rows = payload["differences"]["often_failed"]
+    found = [(r["tasks"], r["not_solved"], r["missed"], r["did_but_must_not"]) for r in rows]
+    assert found == ([expected] if expected else [])
 
 
 def test_at_most_ten_tasks_are_shown_from_every_kind(tmp_path):
@@ -335,6 +358,8 @@ def test_marks_that_put_the_result_in_doubt_are_said_at_the_top(sixty, tmp_path,
     assert payload["review"]["in_doubt"] is True
     page = render_verdict(payload, "markdown")
     assert page.index(IN_DOUBT) < page.index("solved more of these tasks")
+    # The reason stands where the notice points to, not only in the details.
+    assert "After the correction, model-b is 19.0" in judge_section(page)
 
 
 @pytest.mark.parametrize(("interval", "doubt"), [([0.01, 0.2], True), ([-0.1, 0.2], False), (None, False)])
@@ -342,6 +367,33 @@ def test_a_lead_that_only_people_see_is_doubt_too(interval, doubt):
     row = {"a": "run_a1", "b": "run_b1", "order_changed": False, "interval": interval}
     verdict = {"pairs": [{"a": "run_a1", "b": "run_b1", "result": "tied"}]}
     assert _in_doubt({"pairs": [row]}, verdict) is doubt
+
+
+def judge_section(page: str) -> str:
+    return page.partition("## How the judge was checked")[2].partition("\n## ")[0]
+
+
+def test_the_judge_section_is_short_and_the_details_hold_the_rest(sixty):
+    page = render_verdict(report(*sixty[:2], review=sixty[2]), "markdown")
+    short, details = judge_section(page), page.partition("## Details for checking")[2]
+    assert "same mark as a person" in short and "Two people gave the same mark" in short
+    assert len([line for line in short.splitlines() if line and not line.startswith("|")]) == 2
+    for text in ("For model-b, the judge said yes", "Corrected rate = ", "so its interval may be too narrow"):
+        assert text not in short and text in details
+    assert "(few_" not in page
+
+
+def test_warnings_that_limit_the_trust_stay_in_the_judge_section(sixty, tmp_path):
+    warning = {"code": "few_marked_tasks", "message": "Only 8 task(s) with people's results."}
+    path = _changed(sixty[2], tmp_path, lambda d: d["warnings"].append(warning))
+    assert "- Only 8 task(s) with people's results." in judge_section(render_verdict(report(*sixty[:2], review=path), "markdown"))
+
+
+def test_the_web_page_shows_the_details_closed(few):
+    page = render_verdict(report(*few), "html")
+    before, _, details = page.partition("<details>")
+    assert details.index("Details for checking</summary>") < details.index("<h3>The tests</h3>")
+    assert "SHA-256" not in before and "SHA-256" in details
 
 
 def test_a_review_that_started_from_other_results(sixty, tmp_path):

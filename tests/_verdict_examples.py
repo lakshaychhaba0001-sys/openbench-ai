@@ -39,8 +39,9 @@ CHECKLIST = [
 ]
 SOLVED = "all points met"
 UNMARKABLE = "the judge can't mark this"
-#: Replies that aren't solved, used in turn: lost marks, lost marks, a broken must-pass point.
-FAILURES = ("time, polite", "action", "no_promise")
+#: Replies that aren't solved, used in turn: mostly the missing time, and now and then
+#: another point or a broken must-pass point.
+FAILURES = ("time, polite", "action", "time", "time", "no_promise")
 
 FROZEN = {
     "openbench_version": "0.6.0", "python_version": "3.12.0", "platform": "Example",

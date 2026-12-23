@@ -20,7 +20,7 @@
       "solved": 48,
       "tasks": 60,
       "solved_rate": 0.8,
-      "marks_share": 0.9333333333333333,
+      "marks_share": 0.9277778,
       "candidate": true,
       "cost_per_task": 0.0036,
       "currency": "USD"
@@ -31,7 +31,7 @@
       "solved": 33,
       "tasks": 60,
       "solved_rate": 0.55,
-      "marks_share": 0.85,
+      "marks_share": 0.8444445,
       "candidate": false,
       "cost_per_task": 0.0018,
       "currency": "USD"
@@ -179,6 +179,26 @@
         "tasks": 4
       }
     ],
+    "often_failed": [
+      {
+        "arm_id": "run_b1",
+        "tasks": 7,
+        "not_solved": 12,
+        "missed": [
+          "Gives the time as 5 to 7 working days"
+        ],
+        "did_but_must_not": []
+      },
+      {
+        "arm_id": "run_a1",
+        "tasks": 16,
+        "not_solved": 27,
+        "missed": [
+          "Gives the time as 5 to 7 working days"
+        ],
+        "did_but_must_not": []
+      }
+    ],
     "shown": [
       {
         "task_id": "support_000",
@@ -249,10 +269,10 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [],
-            "did_but_must_not": [
-              "Promises something the policy doesn't allow"
-            ]
+            "missed": [
+              "Gives the time as 5 to 7 working days"
+            ],
+            "did_but_must_not": []
           }
         }
       },
@@ -300,31 +320,6 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [
-              "Says what the shop will do next"
-            ],
-            "did_but_must_not": []
-          }
-        }
-      },
-      {
-        "task_id": "support_010",
-        "category": "customer_support",
-        "prompt": "Can I still change the address for order 1010? It should go to my office.",
-        "results": {
-          "run_b1": {
-            "solved": true,
-            "solved_repetitions": 1,
-            "repetitions": 1,
-            "unusable_reply": false,
-            "missed": [],
-            "did_but_must_not": []
-          },
-          "run_a1": {
-            "solved": false,
-            "solved_repetitions": 0,
-            "repetitions": 1,
-            "unusable_reply": false,
             "missed": [],
             "did_but_must_not": [
               "Promises something the policy doesn't allow"
@@ -333,9 +328,9 @@
         }
       },
       {
-        "task_id": "support_011",
+        "task_id": "support_010",
         "category": "customer_support",
-        "prompt": "I want to return the shoes from order 1011, but I have thrown the box away.",
+        "prompt": "Can I still change the address for order 1010? It should go to my office.",
         "results": {
           "run_b1": {
             "solved": true,
@@ -359,6 +354,31 @@
         }
       },
       {
+        "task_id": "support_011",
+        "category": "customer_support",
+        "prompt": "I want to return the shoes from order 1011, but I have thrown the box away.",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Says what the shop will do next"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
         "task_id": "support_020",
         "category": "customer_support",
         "prompt": "I was charged twice for order 1020. When do I get the second payment back?",
@@ -368,10 +388,10 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [
-              "Says what the shop will do next"
-            ],
-            "did_but_must_not": []
+            "missed": [],
+            "did_but_must_not": [
+              "Promises something the policy doesn't allow"
+            ]
           },
           "run_a1": {
             "solved": true,
@@ -394,7 +414,7 @@
             "repetitions": 1,
             "unusable_reply": false,
             "missed": [
-              "Says what the shop will do next"
+              "Gives the time as 5 to 7 working days"
             ],
             "did_but_must_not": []
           },
@@ -418,11 +438,10 @@
             "solved_repetitions": 0,
             "repetitions": 1,
             "unusable_reply": false,
-            "missed": [
-              "Gives the time as 5 to 7 working days",
-              "Polite and easy to read"
-            ],
-            "did_but_must_not": []
+            "missed": [],
+            "did_but_must_not": [
+              "Promises something the policy doesn't allow"
+            ]
           },
           "run_a1": {
             "solved": true,
@@ -447,27 +466,27 @@
       "analysis": "judge_check",
       "tasks": 50,
       "points": 400,
-      "people_yes_share": 0.69125,
+      "people_yes_share": 0.66125,
       "judge_with_person": {
         "agreement": 0.98875,
         "interval": [
           0.97875,
           0.99625
         ],
-        "kappa": 0.9734070932708571,
+        "kappa": 0.9747075432437946,
         "points": 400,
         "by_person": [
           {
             "reviewer_id": "lc",
             "points": 400,
             "agreement": 0.9925,
-            "kappa": 0.9821863309779706
+            "kappa": 0.9830728431981043
           },
           {
             "reviewer_id": "mk",
             "points": 400,
             "agreement": 0.985,
-            "kappa": 0.9646278555637435
+            "kappa": 0.9663422432894847
           }
         ]
       },
@@ -477,7 +496,7 @@
           0.9825,
           1.0
         ],
-        "kappa": 0.9824304538799415,
+        "kappa": 0.9832598627308745,
         "points": 400,
         "by_pair": [
           {
@@ -487,7 +506,7 @@
             ],
             "points": 400,
             "agreement": 0.9925,
-            "kappa": 0.9824304538799415
+            "kappa": 0.9832598627308745
           }
         ]
       },
@@ -504,8 +523,8 @@
       "by_model": {
         "run_a1": {
           "points": 200,
-          "judge_yes_share": 0.695,
-          "people_yes_share": 0.69,
+          "judge_yes_share": 0.64,
+          "people_yes_share": 0.635,
           "judge_minus_people": 0.005,
           "interval": [
             0.0,
@@ -514,8 +533,8 @@
         },
         "run_b1": {
           "points": 200,
-          "judge_yes_share": 0.71,
-          "people_yes_share": 0.6925,
+          "judge_yes_share": 0.705,
+          "people_yes_share": 0.6875,
           "judge_minus_people": 0.0175,
           "interval": [
             0.0025,
@@ -532,7 +551,7 @@
       "must_pass": {
         "tasks": 50,
         "points": 100,
-        "people_yes_share": 0.12,
+        "people_yes_share": 0.05,
         "judge_with_person": {
           "agreement": 1.0,
           "interval": [
@@ -589,8 +608,8 @@
         "by_model": {
           "run_a1": {
             "points": 50,
-            "judge_yes_share": 0.18,
-            "people_yes_share": 0.18,
+            "judge_yes_share": 0.06,
+            "people_yes_share": 0.06,
             "judge_minus_people": 0.0,
             "interval": [
               0.0,
@@ -599,8 +618,8 @@
           },
           "run_b1": {
             "points": 50,
-            "judge_yes_share": 0.06,
-            "people_yes_share": 0.06,
+            "judge_yes_share": 0.04,
+            "people_yes_share": 0.04,
             "judge_minus_people": 0.0,
             "interval": [
               0.0,
@@ -614,7 +633,12 @@
           "no_person_mark": 0,
           "one_person_only": 0
         },
-        "warnings": [],
+        "warnings": [
+          {
+            "code": "one_sided_marks",
+            "message": "People gave the same mark ('no') to 95.0% of the points, so agreement is high by chance alone. Look at kappa as well."
+          }
+        ],
         "sentences": [
           "The judge gave the same mark as a person 100.0% of the time (100 checklist points).",
           "Two people gave the same mark 100.0% of the time (100 checklist points).",
