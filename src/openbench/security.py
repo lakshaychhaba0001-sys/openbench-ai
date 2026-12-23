@@ -46,6 +46,9 @@ _SAFE_KEY_ALLOWLIST = {
     "completion_cost_per_1k_tokens",
     "records_with_explicit_keywords",
 }
+#: Fields whose keys are record IDs, not field names (v0.6.0). A task may be called
+#: "password_reset", and its details would be lost if its ID were read as a secret's name.
+_KEYED_BY_RECORD_ID = {"unscored_results"}
 
 
 def _is_sensitive_key_name(key_str: str) -> bool:
@@ -138,6 +141,14 @@ def redact_sensitive_data(data: Any) -> Any:
             key_str = str(k)
             if _is_sensitive_key_name(key_str):
                 cleaned[key_str] = "[REDACTED]"
+            elif key_str in _KEYED_BY_RECORD_ID and isinstance(v, dict):
+                # Only a whole result keeps its ID, and what is inside it is still scrubbed.
+                cleaned[key_str] = {
+                    str(record_id): redact_sensitive_data(details)
+                    if isinstance(details, dict)
+                    else redact_sensitive_data({record_id: details})[str(record_id)]
+                    for record_id, details in v.items()
+                }
             else:
                 cleaned[key_str] = redact_sensitive_data(v)
         return cleaned
