@@ -132,7 +132,8 @@ def test_rank_and_range_match_an_independent_calculation():
     for count in range(10, 200):
         need = Fraction(8, 10) * (count + 1)
         assert conformal_rank(count) == next(k for k in range(1, count + 1) if k >= need)
-    parts = [Part("a", 3), Part("b", 5), Part("c", 7, "hard")]
+    # b is large, so that what a and c already used doesn't cut the range short.
+    parts = [Part("a", 3), Part("b", 50), Part("c", 7, "hard")]
     tested = [Measured("a", 1000, 2000, 6, 0.5), Measured("c", 500, 3000, 10, 0.25)]
     generator = np.random.default_rng(7)
     for count in (10, 13, 37):

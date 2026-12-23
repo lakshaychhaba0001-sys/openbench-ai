@@ -13,7 +13,8 @@ every part gives the measured total.
 and the true total is known. The method is split conformal prediction. How far off an estimate
 was is ``abs(log(actual / predicted))`` for cost and time, and the difference in marks for marks,
 where 0 is a normal result and has no logarithm. With ``m`` finished jobs, the range uses the
-``ceil(0.8 * (m + 1))``-th smallest of these errors.
+``ceil(0.8 * (m + 1))``-th smallest of these errors. It never starts below what the tested parts
+already used or earned, and marks never go above what can still be earned.
 
 *Assumption:* the new job and the finished jobs are exchangeable, that is, of the same kind of
 work, with the same model, and with parts chosen in the same way. Then the true total is inside
@@ -166,6 +167,9 @@ class _Total:
     #: Lowest and highest rate per unit of size (for marks: the share itself).
     lowest_rate: float | None = None
     highest_rate: float | None = None
+    #: What the tested parts settle: the whole can't come to less, and marks can't come to more.
+    at_least: float = 0.0
+    at_most: float = math.inf
 
 
 def _check_parts(parts: Sequence[Part]) -> dict[str, Part]:
@@ -259,10 +263,17 @@ def _whole(parts: Sequence[Part], known: Mapping[str, float], *, averaged: bool)
         rate = rates.get(kind, next(iter(rates.values())))
         terms.append(rate * math.fsum(of_kind))
     amount = math.fsum(terms)
+    at_least, at_most = math.fsum(terms[: len(known)]), math.inf
     if averaged:
-        amount = min(1.0, amount / math.fsum(part.size for part in parts))
+        size = math.fsum(part.size for part in parts)
+        still_open = math.fsum(part.size for part in untested)
+        amount = min(1.0, amount / size)
+        at_most = min(1.0, (at_least + still_open) / size)
+        at_least = at_least / size
     seen = [known[p.id] if averaged else known[p.id] / p.size for p in parts if p.id in known]
-    return _Total(amount, tuple(borrowed), not untested, min(seen), max(seen))
+    return _Total(
+        amount, tuple(borrowed), not untested, min(seen), max(seen), at_least, at_most
+    )
 
 
 def _totals(
@@ -360,19 +371,21 @@ def _errors(finished: Sequence[FinishedJob], name: str) -> list[float]:
     return sorted(errors)
 
 
-def _range(amount: float, errors: Sequence[float], name: str) -> dict[str, Any] | None:
-    if len(errors) < MIN_FINISHED_JOBS:
+def _range(total: _Total, errors: Sequence[float], name: str) -> dict[str, Any] | None:
+    amount = total.amount
+    if amount is None or len(errors) < MIN_FINISHED_JOBS:
         return None
     error = errors[conformal_rank(len(errors)) - 1]
     if name == "marks_share":
-        low, high = max(0.0, amount - error), min(1.0, amount + error)
+        low, high = amount - error, amount + error
     else:
         low, high = amount / error, amount * error
         if not math.isfinite(high):  # estimates of 0 that weren't 0, or the other way round
             return None
+    # The true total can't be outside these limits, so cutting the range there loses nothing.
     return {
-        "low": low,
-        "high": high,
+        "low": max(low, total.at_least),
+        "high": min(high, total.at_most),
         "level": RANGE_LEVEL,
         "method": "split_conformal",
         "finished_jobs": len(errors),
@@ -486,7 +499,7 @@ def predict_whole(
                 "label": NOT_A_TESTED_RANGE,
             }
             if not total.complete:
-                entry["range"] = _range(total.amount, errors, name)
+                entry["range"] = _range(total, errors, name)
         result[name] = entry
         sentences.append(_sentence(name, entry, len(errors) >= MIN_FINISHED_JOBS, currency))
         missing = len(measured) - sum(

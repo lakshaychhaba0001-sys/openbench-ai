@@ -154,7 +154,8 @@ def test_range_uses_the_ninth_smallest_of_ten_errors():
     assert result["seconds"]["range"]["low"] == pytest.approx(90 / 1.09)
     assert result["seconds"]["range"]["high"] == pytest.approx(90 * 1.09)
     assert result["marks_share"]["range"]["low"] == pytest.approx(0.74 - 0.09)
-    assert result["marks_share"]["range"]["high"] == pytest.approx(0.74 + 0.09)
+    # Not 0.74 + 0.09: the tested parts earned 0.38 of the marks, and only 0.4 is still open.
+    assert result["marks_share"]["range"]["high"] == pytest.approx(0.78)
 
 
 def test_too_high_and_too_low_count_the_same():
@@ -176,10 +177,36 @@ def test_rates_seen_are_per_unit_of_size():
     assert (marks["lowest"], marks["highest"]) == (0.5, 0.9)
 
 
-def test_marks_range_stays_between_0_and_1():
+def test_marks_range_stays_within_what_can_still_be_earned():
     wild = [FinishedJob(f"j{i}", None, None, None, None, 1.0, 0.0) for i in range(10)]
     limits = predict_whole(PARTS, TESTED, PRICES, wild)["marks_share"]["range"]
-    assert (limits["low"], limits["high"]) == (0.0, 1.0)
+    # b earned 0.9 of its 200 and d 0.5 of its 400. Those parts are settled; 400 is still open.
+    assert limits["low"] == pytest.approx((180 + 200) / 1000)
+    assert limits["high"] == pytest.approx((180 + 200 + 400) / 1000)
+
+
+def test_range_never_starts_below_what_was_already_spent():
+    parts = [Part(f"p{i}", 1) for i in range(10)]
+    measured = [Measured(f"p{i}", 1000, 0, 2, 0.5) for i in range(9)]
+    off = [FinishedJob(f"j{i}", 1, 1.5, 1, 1.5, 0.8, 0.4) for i in range(10)]
+    result = predict_whole(parts, measured, PRICES, off)
+    assert result["cost"]["amount"] == pytest.approx(10)
+    assert (result["cost"]["range"]["low"], result["cost"]["range"]["high"]) == (9, 15)
+    assert (result["seconds"]["range"]["low"], result["seconds"]["range"]["high"]) == (18, 30)
+    marks = result["marks_share"]["range"]
+    assert (marks["low"], marks["high"]) == (pytest.approx(0.45), pytest.approx(0.55))
+    assert "between 9 USD and 15 USD" in " ".join(result["sentences"])
+
+
+def test_the_estimate_and_the_truth_are_always_inside_the_limits_of_the_tested_parts():
+    off = [FinishedJob(f"j{i}", 1, 100, 1, 100, 0.0, 1.0) for i in range(10)]
+    for tested in (ALL[:1], ALL[:2], ALL[1:], [ALL[0], ALL[3]]):
+        result = predict_whole(PARTS, tested, PRICES, off)
+        truth = predict_whole(PARTS, ALL, PRICES)
+        for name in ("cost", "seconds", "marks_share"):
+            limits = result[name]["range"]
+            for value in (result[name]["amount"], truth[name]["amount"]):
+                assert limits["low"] <= value <= limits["high"], (name, len(tested))
 
 
 def test_each_quantity_counts_its_own_finished_jobs():

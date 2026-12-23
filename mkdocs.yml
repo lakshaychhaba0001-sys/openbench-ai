@@ -44,6 +44,7 @@ nav:
   - Getting started:
       - Installation: installation.md
       - Usage: usage.md
+      - Your own tasks as text files: task_folders.md
       - Troubleshooting: troubleshooting.md
   - Comparing models:
       - Paired comparison: model_comparison.md
