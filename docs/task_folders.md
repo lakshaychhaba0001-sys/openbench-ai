@@ -9,22 +9,21 @@ file, say in a second file what a good answer is, and give OpenBench the folder.
 
 ```text
 my_tasks/
-  capital.md               the prompt
-  capital.answer.md        the answer
-  refund.md                the prompt
+  refund.md                what the model gets to read
   refund.checklist.md      what a good reply must do
+  late-parcel.md
+  late-parcel.checklist.md
 ```
 
-`capital.md` holds what you would send to the model:
+`refund.md` holds what you would send to the model:
 
 ```text
-What is the capital of France? Reply with the name only.
+The shop's rule: duplicate payments are returned in 5 to 7 working days.
+
+A customer writes: "I was charged twice for my order." Write the reply.
 ```
 
-`capital.answer.md` holds the answer: `Paris`.
-
-A reply to a customer has no single right wording, so `refund.md` gets a checklist instead. This is
-`refund.checklist.md`:
+A reply to a customer has no single right wording, so `refund.checklist.md` lists what it must do:
 
 ```text
 # One point per line
@@ -39,11 +38,38 @@ Every command that takes a dataset takes the folder:
 
 ```bash
 openbench validate-dataset my_tasks/
-openbench run --dataset my_tasks/ --provider mock --model demo --metrics llm_judge --dry-run
+openbench pick --tasks my_tasks/ --models ollama=MODEL-A ollama=MODEL-B --judge-model ollama=JUDGE --gap 0.2 --dry-run
 ```
 
-`validate-dataset` checks every file and names the file and the line when something is wrong.
-`--quality-checks` works on a folder too.
+`validate-dataset` reads every file. It names all files that have a problem, with the line, and shows the points and
+marks that it read. `--quality-checks` works on a folder too.
+
+**When a question has one right answer,** put it in `NAME.answer.md` instead of a checklist: `capital.md` asks for the
+capital of France, and `capital.answer.md` holds `Paris`. Then no judge is needed. Keep one kind in a folder: a
+comparison scores all of its tasks in one way.
+
+## Start from a list of questions
+
+```bash
+openbench init --from questions.txt
+```
+
+This makes `my_tasks/` with one file for each question (`q01.md`, `q02.md` and so on) and one `ALL.checklist.md` for
+all of them. Open that checklist and say what a good answer does. The lines in it are only a start.
+
+`init` shows the questions it read, and asks before it writes anything. In a script it doesn't ask. The questions in a
+text file are told apart like this:
+
+| Your file has | Then |
+| --- | --- |
+| Lines with only `---` | They stand between the questions |
+| Numbers from the first line on: `1.`, `2.`, ... | A new number is a new question. The numbers are left out |
+| Empty lines, and a question that goes over several lines | The empty lines stand between the questions |
+| Anything else | Every line is a question |
+
+If the guess is wrong, add `--split line` or `--split empty-line`. A CSV file works too: every row is a question, and if
+there are several columns, the one called `question` is read. Save an Excel sheet as CSV UTF-8, and a Word file as plain
+text.
 
 ## The files
 
@@ -54,12 +80,17 @@ Each `.md` or `.txt` file directly inside the folder is one task. Its text is th
 | `NAME.md` or `NAME.txt` | The prompt. |
 | `NAME.answer.md` or `NAME.answer.txt` | A sample answer. |
 | `NAME.checklist.md` or `NAME.checklist.txt` | A checklist. |
+| `ALL.checklist.md` or `ALL.checklist.txt` | A checklist for every task that has no checklist and no sample answer. |
 
-- A task needs an answer, a checklist, or both. With both, the answer is one good example.
+- A task needs a sample answer, a checklist, or both. With both, the answer is one good example.
+- **`ALL.checklist.md` is not added to a task's own checklist.** A task with a checklist of its own uses only that one.
+  `validate-dataset` says for which tasks the shared one was used.
+- The shared checklist is part of every task that uses it. If you change it, those are other tasks, and results from
+  before are not mixed with new ones.
 - An empty file is an error, and so is an answer or a checklist whose task isn't there.
 - These are not read: a file called `README`, hidden files, other kinds of files, and folders
   inside the folder. A file that ends in `.checklist.draft.md` isn't read either, so you can keep
-  an unfinished checklist there.
+  an unfinished checklist there. `validate-dataset` names what it left out.
 - **A folder that has a `.jsonl` file anywhere inside it is a JSONL dataset**, as before. Its text
   files are then ignored.
 - Save the files as UTF-8, which most editors do by default. Line breaks at the end of a file
@@ -87,6 +118,8 @@ quote from the answer could show that the point is met.
 - At least one point must carry marks.
 - Any other word in the brackets is an error, so that a typo such as `[msut]` is caught. If the
   point itself starts with a bracket, put its marks first: `- [1] [Name] is replaced by a real name`.
+- Marks in another place, such as `- Names the price [3]` or `- (3) Names the price`, are an error too, because the
+  point would silently be worth 1 mark. If the 3 belongs to the text, put the marks first here as well.
 
 The points get the IDs `p1`, `p2` and so on, from top to bottom. [Tasks with a
 checklist](checklists.md) explains how marks become a result, and which metrics can score a task

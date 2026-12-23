@@ -15,6 +15,7 @@ from openbench.cli import main
 from openbench.dataset import DatasetLoader
 from openbench.exceptions import ConfigurationError
 from openbench.quality import DatasetAuditor
+from openbench.shell import command_line
 from openbench.starter import README, TASKS, starter_suite, suite_text, write_starter
 from openbench.suite import load_suite, open_suite, plan_suite
 
@@ -35,7 +36,7 @@ def _snapshot(folder: Path) -> dict[str, bytes]:
 
 def _printed_commands(text: str) -> list[list[str]]:
     lines = [line.strip() for line in text.splitlines() if line.startswith("  openbench ")]
-    return [[part.strip('"') for part in re.findall(r'"[^"]*"|\S+', line)][1:] for line in lines]
+    return [[part.strip("\"'") for part in re.findall(r""" "[^"]*"|'[^']*'|\S+""".strip(), line)][1:] for line in lines]
 
 
 # -- the first run ---------------------------------------------------------------------------
@@ -62,7 +63,7 @@ def test_the_first_run_works_without_a_key_or_a_model(tmp_path, capsys) -> None:
 def test_the_printed_command_works_for_a_folder_with_a_space(tmp_path, capsys) -> None:
     assert main(["init", "--dir", "my first/test"]) == 0
     out = capsys.readouterr().out
-    assert f'openbench suite run "{Path("my first/test/my_test.json")}"' in out
+    assert command_line(["openbench", "suite", "run", str(Path("my first/test/my_test.json"))]) in out
     assert main(_printed_commands(out)[0]) == 0
 
 
@@ -148,7 +149,35 @@ def test_a_server_on_this_computer_is_not_said_to_need_a_key(capsys) -> None:
     assert main(["init", "--dir", "two", *args, "--endpoint", "http://127.0.0.1:1234/v1"]) == 0
     assert "API key" not in capsys.readouterr().out
     assert main(["init", "--dir", "three", *args, "--endpoint", "https://api.example.com/v1"]) == 0
-    assert "OPENAI_API_KEY: not set" in capsys.readouterr().out
+    # Another company's address doesn't get the OpenAI key, so its absence is not the problem.
+    out = capsys.readouterr().out
+    assert "OPENAI_API_KEY" not in out
+    assert "[note] the model a at api.example.com gets no API key. If it needs one, name its variable with --api-key-env." in out
+
+
+def test_openai_is_openai_itself(monkeypatch, capsys) -> None:
+    """As in `pick`. openai_compatible stays a server on this computer when no address is given."""
+    from openbench import judging
+    from openbench.commands import pick
+
+    assert getattr(pick, "_OPENAI", judging.OPENAI_ENDPOINT) == judging.OPENAI_ENDPOINT
+    openai = "https://api.openai.com/v1"
+    assert main(["init", "--dir", "one", "--provider", "OpenAI", "--model", "a", "b", "--judge-model", "c"]) == 0
+    out = capsys.readouterr().out
+    assert "[fail] API key variable OPENAI_API_KEY: not set" in out
+    suite = load_suite("one/my_test.json")
+    assert [(m.provider, m.endpoint) for m in suite.models] == [("openai_compatible", openai)] * 2
+    assert suite.judge["endpoint"] == openai
+    assert main(_printed_commands(out)[0]) == 0
+    assert f"at {openai}" in capsys.readouterr().out
+    assert main(["init", "--dir", "two", "--model", "openai=a", "openai_compatible=b", "ollama=c"]) == 0
+    assert [m.endpoint for m in load_suite("two/my_test.json").models] == [openai, None, None]
+    # An address that is given wins, and the command for one model names the address, because `run` needs it.
+    assert main(["init", "--dir", "three", "--provider", "openai", "--model", "a", "b", "--endpoint", "http://localhost:1/v1"]) == 0
+    assert {m.endpoint for m in load_suite("three/my_test.json").models} == {"http://localhost:1/v1"}
+    capsys.readouterr()
+    assert main(["init", "--dir", "four", "--model", "openai=a"]) == 2
+    assert f"--provider openai_compatible --model a --endpoint {openai} --metrics" in capsys.readouterr().err
 
 
 def test_models_of_two_providers_are_both_checked(capsys) -> None:
@@ -168,6 +197,7 @@ def test_models_of_two_providers_are_both_checked(capsys) -> None:
     (["--provider", "mock", "--model", "a", "a"], "same model twice"),
     (["--endpoint", "https://api.example.com/v1"], "need real models"),
     (["--model", "ollama=a", "gemini=b", "--api-key-env", "K"], "a key must never go to a provider"),
+    (["--model", "openai=a", "openai_compatible=b", "--api-key-env", "K"], "at one address, and a key must never go"),
     (["--provider", "ollama", "--model", "a", "b", "--api-key-env", "K"], "no use for api_key_env"),
     (["--provider", "openai", "--model", "a", "b", "--api-key-env", "sk-not-a-name"], "name of an environment variable"),
     (["--provider", "openai", "--model", "a", "b", "--endpoint", "http://api.example.com"], "https"),
@@ -305,7 +335,7 @@ def test_the_whole_way_to_hosted_models_and_a_judge(monkeypatch, capsys) -> None
 
 
 def test_from_python(tmp_path) -> None:
-    data = starter_suite([("mock", "a:b"), ("mock", "प्रश्न")])
+    data = starter_suite([("mock", "a:b", None), ("mock", "प्रश्न", None)])
     assert [m["id"] for m in data["models"]] == ["a-b", "model"]
     assert json.loads(suite_text(data)) == data
     written = write_starter(tmp_path / "new", data)
