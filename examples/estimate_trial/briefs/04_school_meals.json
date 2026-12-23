@@ -1,0 +1,157 @@
+{
+  "id": "school_meals",
+  "title": "Should Oakridge School cook its own lunches?",
+  "reader": "the school's governors, parents among them",
+  "facts": [
+    "Oakridge School has 420 pupils. An outside company, now in its third year, delivers lunches 190 days a year.",
+    "The company charges 3.10 per lunch. Parents pay 2.60, and the school pays the rest.",
+    "273 pupils eat the school lunch on an average day. The others bring their own food.",
+    "A survey answered by 310 pupils found that 124 like the lunches and 186 don't.",
+    "In a week of weighing, 38 kilograms of food was thrown away each day.",
+    "The school has an old kitchen. Making it safe and ready would cost 62,000, once.",
+    "Cooking at school would need a cook at 31,000 a year and two helpers at 14,000 each. All charges are included.",
+    "Food would cost 1.35 per lunch. Gas, water, cleaning and repairs would cost 9,500 a year.",
+    "The county gives a grant of 20,000 to schools that open their own kitchen, if they apply before 31 March.",
+    "The company's contract ends on 31 July. The school must give notice by 30 April or it runs for another year.",
+    "17 pupils have a food allergy that the school knows about.",
+    "The school's yearly spare money is 18,000."
+  ],
+  "sections": [
+    {
+      "id": "s01",
+      "title": "Summary",
+      "words": 450,
+      "kind": "typical",
+      "task": "Give the governors a recommendation and the dates that matter.",
+      "checklist": [
+        {"id": "p1", "text": "Recommends one clear choice", "marks": 3},
+        {"id": "p2", "text": "Names the date of 30 April for giving notice", "marks": 2},
+        {"id": "p3", "text": "Names the date of 31 March for the grant", "marks": 2},
+        {"id": "p4", "text": "Gives at least one yearly cost figure", "marks": 2}
+      ]
+    },
+    {
+      "id": "s02",
+      "title": "Lunch today",
+      "words": 600,
+      "kind": "typical",
+      "task": "Describe the present lunch, what it costs and what pupils think.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 65% of pupils eat the school lunch", "marks": 2},
+        {"id": "p2", "text": "Says that the school pays 0.50 for each lunch", "marks": 2},
+        {"id": "p3", "text": "Says that 40% of the pupils who answered like the lunches", "marks": 2},
+        {"id": "p4", "text": "Says that 38 kilograms of food is thrown away each day", "marks": 1},
+        {"id": "p5", "text": "Says that all pupils dislike the lunches", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s03",
+      "title": "What the school pays now",
+      "words": 550,
+      "kind": "hard",
+      "task": "Work out what the present lunches cost the school and the parents in a year.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the number of lunches as 51,870 a year", "marks": 3},
+        {"id": "p2", "text": "Gives what the school pays as 25,935 a year", "marks": 3},
+        {"id": "p3", "text": "Gives what parents pay as about 134,860 a year", "marks": 3},
+        {"id": "p4", "text": "Says that the company is paid about 160,800 a year in all", "marks": 2}
+      ]
+    },
+    {
+      "id": "s04",
+      "title": "What its own kitchen would cost",
+      "words": 1100,
+      "kind": "hard",
+      "task": "Work out the yearly cost of cooking at school for the same number of lunches, the cost per lunch, and what the school would pay if parents still paid 2.60.",
+      "checklist": [
+        {"id": "p1", "text": "Gives the staff cost as 59,000 a year", "marks": 3},
+        {"id": "p2", "text": "Gives the food cost as about 70,000 a year", "marks": 3},
+        {"id": "p3", "text": "Gives the total as about 138,500 a year", "marks": 3},
+        {"id": "p4", "text": "Gives the cost per lunch as about 2.67", "marks": 3},
+        {"id": "p5", "text": "Says that the school would pay about 3,700 a year if parents still paid 2.60", "marks": 3},
+        {"id": "p6", "text": "Says that the cost per lunch rises if fewer pupils eat, because the staff cost stays the same", "marks": 2}
+      ]
+    },
+    {
+      "id": "s05",
+      "title": "Paying for the kitchen",
+      "words": 800,
+      "kind": "hard",
+      "task": "Show how the one-time cost could be paid, with and without the grant, and how long it takes to earn back.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 42,000 is left to pay after the grant", "marks": 3},
+        {"id": "p2", "text": "Gives the school's yearly saving as about 22,300", "marks": 3},
+        {"id": "p3", "text": "Says that the kitchen pays for itself in about two years with the grant", "marks": 3},
+        {"id": "p4", "text": "Says that without the grant it takes nearly three years", "marks": 2},
+        {"id": "p5", "text": "Says that the one-time cost is more than the school's spare 18,000 a year", "marks": 2}
+      ]
+    },
+    {
+      "id": "s06",
+      "title": "Food and health",
+      "words": 650,
+      "kind": "typical",
+      "task": "Say what pupils would gain or lose on the plate.",
+      "checklist": [
+        {"id": "p1", "text": "Says that a cook at school can change the menu when pupils don't like it", "marks": 2},
+        {"id": "p2", "text": "Says that a school kitchen isn't better by itself: it depends on the cook and the menu", "marks": 2},
+        {"id": "p3", "text": "Suggests a way to waste less food", "marks": 2},
+        {"id": "p4", "text": "Suggests asking pupils about the menu", "marks": 1},
+        {"id": "p5", "text": "Claims that marks or test results will rise", "marks": 1, "avoid": true}
+      ]
+    },
+    {
+      "id": "s07",
+      "title": "Allergies and safety",
+      "words": 700,
+      "kind": "typical",
+      "task": "Say what changes when the school itself is responsible for food safety.",
+      "checklist": [
+        {"id": "p1", "text": "Says that 17 pupils have a known food allergy", "marks": 2},
+        {"id": "p2", "text": "Says that the school would become responsible for safety, which the company handles today", "marks": 3},
+        {"id": "p3", "text": "Names at least three things that a safe kitchen needs, such as training, separate surfaces or a list of ingredients", "marks": 2},
+        {"id": "p4", "text": "Says that someone must cover when the cook is ill", "marks": 1}
+      ]
+    },
+    {
+      "id": "s08",
+      "title": "Risks",
+      "words": 750,
+      "kind": "hard",
+      "task": "Name the risks of each choice, with staying as it is among them.",
+      "checklist": [
+        {"id": "p1", "text": "Names at least three risks of cooking at school", "marks": 2},
+        {"id": "p2", "text": "Names at least one risk of staying with the company", "marks": 2},
+        {"id": "p3", "text": "Says what happens if the notice date is missed", "marks": 2},
+        {"id": "p4", "text": "Says what happens if the grant is refused", "marks": 2},
+        {"id": "p5", "text": "Gives a way to reduce each of the main risks", "marks": 2}
+      ]
+    },
+    {
+      "id": "s09",
+      "title": "The dates",
+      "words": 400,
+      "kind": "typical",
+      "task": "Set out the dates in order and what must be ready for each.",
+      "checklist": [
+        {"id": "p1", "text": "Puts the grant date of 31 March before the notice date of 30 April", "marks": 2},
+        {"id": "p2", "text": "Says that the contract ends on 31 July", "marks": 2},
+        {"id": "p3", "text": "Warns that giving notice before the kitchen is certain could leave the school with no lunches", "marks": 2},
+        {"id": "p4", "text": "Says what must be ready for at least two of the dates", "marks": 1}
+      ]
+    },
+    {
+      "id": "s10",
+      "title": "Next steps",
+      "words": 350,
+      "kind": "typical",
+      "task": "List what the governors should ask for now.",
+      "checklist": [
+        {"id": "p1", "text": "Gives at least three steps in order", "marks": 2},
+        {"id": "p2", "text": "Includes the grant application", "marks": 1},
+        {"id": "p3", "text": "Includes a check of the building cost, such as a second quote", "marks": 1},
+        {"id": "p4", "text": "Says who does each step", "marks": 1}
+      ]
+    }
+  ]
+}
