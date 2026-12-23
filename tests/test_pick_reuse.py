@@ -233,8 +233,35 @@ def test_the_total_counts_only_what_is_asked_now(capsys):
     out = capsys.readouterr().out
     assert re.search(r"fake/good +nothing to ask +9 stored answers from .*, paid then: 1\.08 USD", out)
     assert "Together now" in out
-    # The limit is about the new money too.
-    assert pick(*FAST, *words, "--max-cost", str(alone), models=THREE) == 0
+    # The limit is about the new money too. The stored answers of the others cost ten times that.
+    assert pick(*FAST, *words, "--max-cost", "1", models=THREE) == 0
+    assert "0.9 of 1.0 USD used." in capsys.readouterr().err
+    # With everything stored there is nothing to spend, whatever the limit is.
+    assert pick(*FAST, *words, "--max-cost", "0", models=THREE) == 0
+
+
+def test_a_limit_that_stops_leaves_stored_models_in_the_verdict(capsys):
+    folder()
+    limit = ("--pricing-file", prices(long={"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}),
+             "--max-cost", "50")
+    assert pick(*FAST, *limit) == 0
+    capsys.readouterr()
+    assert pick(*FAST, *limit, models=("fake=long", "fake=good", "fake=bad")) == 1
+    out, err = capsys.readouterr()
+    assert "Stopped by the cost limit: fake/long wrote 5000 tokens" in err and "Not asked" not in err
+    assert "good solved more of these tasks: 8 of 8" in out and "long" not in out
+
+
+def test_a_variant_is_found_by_its_name_and_settings(capsys):
+    folder(4)
+    both = ("--variant", "calm", "--variant", "wild", "temperature=1.5")
+    assert pick(*FAST, *both, models=("fake=good",)) == 0
+    assert [bool(m["stored"]) for m in plan_of(capsys, *both, models=("fake=good",))["models"]] == [True, True]
+    assert [m["stored_not_used_because"] for m in plan_of(capsys)["models"]] == ["its variant is named calm", None]
+    renamed = ("--variant", "cool", "--variant", "wild", "temperature=1.0")
+    found = plan_of(capsys, *renamed, models=("fake=good",))["models"]
+    assert found[0]["stored_not_used_because"] == "its variant is named calm"
+    assert "temperature" in found[1]["stored_not_used_because"]
 
 
 def test_cached_answers_are_not_in_the_ceiling(capsys):
