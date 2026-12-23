@@ -68,6 +68,7 @@ Some metrics can also work from a field of their own in `metadata`, and then acc
 | `exact_match` | `accepted_answers` |
 | `keyword_coverage` | `keywords` |
 | `regex_match` | `answer_pattern` |
+| `field_match` | `expected_fields` |
 | `precision`, `recall`, `f1` | `expected_elements` |
 | `structured_output` | `required_keys`, `field_types` or `expected_schema` |
 
