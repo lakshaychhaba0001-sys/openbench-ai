@@ -1,0 +1,197 @@
+"""Invented runs behind the stored verdict reports in tests/data/verdict.
+
+A shop asks two models the same customer questions. A reply here is just the list of checklist
+points that it fails, and stand-in metrics turn that into the stored form of a checklist mark.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from openbench import (
+    DatasetLoader,
+    EvaluationConfig,
+    ExecutionConfig,
+    ExperimentManager,
+    MockModelProvider,
+    PricingConfig,
+    ResponseItem,
+)
+from openbench.metrics.base import BaseMetric, MetricResult
+from openbench.paired import ComparisonArm
+
+QUESTIONS = (
+    "I was charged twice for order {n}. When do I get the second payment back?",
+    "Order {n} came with a broken lamp. What do I have to do?",
+    "Can I still change the address for order {n}? It should go to my office.",
+    "I want to return the shoes from order {n}, but I have thrown the box away.",
+)
+#: id: (text, marks, must_pass, avoid)
+POINTS = {
+    "action": ("Says what the shop will do next", 3, False, False),
+    "time": ("Gives the time as 5 to 7 working days", 2, False, False),
+    "polite": ("Polite and easy to read", 1, False, False),
+    "no_promise": ("Promises something the policy doesn't allow", 0, True, True),
+}
+SOLVED = "all points met"
+UNMARKABLE = "the judge can't mark this"
+#: Replies that aren't solved, used in turn: lost marks, lost marks, a broken must-pass point.
+FAILURES = ("time, polite", "action", "no_promise")
+
+FROZEN = {
+    "openbench_version": "0.6.0", "python_version": "3.12.0", "platform": "Example",
+    "generated_at": "2026-12-23T18:00:00+00:00",
+}
+
+
+class SolvedStandIn(BaseMetric):
+    """Stand-in for the checklist judge: reads the failed points from the reply itself."""
+
+    name = "checklist_solved"
+    score_kind = "binary"
+    allows_missing_item_result = True
+
+    def compute_item(self, record, response_text):
+        if response_text == UNMARKABLE:
+            return None
+        failed = [] if response_text == SOLVED else response_text.split(", ")
+        points = [
+            {"id": key, "text": text, "marks": marks, "must_pass": must, "avoid": avoid,
+             "found": (key in failed) == avoid, "kept": key not in failed, "quote": None, "reason": "ok"}
+            for key, (text, marks, must, avoid) in POINTS.items()
+        ]
+        share = sum(p["marks"] for p in points if p["kept"]) / 6
+        solved = share >= 0.7 and "no_promise" not in failed
+        score = float(solved) if self.score_kind == "binary" else share
+        return MetricResult(self.name, score, solved, {"judged": True, "solved": solved, "points": points})
+
+    def aggregate(self, item_results, total_dataset_items):
+        result = super().aggregate(item_results, total_dataset_items)
+        result.details.update({
+            "judge": {"provider": "example", "model_name": "judge-1"}, "judge_calls": len(item_results),
+            "judge_prompt_tokens": 400 * len(item_results), "judge_completion_tokens": 50 * len(item_results),
+            "judge_estimated_cost": PricingConfig(0.001, 0.002).estimate_cost(400, 50),
+        })
+        return result
+
+
+class MarksStandIn(SolvedStandIn):
+    name = "checklist"
+    score_kind = "bounded_continuous"
+
+
+class Invented(MockModelProvider):
+    """Prepared replies with a known token count and time. ``real`` hides the mock label."""
+
+    def __init__(self, name: str, replies: dict[str, str], *, seconds: float = 1.0, real: bool = True,
+                 tokens: bool = True, **kwargs: Any) -> None:
+        super().__init__(name, response_map=replies, simulated_latency_ms=0.0, **kwargs)
+        self.seconds, self.tokens = seconds, tokens
+        if real:
+            self.is_mock, self.provider_name = False, "example"
+            self.inference_config = {}
+
+    def generate_one(self, record):
+        reply = super().generate_one(record).response
+        usage = {"prompt_tokens": 500, "completion_tokens": 200, "total_tokens": 700}
+        return ResponseItem(record.id, reply, self.seconds * 1000, usage if self.tokens else None)
+
+
+def write_tasks(path: Path, count: int, prefix: str = "support", questions: Sequence[str] = QUESTIONS) -> Path:
+    path.write_text("".join(
+        json.dumps({
+            "id": f"{prefix}_{i:03d}", "category": "customer_support", "expected_answer": SOLVED,
+            "prompt": questions[i % len(questions)].format(n=1000 + i), "metadata": {},
+        }) + "\n" for i in range(count)
+    ), encoding="utf-8")
+    return path
+
+
+def replies(count: int, failed: Sequence[int] | set[int], prefix: str = "support") -> dict[str, str]:
+    turn = {i: FAILURES[k % len(FAILURES)] for k, i in enumerate(sorted(failed))}
+    return {f"{prefix}_{i:03d}": turn.get(i, SOLVED) for i in range(count)}
+
+
+def store_run(manager: ExperimentManager, tasks: Path, run_id: str, provider: MockModelProvider, *,
+              price: float | None = 0.003, currency: str = "USD", metrics=("checklist_solved", "checklist"),
+              repetitions: int = 1, cache=None) -> str:
+    """Store one run (or a repeat group called ``run_id``) and return its ID."""
+    pricing = None if price is None else PricingConfig(price, 2 * price, currency)
+    evaluation = EvaluationConfig(metric_names=list(metrics))
+    execution = ExecutionConfig(use_cache=cache is not None, pricing=pricing)
+    data = DatasetLoader.load(str(tasks))
+    if repetitions > 1:
+        group = manager.execute_repeated(
+            data, provider, repetitions, evaluation_config=evaluation, execution_config=execution,
+            cache=cache, repeat_group_id=run_id,
+        )
+        return group.repeat_group_id
+    manager.execute_and_record(data, provider, evaluation, execution, cache, run_id=run_id)
+    return run_id
+
+
+def pair_of_runs(folder: Path, count: int, only_b: int, only_a: int, both: int, *, price_a: float | None = 0.002,
+                 price_b: float | None = 0.004, real: bool = True) -> tuple[ExperimentManager, list[str]]:
+    """Two runs with a known number of tasks solved by one, by the other and by both."""
+    manager = ExperimentManager(folder / "exp")
+    tasks = write_tasks(folder / "tasks.jsonl", count)
+    # Spread over the file, so that the shown tasks aren't all the same kind of question.
+    order = sorted(range(count), key=lambda i: (i * 7) % count)
+    solved_b, solved_a = order[:only_b], order[only_b:only_b + only_a]
+    shared = order[only_b + only_a:only_b + only_a + both]
+    for run, model, price, seconds, won in (
+        ("run_a1", "model-a", price_a, 1.4, {*solved_a, *shared}), ("run_b1", "model-b", price_b, 2.6, {*solved_b, *shared}),
+    ):
+        store_run(manager, tasks, run, Invented(model, replies(count, set(range(count)) - won), seconds=seconds, real=real), price=price)
+    return manager, ["run_a1", "run_b1"]
+
+
+def better(folder: Path):
+    return pair_of_runs(folder, 60, 19, 4, 29)
+
+
+def tied(folder: Path):
+    return pair_of_runs(folder, 200, 17, 14, 130)
+
+
+def not_settled(folder: Path):
+    return pair_of_runs(folder, 20, 4, 1, 13)
+
+
+def no_comparison(folder: Path):
+    manager = ExperimentManager(folder / "exp")
+    for run, model, prefix in (("run_a1", "model-a", "support"), ("run_b1", "model-b", "returns")):
+        tasks = write_tasks(folder / f"{prefix}.jsonl", 10, prefix)
+        store_run(manager, tasks, run, Invented(model, replies(10, {3}, prefix), real=False))
+    return manager, ["run_a1", "run_b1"]
+
+
+#: outcome: (runs, uses the stored review report)
+EXAMPLES = {
+    "better": (better, True), "tied": (tied, False), "not_settled": (not_settled, False),
+    "no_comparison": (no_comparison, False),
+}
+
+
+def load(manager: ExperimentManager, runs: Sequence[str]) -> list[ComparisonArm]:
+    return [ComparisonArm.from_experiments(manager, run) for run in runs]
+
+
+def freeze(report: dict[str, Any]) -> dict[str, Any]:
+    """Replace what differs from one computer or minute to the next."""
+    report = json.loads(json.dumps(report))
+    for run in report["runs"]:
+        run["evaluation_ids"] = ["eval_example" for _ in run["evaluation_ids"]]
+        run["source_paths"] = [f"experiments/{run['arm_id']}/evaluation.json" for _ in run["source_paths"]]
+        run["input_sha256"] = ["0" * 64 for _ in run["input_sha256"]]
+    report["provenance"].update(FROZEN)
+    for arm in report["provenance"]["inputs"]:
+        arm["files"] = [{"path": f"experiments/{arm['arm_id']}/evaluation.json", "sha256": "0" * 64} for _ in arm["files"]]
+        for lineage in arm["run_lineage"]:
+            lineage.update(started_at=None, completed_at=None)
+    if report["review"]:
+        report["review"]["path"] = "review/report.json"
+    return report

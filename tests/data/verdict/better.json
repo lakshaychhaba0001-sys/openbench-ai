@@ -1,0 +1,830 @@
+{
+  "schema_version": "0.6.0",
+  "analysis": "verdict",
+  "outcome": "better",
+  "headline": "Model model-b solved more of these tasks.",
+  "sentences": [
+    "Model model-b solved more of these tasks: 48 of 60, against 33 for model model-a.",
+    "That is more than luck would explain.",
+    "This is about these tasks. Other tasks can come out differently."
+  ],
+  "metric": "checklist_solved",
+  "gap": 0.1,
+  "alpha": 0.05,
+  "tasks_compared": 60,
+  "left_out": {},
+  "models": [
+    {
+      "arm_id": "run_b1",
+      "label": "model-b",
+      "solved": 48,
+      "tasks": 60,
+      "solved_rate": 0.8,
+      "marks_share": 0.9333333333333333,
+      "candidate": true,
+      "cost_per_task": 0.0036,
+      "currency": "USD"
+    },
+    {
+      "arm_id": "run_a1",
+      "label": "model-a",
+      "solved": 33,
+      "tasks": 60,
+      "solved_rate": 0.55,
+      "marks_share": 0.85,
+      "candidate": false,
+      "cost_per_task": 0.0018,
+      "currency": "USD"
+    }
+  ],
+  "pairs": [
+    {
+      "a": "run_a1",
+      "b": "run_b1",
+      "only_a": 4,
+      "only_b": 19,
+      "difference": 0.25,
+      "interval": [
+        0.1,
+        0.4
+      ],
+      "p_difference": 0.002599477767944336,
+      "p_tie": 0.9793282794418446,
+      "result": "better"
+    }
+  ],
+  "recommended": "run_b1",
+  "recommended_because": "solved_more",
+  "more_tasks": null,
+  "warnings": [],
+  "runs": [
+    {
+      "arm_id": "run_b1",
+      "label": "model-b",
+      "source": "run",
+      "repetitions": 1,
+      "model_name": "model-b",
+      "model_version": "0.3.0",
+      "model_provider": "example",
+      "is_mock_provider": false,
+      "evaluation_ids": [
+        "eval_example"
+      ],
+      "run_ids": [
+        "run_b1"
+      ],
+      "repeat_group_id": null,
+      "run_statuses": [
+        "completed"
+      ],
+      "source_paths": [
+        "experiments/run_b1/evaluation.json"
+      ],
+      "input_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "tasks_with_result": 60
+    },
+    {
+      "arm_id": "run_a1",
+      "label": "model-a",
+      "source": "run",
+      "repetitions": 1,
+      "model_name": "model-a",
+      "model_version": "0.3.0",
+      "model_provider": "example",
+      "is_mock_provider": false,
+      "evaluation_ids": [
+        "eval_example"
+      ],
+      "run_ids": [
+        "run_a1"
+      ],
+      "repeat_group_id": null,
+      "run_statuses": [
+        "completed"
+      ],
+      "source_paths": [
+        "experiments/run_a1/evaluation.json"
+      ],
+      "input_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "tasks_with_result": 60
+    }
+  ],
+  "spend": [
+    {
+      "arm_id": "run_b1",
+      "metric": "checklist_solved",
+      "answers": 60,
+      "cached_answers": 0,
+      "failed_requests": 0,
+      "solved_answers": 48,
+      "cost_per_task": 0.0036,
+      "cost_per_solved": 0.0045,
+      "cost_per_solved_note": null,
+      "cost_total": 0.216,
+      "cost_note": null,
+      "currency": "USD",
+      "price_source": null,
+      "tokens_in_per_task": 500.0,
+      "tokens_out_per_task": 200.0,
+      "token_source": "provider_reported",
+      "timed_answers": 60,
+      "median_seconds": 2.6,
+      "p95_seconds": 2.6,
+      "judge_calls": 60,
+      "judge_cost": 0.03,
+      "judge_currency": "USD"
+    },
+    {
+      "arm_id": "run_a1",
+      "metric": "checklist_solved",
+      "answers": 60,
+      "cached_answers": 0,
+      "failed_requests": 0,
+      "solved_answers": 33,
+      "cost_per_task": 0.0018,
+      "cost_per_solved": 0.003272727273,
+      "cost_per_solved_note": null,
+      "cost_total": 0.108,
+      "cost_note": null,
+      "currency": "USD",
+      "price_source": null,
+      "tokens_in_per_task": 500.0,
+      "tokens_out_per_task": 200.0,
+      "token_source": "provider_reported",
+      "timed_answers": 60,
+      "median_seconds": 1.4,
+      "p95_seconds": 1.4,
+      "judge_calls": 60,
+      "judge_cost": 0.03,
+      "judge_currency": "USD"
+    }
+  ],
+  "differences": {
+    "tasks": 23,
+    "kinds": [
+      {
+        "solved_by": [
+          "run_b1"
+        ],
+        "tasks": 19
+      },
+      {
+        "solved_by": [
+          "run_a1"
+        ],
+        "tasks": 4
+      }
+    ],
+    "shown": [
+      {
+        "task_id": "support_000",
+        "category": "customer_support",
+        "prompt": "I was charged twice for order 1000. When do I get the second payment back?",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days",
+              "Polite and easy to read"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_001",
+        "category": "customer_support",
+        "prompt": "Order 1001 came with a broken lamp. What do I have to do?",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Says what the shop will do next"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_002",
+        "category": "customer_support",
+        "prompt": "Can I still change the address for order 1002? It should go to my office.",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": [
+              "Promises something the policy doesn't allow"
+            ]
+          }
+        }
+      },
+      {
+        "task_id": "support_003",
+        "category": "customer_support",
+        "prompt": "I want to return the shoes from order 1003, but I have thrown the box away.",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days",
+              "Polite and easy to read"
+            ],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_009",
+        "category": "customer_support",
+        "prompt": "Order 1009 came with a broken lamp. What do I have to do?",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Says what the shop will do next"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_010",
+        "category": "customer_support",
+        "prompt": "Can I still change the address for order 1010? It should go to my office.",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": [
+              "Promises something the policy doesn't allow"
+            ]
+          }
+        }
+      },
+      {
+        "task_id": "support_011",
+        "category": "customer_support",
+        "prompt": "I want to return the shoes from order 1011, but I have thrown the box away.",
+        "results": {
+          "run_b1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days",
+              "Polite and easy to read"
+            ],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_020",
+        "category": "customer_support",
+        "prompt": "I was charged twice for order 1020. When do I get the second payment back?",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Says what the shop will do next"
+            ],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_037",
+        "category": "customer_support",
+        "prompt": "Order 1037 came with a broken lamp. What do I have to do?",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Says what the shop will do next"
+            ],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      },
+      {
+        "task_id": "support_046",
+        "category": "customer_support",
+        "prompt": "Can I still change the address for order 1046? It should go to my office.",
+        "results": {
+          "run_b1": {
+            "solved": false,
+            "solved_repetitions": 0,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [
+              "Gives the time as 5 to 7 working days",
+              "Polite and easy to read"
+            ],
+            "did_but_must_not": []
+          },
+          "run_a1": {
+            "solved": true,
+            "solved_repetitions": 1,
+            "repetitions": 1,
+            "unusable_reply": false,
+            "missed": [],
+            "did_but_must_not": []
+          }
+        }
+      }
+    ]
+  },
+  "judges": [
+    "example/judge-1"
+  ],
+  "review": {
+    "path": "review/report.json",
+    "sha256": "12402f14827641ec37fd19c4e6c50c5350fbb1da66638c13ccefb2516e6b4d78",
+    "judge_check": {
+      "schema_version": "0.6.0",
+      "analysis": "judge_check",
+      "tasks": 50,
+      "points": 400,
+      "people_yes_share": 0.68625,
+      "judge_with_person": {
+        "agreement": 0.95875,
+        "interval": [
+          0.9412500000000001,
+          0.97375
+        ],
+        "kappa": 0.9032158986758477,
+        "points": 400,
+        "by_person": [
+          {
+            "reviewer_id": "lc",
+            "points": 400,
+            "agreement": 0.9775,
+            "kappa": 0.9472975346957897
+          },
+          {
+            "reviewer_id": "mk",
+            "points": 400,
+            "agreement": 0.94,
+            "kappa": 0.859134262655906
+          }
+        ]
+      },
+      "person_with_person": {
+        "agreement": 0.9625,
+        "interval": [
+          0.9475,
+          0.9775
+        ],
+        "kappa": 0.9129172714078375,
+        "points": 400,
+        "by_pair": [
+          {
+            "reviewer_ids": [
+              "lc",
+              "mk"
+            ],
+            "points": 400,
+            "agreement": 0.9625,
+            "kappa": 0.9129172714078375
+          }
+        ]
+      },
+      "difference": {
+        "judge_with_person": 0.95875,
+        "person_with_person": 0.9625,
+        "estimate": -0.00375,
+        "interval": [
+          -0.02,
+          0.01125
+        ],
+        "points": 400
+      },
+      "by_model": {
+        "run_a1": {
+          "points": 200,
+          "judge_yes_share": 0.685,
+          "people_yes_share": 0.6925,
+          "judge_minus_people": -0.0075,
+          "interval": [
+            -0.025,
+            0.01
+          ]
+        },
+        "run_b1": {
+          "points": 200,
+          "judge_yes_share": 0.71,
+          "people_yes_share": 0.68,
+          "judge_minus_people": 0.03,
+          "interval": [
+            0.0025,
+            0.0575
+          ]
+        }
+      },
+      "left_out": {
+        "no_judge_mark": 0,
+        "unsure_marks": 0,
+        "no_person_mark": 0,
+        "one_person_only": 0
+      },
+      "must_pass": {
+        "tasks": 50,
+        "points": 100,
+        "people_yes_share": 0.15,
+        "judge_with_person": {
+          "agreement": 0.97,
+          "interval": [
+            0.945,
+            0.99
+          ],
+          "kappa": 0.883177570093458,
+          "points": 100,
+          "by_person": [
+            {
+              "reviewer_id": "lc",
+              "points": 100,
+              "agreement": 1.0,
+              "kappa": 1.0
+            },
+            {
+              "reviewer_id": "mk",
+              "points": 100,
+              "agreement": 0.94,
+              "kappa": 0.7663551401869159
+            }
+          ]
+        },
+        "person_with_person": {
+          "agreement": 0.94,
+          "interval": [
+            0.89,
+            0.98
+          ],
+          "kappa": 0.7663551401869158,
+          "points": 100,
+          "by_pair": [
+            {
+              "reviewer_ids": [
+                "lc",
+                "mk"
+              ],
+              "points": 100,
+              "agreement": 0.94,
+              "kappa": 0.7663551401869159
+            }
+          ]
+        },
+        "difference": {
+          "judge_with_person": 0.97,
+          "person_with_person": 0.94,
+          "estimate": 0.03,
+          "interval": [
+            0.01,
+            0.055
+          ],
+          "points": 100
+        },
+        "by_model": {
+          "run_a1": {
+            "points": 50,
+            "judge_yes_share": 0.16,
+            "people_yes_share": 0.18,
+            "judge_minus_people": -0.02,
+            "interval": [
+              -0.05,
+              0.0
+            ]
+          },
+          "run_b1": {
+            "points": 50,
+            "judge_yes_share": 0.08,
+            "people_yes_share": 0.12,
+            "judge_minus_people": -0.04,
+            "interval": [
+              -0.08,
+              -0.01
+            ]
+          }
+        },
+        "left_out": {
+          "no_judge_mark": 0,
+          "unsure_marks": 0,
+          "no_person_mark": 0,
+          "one_person_only": 0
+        },
+        "warnings": [],
+        "sentences": [
+          "The judge gave the same mark as a person 97.0% of the time (100 checklist points).",
+          "Two people gave the same mark 94.0% of the time (100 checklist points).",
+          "On the points that two or more people marked, the judge agreed with people 3.0 percentage points more often than people agreed with each other (95% interval +1.0 to +5.5). That is more than chance would easily explain.",
+          "For run_a1, the judge said yes 2.0 percentage points less often than people did (95% interval -5.0 to 0.0). The direction isn't settled: it could be chance.",
+          "For run_b1, the judge said yes 4.0 percentage points less often than people did (95% interval -8.0 to -1.0). That is more than chance would easily explain."
+        ]
+      },
+      "confidence_level": 0.95,
+      "interval_method": "percentile_bootstrap_over_tasks",
+      "interval_validity": "approximate",
+      "resamples": 2000,
+      "analysis_seed": 0,
+      "sentences": [
+        "The judge gave the same mark as a person 95.9% of the time (400 checklist points).",
+        "Two people gave the same mark 96.2% of the time (400 checklist points).",
+        "On the points that two or more people marked, the judge agreed with people 0.4 percentage points less often than people agreed with each other (95% interval -2.0 to +1.1). The direction isn't settled: it could be chance.",
+        "For run_a1, the judge said yes 0.8 percentage points less often than people did (95% interval -2.5 to +1.0). The direction isn't settled: it could be chance.",
+        "For run_b1, the judge said yes 3.0 percentage points more often than people did (95% interval +0.2 to +5.8). That is more than chance would easily explain."
+      ],
+      "warnings": [],
+      "note": "The judge is compared with single people, never with their majority. 'Yes' means that the reply does what the point says. Agreement shows how closely the judge follows these people on these tasks; it doesn't show who is right."
+    },
+    "corrected_rates": {
+      "schema_version": "0.6.0",
+      "analysis": "corrected_rates",
+      "sampling": "simple_random_tasks",
+      "tasks": 60,
+      "tasks_drawn": 50,
+      "tasks_marked": 50,
+      "models": [
+        {
+          "arm_id": "run_a1",
+          "judge_rate": 0.55,
+          "judge_rate_marked": 0.56,
+          "people_rate_marked": 0.56,
+          "correction": 0.0,
+          "corrected_rate": 0.55,
+          "interval": [
+            0.4266666666666667,
+            0.6734166666666662
+          ],
+          "tasks_with_a_difference": 2
+        },
+        {
+          "arm_id": "run_b1",
+          "judge_rate": 0.8,
+          "judge_rate_marked": 0.76,
+          "people_rate_marked": 0.66,
+          "correction": -0.1,
+          "corrected_rate": 0.7000000000000001,
+          "interval": [
+            0.5800000000000001,
+            0.8133333333333334
+          ],
+          "tasks_with_a_difference": 7
+        }
+      ],
+      "pairs": [
+        {
+          "a": "run_a1",
+          "b": "run_b1",
+          "judge_difference": 0.25,
+          "corrected_difference": 0.15000000000000002,
+          "interval": [
+            0.00666666666666671,
+            0.2833333333333334
+          ],
+          "ahead_by_judge": "run_b1",
+          "ahead_corrected": "run_b1",
+          "order_changed": false
+        }
+      ],
+      "order_changed": false,
+      "unavailable_reason": null,
+      "left_out": {
+        "tasks_without_a_judge_result": 0,
+        "no_judge_result": {
+          "run_a1": 0,
+          "run_b1": 0
+        },
+        "drawn_tasks_not_used": 0,
+        "no_people_result": {
+          "run_a1": 0,
+          "run_b1": 0
+        }
+      },
+      "confidence_level": 0.95,
+      "interval_method": "percentile_bootstrap_over_tasks_marked_and_unmarked_apart",
+      "interval_validity": "approximate",
+      "resamples": 2000,
+      "analysis_seed": 0,
+      "sentences": [
+        "run_a1: 55.0% solved by the judge's marks, 55.0% after the correction (95% interval 42.7% to 67.3%).",
+        "run_b1: 80.0% solved by the judge's marks, 70.0% after the correction (95% interval 58.0% to 81.3%).",
+        "After the correction, run_b1 is 15.0 percentage points ahead of run_a1 (95% interval +0.7 to +28.3). That is more than chance would easily explain."
+      ],
+      "warnings": [
+        {
+          "code": "few_differences",
+          "message": "People and the judge differ on only 2 marked task(s) for run_a1, so its interval may be too narrow."
+        }
+      ],
+      "note": "Corrected rate = the judge's rate on all tasks, plus the average of people minus judge on the marked tasks. Intervals are approximate, resample whole tasks and hold for one rate or one difference at a time (not adjusted for the number of pairs)."
+    }
+  },
+  "provenance": {
+    "openbench_version": "0.6.0",
+    "python_version": "3.12.0",
+    "platform": "Example",
+    "generated_at": "2026-12-23T18:00:00+00:00",
+    "analysis_seed": 0,
+    "parameters_sha256": "588e3ba22c082e9cac21013477f62294fd85c3a644f7666ce9ed413e966a4b40",
+    "inputs": [
+      {
+        "arm_id": "run_a1",
+        "source": "run",
+        "files": [
+          {
+            "path": "experiments/run_a1/evaluation.json",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "datasets": [
+          [
+            "test_each_outcome_matches_its_0/tasks",
+            "0.1.0",
+            "45378de46a4c4ac90ff7fa899899a00ac1779e2dd62b82293d10c55154b63f48"
+          ]
+        ],
+        "evaluation_configuration_sha256": [
+          "3f109ee55e6b259c444dde4f9eee0098b0f6b2399ba1dffa2e97632188118f23"
+        ],
+        "metric_versions": [
+          [
+            "checklist",
+            "0.1.0"
+          ],
+          [
+            "checklist_solved",
+            "0.1.0"
+          ]
+        ],
+        "run_lineage": [
+          {
+            "repeat_group_id": null,
+            "repetition_index": 0,
+            "repetition_count": 1,
+            "generation_base_seed": null,
+            "repetition_seed": null,
+            "seed_status": "not_supplied",
+            "selected_record_ids_sha256": "3b0fbbbe0f415e97e39b5390d76091b19ba3f8a8064d2af27af0dba92ca57690",
+            "experiment_id": "run_a1",
+            "parent_experiment_id": null,
+            "run_id": "run_a1",
+            "status": "completed",
+            "started_at": null,
+            "completed_at": null
+          }
+        ]
+      },
+      {
+        "arm_id": "run_b1",
+        "source": "run",
+        "files": [
+          {
+            "path": "experiments/run_b1/evaluation.json",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "datasets": [
+          [
+            "test_each_outcome_matches_its_0/tasks",
+            "0.1.0",
+            "45378de46a4c4ac90ff7fa899899a00ac1779e2dd62b82293d10c55154b63f48"
+          ]
+        ],
+        "evaluation_configuration_sha256": [
+          "3f109ee55e6b259c444dde4f9eee0098b0f6b2399ba1dffa2e97632188118f23"
+        ],
+        "metric_versions": [
+          [
+            "checklist",
+            "0.1.0"
+          ],
+          [
+            "checklist_solved",
+            "0.1.0"
+          ]
+        ],
+        "run_lineage": [
+          {
+            "repeat_group_id": null,
+            "repetition_index": 0,
+            "repetition_count": 1,
+            "generation_base_seed": null,
+            "repetition_seed": null,
+            "seed_status": "not_supplied",
+            "selected_record_ids_sha256": "3b0fbbbe0f415e97e39b5390d76091b19ba3f8a8064d2af27af0dba92ca57690",
+            "experiment_id": "run_b1",
+            "parent_experiment_id": null,
+            "run_id": "run_b1",
+            "status": "completed",
+            "started_at": null,
+            "completed_at": null
+          }
+        ]
+      }
+    ],
+    "provider_calls": 0,
+    "integrity_disclaimer": "SHA-256 checksums show that files match recorded checksums. They do not prove that results are factually correct, that a model produced them, or who produced them."
+  }
+}

@@ -1,0 +1,291 @@
+{
+  "schema_version": "0.6.0",
+  "analysis": "verdict",
+  "outcome": "no_comparison",
+  "headline": "These runs can't be compared.",
+  "sentences": [
+    "These runs can't be compared: they share fewer than two tasks.",
+    "This is about these tasks. Other tasks can come out differently."
+  ],
+  "metric": "checklist_solved",
+  "gap": 0.1,
+  "alpha": 0.05,
+  "tasks_compared": 0,
+  "left_out": {
+    "run_a1": {
+      "no_result": 10,
+      "request_failed": 0
+    },
+    "run_b1": {
+      "no_result": 10,
+      "request_failed": 0
+    }
+  },
+  "models": [
+    {
+      "arm_id": "run_a1",
+      "label": "model-a",
+      "solved": 0,
+      "tasks": 0,
+      "solved_rate": null,
+      "marks_share": null,
+      "candidate": false,
+      "cost_per_task": 0.0027,
+      "currency": "USD"
+    },
+    {
+      "arm_id": "run_b1",
+      "label": "model-b",
+      "solved": 0,
+      "tasks": 0,
+      "solved_rate": null,
+      "marks_share": null,
+      "candidate": false,
+      "cost_per_task": 0.0027,
+      "currency": "USD"
+    }
+  ],
+  "pairs": [],
+  "recommended": null,
+  "recommended_because": null,
+  "more_tasks": null,
+  "warnings": [
+    {
+      "code": "mock_provider",
+      "message": "Arm 'run_a1' uses the mock provider; results do not represent a real model."
+    },
+    {
+      "code": "mock_provider",
+      "message": "Arm 'run_b1' uses the mock provider; results do not represent a real model."
+    },
+    {
+      "code": "tasks_left_out",
+      "message": "20 of 20 tasks were left out, because at least one model has no result for them. If a model tends to fail on harder tasks, that flatters it."
+    },
+    {
+      "code": "tasks_not_in_every_run",
+      "message": "The runs don't cover one shared set of tasks: run_a1 lacks 10, run_b1 lacks 10."
+    }
+  ],
+  "runs": [
+    {
+      "arm_id": "run_a1",
+      "label": "model-a",
+      "source": "run",
+      "repetitions": 1,
+      "model_name": "model-a",
+      "model_version": "0.3.0",
+      "model_provider": "mock",
+      "is_mock_provider": true,
+      "evaluation_ids": [
+        "eval_example"
+      ],
+      "run_ids": [
+        "run_a1"
+      ],
+      "repeat_group_id": null,
+      "run_statuses": [
+        "completed"
+      ],
+      "source_paths": [
+        "experiments/run_a1/evaluation.json"
+      ],
+      "input_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "tasks_with_result": 10
+    },
+    {
+      "arm_id": "run_b1",
+      "label": "model-b",
+      "source": "run",
+      "repetitions": 1,
+      "model_name": "model-b",
+      "model_version": "0.3.0",
+      "model_provider": "mock",
+      "is_mock_provider": true,
+      "evaluation_ids": [
+        "eval_example"
+      ],
+      "run_ids": [
+        "run_b1"
+      ],
+      "repeat_group_id": null,
+      "run_statuses": [
+        "completed"
+      ],
+      "source_paths": [
+        "experiments/run_b1/evaluation.json"
+      ],
+      "input_sha256": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "tasks_with_result": 10
+    }
+  ],
+  "spend": [
+    {
+      "arm_id": "run_a1",
+      "metric": "checklist_solved",
+      "answers": 10,
+      "cached_answers": 0,
+      "failed_requests": 0,
+      "solved_answers": 9,
+      "cost_per_task": 0.0027,
+      "cost_per_solved": 0.003,
+      "cost_per_solved_note": null,
+      "cost_total": 0.027,
+      "cost_note": null,
+      "currency": "USD",
+      "price_source": null,
+      "tokens_in_per_task": 500.0,
+      "tokens_out_per_task": 200.0,
+      "token_source": "provider_reported",
+      "timed_answers": 10,
+      "median_seconds": 1.0,
+      "p95_seconds": 1.0,
+      "judge_calls": 10,
+      "judge_cost": 0.005,
+      "judge_currency": "USD"
+    },
+    {
+      "arm_id": "run_b1",
+      "metric": "checklist_solved",
+      "answers": 10,
+      "cached_answers": 0,
+      "failed_requests": 0,
+      "solved_answers": 9,
+      "cost_per_task": 0.0027,
+      "cost_per_solved": 0.003,
+      "cost_per_solved_note": null,
+      "cost_total": 0.027,
+      "cost_note": null,
+      "currency": "USD",
+      "price_source": null,
+      "tokens_in_per_task": 500.0,
+      "tokens_out_per_task": 200.0,
+      "token_source": "provider_reported",
+      "timed_answers": 10,
+      "median_seconds": 1.0,
+      "p95_seconds": 1.0,
+      "judge_calls": 10,
+      "judge_cost": 0.005,
+      "judge_currency": "USD"
+    }
+  ],
+  "differences": {
+    "tasks": 0,
+    "kinds": [],
+    "shown": []
+  },
+  "judges": [
+    "example/judge-1"
+  ],
+  "review": null,
+  "provenance": {
+    "openbench_version": "0.6.0",
+    "python_version": "3.12.0",
+    "platform": "Example",
+    "generated_at": "2026-12-23T18:00:00+00:00",
+    "analysis_seed": 0,
+    "parameters_sha256": "62b1e0332e02c317b15ed9940cea4ff64f08da371e16d9ff1969ea1b008bd69b",
+    "inputs": [
+      {
+        "arm_id": "run_a1",
+        "source": "run",
+        "files": [
+          {
+            "path": "experiments/run_a1/evaluation.json",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "datasets": [
+          [
+            "test_each_outcome_matches_its_3/support",
+            "0.1.0",
+            "8201d7aa62bc6f7f44cc4354f98d7974ecc331e81e7f53de31c3a64b79daf36b"
+          ]
+        ],
+        "evaluation_configuration_sha256": [
+          "3f109ee55e6b259c444dde4f9eee0098b0f6b2399ba1dffa2e97632188118f23"
+        ],
+        "metric_versions": [
+          [
+            "checklist",
+            "0.1.0"
+          ],
+          [
+            "checklist_solved",
+            "0.1.0"
+          ]
+        ],
+        "run_lineage": [
+          {
+            "repeat_group_id": null,
+            "repetition_index": 0,
+            "repetition_count": 1,
+            "generation_base_seed": null,
+            "repetition_seed": null,
+            "seed_status": "not_supplied",
+            "selected_record_ids_sha256": "24dabe3137c517634a282108c984977434c6ed52ea790260ad9d57501857aa71",
+            "experiment_id": "run_a1",
+            "parent_experiment_id": null,
+            "run_id": "run_a1",
+            "status": "completed",
+            "started_at": null,
+            "completed_at": null
+          }
+        ]
+      },
+      {
+        "arm_id": "run_b1",
+        "source": "run",
+        "files": [
+          {
+            "path": "experiments/run_b1/evaluation.json",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ],
+        "datasets": [
+          [
+            "test_each_outcome_matches_its_3/returns",
+            "0.1.0",
+            "e4c97f99d589e6d0935f1e68c78490d6ca0d2531d54053c0d0c670a91f94beca"
+          ]
+        ],
+        "evaluation_configuration_sha256": [
+          "3f109ee55e6b259c444dde4f9eee0098b0f6b2399ba1dffa2e97632188118f23"
+        ],
+        "metric_versions": [
+          [
+            "checklist",
+            "0.1.0"
+          ],
+          [
+            "checklist_solved",
+            "0.1.0"
+          ]
+        ],
+        "run_lineage": [
+          {
+            "repeat_group_id": null,
+            "repetition_index": 0,
+            "repetition_count": 1,
+            "generation_base_seed": null,
+            "repetition_seed": null,
+            "seed_status": "not_supplied",
+            "selected_record_ids_sha256": "fb53599f8c10c9592ff0ce6f5de02d1179f6c5b1e896bd46e745df949fcb6239",
+            "experiment_id": "run_b1",
+            "parent_experiment_id": null,
+            "run_id": "run_b1",
+            "status": "completed",
+            "started_at": null,
+            "completed_at": null
+          }
+        ]
+      }
+    ],
+    "provider_calls": 0,
+    "integrity_disclaimer": "SHA-256 checksums show that files match recorded checksums. They do not prove that results are factually correct, that a model produced them, or who produced them."
+  }
+}
