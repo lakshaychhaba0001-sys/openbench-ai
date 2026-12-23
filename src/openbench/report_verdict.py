@@ -195,7 +195,7 @@ def verdict_report(
         **added,
         "runs": [
             {
-                **by_id[a].summary(), "source_paths": _without_folders(by_id[a]),
+                **by_id[a].summary(),
                 "tasks_with_result": sum(v is not None for v in outcomes[a].values()),
             }
             for a in order
@@ -234,19 +234,10 @@ def _splits_lean_to(
     return None
 
 
-def _without_folders(arm: ComparisonArm) -> list[str]:
-    """Which files the numbers came from, by run ID and file name only."""
-    runs = {str(record.get("run_id")) for record in arm.run_records}
-    paths = map(Path, arm.source_paths)
-    return [f"{path.parent.name}/{path.name}" if path.parent.name in runs else path.name for path in paths]
-
-
 def _inputs(arms: Sequence[ComparisonArm]) -> list[dict[str, Any]]:
     """:func:`arm_inputs` without folders. A dataset can be named after the folder that it is in."""
     out = arm_inputs(list(arms))
-    for arm, row in zip(arms, out, strict=True):
-        for file, name in zip(row["files"], _without_folders(arm), strict=True):
-            file["path"] = name
+    for row in out:
         row["datasets"] = [(name.rsplit("/", 1)[-1], *rest) for name, *rest in row["datasets"]]
     return out
 

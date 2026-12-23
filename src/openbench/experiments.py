@@ -71,6 +71,7 @@ from openbench.performance import (
     stored_price_source,
     token_source_of,
 )
+from openbench.places import file_name, from_stored, map_settings, to_stored
 from openbench.reporting import ReportGenerator
 from openbench.security import hidden_setting_names, redact_sensitive_data
 from openbench.spend_guard import SpendGuard
@@ -582,7 +583,7 @@ class ExperimentManager:
                 {
                     "timestamp": now_iso,
                     "event": execution_origin,
-                    "source_path": response_set.source_path,
+                    "source_path": file_name(response_set.source_path),
                 }
             ],
         )
@@ -605,7 +606,7 @@ class ExperimentManager:
         repro_path = run_dir / "reproducibility.json"
         logs_path = run_dir / "logs.jsonl"
 
-        config_payload = record.to_dict()
+        config_payload = _stored_record(record, self.root)
         write_text(config_path, json.dumps(config_payload, indent=2) + "\n")
 
         model_meta_payload = {
@@ -1250,15 +1251,16 @@ class ExperimentManager:
             "evaluation_sha256": run_dir / "evaluation.json",
             "performance_sha256": run_dir / "performance.json",
         }
-        paths["config_sha256"].write_text(json.dumps(record.to_dict(), indent=2) + "\n", encoding="utf-8")
+        write_text(paths["config_sha256"], json.dumps(_stored_record(record, self.root), indent=2) + "\n")
         ReportGenerator.save_json(evaluation, paths["evaluation_sha256"])
-        paths["performance_sha256"].write_text(json.dumps(performance, indent=2) + "\n", encoding="utf-8")
-        with (run_dir / "logs.jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps(event, ensure_ascii=False) + "\n")
+        write_text(paths["performance_sha256"], json.dumps(performance, indent=2) + "\n")
+        logs_path = run_dir / "logs.jsonl"
+        log = logs_path.read_text(encoding="utf-8") if logs_path.exists() else ""
+        write_text(logs_path, log + json.dumps(event, ensure_ascii=False) + "\n")
         repro_path = run_dir / "reproducibility.json"
         repro = json.loads(repro_path.read_text(encoding="utf-8"))
         repro["artifact_checksums"].update({name: compute_file_sha256(path) for name, path in paths.items()})
-        repro_path.write_text(json.dumps(repro, indent=2) + "\n", encoding="utf-8")
+        write_text(repro_path, json.dumps(repro, indent=2) + "\n")
         if self.history_store is not None:
             self.history_store.record(evaluation, report_path=paths["evaluation_sha256"])
         if record.repeat_group_id is not None:
@@ -1469,14 +1471,16 @@ class ExperimentManager:
             status=str(data["status"]),
             execution_origin=str(data.get("execution_origin", "provider_executed")),
             dataset_identifier=str(data["dataset_identifier"]),
-            dataset_path=str(data["dataset_path"]),
+            dataset_path=from_stored(str(data["dataset_path"]), run_dir.parent),
             dataset_version=str(data.get("dataset_version", "0.2.0")),
             dataset_checksum=str(data.get("dataset_checksum", "unknown")),
             model_provider=str(data.get("model_provider", "unspecified")),
             model_name=str(data["model_name"]),
             model_version=str(data["model_version"]),
             is_mock_provider=bool(data.get("is_mock_provider", False)),
-            metric_configuration=dict(data.get("metric_configuration", {})),
+            metric_configuration=map_settings(
+                dict(data.get("metric_configuration", {})), lambda path: from_stored(path, run_dir.parent)
+            ),
             generation_configuration=dict(data.get("generation_configuration", {})),
             execution_configuration=dict(data.get("execution_configuration", {})),
             openbench_version=str(data.get("openbench_version", "0.3.0")),
@@ -1489,6 +1493,17 @@ class ExperimentManager:
             failure_info=dict(data.get("failure_info", {})),
             lineage=lineage,
         )
+
+
+def _stored_record(record: ExperimentRecord, root: Path) -> dict[str, Any]:
+    """What ``config.json`` holds of a run: no full paths, since people pass run folders on (v0.6.0)."""
+    payload = record.to_dict()
+    payload["run_dir"] = Path(record.run_dir).name
+    payload["dataset_path"] = to_stored(record.dataset_path, root)
+    payload["metric_configuration"] = map_settings(
+        payload["metric_configuration"], lambda path: to_stored(path, root)
+    )
+    return payload
 
 
 def _filled_in_by_older_resume(members: list[ExperimentRecord]) -> list[ExperimentRecord]:

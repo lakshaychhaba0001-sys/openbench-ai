@@ -365,13 +365,13 @@ def require_judge_model(config: EvaluationConfig, *, chosen_by_default: bool = F
 
 
 def comparable_options(options: Any) -> Any:
-    """Return metric options without the judge's prices, which change the bill and not a score.
+    """Return metric options without the judge's prices and cache folder, which don't change a score.
 
     Two runs with the same judge stay comparable when its price changed in between.
     """
     if not isinstance(options, dict):
         return options
-    return {key: value for key, value in options.items() if key not in _PRICE_OPTIONS}
+    return {key: value for key, value in options.items() if key not in (*_PRICE_OPTIONS, "cache_dir")}
 
 
 # -- cost -------------------------------------------------------------------------------------

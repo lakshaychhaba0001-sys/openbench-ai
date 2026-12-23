@@ -11,6 +11,8 @@ from shutil import copy2, copytree, ignore_patterns
 
 import pytest
 
+from openbench.places import from_stored
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -49,7 +51,7 @@ def test_v050_rank_and_plan_example_runs(tmp_path, output_args):
     for run in runs:
         assert run["model_provider"] == "mock"
         assert run["status"] == "completed"
-        assert Path(run["dataset_path"]) == checkout / "datasets/reasoning/sample.jsonl"
+        assert Path(from_stored(run["dataset_path"], output / "experiments")) == checkout / "datasets/reasoning/sample.jsonl"
         assert run["aggregate_scores"]["exact_match"] == 1.0
 
     html = (output / "ranking.html").read_text(encoding="utf-8")

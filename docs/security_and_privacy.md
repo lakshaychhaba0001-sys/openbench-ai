@@ -40,3 +40,19 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
   script-blocking Content-Security-Policy, and validates names to prevent path traversal.
 - **The cache lock** (`cache_entries.lock`) is advisory and local; it coordinates OpenBench
   processes on one machine.
+
+## v0.6.0 additions
+
+- **No full paths in what is saved.** Run folders, reports and the history file name a file by its
+  name only, without the folders above it, since those can hold your name or a client's. So that
+  `openbench runs resume` finds the tasks again, a run keeps the way to them from your home folder
+  (`~/tests/refunds.jsonl`) or from the folder with the runs (`<experiments>/../refunds.jsonl`).
+  Three things to know:
+    - A path that you typed without its first folders (`clients/acme/tasks.jsonl`) is kept as typed,
+      and so is a full path that shares no folder with your home folder or with the runs.
+    - A dataset is named after its file and the one folder that it is in: `acme/tasks`.
+    - Runs made before v0.6.0 keep the full paths that they were stored with. They still open,
+      resume and compare.
+- **A run folder isn't made for sharing.** It holds your tasks, the sample answers and everything the
+  models wrote. To show somebody a result, send a report (`openbench verdict`, `openbench suite
+  report`, `openbench results-page`), and look through it first: a report can quote tasks too.

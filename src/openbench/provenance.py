@@ -56,7 +56,7 @@ def arm_inputs(arms: list[Any]) -> list[dict[str, Any]]:
                 "source": arm.source,
                 "files": [
                     {"path": p, "sha256": h}
-                    for p, h in zip(arm.source_paths, arm.input_sha256, strict=False)
+                    for p, h in zip(arm.file_names(), arm.input_sha256, strict=False)
                 ],
                 "datasets": sorted(
                     {

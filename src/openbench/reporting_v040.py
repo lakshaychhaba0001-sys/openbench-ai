@@ -16,10 +16,12 @@ from __future__ import annotations
 import csv
 import io
 import json
+from pathlib import Path
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
 from openbench.performance import format_cost_amount
+from openbench.places import without_folder
 from openbench.reporting import escape_markdown_cell
 from openbench.security import csv_safe
 
@@ -611,6 +613,10 @@ AUDIT_HEADERS = ["check_id", "severity", "title", "message", "record_ids", "run_
 
 
 def render_audit(payload: dict[str, Any], fmt_name: str) -> str:
+    path = payload["subject"].get("path")
+    if path:
+        # A report is passed on more often than the data, and a full path can hold a person's name.
+        payload = without_folder(payload, Path(path).parent)
     if fmt_name == "html":
         from openbench.html_report import render_audit_html
 

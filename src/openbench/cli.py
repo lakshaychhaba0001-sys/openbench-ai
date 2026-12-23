@@ -96,6 +96,7 @@ from openbench.performance import (
     load_pricing_file,
     summarize_arm_performance,
 )
+from openbench.places import file_name
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.run_notice import RunNotice, judges_of, notice_of
 from openbench.security import sanitize_error_message
@@ -3890,8 +3891,8 @@ def _handle_preferences(args: argparse.Namespace) -> int:
     from openbench.integrity import compute_file_sha256
 
     analysis["provenance"]["inputs"] += [
-        {"annotation_file": str(a), "sha256": compute_file_sha256(a)} for a in args.annotations
-    ] + [{"key_file": str(k), "sha256": compute_file_sha256(k)} for k in args.key]
+        {"annotation_file": file_name(str(a)), "sha256": compute_file_sha256(a)} for a in args.annotations
+    ] + [{"key_file": file_name(str(k)), "sha256": compute_file_sha256(k)} for k in args.key]
     output_format = args.format or _format_from_output_extension(
         args.output, ("json", "markdown", "csv", "html"), default="json",
     )

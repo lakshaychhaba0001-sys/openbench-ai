@@ -42,6 +42,7 @@ from openbench.itemscores import (
 )
 from openbench.judging import comparable_options
 from openbench.lineage import is_variant_name, variant_label
+from openbench.places import file_name
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reporting_v040 import fmt
 from openbench.security import hidden_setting_names, redact_sensitive_data
@@ -171,9 +172,18 @@ class ComparisonArm:
             "run_ids": [r.get("run_id") for r in self.run_records],
             "repeat_group_id": (lineage or {}).get("repeat_group_id") if lineage else None,
             "run_statuses": [r.get("status") for r in self.run_records],
-            "source_paths": list(self.source_paths),
+            "source_paths": self.file_names(),
             "input_sha256": list(self.input_sha256),
         }
+
+    def file_names(self) -> list[str]:
+        """Which files the numbers came from, by run ID and file name, without a full path (v0.6.0)."""
+        runs = {str(record.get("run_id")) for record in self.run_records}
+        names = []
+        for path in self.source_paths:
+            folder = Path(path).parent.name
+            names.append(f"{folder}/{Path(path).name}" if folder in runs else file_name(path))
+        return names
 
     @property
     def is_mock(self) -> bool:
@@ -463,7 +473,10 @@ def _arm_internal_checks(arm: ComparisonArm, report: CompatibilityReport, metric
         if len(versions) > 1:
             report.add("hard", "arm_inconsistent_metric_version", f"Repetitions of arm '{arm.arm_id}' used different versions of metric '{metric}'.", arm=arm.arm_id, metric=metric)
     configs = {
-        json.dumps({k: ev.config.get(k) for k in ("normalization", "metric_options")}, sort_keys=True, default=str)
+        json.dumps([
+            ev.config.get("normalization"),
+            {name: comparable_options(options) for name, options in (ev.config.get("metric_options") or {}).items()},
+        ], sort_keys=True, default=str)
         for ev in arm.evaluations
     }
     if len(configs) > 1:
