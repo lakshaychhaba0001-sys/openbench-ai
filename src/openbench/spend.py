@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult
     from openbench.experiments import ExperimentManager
     from openbench.paired import ComparisonArm
+    from openbench.performance import PricingConfig
 
 #: Metrics that can share one judge. The same calls must not be counted twice.
 _SHARED_JUDGE_METRICS = ("checklist_solved", "checklist")
@@ -64,6 +65,13 @@ def _rates(cost: Any) -> tuple[float, float, str] | None:
 
 def _money(rates: tuple[float, float, str], tokens_in: float, tokens_out: float) -> float:
     return tokens_in / 1000.0 * rates[0] + tokens_out / 1000.0 * rates[1]
+
+
+def stored_rates(performance: dict[str, Any], config: Any) -> tuple[float, float, str] | None:
+    """The prices stored with a run, or ``None``."""
+    return _rates(performance.get("estimated_cost")) or _rates(
+        config.get("pricing") if isinstance(config, dict) else None
+    )
 
 
 def _count_solved(
@@ -126,12 +134,16 @@ def arm_spend(
     *,
     metric: str = "checklist_solved",
     task_ids: Collection[str] | None = None,
+    pricing: PricingConfig | None = None,
 ) -> dict[str, Any]:
     """Return the cost and time of one arm (a stored run, or a repeat group as a whole).
 
     ``task_ids`` limits everything but the judge's part to these tasks. Pass the tasks that
     several models share, so that their costs and times are about the same work. The judge's
     calls and cost are stored for a run as a whole, so they always cover all of its tasks.
+
+    ``pricing`` takes the place of the prices stored with the runs, for the model's own cost. Give
+    it to price runs from different days alike. The judge's part always has the stored prices.
 
     ``metric`` decides which answers are solved: those that passed it. In a repeat group every
     repetition of a task is one answer, for the costs and for the solved count, so repeating a
@@ -176,9 +188,7 @@ def arm_spend(
 
         # A run without any token counts stores no cost block, so its prices are read from its
         # configuration. That keeps "no prices" and "no token counts" apart.
-        rates = _rates(performance.get("estimated_cost")) or _rates(
-            config.get("pricing") if isinstance(config, dict) else None
-        )
+        rates = _rates(pricing.to_dict() if pricing is not None else None) or stored_rates(performance, config)
         unpriced_run = unpriced_run or rates is None
 
         for row in rows:

@@ -61,7 +61,8 @@ class Fake(BaseModelAdapter):
         elif name == "broken-judge":
             reply = "I would rather not say."
         else:
-            reply = "I don't know." if name == "bad" else "It is Paris."
+            # In its own words, so that the judge can't answer for one model from the cache of another.
+            reply = "I don't know." if name == "bad" else f"It is Paris, says {name}."
         written = 5000 if name == "long" else 10
         usage = {"prompt_tokens": 100, "completion_tokens": written, "total_tokens": 100 + written}
         return ResponseItem(record.id, reply, 5.0, usage)
@@ -272,7 +273,7 @@ def test_a_run_that_was_cut_short_can_be_finished(capsys):
     words = ["--repetitions", "2", "--experiments-dir", "my runs"]
     assert limited(*words, limit=60, models=["fake=good", "fake=long"]) == 1
     err = capsys.readouterr().err
-    assert "To go on with fake/long, with a limit that includes what was used:" in err
+    assert "To finish fake/long without asking for its answers again, with a limit that" in err
     line = next(line for line in err.splitlines() if "runs resume" in line)
     command = shlex.split(line.replace("LIMIT", "200"))
     Fake.asked.clear()
