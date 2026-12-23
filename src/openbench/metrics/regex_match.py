@@ -40,6 +40,9 @@ class RegexMatchMetric(BaseMetric):
             self._compiled_cache[pattern] = compiled
         return compiled
 
+    def has_own_reference(self, record: DatasetRecord) -> bool:
+        return bool((record.metadata or {}).get("answer_pattern"))
+
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         metadata = record.metadata or {}
         pattern = metadata.get("answer_pattern")

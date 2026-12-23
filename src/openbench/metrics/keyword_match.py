@@ -41,6 +41,9 @@ class KeywordCoverageMetric(BaseMetric):
         self.normalization = normalization or NormalizationConfig()
         self.pass_threshold = pass_threshold
 
+    def has_own_reference(self, record: DatasetRecord) -> bool:
+        return bool(record.metadata.get("keywords")) and bool(record.keywords)
+
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         """Check presence of each expected keyword in the normalized response."""
         expected_keywords = record.keywords

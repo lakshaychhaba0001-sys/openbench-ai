@@ -669,6 +669,18 @@ class Evaluator:
             )
         return dataset
 
+    def check_dataset(self, dataset: Dataset) -> None:
+        """Raise ``ConfigurationError`` if a metric can't score the selected records (v0.6.0).
+
+        Applies the configured filters first, so a task that is filtered out never counts. Makes
+        no request, so it can run before a model is paid for.
+        """
+        self._check_metrics(self._apply_configured_filters(dataset))
+
+    def _check_metrics(self, active_dataset: Dataset) -> None:
+        for metric in self.metrics:
+            metric.check_records(active_dataset.records)
+
     def _check_response(self, record: Any, resp_text: str) -> tuple[bool, str | None]:
         """Return ``(is_valid, invalid_reason)`` for one response."""
         is_valid_resp = True
@@ -723,6 +735,7 @@ class Evaluator:
             )
         else:
             active_dataset = dataset
+        self._check_metrics(active_dataset)
 
         active_dataset_ids = {rec.id for rec in active_dataset.records}
         excluded_dataset_ids = full_dataset_ids - active_dataset_ids

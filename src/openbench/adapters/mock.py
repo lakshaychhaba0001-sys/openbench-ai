@@ -93,7 +93,7 @@ class MockModelProvider(BaseModelAdapter):
 
         if record.id in self.response_map:
             text = self.response_map[record.id]
-        elif self.use_expected_answer:
+        elif self.use_expected_answer and record.has_reference:
             text = record.expected_answer
         else:
             text = f"mock_response_for_{record.id}"
