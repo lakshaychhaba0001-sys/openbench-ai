@@ -25,7 +25,6 @@ import json
 import random
 import re
 import secrets
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -59,6 +58,7 @@ from openbench.preferences import (
 )
 from openbench.reporting import escape_markdown_cell
 from openbench.security import validate_safe_output_path
+from openbench.terminal import without_controls as _visible
 from openbench.verdict import _never_answered, no_answer_text
 
 SCHEMA_VERSION = "0.6.0"
@@ -233,11 +233,6 @@ def blank_row(task: Mapping[str, Any], reviewer_id: str) -> dict[str, Any]:
         "points": {point["id"]: "" for point in task["points"]},
         "note": "",
     }
-
-
-def _visible(text: str) -> str:
-    """Replace control characters, so that an answer can't rewrite the screen it is read on."""
-    return "".join("\ufffd" if unicodedata.category(c) == "Cc" and c not in "\t\n" else c for c in text)
 
 
 def _quoted(text: str) -> str:

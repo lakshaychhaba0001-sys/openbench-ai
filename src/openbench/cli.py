@@ -4822,6 +4822,13 @@ def _main(argv: Sequence[str] | None) -> int:
             "--older-than, --provider, or --model."
         )
 
+    from openbench.terminal import safe_terminal
+
+    with safe_terminal():
+        return _run_command(args)
+
+
+def _run_command(args: argparse.Namespace) -> int:
     try:
         if args.command == "validate-dataset":
             if getattr(args, "quality_checks", False):

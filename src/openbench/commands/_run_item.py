@@ -17,13 +17,11 @@ from openbench.points import (
     marks_needed,
     point_label,
 )
+from openbench.terminal import DIRECTION_MARKS
 
 if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult, ItemEvaluationResult
     from openbench.experiments import ExperimentManager
-
-#: Characters that change the direction of the text around them.
-_DIRECTION_MARKS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def show_item(args: argparse.Namespace, manager: ExperimentManager) -> int:
@@ -83,7 +81,7 @@ def _printable(text: str) -> str:
     """Show control characters as codes, so that a model's answer can't steer the terminal."""
     return "".join(
         f"\\x{ord(char):02x}"
-        if char in _DIRECTION_MARKS or (unicodedata.category(char) == "Cc" and char not in "\n\t")
+        if char in DIRECTION_MARKS or (unicodedata.category(char) == "Cc" and char not in "\n\t")
         else char
         for char in text.replace("\r\n", "\n")
     )

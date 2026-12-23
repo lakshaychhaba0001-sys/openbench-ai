@@ -43,6 +43,7 @@ from openbench.judging import (
 )
 from openbench.lineage import record_content_hashes
 from openbench.shell import command_line
+from openbench.terminal import has_controls
 
 if TYPE_CHECKING:
     from openbench.adapters.base import BaseModelAdapter
@@ -253,6 +254,8 @@ class _Fields:
         value = self.data[key]
         if not isinstance(value, str) or not value.strip():
             self.fail(key, "must be text, and not empty")
+        if has_controls(value.strip()):
+            self.fail(key, "has a control character in it")
         return str(value).strip()
 
     def optional_text(self, key: str) -> str | None:

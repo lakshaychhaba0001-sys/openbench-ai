@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
 from itertools import count
@@ -26,6 +25,7 @@ from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.filewrite import write_text
 from openbench.jsonread import MAX_IMPORT_BYTES, TOO_LARGE, read_json
 from openbench.security import validate_safe_output_path
+from openbench.terminal import without_controls as _visible
 
 if TYPE_CHECKING:
     from openbench.dataset import Dataset, DatasetRecord
@@ -45,11 +45,6 @@ def _digest(text: str) -> str:
 
 def _plain(text: str) -> str:
     return " ".join(text.split())
-
-
-def _visible(text: str) -> str:
-    """Replace control characters, so that a task can't rewrite the screen it is shown on."""
-    return "".join("\ufffd" if unicodedata.category(c) == "Cc" and c not in "\t\n" else c for c in text)
 
 
 def _short(text: str, limit: int = 50) -> str:
