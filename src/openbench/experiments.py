@@ -9,10 +9,11 @@ import shutil
 import stat
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from openbench.adapters.base import BaseModelAdapter
 from openbench.cache import ResponseCache
@@ -35,6 +36,7 @@ from openbench.integrity import (
     compute_dict_sha256,
     compute_file_sha256,
 )
+from openbench.judging import judge_metrics, judge_options
 from openbench.lineage import (
     GROUP_INDEX_SCHEMA_VERSION,
     RUN_SCHEMA_VERSION,
@@ -54,6 +56,8 @@ from openbench.performance import (
     PerformanceReport,
     PricingConfig,
     RequestTelemetry,
+    stored_price_source,
+    token_source_of,
 )
 from openbench.reporting import ReportGenerator
 from openbench.security import redact_sensitive_data
@@ -455,7 +459,7 @@ class ExperimentManager:
         for rec in dataset.records:
             if rec.id in resp_map:
                 ri = resp_map[rec.id]
-                tok_src = "provider_reported" if ri.token_usage else "unavailable"
+                tok_src = token_source_of(ri.token_usage, ri.token_source)
                 telemetry_items.append(
                     RequestTelemetry(
                         record_id=rec.id,
@@ -709,8 +713,13 @@ class ExperimentManager:
         run_id: str,
         provider: BaseModelAdapter,
         cache: ResponseCache | None = None,
+        judge_api_key_env: str | None = None,
     ) -> tuple[ExperimentRecord, EvaluationResult, PerformanceReport]:
-        """Resume an interrupted or partial run, preserving already completed response items."""
+        """Resume an interrupted or partial run, preserving already completed response items.
+
+        ``judge_api_key_env`` (v0.6.0) names the variable with the key of the run's judge. A run
+        doesn't store that name, so a run with a hosted judge can't be finished without it.
+        """
         run_dir = self._run_dir(run_id)
         if not run_dir.exists():
             raise KeyError(f"Experiment run '{run_id}' does not exist in {self.root}")
@@ -745,7 +754,7 @@ class ExperimentManager:
         preserved_items = existing_resp_set.response_item_map
 
         is_v040 = bool(rec.lineage) and not rec.lineage.get("legacy_run", False)
-        eval_cfg = evaluation_config_from_record(rec)
+        eval_cfg = evaluation_config_from_record(rec, judge_api_key_env=judge_api_key_env)
         lineage = RunLineage.from_dict(rec.lineage) if is_v040 else None
         exec_cfg = execution_config_from_record(rec, provider) if is_v040 else None
 
@@ -1074,12 +1083,14 @@ class ExperimentManager:
         repeat_group_id: str,
         provider: BaseModelAdapter,
         cache: ResponseCache | None = None,
+        judge_api_key_env: str | None = None,
     ) -> RepeatGroupResult:
         """Resume a repeat group: finish partial members and create missing repetitions.
 
         Completed members are never re-requested. Partial members are resumed in place,
         keeping their completed items. Missing repetition indices are executed under the
-        same group ID with their own lineage, seed and cache context.
+        same group ID with their own lineage, seed and cache context. ``judge_api_key_env`` is
+        as for :meth:`resume_run`.
         """
         group = self.load_group(repeat_group_id)
         index = group["index"]
@@ -1106,7 +1117,9 @@ class ExperimentManager:
         for rep_index in range(planned):
             existing = by_index.get(rep_index)
             if existing:
-                rec, ev, perf = self.resume_run(existing[0].run_id, provider=provider, cache=cache)
+                rec, ev, perf = self.resume_run(
+                    existing[0].run_id, provider=provider, cache=cache, judge_api_key_env=judge_api_key_env
+                )
             else:
                 lineage = RunLineage.for_repetition(
                     repeat_group_id,
@@ -1119,7 +1132,7 @@ class ExperimentManager:
                 rec, ev, perf = self.execute_and_record(
                     dataset=DatasetLoader.load(template.dataset_path),
                     provider=provider,
-                    evaluation_config=evaluation_config_from_record(template),
+                    evaluation_config=evaluation_config_from_record(template, judge_api_key_env=judge_api_key_env),
                     execution_config=execution_config_from_record(template, provider),
                     cache=cache,
                     lineage=lineage,
@@ -1257,12 +1270,68 @@ class ExperimentManager:
         )
 
 
-def evaluation_config_from_record(rec: ExperimentRecord) -> EvaluationConfig:
+class JudgeKeyVariableError(ConfigurationError):
+    """A stored run can't say which environment variable holds its judge's API key (v0.6.0)."""
+
+
+def _with_judge_key_variable(config: EvaluationConfig, api_key_env: str | None) -> EvaluationConfig:
+    """Put the judge's key variable back into a stored configuration, or refuse to go on.
+
+    A run stores the name as ``[REDACTED]``. Sent like that, the judge gets no key and every call
+    fails, after the model has been paid. A judge on this machine may need no key, so it goes on.
+    """
+    unnamed = {}
+    for name in judge_metrics(config.metric_names):
+        options = judge_options(config, name)
+        if options.get("api_key_env") == "[REDACTED]":
+            provider = str(options.get("provider") or "openai_compatible").strip().lower()
+            unnamed[name] = (provider, options.get("endpoint"))
+    if api_key_env is not None:
+        api_key_env = api_key_env.strip()
+        if not api_key_env:
+            raise JudgeKeyVariableError("the judge's API key variable must have a name")
+        if not unnamed:
+            raise JudgeKeyVariableError(
+                "this run doesn't record that its judge had a key variable of its own, so there is "
+                "none to name. Leave the option out."
+            )
+        if len(set(unnamed.values())) > 1:
+            raise JudgeKeyVariableError(
+                "this run used judges at different providers or endpoints, and one key variable can't "
+                "be right for all of them. Start a new run instead; cached answers are used again."
+            )
+        return replace(
+            config,
+            metric_options={
+                name: {**options, "api_key_env": api_key_env} if options.get("api_key_env") == "[REDACTED]" else options
+                for name, options in config.metric_options.items()
+            },
+        )
+    for name, (provider, endpoint) in unnamed.items():
+        host = urlparse(str(endpoint)).hostname if endpoint else None
+        if host in {"localhost", "127.0.0.1", "::1"} or (
+            host is None and provider in {"openai_compatible", "openai", "openai-compatible"}
+        ):
+            continue
+        raise JudgeKeyVariableError(
+            f"the judge of '{name}' ({provider}{f' at {host}' if host else ''}) needs an API key, and "
+            "the name of its variable is not stored with a run. Pass --judge-api-key-env NAME "
+            "(judge_api_key_env in Python) with the variable you used."
+        )
+    return config
+
+
+def evaluation_config_from_record(
+    rec: ExperimentRecord, *, judge_api_key_env: str | None = None
+) -> EvaluationConfig:
     """Rebuild the evaluation configuration of a stored run (for resumption; v0.4.0).
 
     Restores metric names, metric options, normalization and filters. For v0.4.0 runs the
     exact analysed record IDs from lineage are used, so a resumed run never widens its
     item set (v0.3.1 dropped ID filters, normalization and metric options on resume).
+
+    ``judge_api_key_env`` (v0.6.0) names the variable with the judge's API key. Without it, a run
+    whose hosted judge had one raises :class:`JudgeKeyVariableError`.
     """
     from openbench.metrics.normalization import NormalizationConfig
 
@@ -1281,7 +1350,7 @@ def evaluation_config_from_record(rec: ExperimentRecord) -> EvaluationConfig:
             f"Run '{rec.run_id}' was evaluated with --ids-file '{ids_file}', which no longer "
             "exists; resuming would change the evaluated item set."
         )
-    return EvaluationConfig(
+    config = EvaluationConfig(
         metric_names=list(cfg.get("metric_names", ["exact_match", "accuracy", "keyword_coverage"])),
         normalization=normalization,
         strict_unknown_ids=bool(cfg.get("strict_unknown_ids", False)),
@@ -1295,6 +1364,7 @@ def evaluation_config_from_record(rec: ExperimentRecord) -> EvaluationConfig:
         profile_name=cfg.get("profile_name"),
         save_item_metadata=cfg.get("save_item_metadata") is True,
     )
+    return _with_judge_key_variable(config, judge_api_key_env)
 
 
 def execution_config_from_record(
@@ -1311,6 +1381,7 @@ def execution_config_from_record(
     raw = rec.execution_configuration or {}
     retry_raw = raw.get("retry_policy") or {}
     pricing_raw = raw.get("pricing")
+    price_source, price_source_file = stored_price_source(raw)
     rate_raw = raw.get("max_requests_per_minute")
     try:
         pricing = (
@@ -1318,6 +1389,8 @@ def execution_config_from_record(
                 prompt_cost_per_1k_tokens=float(pricing_raw["prompt_cost_per_1k_tokens"]),
                 completion_cost_per_1k_tokens=float(pricing_raw["completion_cost_per_1k_tokens"]),
                 currency=str(pricing_raw.get("currency") or "USD"),
+                source=price_source,
+                source_file=price_source_file,
             )
             if isinstance(pricing_raw, dict)
             else None

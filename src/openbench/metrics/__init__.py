@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from openbench.exceptions import MetricError
@@ -14,6 +15,7 @@ from openbench.metrics.base import (
     MetricResult,
 )
 from openbench.metrics.bleu import BleuMetric
+from openbench.metrics.checklist_judge import ChecklistMetric, ChecklistSolvedMetric
 from openbench.metrics.exact_match import ExactMatchMetric
 from openbench.metrics.f1 import F1Metric
 from openbench.metrics.field_match import FieldMatchMetric
@@ -58,6 +60,8 @@ METRIC_REGISTRY: dict[str, type[BaseMetric]] = {
     RegexMatchMetric.name: RegexMatchMetric,
     # v0.6.0
     LLMJudgeMetric.name: LLMJudgeMetric,
+    ChecklistSolvedMetric.name: ChecklistSolvedMetric,
+    ChecklistMetric.name: ChecklistMetric,
 }
 
 
@@ -93,6 +97,22 @@ def create_metric(
     return metric_cls(**accepted_kwargs)
 
 
+def inherited_metric_options(
+    names: Sequence[str], metric_options: Mapping[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Return options for the named metrics that have none and take another metric's (v0.6.0).
+
+    ``checklist_solved`` takes the options of ``checklist``. A metric with options of its own, or
+    with nothing to take, is left out of the result.
+    """
+    inherited: dict[str, dict[str, Any]] = {}
+    for name in names:
+        source = getattr(METRIC_REGISTRY.get(name.strip().lower()), "options_from", None)
+        if source and not metric_options.get(name) and metric_options.get(source):
+            inherited[name] = dict(metric_options[source])
+    return inherited
+
+
 def register_metric(metric_cls: type[BaseMetric]) -> None:
     """Register a custom BaseMetric subclass for lookup by name."""
     if not isinstance(metric_cls, type) or not issubclass(metric_cls, BaseMetric):
@@ -117,6 +137,8 @@ __all__ = [
     "BaseMetric",
     "BleuMetric",
     "CallableEmbeddingProvider",
+    "ChecklistMetric",
+    "ChecklistSolvedMetric",
     "EmbeddingProvider",
     "ExactMatchMetric",
     "F1Metric",
@@ -142,6 +164,7 @@ __all__ = [
     "cosine_similarity",
     "create_metric",
     "extract_fenced_json",
+    "inherited_metric_options",
     "list_registered_metrics",
     "normalize_text",
     "register_metric",

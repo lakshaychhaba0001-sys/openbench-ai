@@ -11,6 +11,7 @@ from openbench.dataset import ALLOWED_DIFFICULTIES
 from openbench.evaluator import DEFAULT_METRIC_NAMES, EvaluationConfig
 from openbench.exceptions import ConfigurationError
 from openbench.execution import ExecutionConfig, RetryPolicy
+from openbench.judging import with_profile_price_source
 from openbench.metrics import METRIC_REGISTRY
 from openbench.metrics.normalization import NormalizationConfig
 from openbench.performance import PricingConfig
@@ -128,6 +129,8 @@ class EvaluationProfile:
     cache_dir: str | None = None
     experiments_dir: str | None = None
     repeat_count: int = 1
+    #: Whether the profile names its metrics, or ``metrics`` holds the defaults (v0.6.0).
+    names_metrics: bool = True
 
     def to_evaluation_config(
         self,
@@ -438,6 +441,7 @@ class ProfileLoader:
                 prompt_cost_per_1k_tokens=float(pr_raw["prompt_cost_per_1k_tokens"]),
                 completion_cost_per_1k_tokens=float(pr_raw["completion_cost_per_1k_tokens"]),
                 currency=str(pr_raw.get("currency", "USD")),
+                source="profile",
             )
 
         # 9. Privacy section (v0.3.0)
@@ -494,7 +498,7 @@ class ProfileLoader:
             selected_ids=selected_ids,
             ids_file=ids_file,
             metrics=metrics,
-            metric_options=dict(metric_options),
+            metric_options=with_profile_price_source(metric_options),
             normalization=norm_cfg,
             strict_unknown_ids=strict_unknown_ids,
             record_history=record_history,
@@ -506,4 +510,5 @@ class ProfileLoader:
             cache_dir=str(cache_dir) if cache_dir else None,
             experiments_dir=str(experiments_dir) if experiments_dir else None,
             repeat_count=repeat_count,
+            names_metrics="metrics" in payload,
         )

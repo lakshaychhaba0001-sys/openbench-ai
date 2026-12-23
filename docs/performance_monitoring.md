@@ -17,7 +17,7 @@
 
 OpenBench AI strictly distinguishes three token usage states in `token_usage_summary["source"]`:
 1. **`"provider_reported"`**: Exact token counts returned directly by the model provider (e.g., Ollama's `prompt_eval_count` and `eval_count`).
-2. **`"locally_estimated"`**: Heuristic word-based estimates (`~1.3 tokens/word`), computed **only** when `estimate_missing_tokens: true` is explicitly enabled in configuration, and accompanied by an explicit `estimation_disclaimer`.
+2. **`"locally_estimated"`**: Heuristic word-based estimates (`~1.3 tokens/word`), computed **only** when `estimate_missing_tokens: true` is explicitly enabled in configuration, and accompanied by an explicit `estimation_disclaimer`. Since v0.6.0 the label is stored with each estimated answer (`"token_source": "locally_estimated"` in the response cache and in `responses.json`), so it stays when an answer comes from the cache, when a run is resumed, or when a stored `responses.json` is evaluated again. Estimates stored before v0.6.0 carry no label and can't be told apart from reported counts, so they still show as `provider_reported` when they are reused. To get the right label, run again with `--no-cache`, which calls the model again.
 3. **`"unavailable"`**: Reported as `null` when the provider does not return token counts and estimation is disabled. OpenBench AI never fabricates missing token numbers.
 
 When an OpenAI-compatible provider reports reasoning tokens, `total_reasoning_tokens` sums only the reported counts. `runs show` displays this subtotal within completion tokens, so the estimated cost stays the same.
@@ -63,13 +63,30 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 ```
 
 - The run uses the entry whose key matches `--model` exactly. `currency` is optional and defaults to `USD`.
-- The two cost flags win over the file, and the file wins over `performance.pricing` in a profile. When both cost flags are given, the file is not read at all.
+- A [judge model](llm_judge.md#name-the-judge-on-the-command-line) takes its prices from the same file, by its own name. A judge named with `--judge-model` needs an entry; a profile's judge without one keeps the prices in its `metric_options`, if it has any.
+- The two cost flags win over the file, and the file wins over `performance.pricing` in a profile. When both cost flags are given, the file is read only for a judge's prices.
 - The file affects `--dry-run` too, so the cost ceiling uses the file's prices.
 - The run stops with exit code 2, before any request, when the file is missing, is not valid JSON, is not an object of objects, has no entry for the run's model (the message lists the keys the file does have), has a rate that is missing, not a number, negative, NaN or infinite, has an unknown key inside an entry (so a typo such as `currncy` fails instead of being ignored), repeats a model name or a field, or has an empty `currency`.
 - The currency comes from the file's entry. `--currency` works only with the two cost flags, so to use another currency, change the entry or pass both cost flags.
 - JSON only, so the core install keeps no new dependency.
 
 An example file in this format is [`examples/pricing_example_2026-12.json`](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/examples/pricing_example_2026-12.json). Its prices were checked on 2026-12-21. Prices change and the file is not kept up to date, so copy it, check each price before using it, and add your own models. OpenBench AI has no built-in prices: the file is only read when you pass it with `--pricing-file`. The DeepSeek entry uses its peak-hour rates; off-peak rates are half of those.
+
+### Where a run's prices came from
+
+Since v0.6.0 a run with prices stores where they came from next to its estimated cost in `performance.json`, as `price_source`:
+
+| `price_source` | The prices came from |
+| --- | --- |
+| `cli_flags` | `--prompt-cost-per-1k` and `--completion-cost-per-1k` |
+| `pricing_file` | `--pricing-file`; `price_source_file` holds the file's name, never its folder |
+| `profile` | `performance.pricing` in the profile, or a judge's `metric_options` |
+
+`runs show` and `runs compare` (text, Markdown and HTML) say it next to the cost, for example `0.283 USD (prices from prices.json; tokens reported by the provider)`. The JSON and CSV output of `runs compare` has the fields `price_source` and `price_source_file`. A resumed run keeps the source it started with.
+
+A [judge model's](llm_judge.md) prices are recorded in the same way, next to the judge's own estimated cost (`judge_estimated_cost` in the metric's `details` in `evaluation.json`). They come from `pricing_file` or `profile`, never from the two cost flags, which are for the model only.
+
+Runs stored before v0.6.0, and runs started from Python with a `PricingConfig` that has no `source`, show `prices from: not recorded` (`not_recorded` in JSON and CSV).
 
 ---
 
@@ -94,15 +111,47 @@ Dataset: datasets/reasoning/sample.jsonl
 Items: 20
 Repetitions: 1
 Total requests: 20
-Estimated cost ceiling: 8.0095 USD (prompt tokens estimated locally; completions counted at max_tokens)
+Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions counted at max_tokens)
 No model requests were made. Cached answers are not looked up, so the real number can be lower.
 ```
 
 The figure is a **ceiling**, not a forecast. Prompt tokens are estimated locally from the dataset text, and every completion is counted at `max_tokens` — the most the provider is allowed to return, not what it usually returns. A model that answers in twenty tokens costs a small fraction of this.
 
+Two things about the count:
+
+- **Failed tries aren't in it.** A request that fails is tried again, up to `--max-attempts` times. If your provider charges for failed tries, the bill can be higher than the ceiling.
+- **Prompt tokens are counted from above.** The dry run doesn't know your model's tokenizer, so it counts enough for all the common ones: a token for every three letters of a word, one for each digit and sign, one for each byte of anything outside ASCII, and 8 more for each prompt.
+
+| Text | A newer model needs about |
+| --- | --- |
+| English, code | half to two thirds of what the ceiling counts |
+| Long numbers | half to nine tenths |
+| Chinese, Japanese, Arabic, Russian | a seventh to two fifths |
+| Hindi, Tamil and other Indian scripts | a ninth to two thirds |
+
+If `--max-cost` stops a run and most of the text is in such a script, the message says that it is counted on the high side, so that you know you can raise the limit. The token counts stored with a run, and the reports, don't use this count.
+
+#### The judge is part of the ceiling
+
+When a metric uses a [judge model](llm_judge.md) that has prices, the judge's calls are counted too. This run asks for 2 repetitions of 2 items with at most 100 tokens per answer:
+
+```text
+Judge calls (llm_judge): up to 4 (openai_compatible/judge-x)
+Estimated model cost ceiling: 0.6 USD
+Estimated judge cost ceiling: 0.9 USD (llm_judge: up to 4 call(s) with openai_compatible/judge-x)
+Estimated cost ceiling: 1.5 USD (model and judge; prompt tokens estimated locally; completions counted at max_tokens)
+```
+
+The judge's prompts are counted as if every answer were as long as the run's `max_tokens` allows, and its replies at the judge's own `max_tokens`. An answer in Hindi, for example, can be more tokens for the judge than it was for the model that wrote it, when the judge is an older model. Leave some room in the limit for that. `--max-cost` checks the last line, the total. What the total can't include is said:
+
+- **A judge without prices:** the line says "judge calls not included".
+- **A judge with prices in another currency:** its ceiling has a line of its own and isn't added.
+
+`--max-cost` can't limit such a judge. So the run is refused with exit code 2 when the judge is named with `--judge-model` or used by the checklist metrics. A profile's `llm_judge` still runs, as it always could, and a note says that the limit doesn't cover it.
+
 ### 2. Run it
 
-Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way. Pass `--max-cost LIMIT` to refuse the run before any model request if that estimated cost ceiling exceeds `LIMIT` (in the run's pricing currency):
+Drop `--dry-run` and keep the rest of the command identical, so the run is priced the same way. A run with prices prints the same ceiling on standard error before its first request. Pass `--max-cost LIMIT` to refuse the run before any model request if that estimated cost ceiling, judge included, exceeds `LIMIT` (in the run's pricing currency):
 
 ```bash
 openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model m \
@@ -110,6 +159,7 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider mock --model 
 ```
 
 ```text
+Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions counted at max_tokens)
 Run 'run_82741eeb833f' [completed]: 20/20 completed (provider=mock, model=m, scores={'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}) -> .../experiments/run_82741eeb833f
 ```
 
@@ -129,13 +179,13 @@ Experiment Run: run_82741eeb833f (completed)
   Dataset       : reasoning/sample (checksum=c448ee83...)
   Items         : 20 / 20 completed (0 failed)
   Tokens        : 526 total, 506 prompt, 20 completion (source: provider_reported)
-  Est. cost     : 0.283 USD
+  Est. cost     : 0.283 USD (prices from the command line; tokens reported by the provider)
   Scores        : {'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}
   Integrity     : VALID
   Run Directory : .../experiments/run_82741eeb833f
 ```
 
-The dashboard's run page shows the same `Tokens` and `Estimated cost` for the selected run; see [HTML reports and the local dashboard](dashboard.md).
+The dashboard's run page shows the same `Tokens` and `Estimated cost` for the selected run, without the price source; see [HTML reports and the local dashboard](dashboard.md).
 
 ### The estimate counts cache hits, and the provider does not
 
@@ -151,6 +201,53 @@ A cached response keeps the token counts it was generated with, and those counts
 
 ## 5. Viewing Tokens and Cost for a Stored Run
 
-`openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied.
+`openbench runs show RUN_ID` prints `Tokens` and `Est. cost` lines from `performance.json`, showing `unavailable` when a run has no usable performance data and `not estimated (no prices given)` when no pricing was supplied. The cost says where its prices came from ([section 3](#where-a-runs-prices-came-from)) and where its token counts came from ([section 2](#2-strict-token-usage-provenance)).
 
 A `Latency` line follows `Est. cost` with the run's median and 95th-percentile request latency in milliseconds (for example `median 12.5 ms, p95 48.25 ms`), read the same way as `runs compare`, and shows `unavailable` when the run has no usable latency data.
+
+---
+
+## 6. Cost and Time per Model and per Solved Task
+
+`arm_spend` (`openbench.spend`, v0.6.0) turns stored runs into the numbers you need to compare models: what one task costs, what one *solved* task costs, and how long an answer takes. It reads stored files only and never calls a provider.
+
+```python
+from openbench import ExperimentManager
+from openbench.paired import ComparisonArm
+from openbench.spend import arm_spend
+
+manager = ExperimentManager()
+arm = ComparisonArm.from_experiments(manager, "run_82741eeb833f")  # or a repeat group, grp_...
+spend = arm_spend(arm, manager, metric="exact_match")
+print(spend["cost_per_task"], spend["cost_per_solved"], spend["currency"], spend["median_seconds"])
+```
+
+`metric` decides what "solved" means: an answer is solved when it passed that metric. The default is `checklist_solved`.
+
+| Field | Meaning |
+| --- | --- |
+| `answers`, `cached_answers`, `failed_requests` | Answers the model gave, how many of them came from the cache, and requests that never got an answer |
+| `solved_answers` | Answers that passed the metric; `None` when the metric has no scores |
+| `cost_per_task` | Average cost of an answer with a price and token counts |
+| `cost_total` | Cost of all answers |
+| `cost_per_solved` | `cost_total` divided by `solved_answers` |
+| `cost_note`, `cost_per_solved_note` | Why a cost is missing, for example `no prices` or `none solved`; `None` when nothing is missing |
+| `currency` | Currency of the three costs |
+| `tokens_in_per_task`, `tokens_out_per_task` | Average prompt and completion tokens per answer |
+| `token_source` | `provider_reported`, `locally_estimated`, `mixed_provider_and_estimated` or `unavailable` ([section 2](#2-strict-token-usage-provenance)) |
+| `median_seconds`, `p95_seconds`, `timed_answers` | Response times, and how many answers they are based on |
+| `price_source` | Where the prices came from ([section 3](#where-a-runs-prices-came-from)), or `mixed` when the runs differ. `None` when the run has no prices or didn't record it. For `pricing_file` there is also `price_source_file` |
+| `judge_calls`, `judge_cost`, `judge_currency` | Calls to a judge model and their cost. Never added to the model's own cost |
+
+A worked example: four tasks cost 0.70, 1.20, 1.70 and 2.20 USD, and the model solves two of them. The total is 5.80 USD, so a task costs 1.45 USD and a solved task costs 2.90 USD.
+
+How the numbers are counted:
+
+- **Repeat groups:** the costs of all repetitions are added, and each repetition of a task counts as one answer. Running a test three times makes `cost_total` three times as large, but doesn't change `cost_per_task` or `cost_per_solved` by itself.
+- **Cached answers** cost the same as when they were generated ([section 4](#the-estimate-counts-cache-hits-and-the-provider-does-not)), but they have no real response time, so they are left out of the times. If every answer came from the cache, `timed_answers` is 0 and the times are `None`.
+- **Failed requests** add no cost and aren't part of any average, so a model doesn't look cheaper because it failed. If your provider charges for failed or retried requests, the real cost is higher.
+- **Unknown is never zero.** If some answers have no price or no token counts, `cost_per_task` is the average of the others, and `cost_total` and `cost_per_solved` are `None`.
+- **Different currencies are never added.** The three costs are then `None`.
+- **An evaluation file** has no run behind it, so its cost and time are `None`.
+
+These are estimates from your own prices, not a provider invoice. Compare the costs of two models only when both answered the same tasks.

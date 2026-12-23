@@ -44,6 +44,7 @@ nav:
   - Getting started:
       - Installation: installation.md
       - Usage: usage.md
+      - Your own tasks as text files: task_folders.md
       - Troubleshooting: troubleshooting.md
   - Comparing models:
       - Paired comparison: model_comparison.md
@@ -52,9 +53,11 @@ nav:
       - Clustered questions cookbook: cookbook_clustered.md
       - Reading a comparison report: reading_a_report.md
       - Ranking and planning: ranking_and_planning.md
+      - The verdict: verdict.md
       - Repeated runs: repeated_runs.md
       - Human preferences: human_preferences.md
       - LLM judge: llm_judge.md
+      - Checking the judge: checking_the_judge.md
   - Running models:
       - Providers: providers.md
       - Ollama: ollama.md
@@ -62,6 +65,7 @@ nav:
       - Model execution: model_execution.md
       - Reliability and caching: reliability.md
       - Performance monitoring: performance_monitoring.md
+      - Estimating a big task (experiment): estimating_a_big_task.md
       - Custom providers: custom_provider.md
       - Plugins: plugins.md
   - Datasets and metrics:

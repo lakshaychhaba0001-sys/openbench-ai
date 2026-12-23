@@ -122,14 +122,15 @@ def test_dry_run_prints_cost_ceiling_with_price_flags(
     )
 
     # Hand calculation:
-    # q1: round(10 * 1.3) = 13 prompt tokens; q2: round(4 * 1.3) = 5 prompt tokens.
-    # 2 repetitions -> (13 + 5) * 2 = 36 prompt tokens -> (36 / 1000) * 2.5 = 0.09 USD
+    # A ceiling counts a word as one token for every three letters it has or begins, and 8 more
+    # for each prompt. q1: 1+1+2+2+2+1+2+2+2+1 = 16, so 24 tokens; q2: 4 words of 2, so 16.
+    # 2 repetitions -> (24 + 16) * 2 = 80 prompt tokens -> (80 / 1000) * 2.5 = 0.20 USD
     # 4 total requests * 100 max_tokens = 400 completion tokens -> (400 / 1000) * 1.0 = 0.40 USD
-    # Total ceiling = 0.09 + 0.40 = 0.49 USD
+    # Total ceiling = 0.20 + 0.40 = 0.60 USD
     assert result == 0
     out = capsys.readouterr().out
     expected_line = (
-        "Estimated cost ceiling: 0.49 USD "
+        "Estimated cost ceiling: 0.6 USD "
         "(prompt tokens estimated locally; completions counted at max_tokens)"
     )
     assert "Total requests: 4" in out
@@ -173,13 +174,13 @@ def test_dry_run_cost_ceiling_counts_the_system_prompt(tmp_path: Path, capsys) -
         ]
     )
 
-    # Item prompts: 13 + 5 = 18 tokens. System prompt: round(3 * 1.3) = 4 tokens on each of the
-    # 2 requests = 8. Prompt cost: (26 / 1000) * 2.5 = 0.065. Completions: 2 * 100 = 200 tokens
-    # -> 0.2. Total: 0.265.
+    # Item prompts: 24 + 16 = 40 tokens. System prompt: 1 + 2 + 2 = 5, and 8 more, so 13 tokens on
+    # each of the 2 requests = 26. Prompt cost: (66 / 1000) * 2.5 = 0.165. Completions: 2 * 100 =
+    # 200 tokens -> 0.2. Total: 0.365.
     assert result == 0
     out = capsys.readouterr().out
     assert (
-        "Estimated cost ceiling: 0.265 USD "
+        "Estimated cost ceiling: 0.365 USD "
         "(prompt tokens estimated locally, system prompt included; completions counted at max_tokens)"
     ) in out
     assert not (tmp_path / "experiments").exists()
