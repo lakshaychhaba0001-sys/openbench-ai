@@ -11,7 +11,7 @@ openbench import-answers answers.csv --format csv --tasks my_tasks/ --judge-mode
 
 You need two things:
 
-- **Your tasks**, as a [folder of text files](task_folders.md) or a JSONL dataset. This is where the
+- **Your tasks**, as a [folder of text files](task_folders.md) or a JSONL file. This is where the
   questions and [checklists](checklists.md) come from.
 - **The file with the answers.** It is only read, never changed.
 

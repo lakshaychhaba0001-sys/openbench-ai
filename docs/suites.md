@@ -51,7 +51,7 @@ support/
 
 Each model has an `id` (your short name for it), a `provider` and a `model`. It can also have a
 `model_version`, an `endpoint` and an `api_key_env`. A model of the provider `mock` can have a
-`mock_error_rate` from 0 to 1, the share of answers it gets wrong, to try out a suite for free.
+`mock_error_rate` from 0 to 1, the share of answers it gets wrong, to try out a test for free.
 
 - **Paths are read from the test file's folder**, wherever you start the command.
 - **A key never goes in the file.** `api_key_env` holds the name of the environment variable that
@@ -213,15 +213,15 @@ Adding tasks until the result pleases you gives luck new chances too: see
 ### In GitHub Actions
 
 [`examples/github_actions/`](https://github.com/lakshaychhaba0001-sys/openbench-ai/tree/main/examples/github_actions)
-has a workflow to copy. It runs a suite, keeps the report and fails when the candidate is worse. It
+has a workflow to copy. It runs a test, keeps the report and fails when the candidate is worse. It
 needs no secret as it is, because it uses mock models. It does need the first release after 0.5.1:
 older versions have no `openbench suite`.
 
-## Which runs belong to the suite
+## Which runs belong to the test
 
-Each run stores a link to its suite: the name, a **fingerprint** of the test and the time. The
+Each run stores a link to its test: the name, a **fingerprint** of the test and the time. The
 report uses only runs whose fingerprint is that of the file and the tasks as they are now. Runs of
-the same suite from before a change are listed under "Warnings" and not compared.
+the same test from before a change are listed under "Warnings" and not compared.
 
 | A change of this makes it a new test | A change of this doesn't |
 | --- | --- |
@@ -230,10 +230,10 @@ the same suite from before a change are listed under "Warnings" and not compared
 | The metrics, the judge and its options | Prices and `max_cost` |
 | Repetitions, temperature, reply length, seed, system prompt | `api_key_env`, and the judge's speed and cache settings |
 
-If you rename a suite, its earlier runs no longer belong to it.
+If you rename a test, its earlier runs no longer belong to it.
 
 A provider can change a hosted model without changing its name. The fingerprint can't show that.
-It is a reason to run the suite again.
+It is a reason to run the test again.
 
 **Running the same tasks again is not more evidence.** The report looks at the last run only. If you
 repeat a run until the result pleases you, luck decides. To settle an open result, add tasks, as

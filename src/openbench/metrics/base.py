@@ -183,7 +183,7 @@ class BaseMetric(ABC):
             ]
             if without:
                 raise ConfigurationError(
-                    f"Metric '{self.name}' needs an expected answer, but {len(without)} of "
+                    f"Metric '{self.name}' needs a sample answer (expected_answer), but {len(without)} of "
                     f"{len(records)} task(s) have none (for example '{without[0]}'). For tasks with "
                     "a checklist, use --metrics checklist_solved checklist."
                 )

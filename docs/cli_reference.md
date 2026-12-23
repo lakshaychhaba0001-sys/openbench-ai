@@ -226,14 +226,14 @@ v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and
 | :--- | :---: | :--- | :--- | :--- |
 | `file` | yes |  |  | v0.6.0: The file with the answers. It is only read. |
 | `--format` | yes |  | `csv`, `jsonl`, `promptfoo` | v0.6.0: What the file is. promptfoo is Promptfoo's .json or .jsonl output. |
-| `--tasks` | yes |  |  | v0.6.0: Your tasks: a task folder or a JSONL dataset. |
+| `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL file. |
 | `--id-field` |  |  |  | v0.6.0: The column with the task's ID (default: task_id or id). For Promptfoo, the variable or metadata field with it. |
 | `--question-field` |  |  |  | v0.6.0: The column with the task's text, for a file without IDs (default: question or prompt). It has to be the text word for word. |
 | `--model-field` |  |  |  | v0.6.0: The column with the model's name (default: model or model_name). |
 | `--answer-field` |  | `[]` |  | v0.6.0: The column with the answer (default: answer, response or output). For a table with one column for each model, name them all. |
 | `--model-name` |  | `[]` |  | v0.6.0: Name of the model, when all answers in the file come from one, or a name for each --answer-field, in the same order (default: the names of the columns). |
 | `--prompt` |  |  |  | v0.6.0: For Promptfoo: read only the results of the prompt with this label or ID. |
-| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: checklist_solved checklist when every task has a checklist and a judge is named, exact_match accuracy keyword_coverage when every task has an answer and no checklist, otherwise none: the answers are stored for people to mark). |
+| `--metrics` |  |  |  | v0.6.0: Metrics to score with (default: checklist_solved checklist when every task has a checklist and a judge is named, exact_match accuracy keyword_coverage when every task has a sample answer and no checklist, otherwise none: the answers are stored for people to mark). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
@@ -351,7 +351,7 @@ v0.6.0: Paste a model's answers from a chat window and store them as a run. Need
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL dataset. |
+| `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL file. |
 | `--model-name` | yes |  |  | v0.6.0: The name of the model whose answers you paste, as you want to see it in reports. |
 | `--model-version` |  |  |  | v0.6.0: Its version, if the chat tells you (default: unspecified). |
 | `--answers` |  |  |  | v0.6.0: The file that keeps the answers while you work (default: pasted_answers/TASKS/MODEL.json, with a number after TASKS if another test has a folder of that name). |
@@ -373,11 +373,11 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or anything that `openbench run --dataset` takes. |
+| `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, a JSONL file or a folder of JSONL files. |
 | `--models` | yes |  |  | v0.6.0: Two or more models, or one with two --variant. A NAME alone uses --provider. Split at the first '='. |
 | `--variant` |  |  |  | v0.6.0: Ask every model with these settings, under a short name, for example --variant brief system-prompt-file=brief.txt. Repeat it for each variant. Settings: system-prompt-file, temperature, max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model. |
 | `--provider` |  |  |  | v0.6.0: Provider of the models that name none. |
-| `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. Needed, except with --dry-run; there is no default. |
+| `--gap` |  |  |  | v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 percentage points. Needed, except with --dry-run; there is no default. |
 | `--metric` |  |  |  | v0.6.0: The metric that says solved or not solved (default: checklist_solved when every task has a checklist, accuracy when none has). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
@@ -566,7 +566,7 @@ v0.6.0: draw tasks at random from stored runs and write blind marking files.
 | `--output` | yes |  |  | v0.6.0: folder for the files. |
 | `--reviewers` |  |  |  | v0.6.0: a short name for each person, not an email address (default: reviewer_1 reviewer_2, or the people of --marks-from). |
 | `--marks-from` |  |  |  | v0.6.0: an earlier review. Its marks are taken over where the task, the points and the answer are exactly the same. |
-| `--dataset` |  |  |  | v0.6.0: the dataset with the checklists, if it isn't where the run found it. |
+| `--dataset` |  |  |  | v0.6.0: the tasks with the checklists, if they aren't where the run found them. |
 | `--key-output` |  |  |  | v0.6.0: where to write the key that names the models (default: OUTPUT/tasks.key.json). |
 | `--overwrite` |  |  |  | v0.6.0: replace existing files. Files with marks in them are never replaced. |
 

@@ -385,12 +385,12 @@ def _score_format(table: Mapping[str, Any]) -> Callable[[float | None], str]:
     """Percent for scores that run from 0 to 1, and the plain number for a metric that doesn't say."""
     if table["score_kind"] in ("binary", "bounded_continuous"):
         return _percent
-    return lambda value: "n/a" if value is None else f"{value:.4g}"
+    return lambda value: "not measured" if value is None else f"{value:.4g}"
 
 
 def _interval(table: Mapping[str, Any], row: Mapping[str, Any]) -> str:
     if row["interval"] is None or row["interval"][0] is None:
-        return "n/a"
+        return "not known"
     low, high = row["interval"]
     return "not known: all tasks scored alike" if low == high else " to ".join(map(_score_format(table), (low, high)))
 

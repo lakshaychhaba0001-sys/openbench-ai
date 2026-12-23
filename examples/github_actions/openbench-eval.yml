@@ -10,7 +10,7 @@ name: Model check
 #   1. In evals/suite.json, set "provider", "model" and, for a hosted model, "api_key_env" to the
 #      name of an environment variable, such as "OPENAI_API_KEY". Never put the key in a file.
 #   2. Store the key as a repository secret and uncomment the env lines of the run step below.
-#   3. Every run then costs money. Add "pricing_file" and "max_cost" to the suite as a limit, and
+#   3. Every run then costs money. Add "pricing_file" and "max_cost" to the test file as a limit, and
 #      run the job on pull requests only.
 # GitHub gives no secrets to pull requests from forks, so the job can't ask a hosted model there.
 

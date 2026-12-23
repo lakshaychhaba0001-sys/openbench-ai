@@ -76,7 +76,7 @@ openbench pick --tasks my_tasks/ --models openai_compatible=MODEL-A --gap 0.2 \
 | Your tasks have | A task is solved when | Metric |
 | --- | --- | --- |
 | A checklist | A judge model finds enough of the checklist in the answer | `checklist_solved` |
-| Only an answer | The expected answer appears in the reply | `accuracy` |
+| Only a sample answer | The sample answer appears in the reply | `accuracy` |
 
 `accuracy` only looks for the text: "It is not Paris" contains "Paris" too. If all your answers are
 numbers, `--metric number_match` compares them by value. Any metric that says solved or not solved

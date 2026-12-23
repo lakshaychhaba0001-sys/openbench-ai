@@ -669,7 +669,7 @@ def test_tasks_with_an_answer_use_the_usual_metrics(work, capsys) -> None:
     ("options", "expected"),
     [
         (["--metrics", "checklist"], "needs a judge model"),
-        (["--metrics", "exact_match"], "needs an expected answer"),
+        (["--metrics", "exact_match"], "needs a sample answer"),
         (["--pass-mark", "0.5"], "need a metric that uses a judge model"),
         (["--max-cost", "nan"], "--max-cost must be a number"),
     ],

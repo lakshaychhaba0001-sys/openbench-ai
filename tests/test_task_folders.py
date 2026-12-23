@@ -362,7 +362,7 @@ def test_validate_dataset_shows_what_it_read(tmp_path, capsys) -> None:
     (folder / "old").mkdir()
     assert main(["validate-dataset", str(folder)]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "Dataset valid: 't' (4 records; categories: tasks: 4)",
+        "Valid: 't' (4 tasks)",
         "ALL.checklist.md is the checklist of 2 tasks: a, b",
         "  p1   3 marks          Shared",
         "  p2   1 mark, overall  Polite",
@@ -525,7 +525,7 @@ def test_the_command_line_takes_a_folder(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     _folder(tmp_path / "my_tasks", FILES)
     assert main(["validate-dataset", "my_tasks/"]) == 0
-    assert "Dataset valid: 'my_tasks' (3 records; categories: tasks: 3)" in capsys.readouterr().out
+    assert "Valid: 'my_tasks' (3 tasks)" in capsys.readouterr().out
     common = ["run", "--dataset", "my_tasks/", "--provider", "mock", "--model", "demo"]
     assert main([*common, "--metrics", "llm_judge", "--dry-run"]) == 0
     capsys.readouterr()

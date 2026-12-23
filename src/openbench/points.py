@@ -176,7 +176,7 @@ def compare_missed_points(
     table = [
         [point_label(point, 90)]
         + [
-            f"{rows[key]['missed']} of {rows[key]['marked']}" if key in rows and rows[key]["marked"] else "n/a"
+            f"{rows[key]['missed']} of {rows[key]['marked']}" if key in rows and rows[key]["marked"] else "not marked"
             for rows in by_model
         ]
         + [task_list(point["missed_in"])]

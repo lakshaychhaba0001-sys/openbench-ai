@@ -475,7 +475,7 @@ def test_a_metric_that_cannot_score_stops_before_the_first_task(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     write_tasks(tmp_path / "my_tasks", {"one": "Says sorry"}, checklist=True)
     output = paste("", "--metrics", "exact_match", code=1)
-    assert "needs an expected answer" in output and not asked(output)
+    assert "needs a sample answer" in output and not asked(output)
 
 
 def test_mixed_tasks_are_refused(tasks, paste) -> None:

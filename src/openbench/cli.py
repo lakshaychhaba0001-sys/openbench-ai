@@ -1006,6 +1006,11 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser = subparsers.add_parser(
         "judge",
         help="v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.",
+        description=(
+            "Show a judge model the answers of two runs to the same task and ask which one is better. To have a judge\n"
+            "mark each answer against a checklist instead, name it with --judge-model in pick, paste, run or evaluate,\n"
+            "or in the test file for openbench suite."
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_examples(
             "openbench judge --runs run_<a> run_<b> --judge-provider ollama --judge-model qwen2.5:7b --format markdown",
@@ -1755,12 +1760,14 @@ def _handle_validate_dataset(dataset_path: str) -> int:
     categories_str = ", ".join(
         f"{cat}: {cnt}" for cat, cnt in summary["categories"].items()
     )
-    print(
-        f"Dataset valid: '{dataset.name}' ({len(dataset)} records; categories: {categories_str})"
-    )
     from openbench.taskfolder import describe_task_folder
 
-    for line in describe_task_folder(dataset):
+    lines = describe_task_folder(dataset)
+    if lines:  # a folder of text files holds tasks, and its records have no categories of their own
+        print(f"Valid: '{dataset.name}' ({len(dataset)} task{'' if len(dataset) == 1 else 's'})")
+    else:
+        print(f"Dataset valid: '{dataset.name}' ({len(dataset)} records; categories: {categories_str})")
+    for line in lines:
         print(line)
     return 0
 

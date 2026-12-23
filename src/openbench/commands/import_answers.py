@@ -29,7 +29,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--format", required=True, choices=FORMATS,
                         help="v0.6.0: What the file is. promptfoo is Promptfoo's .json or .jsonl output.")
     parser.add_argument("--tasks", required=True, metavar="PATH",
-                        help="v0.6.0: Your tasks: a task folder or a JSONL dataset.")
+                        help="v0.6.0: Your tasks: a folder of text files, or a JSONL file.")
     parser.add_argument("--id-field", default=None, metavar="NAME",
                         help="v0.6.0: The column with the task's ID (default: task_id or id). For Promptfoo, the "
                              "variable or metadata field with it.")
@@ -49,7 +49,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--metrics", nargs="+", default=None,
                         help="v0.6.0: Metrics to score with (default: checklist_solved checklist when every task has a "
                              "checklist and a judge is named, exact_match accuracy keyword_coverage when every task has "
-                             "an answer and no checklist, otherwise none: the answers are stored for people to mark).")
+                             "a sample answer and no checklist, otherwise none: the answers are stored for people to mark).")
     _add_judge_arguments(parser)
     parser.add_argument("--pricing-file", default=None, metavar="FILE",
                         help="v0.6.0: JSON file with token prices, for the cost estimate of the judge.")

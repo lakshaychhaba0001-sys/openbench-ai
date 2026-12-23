@@ -680,7 +680,7 @@ The main sizes:
 
 The cause of the shortfalls is few differences between people and the judge, while the unmarked tasks
 add almost no uncertainty of their own: the bootstrap distribution is then lumpy and skewed. The
-corrected difference was right on average everywhere, within 0.6 points, which is simulation noise.
+corrected difference was right on average everywhere, within 0.6 percentage points, which is simulation noise.
 
 A smaller grid is part of the test suite, `tests/reference/test_judge_correction_calibration.py`, and
 runs the library's own function with 1,000 resamples. Its settings were chosen after trial runs, so that
@@ -703,8 +703,8 @@ they include cases that fall short:
 | The same, with many tasks | 1,000 | 50 | 89.2% / 92.3% / 92.8% | **no** |
 | The same, with many tasks | 1,000 | 100 | 93.7% / 93.5% / 93.7% | yes |
 
-In every row the average corrected difference is within 0.2 points of the true one. The judge's own
-difference is off by 14 points in the first setting.
+In every row the average corrected difference is within 0.2 percentage points of the true one. The judge's own
+difference is off by 14 percentage points in the first setting.
 
 ## 22. Bounded equivalence test for continuous metrics (v0.5.0, opt-in)
 
@@ -942,9 +942,9 @@ looks as little as 19.9% (42 tasks). Closer models save less.
 
 **What it costs.**
 
-- The chance to confirm a tie drops by up to 8 points against one look at all tasks (at most 6
-  points in the cases with 40 tasks or more). Below about 200 tasks, ties rarely end a test early.
-- The chance to find the clearly better model drops by up to 4 points.
+- The chance to confirm a tie drops by up to 8 percentage points against one look at all tasks (at most 6
+  percentage points in the cases with 40 tasks or more). Below about 200 tasks, ties rarely end a test early.
+- The chance to find the clearly better model drops by up to 4 percentage points.
 
 **How the range was chosen.** The target, set before the study, was to save at least a fifth
 with 2 to 5 looks and 20 to 500 tasks. **It was missed.** With 2 looks the smallest saving was 7%
