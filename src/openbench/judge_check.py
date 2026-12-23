@@ -45,6 +45,8 @@ _MARKED_TASKS_BY_SIZE = ((200, 50), (500, 100), (1_000, 150))
 _MARKED_TASKS_LARGE = 300
 #: Below this many tasks where people and the judge differ, a model's interval may be too narrow.
 FEW_DISAGREEMENTS = 5
+#: Below this many solved (or unsolved) marked tasks, a model's own interval can be too narrow.
+FEW_OF_ONE_KIND = 5
 #: Above this share of identical marks, agreement is high by chance alone.
 ONE_SIDED_SHARE = 0.9
 #: Differences at or below this are rounding, not a lead.
@@ -64,11 +66,13 @@ _CORRECTION_NOTE = (
 
 
 def recommended_marked_tasks(total: int) -> int:
-    """How many of ``total`` tasks people should mark, so that the 95% intervals can be relied on.
+    """How many of ``total`` tasks people should mark for the 95% intervals of ``corrected_rates``.
 
     50 for up to 200 tasks, 100 for up to 500, 150 for up to 1,000 and 300 above that, but never
     more than there are. Each size gets the number that held up for the largest test of its group.
-    Above 5,000 tasks nothing was simulated, so 300 is a minimum there.
+    In simulations from 100 to 10,000 tasks, the intervals then held the truth in about 93% to 97%
+    of tries. Below 100 tasks, no number helps a model that solves nearly everything or nearly
+    nothing: its own interval can be too narrow even when every task is marked.
     """
     require_int("total", total, minimum=0)
     for size, marked in _MARKED_TASKS_BY_SIZE:
@@ -628,6 +632,13 @@ def _correction_warnings(
             warnings.append(_warning(
                 "few_differences", f"People and the judge differ on only {differing} marked task(s) for {arm}, so its "
                 "interval may be too narrow."))
+        solved = model["people_rate_marked"] * marked
+        # Below FEW_TASKS, the warning about too few marked tasks already says more than this one.
+        if marked >= FEW_TASKS and min(solved, marked - solved) < FEW_OF_ONE_KIND - _TOLERANCE:
+            kind = "solved" if solved < marked - solved else "not solved"
+            warnings.append(_warning(
+                "nearly_all_alike", f"By people's marks, fewer than {FEW_OF_ONE_KIND} marked tasks were {kind} for {arm}. "
+                "The interval for its own rate can be too narrow. The difference between two models holds up better."))
         if not 0 <= model["corrected_rate"] <= 1 or model["interval"][0] < 0 or model["interval"][1] > 1:
             warnings.append(_warning(
                 "outside_0_to_1", f"The corrected rate or interval of {arm} goes below 0% or above 100%. It is shown as it "
