@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,13 @@ TASKS = 12
 PRICE = {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}  # 0.1 USD for each request
 
 
+def press_ctrl_c() -> None:
+    if hasattr(signal, "pthread_kill"):  # as from the keyboard: it wakes the main thread
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+    else:
+        signal.raise_signal(signal.SIGINT)
+
+
 class Shop:
     """What the fake models were asked, and when somebody presses Ctrl+C."""
 
@@ -40,14 +48,26 @@ class Shop:
         self.asked: list[str] = []
         self.press_at: dict[int, int] = {}  # number of the request -> how often
         self.prompt_tokens = 50
+        self.hold = False
         self.lock = threading.Lock()
 
     def request(self, name: str) -> None:
         with self.lock:
             self.asked.append(name)
             number = len(self.asked)
-        for _ in range(self.press_at.get(number, 0)):
-            signal.raise_signal(signal.SIGINT)
+        times = self.press_at.get(number, 0)
+        if times and interrupt.active_event() is not None:
+            self.hold = True
+        for press in range(times):
+            if press:
+                self.hold = False  # the second one ends this call
+            press_ctrl_c()
+        # A busy machine could answer any number of requests before the main thread looks. So this one
+        # and the later ones wait until it has.
+        until = time.monotonic() + 30
+        while self.hold and not stop_requested() and time.monotonic() < until:
+            time.sleep(0.005)
+        self.hold = False
 
     def count(self) -> dict[str, int]:
         found = {name: self.asked.count(name) for name in dict.fromkeys(self.asked)}
@@ -330,6 +350,8 @@ PICK = ["pick", "--tasks", "tasks.jsonl", "--models", "shop=a", "shop=b", "--jud
 
 @pytest.mark.parametrize("concurrency", ["1", "3"])
 def test_run_stores_what_it_has_and_names_the_command(shop, capsys, concurrency):
+    if concurrency != "1" and not hasattr(signal, "pthread_kill"):
+        pytest.skip("a test can't wake a waiting main thread here")
     shop.press_at = {5: 1}
     assert main([*RUN, "--no-cache", "--concurrency", concurrency]) == 130
     err = capsys.readouterr().err
@@ -359,6 +381,7 @@ import os, signal, sys, threading, time
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.cli import main
 from openbench.evaluator import ResponseItem
+from openbench.interrupt import stop_requested
 
 numbers, lock = iter(range(100)), threading.Lock()
 
@@ -371,9 +394,11 @@ class Slow(BaseModelAdapter):
         if number < 4:
             return ResponseItem(record.id, "right", 1.0)
         if number == 5:
-            for _ in range(2):
-                time.sleep(0.5)
-                os.kill(os.getpid(), signal.SIGINT)  # to the program, as a terminal does
+            time.sleep(0.5)
+            os.kill(os.getpid(), signal.SIGINT)  # to the program, as a terminal does
+            while not stop_requested():
+                time.sleep(0.01)
+            os.kill(os.getpid(), signal.SIGINT)
         time.sleep(60)
 
 PROVIDER_REGISTRY["slow"] = Slow
