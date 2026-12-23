@@ -74,6 +74,8 @@ class LookRun:
     fingerprint: str
     #: The two models and their settings alone, to find earlier tests of them.
     models: str
+    #: A checksum of every task's question, to find earlier tests of the same tasks. IDs can repeat in other files.
+    questions: tuple[str, ...] = ()
     state: str = OPEN
     #: Looks that were taken.
     looks_taken: int = 0
@@ -117,6 +119,16 @@ def _answers_folder(run: LookRun, manager: ExperimentManager) -> Path:
     return manager.root / _TESTS / f"{run.test.test_id}-answers"
 
 
+def _has_answers(run: LookRun, manager: ExperimentManager) -> bool:
+    """Whether somebody can have seen an answer of this test, also if it was stopped before its first look."""
+    for identifier in run.runs:
+        members = _members(manager, identifier)
+        # A run that is gone was there once, and could be read.
+        if identifier is not None and (not members or any(record.completed_items for record in members)):
+            return True
+    return any(path.is_file() for path in _answers_folder(run, manager).rglob("*"))
+
+
 def _stored_tests(manager: ExperimentManager) -> list[LookRun]:
     """Every stored test that can be read, oldest first."""
     found = []
@@ -125,8 +137,8 @@ def _stored_tests(manager: ExperimentManager) -> list[LookRun]:
             data = json.loads(path.read_text(encoding="utf-8"))
             first, second = data["runs"]
             found.append(LookRun(
-                LookTest.from_dict(data["test"]), str(data["fingerprint"]), str(data["models"]), str(data["state"]),
-                int(data["looks_taken"]), (first, second), float(data["spent"]), float(data["assumed"]),
+                LookTest.from_dict(data["test"]), str(data["fingerprint"]), str(data["models"]),
+                tuple(data["questions"]), str(data["state"]), int(data["looks_taken"]), (first, second), float(data["spent"]), float(data["assumed"]),
                 data["currency"], data["budget_id"], str(data["started_at"]), stored=True,
             ))
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ConfigurationError):
@@ -222,9 +234,11 @@ def plan_with_looks(
                 "computer went off."
             )
         return _go_on(plan, last, dataset, models, evaluation, manager, metric=metric, options=options)
+    questions = tuple(sorted({_sha256(record.prompt) for record in records}))
+    # Not only tests that were looked at: the answers of a test that was stopped can be read too.
     seen = [
         run for run in before
-        if run.models == pair and run.looks_taken and not set(run.test.order).isdisjoint(hashes)
+        if run.models == pair and not set(questions).isdisjoint(run.questions) and _has_answers(run, manager)
     ]
     test = LookTest.draw(
         f"looks_{uuid.uuid4().hex[:12]}", look_plan, metric, [record.id for record in records],
@@ -233,7 +247,7 @@ def plan_with_looks(
     warnings = (tested_before(len(seen)),) if seen else ()
     started = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     after = (last.test.test_id, last.state) if last is not None else None
-    return _with(plan, LookRun(test, fingerprint, pair, started_at=started, after=after), warnings)
+    return _with(plan, LookRun(test, fingerprint, pair, questions, started_at=started, after=after), warnings)
 
 
 def _with(plan: PickPlan, run: LookRun, warnings: tuple[str, ...] = ()) -> PickPlan:

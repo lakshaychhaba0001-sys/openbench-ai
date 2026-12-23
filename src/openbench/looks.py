@@ -67,7 +67,7 @@ class LookTest:
     #: All tasks, in the random order in which they are asked.
     order: tuple[str, ...]
     order_seed: int
-    #: Tests with looks of the same two models on some of these tasks that were already looked at.
+    #: Earlier tests with looks in which the same two models were asked some of these tasks.
     earlier_tests: int = 0
 
     @classmethod
@@ -512,9 +512,8 @@ def decide_looks(
 
 
 def tested_before(times: int) -> str:
-    often = "once" if times == 1 else f"{times} times"
     return (
-        f"These two models were already tested with early looks on some of these tasks, {often}. Every new test gives "
+        f"These two models were already asked some of these tasks in {_count(times, 'test')} with early looks. Every new test gives "
         "luck another chance, so its result says less than that of a first test."
     )
 

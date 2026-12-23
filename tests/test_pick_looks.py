@@ -207,11 +207,42 @@ def test_fresh_starts_another_test_and_counts_the_one_before(capsys):
     capsys.readouterr()
     assert _pick("--yes", "--fresh") == 0
     shown = capsys.readouterr()
-    assert "already tested with early looks on some of these tasks, once" in shown.err
+    assert "already asked some of these tasks in 1 test with early looks" in shown.err
     first, second = _stored_tests(ExperimentManager("experiments"))
     assert first.test.order != second.test.order and second.test.earlier_tests == 1
     assert _verdict() == 0
-    assert "already tested with early looks" in capsys.readouterr().out
+    assert "already asked some of these tasks in 1 test with early looks" in capsys.readouterr().out
+
+
+def test_a_test_that_was_stopped_before_its_first_look_counts_too(capsys, monkeypatch):
+    """Its answers can be read with runs show, and the order could be drawn anew until it suits."""
+    for stop, before in ((3, 0), (25, 1), (2, 2)):
+        Fake.asked.clear()
+        monkeypatch.setattr(Fake, "on_ask", staticmethod(_stop_after(stop)))
+        assert _pick("--yes", "--fresh") == 130
+        assert _stored_tests(ExperimentManager("experiments"))[-1].test.earlier_tests == before
+    assert "in 2 tests with early looks" in capsys.readouterr().err
+    # Runs that were deleted since could be read too.
+    shutil.rmtree(Path("experiments", _runs()[0]))
+    assert _pick("--dry-run", "--fresh") == 0
+    assert "in 3 tests with early looks" in capsys.readouterr().out
+
+
+def test_only_tests_that_got_an_answer_on_the_same_questions_count():
+    manager = ExperimentManager("experiments")
+    _plan(manager).looks.store(manager)  # stored, and then nothing was asked
+    assert _plan(manager, fresh=True).looks.test.earlier_tests == 0
+    Fake.fails = {("strong", f"t{i}") for i in range(TASKS)}
+    assert not run_pick(_plan(manager, fresh=True), manager).is_complete
+    assert _plan(manager, fresh=True).looks.test.earlier_tests == 0, "every request failed"
+    Fake.fails = set()
+    assert run_pick(_plan(manager, fresh=True), manager).is_complete
+    assert _plan(manager, fresh=True).looks.test.earlier_tests == 1
+    text = Path("tasks.jsonl").read_text(encoding="utf-8")
+    Path("tasks.jsonl").write_text(text.replace("Paris", "Paris, France"), encoding="utf-8")
+    assert _plan(manager).looks.test.earlier_tests == 1, "the same questions with other answers"
+    Path("tasks.jsonl").write_text(text.replace("Question", "Other question"), encoding="utf-8")
+    assert _plan(manager).looks.test.earlier_tests == 0, "other questions with the same IDs"
 
 
 def test_answers_of_other_runs_and_of_the_cache_are_not_used(capsys):
@@ -361,6 +392,8 @@ t._pick("--yes", models=("strong", "twin"))
     assert done.returncode == 1 and len(before) == 50, done.stderr
     assert _pick("--yes", models=("strong", "twin")) == 2
     assert "--go-on" in capsys.readouterr().err
+    assert _pick("--dry-run", "--fresh", models=("strong", "twin")) == 0
+    assert "in 1 test with early looks" in capsys.readouterr().out
     assert _pick("--yes", "--go-on", "--max-cost", "100", models=("strong", "twin")) == 0
     shown = capsys.readouterr()
     assert "isn't counted in the cost limit" in shown.err and "look 2 of 3 settled it" in shown.out
