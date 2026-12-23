@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from openbench.adapters.base import reasoning_effort_of
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError, OpenBenchError
 from openbench.itemscores import (
@@ -74,9 +75,13 @@ SMALL_SAMPLE_THRESHOLDS = {
     "low_power_wide_intervals_below": 30,
     "few_discordant_pairs_below": 10,
 }
-GENERATION_KEYS = ("temperature", "top_p", "max_tokens", "stop_sequences", "stream", "extra_options")
+GENERATION_KEYS = (
+    "temperature", "top_p", "max_tokens", "reasoning_effort", "stop_sequences", "stream", "extra_options",
+)
 #: Stored settings that a report compares when two arms share a model (v0.6.0).
-COMPARED_SETTINGS = ("system_prompt", "temperature", "max_tokens", "top_p")
+COMPARED_SETTINGS = ("system_prompt", "temperature", "max_tokens", "top_p", "reasoning_effort")
+#: Settings that our own runs store only when they were set.
+_STORED_WHEN_SET = ("system_prompt", "reasoning_effort")
 EXPLORATORY_BANNER = "EXPLORATORY: inputs are incompatible for inferential comparison"
 EXPLORATORY_REASON_CODE = "exploratory_incompatible_inputs"
 INTERVAL_NOTE = (
@@ -233,10 +238,14 @@ class ComparisonArm:
 
 def _stored_setting(record: dict[str, Any], setting: str) -> tuple[bool, Any]:
     """Return whether a run record tells this setting, and its value (``None``: not set)."""
-    value = (record.get("generation_configuration") or {}).get(setting)
+    stored = record.get("generation_configuration") or {}
+    if setting == "reasoning_effort":
+        value: Any = reasoning_effort_of(str(record.get("model_provider", "")), stored)
+    else:
+        value = stored.get(setting)
     if value is None or value == "":
-        # Only our own runs are known to have had no system prompt; imported answers may have had one.
-        return setting == "system_prompt" and record.get("execution_origin") == "provider_executed", None
+        # Imported answers may have had a system prompt or an effort that nobody recorded.
+        return setting in _STORED_WHEN_SET and record.get("execution_origin") == "provider_executed", None
     return True, value
 
 
@@ -259,12 +268,14 @@ def settings_differences(arms: Sequence[ComparisonArm]) -> list[dict[str, Any]]:
         not_stored: list[str] = []
         for setting in COMPARED_SETTINGS:
             known, values = zip(*(_stored_setting(a.run_records[0], setting) for a in members), strict=True)
+            if setting in _STORED_WHEN_SET and all(value is None for value in values):
+                continue
             if not all(known):
                 not_stored.append(setting)
             elif any(value != values[0] for value in values):
                 shown = {} if setting == "system_prompt" else {"values": list(values)}
                 differences.append({"setting": setting, **shown})
-            elif values[0] is not None:
+            else:
                 same.append(setting)
         if differences or any(a.variant for a in members):
             entries.append({

@@ -145,6 +145,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--model-version` |  |  |  | Model version or revision (default: latest or profile setting). |
 | `--temperature` |  |  |  | v0.6.0: generation temperature (>= 0); overrides generation.temperature. |
 | `--max-tokens` |  |  |  | v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens. |
+| `--reasoning-effort` |  |  | `low`, `medium`, `high` | v0.6.0: how much a reasoning model should think, sent as reasoning_effort; openai_compatible only. Overrides reasoning_effort in generation.extra_options. |
 | `--endpoint` |  |  |  | Optional provider HTTP endpoint (e.g. http://localhost:11434 for Ollama). |
 | `--metrics` |  |  |  | Metrics to evaluate (default: exact_match accuracy keyword_coverage, or checklist_solved checklist when every task has a checklist, or profile setting). |
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |

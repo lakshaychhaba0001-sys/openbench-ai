@@ -40,7 +40,7 @@ A name has 1 to 40 letters, digits, `.`, `_` or `-`. It is only a label: it isn'
 and all repetitions of a run share it. Runs without a name are shown as before.
 
 When runs share a model, the report says at the top which of these stored settings differ: system
-prompt, temperature, max tokens and top-p. For a system prompt it only says that it differs and never
+prompt, temperature, max tokens, top-p and reasoning effort. For a system prompt it only says that it differs and never
 prints the text. This list is `settings_differences` in the JSON output.
 
 ## Alignment and missing data

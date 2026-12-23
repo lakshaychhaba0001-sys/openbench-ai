@@ -32,7 +32,14 @@ from openbench.adapters import (
     create_provider,
     list_registered_providers,
 )
-from openbench.adapters.base import format_registered_providers
+from openbench.adapters.base import (
+    REASONING_EFFORTS,
+    format_registered_providers,
+    no_reasoning_effort_message,
+    reasoning_effort_of,
+    takes_reasoning_effort,
+)
+from openbench.adapters.openai_compatible import check_reasoning_effort_endpoint
 from openbench.analytics import BenchmarkAnalytics
 from openbench.cache import ResponseCache
 from openbench.catalog import DatasetCatalog
@@ -560,6 +567,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="v0.6.0: maximum generated tokens (>= 1); overrides generation.max_tokens.",
+    )
+    run_parser.add_argument(
+        "--reasoning-effort",
+        choices=REASONING_EFFORTS,
+        default=None,
+        help="v0.6.0: how much a reasoning model should think, sent as reasoning_effort; openai_compatible only. "
+        "Overrides reasoning_effort in generation.extra_options.",
     )
     run_parser.add_argument(
         "--endpoint",
@@ -2471,6 +2485,18 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
         return 2
 
+    reasoning_effort = getattr(args, "reasoning_effort", None)
+    if reasoning_effort is not None:
+        takes_it = takes_reasoning_effort(str(provider_name))
+        if not takes_it and str(provider_name).strip().lower() in PROVIDER_REGISTRY:
+            print(f"Error: --reasoning-effort: {no_reasoning_effort_message(str(provider_name))}.", file=sys.stderr)
+            return 2
+        try:
+            check_reasoning_effort_endpoint(args.endpoint or prov_cfg.get("endpoint"))
+        except ConfigurationError as exc:
+            print(f"Error: --reasoning-effort: {exc}.", file=sys.stderr)
+            return 2
+
     system_prompt = getattr(args, "system_prompt", None)
     system_prompt_file = getattr(args, "system_prompt_file", None)
     if system_prompt is not None and system_prompt_file is not None:
@@ -2556,6 +2582,10 @@ def _handle_run(args: argparse.Namespace) -> int:
         gen_cfg = replace(gen_cfg, temperature=temperature)
     if max_tokens is not None:
         gen_cfg = replace(gen_cfg, max_tokens=max_tokens)
+    if reasoning_effort is not None:
+        # The profile's own value goes, so that the run stores the one that was sent and no other.
+        extra = {k: v for k, v in gen_cfg.extra_options.items() if k != "reasoning_effort"}
+        gen_cfg = replace(gen_cfg, reasoning_effort=reasoning_effort, extra_options=extra)
 
     base_exec = profile.execution_config if profile else ExecutionConfig()
     timeout_sec = args.timeout if args.timeout is not None else base_exec.timeout_seconds
@@ -2676,6 +2706,9 @@ def _handle_run(args: argparse.Namespace) -> int:
         print(f"Model: {model_name}")
         if variant:
             print(f"Variant: {variant}")
+        effort = reasoning_effort_of(str(provider_name), gen_cfg.to_dict())
+        if effort is not None:
+            print(f"Reasoning effort: {effort}")
         print(f"Dataset: {dataset_path}")
         print(f"Items: {len(items)}")
         print(f"Repetitions: {repeat_count}")
@@ -3004,6 +3037,9 @@ def _handle_runs(args: argparse.Namespace) -> int:
         variant = manager.run_variant(args.run_id)
         if variant:
             print(f"  Variant       : {variant}")
+        effort = reasoning_effort_of(exp["model_provider"], exp["generation_configuration"])
+        if effort is not None:
+            print(f"  Effort        : {effort} (reasoning_effort)")
         print(f"  Dataset       : {exp['dataset_identifier']} (checksum={exp['dataset_checksum']})")
         print(f"  Items         : {exp['completed_items']} / {exp['total_items']} completed ({exp['failed_items']} failed)")
         tokens_line, cost_line = _performance_lines(details.get("performance"))
@@ -3210,6 +3246,7 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
     """Rebuild a GenerationConfig from a stored (redacted) generation configuration."""
     stops = gen.get("stop_sequences")
     seed = gen.get("seed")
+    effort = gen.get("reasoning_effort")
     return GenerationConfig(
         temperature=float(gen.get("temperature", 0.0)),
         max_tokens=int(gen.get("max_tokens", 256)),
@@ -3217,6 +3254,7 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
         seed=int(seed) if isinstance(seed, int) and not isinstance(seed, bool) else None,
         stop_sequences=[str(x) for x in stops] if isinstance(stops, list) else [],
         stream=bool(gen.get("stream", False)),
+        reasoning_effort=str(effort) if effort is not None else None,
     )
 
 

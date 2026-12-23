@@ -100,6 +100,7 @@ def _csv(headers: list[str], rows: list[list[Any]]) -> str:
 
 _SETTING_WORDS = {
     "system_prompt": "system prompt", "temperature": "temperature", "max_tokens": "max tokens", "top_p": "top-p",
+    "reasoning_effort": "reasoning effort",
 }
 
 
@@ -145,7 +146,8 @@ def settings_lines(payload: dict[str, Any]) -> list[str]:
         for difference in entry["differences"]:
             text = _SETTING_WORDS.get(difference["setting"], difference["setting"])
             if "values" in difference:
-                text += f" ({', '.join(f'{v} for {a}' for a, v in zip(arms, difference['values'], strict=True))})"
+                values = ["not set" if value is None else value for value in difference["values"]]
+                text += f" ({', '.join(f'{v} for {a}' for a, v in zip(arms, values, strict=True))})"
             parts.append(text)
         line = f"{_and(arms)} use the same model ({entry['model_name']}). "
         if parts:
