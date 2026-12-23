@@ -32,7 +32,13 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, DatasetValidationError
 from openbench.experiments import ExperimentManager
-from openbench.metrics import METRIC_REGISTRY, BaseMetric, MetricResult, create_metric
+from openbench.metrics import (
+    METRIC_REGISTRY,
+    BaseMetric,
+    MetricResult,
+    NormalizationConfig,
+    create_metric,
+)
 from openbench.metrics.llm_judge import LLMJudgeMetric
 from openbench.quality import DatasetAuditor
 from openbench.reporting import ReportGenerator
@@ -263,6 +269,27 @@ def test_a_metric_with_its_own_field_accepts_the_task_and_counts_only_the_others
         create_metric(metric).check_records(_load(tmp_path, own, TASK, _plain("m1")).records)
     with pytest.raises(ConfigurationError, match="'accuracy' needs an expected answer"):
         create_metric("accuracy").check_records(_load(tmp_path, own).records)
+
+
+@pytest.mark.parametrize(("metric", "field", "good"), [
+    ("exact_match", {"accepted_answers": ["yes"]}, "yes"),
+    ("keyword_coverage", {"keywords": ["yes"]}, "yes"),
+    ("regex_match", {"answer_pattern": "yes"}, "yes"),
+    ("precision", {"expected_elements": ["yes"]}, "yes"),
+    ("recall", {"expected_elements": ["yes"]}, "yes"),
+    ("f1", {"expected_elements": ["yes"]}, "yes"),
+    ("structured_output", {"required_keys": ["yes"]}, '{"yes": 1}'),
+    ("structured_output", {"field_types": {"yes": "int"}}, '{"yes": 1}'),
+    ("structured_output", {"expected_schema": {"type": "object"}}, '{"yes": 1}'),
+])
+def test_an_empty_reply_never_matches_the_missing_answer(tmp_path, metric, field, good) -> None:
+    record = _load(tmp_path, _task(metadata={"checklist": CHECKLIST, **field})).records[0]
+    for reply, score in (("", 0.0), ("   ", 0.0), ("\n", 0.0), (good, 1.0)):
+        result = create_metric(metric).compute_item(record, reply)
+        assert (result.score, result.passed) == (score, score == 1.0), repr(reply)
+    if metric == "exact_match":
+        no_punctuation = create_metric(metric, normalization=NormalizationConfig(strip_punctuation=True))
+        assert no_punctuation.compute_item(record, "...").score == 0.0
 
 
 @pytest.mark.parametrize("field", [
