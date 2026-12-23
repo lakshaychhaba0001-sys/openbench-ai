@@ -1758,6 +1758,10 @@ def _handle_validate_dataset(dataset_path: str) -> int:
     print(
         f"Dataset valid: '{dataset.name}' ({len(dataset)} records; categories: {categories_str})"
     )
+    from openbench.taskfolder import describe_task_folder
+
+    for line in describe_task_folder(dataset):
+        print(line)
     return 0
 
 
