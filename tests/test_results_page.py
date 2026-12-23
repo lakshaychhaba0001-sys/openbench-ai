@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import random
 import re
 import shlex
@@ -20,7 +21,15 @@ from openbench.exceptions import ConfigurationError
 from openbench.metrics import METRIC_REGISTRY
 from openbench.metrics.base import BaseMetric, MetricResult
 from openbench.metrics.normalization import NormalizationConfig
-from openbench.report_results import MARKER, _groups, render_results, results_report, write_pages
+from openbench.report_results import (
+    MARKER,
+    _groups,
+    _places,
+    _result,
+    render_results,
+    results_report,
+    write_pages,
+)
 
 VOID = {"meta", "br", "line", "circle"}
 
@@ -101,7 +110,7 @@ def site(tmp_path_factory):
         new = [p for p in (root / "exp").glob("run_*") if p.name not in before]
         group = json.loads((new[0] / "config.json").read_text(encoding="utf-8"))["lineage"]["repeat_group_id"]
         runs.append(group or new[0].name)
-    assert main(["results-page", "--runs", *runs, "--experiments-dir", str(root / "exp"), "--out", str(root / "site"),
+    assert main(["results-page", "--runs", *runs, "--experiments-dir", str(root / "exp"), "--output", str(root / "site"),
                  "--resamples", "500"]) == 0
     return root / "site", runs
 
@@ -172,8 +181,10 @@ def test_ranges_and_groups_instead_of_one_order(three):
     assert [r["places"] for r in table["rows"]] == [[1, 2], [1, 2], [3, 3]]
     assert [r["not_settled_against"] for r in table["rows"]] == [["run_b1"], ["run_a1"], []]
     page = words(render_results(payload)["index.html"])
-    assert "These models fall into 2 groups." in page
-    assert "1 | model-a | 1 to 2 | 90% |" in page and "2 | model-c | 3 | 25% |" in page
+    assert ("model-a and model-b did better than model-c, by more than luck would explain. "
+            "The order of model-a and model-b is not settled yet.") in page
+    assert "Model | Possible place | Score |" in page
+    assert "model-a | 1st or 2nd | 90% |" in page and "model-c | 3rd | 25% |" in page
     assert "40 tasks compared" in page and "That is few" not in page
 
 
@@ -216,7 +227,7 @@ def test_groups_on_random_results():
     ("failed_a", "failed_b", "sentence"),
     [
         (range(3), range(30), "model-a did better than model-b, by more than luck would explain."),
-        (range(3), range(2, 6), "Not settled: these runs don't show that any of these models did better than another."),
+        (range(3), range(2, 6), "Not settled yet: these runs don't show that any of these models did better than another."),
     ],
 )
 def test_two_models_in_a_sentence(tmp_path, failed_a, failed_b, sentence):
@@ -232,10 +243,11 @@ def test_partly_settled_and_one_clear_leader(tmp_path):
     for run_id, failed in (("run_a", range(8)), ("run_b", range(14)), ("run_c", range(20)), ("run_z", range(40))):
         run(manager, tasks, run_id, run_id.replace("run", "model"), failed)
     page = words(render_results(report(manager, ["run_a", "run_b", "run_c"]))["index.html"])
-    assert "Partly settled: some models did better than others" in page
+    assert "The order of model_a, model_b and model_c is only partly settled." in page
     page = words(render_results(report(manager, ["run_a", "run_c", "run_z"]))["index.html"])
-    assert "model_a did better than every other model here, by more than luck would explain." in page
-    assert "n/a (all tasks scored alike)" in page  # 0 of 40: the interval would have no width
+    assert ("model_a did better than model_c and model_z, by more than luck would explain. "
+            "model_c did better than model_z.") in page
+    assert "not known: all tasks scored alike" in page  # 0 of 40: the interval would have no width
 
 
 def test_tasks_without_a_score_are_counted_and_explained(tmp_path):
@@ -274,6 +286,40 @@ def test_a_metric_where_lower_is_better(tmp_path, monkeypatch):
     assert "Lower is better for this metric." in words(render_results(payload)["index.html"])
 
 
+def _sentences(groups, settled=()):
+    """The sentences for groups of models named by one letter, and pairs settled inside a group."""
+    better = {a: set("".join(groups[i + 1:])) for i, group in enumerate(groups) for a in group}
+    for a, b in settled:
+        better[a].add(b)
+    rows = [{"arm_id": a, "did_better_than": sorted(better[a])} for a in "".join(groups)]
+    return " ".join(_result({"groups": [list(g) for g in groups], "rows": rows}, {a: a.upper() for a in better}))
+
+
+@pytest.mark.parametrize(
+    ("groups", "settled", "text"),
+    [
+        (["a", "bc"], (), "A did better than B and C, by more than luck would explain. The order of B and C is not settled yet."),
+        (["abc"], ["ac"], "The order of A, B and C is only partly settled."),
+        (["abcde", "fghij", "k"], (), "The first 5 models in the table did better than every model below, by more than "
+         "luck would explain. The order of these models is not settled yet. The next 5 models in the table did better "
+         "than K. The order of these models is not settled yet."),
+        (["a", "bcdef"], (), "A did better than every model below, by more than luck would explain. "
+         "The order of the last 5 models is not settled yet."),
+    ],
+)
+def test_the_sentences_above_a_table(groups, settled, text):
+    assert _sentences(groups, settled) == text
+
+
+@pytest.mark.parametrize(
+    ("places", "text"),
+    [([1, 1], "1st"), ([1, 2], "1st or 2nd"), ([2, 4], "2nd to 4th"), ([3, 11], "3rd to 11th"), ([12, 13], "12th or 13th"),
+     ([21, 23], "21st to 23rd")],
+)
+def test_places_in_words(places, text):
+    assert _places({"places": places}) == text
+
+
 # --- which runs share a table -----------------------------------------------------------------
 
 
@@ -283,7 +329,7 @@ def test_one_run_alone_is_shown_without_a_place(three):
     page = words(render_results(payload)["index.html"])
     assert "| 90% |" in page and "| 40 | run_a1 |" in page
     assert "Not compared: no other run here answered the same tasks" in page
-    assert "Places |" not in page and "How to read the tables" not in page
+    assert "Possible place" not in page and "How to read the tables" not in page
 
 
 def test_other_tasks_of_the_same_dataset_get_their_own_table(three, tmp_path):
@@ -346,6 +392,71 @@ def test_only_the_chosen_metrics(tmp_path):
     assert "run_b1 has none of the metrics shown here." in words(render_results(payload)["index.html"])
     with pytest.raises(ConfigurationError, match="No run was scored with f1. These runs have: exact_match, accuracy."):
         report(manager, runs, metrics=["f1"])
+
+
+@pytest.fixture
+def unscored(tmp_path):
+    """Answers with a checklist that nobody and nothing has scored, as ``openbench paste`` stores them."""
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 40)
+    runs = [run(manager, tasks, f"run_{m}", m, {1}) for m in "xy"]
+    for run_id in runs:
+        stored = manager.root / run_id / "evaluation.json"
+        data = json.loads(stored.read_text(encoding="utf-8"))
+        data["aggregate_results"], data["metrics_used"], data["configuration"]["metric_names"] = {}, [], []
+        for item in data["individual_results"]:
+            item["metrics"] = {}
+        stored.write_text(json.dumps(data), encoding="utf-8")
+    return manager, runs
+
+
+def _words(command: str) -> list[str]:
+    """The words of a printed command. Windows prints paths with backslashes and double quotes."""
+    windows = os.name == "nt"
+    return [word.strip('"') if windows else word for word in shlex.split(command, posix=not windows)]
+
+
+def test_answers_that_only_people_marked_are_refused_with_the_way_to_their_page(
+    unscored, tmp_path, monkeypatch, capsys
+):
+    manager, runs = unscored
+    out = tmp_path / "site"
+    assert main(["results-page", "--runs", *runs, "--experiments-dir", str(manager.root), "--output", str(out)]) == 1
+    message = capsys.readouterr().err
+    assert message.startswith("Error: run_x, run_y: no scores to show yet.") and not out.exists()
+    verdict, create = (_words(line) for line in message.splitlines() if line.startswith("  openbench"))
+
+    # The printed commands lead from unmarked answers to the page.
+    monkeypatch.chdir(tmp_path)
+    assert main(create[1:]) == 0
+    sheet = tmp_path / "review" / "marks-me.jsonl"
+    lines = [json.loads(line) for line in sheet.read_text(encoding="utf-8").splitlines()]
+    for line in lines:
+        line["points"] = {point: "no" if point == "no_promise" else "yes" for point in line["points"]}
+    sheet.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    assert main(["review", "report", "review"]) == 0
+    assert main([*verdict[1:], "--resamples", "200"]) == 0
+    assert "Marked by 1 person, without a judge" in (tmp_path / "verdict.html").read_text(encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="no scores"):
+        report(manager, runs)
+
+
+def test_one_run_without_scores_gets_no_command(unscored, tmp_path, capsys):
+    manager, runs = unscored
+    assert main(["results-page", "--runs", runs[0], "--experiments-dir", str(manager.root), "--output", str(tmp_path / "s")]) == 1
+    assert "openbench verdict" not in capsys.readouterr().err  # it needs two runs
+
+
+def test_a_run_without_scores_beside_others_is_named(three, unscored, tmp_path, capsys):
+    manager, runs = three
+    out = tmp_path / "site"
+    assert main(["results-page", "--runs", *runs, "run_x", "--experiments-dir", str(manager.root), "--output", str(out),
+                 "--resamples", "200"]) == 0
+    assert "Without a score there: run_x." in capsys.readouterr().out
+    page = words((out / "index.html").read_text(encoding="utf-8"))
+    assert "Scores of 3 models on 1 dataset" in page and "run_x has none of the metrics shown here." in page
+    own = words(next((out / "models").glob("x-*")).read_text(encoding="utf-8"))
+    assert "None yet: these runs have no score for the metrics on this page." in own
 
 
 def test_a_run_that_is_also_in_a_group_is_refused(tmp_path):
@@ -439,6 +550,6 @@ def test_a_page_that_is_not_ours_is_never_replaced(three, tmp_path):
 )
 def test_wrong_input_is_explained_and_writes_nothing(three, tmp_path, capsys, args, code, message):
     out = tmp_path / "site"
-    assert main(["results-page", *args, "--experiments-dir", str(three[0].root), "--out", str(out)]) == code
+    assert main(["results-page", *args, "--experiments-dir", str(three[0].root), "--output", str(out)]) == code
     assert message in capsys.readouterr().err
     assert not out.exists()
