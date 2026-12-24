@@ -259,7 +259,8 @@ def test_paste_still_reads_a_long_line_and_edits_it(one_task):
     stored = json.loads((one_task / "a.json").read_text(encoding="utf-8"))
     assert stored["responses"][0]["response"] == long + "y"
     assert "id\\u001b[8m" in shown
-    assert "\x1b[8m" not in shown and "\x1b[2J" not in shown
+    # Only the task's own text: readline itself clears the screen when a long line no longer fits.
+    assert "id\x1b" not in shown and "Say it\x1b" not in shown
 
 
 def test_review_mark_still_takes_what_is_typed(tmp_path):
