@@ -785,6 +785,7 @@ def make_provider(test: SuiteTest, model: SuiteModel, *, timeout_seconds: float 
         timeout_seconds=timeout_seconds,
         extra_prov_cfg=settings,
     )
+    provider.endpoint_option = "the endpoint in the test file"  # what a message tells people to look at
     if model.mock_error_rate is not None and isinstance(provider, MockModelProvider):
         provider = MockModelProvider(
             model.model, model.model_version, simulated_latency_ms=provider.simulated_latency_ms,

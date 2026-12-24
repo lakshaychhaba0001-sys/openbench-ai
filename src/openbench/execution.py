@@ -455,6 +455,8 @@ class ExecutionEngine:
 
                         # Determine token usage source
                         tok_usage = resp_item.token_usage
+                        if tok_usage is not None and tok_usage.get("completion_tokens") == 0 and resp_item.response.strip():
+                            tok_usage = None  # an answer can't have 0 tokens: the server doesn't report them
                         if tok_usage is not None:
                             tok_source = "provider_reported"
                             p_tok = tok_usage.get("prompt_tokens")

@@ -125,7 +125,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             f"with {self.endpoint_option}."
             if self.endpoint == DEFAULT_OPENAI_COMPATIBLE_ENDPOINT else ""
         )
-        if hosted and self.endpoint_option != "--endpoint":
+        if hosted and self.endpoint_option == "--judge-endpoint":
             hosted += " In a test file, that is the endpoint under judge."
         return request_json(
             method,

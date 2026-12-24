@@ -21,6 +21,7 @@ from openbench.cache import ResponseCache
 from openbench.cli import main
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ResponseItem
+from openbench.exceptions import OpenBenchError
 from openbench.execution import ExecutionConfig, ExecutionEngine, RetryPolicy
 from openbench.experiments import ExperimentManager
 from openbench.pick import run_pick
@@ -449,3 +450,16 @@ def test_requests_at_the_same_time_count_together(service, capsys) -> None:
     assert main(["suite", "run", "suite.json", "--yes"]) == 1
     assert 8 + 3 <= service.count()["judge"] <= 8 + 3 + 3
     assert "none of its first 11 replies could be read" in capsys.readouterr().err
+
+
+# --- a server that can't be reached --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("provider", ["openai_compatible", "ollama"])
+def test_a_suite_points_to_its_file_and_not_to_an_option_it_doesnt_have(service, provider) -> None:
+    here = "http://127.0.0.1:9"  # nothing listens there
+    write_suite(service, models=[{"id": name, "provider": provider, "model": name, "endpoint": here} for name in ("alpha", "beta")])
+    model = plan_suite(open_suite("suite.json")).models[0].model.provider
+    with pytest.raises(OpenBenchError) as error:
+        model.generate_one(DatasetRecord("t", "math", "1+1?", "2"))
+    assert "the endpoint in the test file" in str(error.value) and "--" not in str(error.value)

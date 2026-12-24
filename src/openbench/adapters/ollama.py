@@ -111,7 +111,7 @@ class OllamaAdapter(BaseModelAdapter):
                 ) from exc
             raise OllamaConnectionError(
                 f"Could not connect to Ollama server at {self.endpoint} ({reason_str}). "
-                f"Ensure Ollama is installed and running (`ollama serve`) or verify the {self.endpoint_option} URL."
+                f"Ensure Ollama is installed and running (`ollama serve`) or check {self.endpoint_option}."
             ) from exc
 
     def check_connection(self) -> ProviderHealthStatus:
