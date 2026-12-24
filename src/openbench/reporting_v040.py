@@ -21,6 +21,7 @@ from typing import Any
 
 from openbench.cost_difference import cost_block
 from openbench.exceptions import ConfigurationError
+from openbench.gaps import MISSING_COULD_CHANGE
 from openbench.performance import format_cost_amount
 from openbench.places import without_folder
 from openbench.reporting import escape_markdown_cell, markdown_code
@@ -168,6 +169,18 @@ def settings_lines(payload: dict[str, Any]) -> list[str]:
             )
         lines.append(line)
     return lines
+
+
+def tests_note(payload: dict[str, Any]) -> str:
+    """That several metrics were tested, if they were (v0.6.0)."""
+    return str(((payload.get("families") or {}).get("difference") or {}).get("note") or "")
+
+
+def split_warnings(warnings: list[dict[str, Any]] | None) -> tuple[list[str], list[dict[str, Any]]]:
+    """What missing results could change, which belongs next to the result, and the other warnings (v0.6.0)."""
+    warnings = warnings or []
+    notes = [w["message"] for w in warnings if w["code"] == MISSING_COULD_CHANGE]
+    return notes, [w for w in warnings if w["code"] != MISSING_COULD_CHANGE]
 
 
 def _provenance_md(prov: dict[str, Any] | None) -> list[str]:
@@ -340,9 +353,13 @@ def paired_markdown(p: dict[str, Any]) -> str:
         ])
     lines += _table(["Metric", "Pair", "n", "Excluded", "Baseline mean", "Challenger mean", "Difference", f"{level} CI (not multiplicity-adjusted)", "Test", "p", "Adjusted p"], rows)
     lines.append("")
+    if tests_note(p):
+        lines += [tests_note(p), ""]
     for c in p["comparisons"]:
         lines += [f"### {c['metric']['name']}: {_cell(names[c['baseline']])} -> {_cell(names[c['challenger']])}", ""]
         lines.append(f"- {escape_markdown_cell(c.get('interpretation', ''))}")
+        notes, others = split_warnings(c.get("warnings"))
+        lines += [f"- **Warning:** {escape_markdown_cell(note)}" for note in notes]
         if params.get("cluster_by"):
             method = (c.get("confidence_interval") or {}).get("method")
             lines.append(
@@ -378,7 +395,7 @@ def paired_markdown(p: dict[str, Any]) -> str:
                 lines.append(f"  - {escape_markdown_cell(interval.get('label', ''))}: [{fmt(interval.get('lower'))}, {fmt(interval.get('upper'))}]")
             if eq.get("decision_disagreement"):
                 lines.append(f"  - {eq['decision_disagreement']}")
-        for w in c.get("warnings", []):
+        for w in others:
             lines.append(f"- Warning `{w['code']}`: {escape_markdown_cell(w['message'])}")
         for key, reason in sorted(c.get("unavailable", {}).items()):
             lines.append(f"- Unavailable `{key}`: {reason}")

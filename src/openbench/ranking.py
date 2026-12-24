@@ -15,10 +15,12 @@ from openbench.exceptions import (
     ConfigurationError,
     IncompatibleComparisonError,
 )
+from openbench.gaps import names_with_ids, pair_gaps, warning, worst_p
 from openbench.itemscores import collect_item_scores, metric_higher_is_better, metric_score_kind
 from openbench.paired import ComparisonArm, check_compatibility, settings_differences
 from openbench.provenance import provenance_block
-from openbench.stats.ranking import rank_models
+from openbench.stats import adjust_p_values
+from openbench.stats.ranking import pair_p_value, rank_models
 
 
 def rank_arms(
@@ -80,14 +82,14 @@ def rank_arms(
         raise IncompatibleComparisonError("Inputs are incompatible for ranking:\n" + "\n".join(hard), report=None)
 
     table: list[list[float]] = []
-    excluded = 0
+    left_out: list[str] = []
     for rid in universe:
         row = []
         for arm in arms:
             obs = observations[arm.arm_id].get(rid)
             row.append(obs.mean if obs is not None else None)
         if any(v is None for v in row):
-            excluded += 1
+            left_out.append(rid)
             continue
         table.append([float(v) for v in row])
 
@@ -112,6 +114,9 @@ def rank_arms(
         entry["model_identity"] = arm.model_identity
         entry["source"] = arm.source
         entry["is_mock_provider"] = arm.is_mock
+    result["warnings"] += _gap_warnings(
+        result, arms, observations, universe, left_out, kind=kind, permutations=permutations, analysis_seed=analysis_seed
+    )
     parameters = {
         "metric": metric, "alpha": alpha, "confidence_level": confidence_level, "resamples": resamples,
         "permutations": permutations, "missing_policy": "complete_case",
@@ -127,7 +132,7 @@ def rank_arms(
         "arms": [a.summary() for a in arms],
         **({"settings_differences": settings} if settings else {}),
         "items_shared": len(universe),
-        "items_excluded_incomplete": excluded,
+        "items_excluded_incomplete": len(left_out),
         "compatibility": compat,
         **result,
         "provenance": provenance_block(
@@ -136,3 +141,65 @@ def rank_arms(
             analysis_seed=analysis_seed,
         ),
     }
+
+
+def _gap_warnings(
+    result: dict[str, Any],
+    arms: Sequence[ComparisonArm],
+    observations: dict[str, Any],
+    universe: Sequence[str],
+    left_out: Sequence[str],
+    *,
+    kind: str,
+    permutations: int,
+    analysis_seed: int,
+) -> list[dict[str, Any]]:
+    """One warning for each pair whose difference may not hold with the results that are missing."""
+    from openbench.verdict import _never_answered
+
+    metric, alpha = result["metric"], result["alpha"]
+    higher = metric_higher_is_better(metric)
+    never_answered = _never_answered(arms)
+    by_id = {a.arm_id: a for a in arms}
+    warned: dict[tuple[str, ...], dict[str, Any]] = {}
+    families = [
+        (result["pairwise_tests"], ("model_a", "model_b"), "mean_difference_b_minus_a", "rank"),
+        (result.get("baseline_comparisons") or [], ("baseline", "challenger"),
+         "mean_difference_challenger_minus_baseline", "rank_baseline"),
+    ]
+    for tests, sides, difference, seed in families:
+        if not any(t["significant"] for t in tests):
+            continue
+        worst, turned = [], []
+        gaps = [
+            pair_gaps(
+                t[sides[0]], t[sides[1]], observations, universe, score_kind=kind, higher_is_better=higher,
+                never_answered=never_answered, left_out=set(left_out),
+            )
+            for t in tests
+        ]
+        winners = [t[sides[1]] if (t[difference] or 0.0) > 0 else t[sides[0]] for t in tests]
+        if not any(t["significant"] and g.any for t, g in zip(tests, gaps, strict=True)):
+            continue
+        for t, g, winner in zip(tests, gaps, winners, strict=True):
+            p = t["p_value"] if t["p_value"] is not None else 1.0
+            turns = False
+            if g.any:
+                def again(of_a: list[float], of_b: list[float], _: tuple[str, ...], g: Any = g, seed: str = seed) -> float | None:
+                    return pair_p_value(
+                        of_a, of_b, score_kind=kind, repetitions=(by_id[g.a].repetitions, by_id[g.b].repetitions),
+                        permutations=permutations, analysis_seed=analysis_seed, metric=f"{seed}|{metric}", names=(g.a, g.b),
+                    )
+
+                filled, turns = worst_p(g, winner, again)
+                p = max(p, filled)
+            worst.append(p)
+            turned.append(turns)
+        for t, g, winner, turns, p in zip(tests, gaps, winners, turned, adjust_p_values(worst, "holm").adjusted, strict=True):
+            pair = tuple(sorted((g.a, g.b)))
+            if t["significant"] and g.any and p > alpha and pair not in warned:
+                warned[pair] = warning(
+                    g, winner=winner, turns=turns, names=names_with_ids(arms), score_kind=kind, higher_is_better=higher,
+                    verdict_can=kind == "binary" and higher and all(a.run_records for a in arms), name_pair=True,
+                )
+    return list(warned.values())

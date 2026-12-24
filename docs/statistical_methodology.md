@@ -481,7 +481,13 @@ The same interpretation and small-sample caveats as section 3 apply.
   familywise error rate, all intervals hold together with probability of about `1 - alpha`.
   Holm with directional conclusions is not formally guaranteed to control directional errors
   in every dependence structure, so the calibration study below checks it.
-- **Tied with top.** Not significantly different from the best observed model after Holm.
+- **Not told apart from the top** (`tied_with_top` in the JSON). Not significantly different from the
+  best observed model after Holm. It isn't a tie: a tie has to be shown, as in section 8.
+- **Missing results (v0.6.0).** A significant pair is tested again with every missing score at the end of its
+  range (0 or 1) that is worst for the model ahead, an empty reply as 0, and all pairs adjusted that way together.
+  If it isn't significant any more, a warning names the pair. The p-value only grows when the model ahead scores
+  lower or the other one higher, so this one case stands for every way to fill the gaps. `analyze` does the same,
+  for equivalence too, with both ends. The reported numbers stay those of the complete cases.
 - **`p_best_bootstrap`.** The share of item resamples (up to 2,000) in which the model has the
   highest mean. It describes how stable the top spot is; it is not the probability that the
   model is truly best.

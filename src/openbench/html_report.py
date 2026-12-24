@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from typing import Any
 
-from openbench.comparison import ComparisonResult
+from openbench.comparison import ComparisonResult, no_result_column
 from openbench.cost_difference import cost_block
 from openbench.points import compare_missed_points
 from openbench.reporting_v040 import (
@@ -35,7 +36,10 @@ from openbench.reporting_v040 import (
     fmt_p,
     name_with_id,
     settings_lines,
+    split_warnings,
+    tests_note,
 )
+from openbench.reporting_v050 import NOT_TOLD_APART, told_apart
 from openbench.security import redact_sensitive_data
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
@@ -153,6 +157,11 @@ def _provenance(prov: dict[str, Any] | None) -> str:
     return "<h2>Provenance</h2>" + _table(["Field", "Value"], rows)
 
 
+def _with_code(text: str) -> str:
+    """Escaped text, with a command between backticks set as code."""
+    return re.sub(r"`(openbench [a-z ]+)`", r"<code>\1</code>", esc(text))
+
+
 def render_paired_html(p: dict[str, Any]) -> str:
     return _page("OpenBench paired comparison", paired_html_body(p))
 
@@ -229,8 +238,12 @@ def paired_html_body(p: dict[str, Any]) -> str:
             numeric={2, 3, 4, 5, 8, 9},
         )
     )
+    if tests_note(p):
+        out.append(f"<p>{_with_code(tests_note(p))}</p>")
     for c in p["comparisons"]:
         items = [esc(c.get("interpretation", ""))]
+        notes, others = split_warnings(c.get("warnings"))
+        items.extend(f'<strong>Warning:</strong> {_with_code(note)}' for note in notes)
         if params.get("cluster_by"):
             method = (c.get("confidence_interval") or {}).get("method")
             items.append(
@@ -251,7 +264,7 @@ def paired_html_body(p: dict[str, Any]) -> str:
                     + (f"; reason {eq['reason']}" if eq.get("reason") else "")
                 )
             )
-        for w in c.get("warnings", []):
+        for w in others:
             items.append(f"Warning <code>{esc(w['code'])}</code>: {esc(w['message'])}")
         for key, reason in sorted(c.get("unavailable", {}).items()):
             items.append(f"Unavailable <code>{esc(key)}</code>: {esc(reason)}")
@@ -404,6 +417,10 @@ def render_run_comparison_html(
             *[f"{s * 100:.2f}% ({s:.4f})" if s is not None else "N/A" for s in scores],
         ])
 
+    no_result = no_result_column(comparison.models)
+    if no_result is not None:
+        headers.append("Without a result")
+        rows = [[*row, cell] for row, cell in zip(rows, no_result, strict=True)]
     has_latency_and_per_item = any(len(row) >= 6 for row in usage)
     if has_latency_and_per_item:
         usage_headers = [
@@ -429,7 +446,7 @@ def render_run_comparison_html(
         body.append(f'<p class="warn">Warning: {esc(redact_sensitive_data(warning))}</p>')
     body.extend([
         "<h2>Model Comparison Table</h2>",
-        _table(headers, rows, numeric=set(range(3, len(headers)))),
+        _table(headers, rows, numeric=set(range(3, 5 + len(metrics)))),
         "<h2>Tokens and estimated cost</h2>",
         _table(usage_headers, usage_rows, numeric=usage_numeric),
         "<h2>Highest Score by Metric</h2>",
@@ -500,7 +517,7 @@ def ranking_html_body(p: dict[str, Any]) -> str:
         )
     out.append(
         _table(
-            ["Rank", "Rank interval", "Model", "Mean", "CI", "Tied with top", "p(best), bootstrap"],
+            ["Rank", "Rank interval", "Model", "Mean", "CI", NOT_TOLD_APART, "p(best), bootstrap"],
             [
                 [
                     fmt(m["observed_rank"], 1),
@@ -508,7 +525,7 @@ def ranking_html_body(p: dict[str, Any]) -> str:
                     name_with_id(names, m["model"]),
                     fmt(m["mean"]),
                     fmt_ci(m["mean_confidence_interval"]),
-                    fmt(m["tied_with_top"]),
+                    told_apart(p, m),
                     fmt(m["p_best_bootstrap"], 3),
                 ]
                 for m in p["models"]
@@ -516,6 +533,8 @@ def ranking_html_body(p: dict[str, Any]) -> str:
             numeric={0, 3, 6},
         )
     )
+    notes, others = split_warnings(p.get("warnings"))
+    out.extend(f'<p class="warn">Warning: {_with_code(note)}</p>' for note in notes)
     out.append(f"<p>{esc(p['interpretation'])}</p>")
     if p.get("baseline_comparisons"):
         ci_label = f"{int(round(p['confidence_level'] * 100))}% CI (unadjusted)"
@@ -566,12 +585,12 @@ def ranking_html_body(p: dict[str, Any]) -> str:
             numeric={2, 4, 5},
         )
     )
-    if p.get("warnings"):
+    if others:
         out.append(
             "<h2>Warnings</h2><ul>"
             + "".join(
                 f"<li><code>{esc(w['code'])}</code>: {esc(w['message'])}</li>"
-                for w in p["warnings"]
+                for w in others
             )
             + "</ul>"
         )

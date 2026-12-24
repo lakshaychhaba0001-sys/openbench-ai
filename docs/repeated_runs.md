@@ -117,6 +117,9 @@ openbench runs verify grp_<id> --quality-checks
 
 Before v0.6.0, `runs resume` stored the list of items as a filter in the repetitions that it filled in or finished, so `runs verify` called the group invalid. Such a group is now valid if its items and all other settings match, and a note names the repetitions that were filled in later.
 
+When you compare two groups, `analyze` compares the averages of the repetitions, and
+[`verdict`](verdict.md) asks which tasks were solved in more than half of them. So the two can differ.
+
 ## Variability analysis
 
 ```bash

@@ -23,12 +23,14 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from openbench.adapters.base import reasoning_effort_of
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError, OpenBenchError
+from openbench.gaps import PairGaps, names_with_ids, pair_gaps, warning, worst_p
 from openbench.itemscores import (
     INVALID,
     MISSING,
@@ -36,6 +38,7 @@ from openbench.itemscores import (
     ItemObservation,
     cluster_ids_for_items,
     collect_item_scores,
+    metric_higher_is_better,
     metric_score_kind,
     metric_version_of,
     validate_cluster_by,
@@ -66,6 +69,7 @@ from openbench.stats import (
 from openbench.stats.bernstein import tost_empirical_bernstein
 from openbench.stats.bootstrap import DEFAULT_RESAMPLES, cluster_warnings
 from openbench.stats.effects import TIE_TOLERANCE
+from openbench.stats.equivalence import ESTABLISHED
 from openbench.stats.tests import DEFAULT_EXACT_PERMUTATION_MAX, DEFAULT_PERMUTATIONS
 
 SCHEMA_VERSION = "0.4.0"
@@ -676,6 +680,42 @@ def _difference_test(
     return test.to_dict(), counts
 
 
+def _several_metrics_note(comparisons: Sequence[dict[str, Any]], tested: set[str]) -> str:
+    text = f"{len(tested)} metrics were tested, so each p-value was adjusted for that."
+    if any(comp["metric"]["score_kind"] == "binary" for comp in comparisons):
+        text += " `openbench verdict` tests one."
+    return text
+
+
+@dataclass(frozen=True)
+class _OpenComparison:
+    """What is needed to test a comparison once more with its missing results filled in."""
+
+    gaps: PairGaps
+    base: ComparisonArm
+    chal: ComparisonArm
+    kind: str
+    test_name: str | None
+    cluster_ids: dict[str, str | int | None] | None
+    seed: dict[str, Any]
+
+    def p_value(self, policy: ComparisonPolicy, base: list[float], chal: list[float], ids: tuple[str, ...]) -> float | None:
+        clusters, _ = _clusters_for_items(self.cluster_ids, ids, policy)
+        differences = [b - a for a, b in zip(base, chal, strict=True)]
+        test, _ = _difference_test(self.test_name, base, chal, differences, clusters, policy, self.seed)
+        return test.get("p_value") if test else None
+
+    def worst_equivalence(self, engine: PairedComparisonEngine, policy: ComparisonPolicy) -> EquivalenceResult:
+        results = []
+        for winner in (self.base.arm_id, self.chal.arm_id):
+            a, b = self.gaps.against(winner)
+            if not all(map(math.isfinite, (*a, *b))):
+                return _not_established("none", float(policy.equivalence_margin or 0.0), policy.alpha, len(a), "missing_results")
+            differences = [y - x for x, y in zip(a, b, strict=True)]
+            results.append(engine._equivalence(self.kind, self.base, self.chal, a, b, differences, None, policy, self.seed))
+        return max(results, key=lambda r: 1.0 if r.p_tost is None else r.p_tost)
+
+
 @dataclass
 class PairedComparisonResult:
     """Full output of :meth:`PairedComparisonEngine.compare` (JSON via :meth:`to_dict`)."""
@@ -741,13 +781,16 @@ class PairedComparisonEngine:
                 report=pair_reports,
             )
         exploratory = bool(policy.exploratory)
+        from openbench.verdict import _never_answered  # it imports this module
+
+        never_answered = _never_answered(arms)
 
         comparisons: list[dict[str, Any]] = []
         failure_sections: list[dict[str, Any]] = []
         for (base, chal), (universe, universe_info, cluster_ids) in zip(pairs, pair_inputs, strict=True):
             for metric in metric_names:
                 comparisons.append(
-                    self._compare_metric(base, chal, metric, policy, universe, universe_info, cluster_ids, exploratory)
+                    self._compare_metric(base, chal, metric, policy, universe, universe_info, cluster_ids, exploratory, never_answered)
                 )
             failure_sections.append(
                 self._failure_rates(base, chal, metric_names[0], universe, cluster_ids, policy, exploratory)
@@ -856,6 +899,7 @@ class PairedComparisonEngine:
         universe_info: dict[str, Any],
         cluster_ids: dict[str, str | int | None] | None,
         exploratory: bool,
+        never_answered: set[str],
     ) -> dict[str, Any]:
         kind = metric_score_kind(metric)
         obs_a = collect_item_scores(base.evaluations, metric) if metric in base.evaluations[0].aggregate_results else {}
@@ -1007,7 +1051,64 @@ class PairedComparisonEngine:
             result["equivalence"] = None
             result["unavailable"]["equivalence"] = "no_equivalence_margin"
         result["breakdowns"] = breakdowns
+        gaps = pair_gaps(
+            base.arm_id, chal.arm_id, {base.arm_id: obs_a, chal.arm_id: obs_b}, universe,
+            score_kind=kind, higher_is_better=metric_higher_is_better(metric), policy=policy.missing_policy,
+            never_answered=never_answered,
+        )
+        result["_gaps_obj"] = _OpenComparison(gaps, base, chal, kind, test_name, cluster_ids, seed_kwargs)
         return result
+
+    def _warn_about_gaps(self, comparisons: list[dict[str, Any]], policy: ComparisonPolicy, members: list[Any]) -> None:
+        """Warn where a difference or an equivalence that was found needs the missing results to be harmless."""
+        found = {id(c): c.pop("_gaps_obj") for c in comparisons}
+        warned: set[int] = set()
+
+        def add(comp: dict[str, Any], winner: str | None, turns: bool) -> None:
+            this = found[id(comp)]
+            metric = comp["metric"]["name"]
+            comp["warnings"].append(warning(
+                this.gaps, winner=winner, turns=turns, names=names_with_ids([this.base, this.chal]),
+                score_kind=this.kind, higher_is_better=metric_higher_is_better(metric),
+                # The verdict reads stored runs, for a metric that says solved or not.
+                verdict_can=(
+                    this.kind == "binary" and metric_higher_is_better(metric) and policy.cluster_by is None
+                    and bool(this.base.run_records and this.chal.run_records)
+                ),
+            ))
+            warned.add(id(comp))
+
+        def leader(comp: dict[str, Any]) -> str:
+            return str(comp["challenger"] if (comp["point_estimate"] or 0.0) > 0 else comp["baseline"])
+
+        def is_difference(comp: dict[str, Any]) -> bool:
+            adjusted = comp.get("adjusted_p_value")
+            return adjusted is not None and adjusted <= policy.alpha and bool(comp["point_estimate"])
+
+        if any(is_difference(c) and found[id(c)].gaps.any for c in comparisons):
+            turned: dict[int, bool] = {}
+            worst = []
+            for _, entry, _ in members:
+                this = found.get(id(entry))
+                if this is None or not this.gaps.any:
+                    worst.append(entry["p_value"])  # a stratum, or a pair without gaps
+                    continue
+                p, turned[id(entry)] = worst_p(this.gaps, leader(entry), partial(this.p_value, policy))
+                worst.append(max(p, entry["p_value"]))
+            adjusted = adjust_p_values(worst, policy.correction).adjusted
+            for (_, entry, _), p in zip(members, adjusted, strict=True):
+                if id(entry) in turned and is_difference(entry) and p > policy.alpha:
+                    add(entry, leader(entry), turned[id(entry)])
+
+        def is_equivalent(comp: dict[str, Any]) -> bool:
+            return (comp.get("equivalence") or {}).get("familywise_result") == ESTABLISHED
+
+        if any(is_equivalent(c) and found[id(c)].gaps.any for c in comparisons):
+            results = [found[id(c)].worst_equivalence(self, policy) for c in comparisons]
+            for comp, eq in zip(comparisons, equivalence_family_holm(results, policy.alpha), strict=True):
+                if is_equivalent(comp) and found[id(comp)].gaps.any and eq.familywise_result != ESTABLISHED \
+                        and id(comp) not in warned:
+                    add(comp, None, False)
 
     @staticmethod
     def _coverage(obs: dict[str, ItemObservation], universe: list[str]) -> dict[str, Any]:
@@ -1170,12 +1271,14 @@ class PairedComparisonEngine:
                 comp["unavailable"].setdefault("adjusted_p_value", comp["unavailable"].get("p_value", "no_test"))
             comp["family"] = {"id": diff_family_id, "size": len(members), "correction": policy.correction}
             comp["interpretation"] = self._interpretation(comp, policy)
+        tested = {comp["metric"]["name"] for comp in comparisons if comp.get("p_value") is not None}
         families["difference"] = {
             "id": diff_family_id,
             "correction": policy.correction,
             "size": len(members),
             "members": [m[0] for m in members],
             "warnings": correction_warnings,
+            **({"note": _several_metrics_note(comparisons, tested)} if len(tested) > 1 and policy.correction != "none" else {}),
         }
         fr = [s for s in failure_sections if s.get("p_value") is not None]
         if fr:
@@ -1215,6 +1318,7 @@ class PairedComparisonEngine:
             }
         else:
             families["equivalence"] = None
+        self._warn_about_gaps(comparisons, policy, members)
         return families
 
     @staticmethod

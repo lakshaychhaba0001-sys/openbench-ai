@@ -9,7 +9,7 @@ cases only). Output, per model:
   ``k - #models significantly worse``. Because Holm controls the familywise error rate, all rank
   intervals hold together with probability of roughly ``1 - alpha`` (see the methodology note on
   directional errors);
-* whether the model is **statistically tied with the top model** (not significantly different
+* whether the model **can't be told apart from the top model** (not significantly different
   from the best observed model after Holm);
 * a descriptive bootstrap share of resamples in which the model ranks first (``p_best``). This is
   not a probability that the model is truly best.
@@ -65,6 +65,28 @@ class RankingResult:
 
     def to_dict(self) -> dict[str, Any]:
         return self.payload
+
+
+def pair_p_value(
+    a: Sequence[float],
+    b: Sequence[float],
+    *,
+    score_kind: str,
+    repetitions: tuple[int, int],
+    permutations: int,
+    analysis_seed: int,
+    metric: str,
+    names: tuple[str, str],
+) -> float | None:
+    """The p-value that :func:`rank_models` gives two models with these scores (v0.6.0)."""
+    kind = score_kind if score_kind in ("binary", "bounded_continuous") else "bounded_continuous"
+    if select_difference_test(kind, *repetitions) == "mcnemar_exact":
+        counts = binary_paired_counts(a, b)
+        return mcnemar_exact(counts.b, counts.c).p_value
+    return sign_flip_test(
+        [y - x for x, y in zip(a, b, strict=True)], permutations=permutations, analysis_seed=analysis_seed,
+        metric=metric, arm_a=names[0], arm_b=names[1],
+    ).p_value
 
 
 def rank_models(
@@ -282,9 +304,13 @@ def rank_models(
     warnings: list[dict[str, str]] = []
     if n < 30:
         warnings.append({"code": "low_power_wide_intervals", "message": f"Only {n} aligned items; rank intervals will be wide."})
-    tied = [m["model"] for m in models if m["tied_with_top"]]
-    if len(tied) > 1:
-        warnings.append({"code": "no_clear_winner", "message": f"{len(tied)} models are statistically tied with the top model: {', '.join(tied)}."})
+    others = [m["model"] for m in models if m["tied_with_top"] and m["model"] != labels[top]]
+    if others:
+        count = "1 model" if len(others) == 1 else f"{len(others)} models"
+        warnings.append({"code": "no_clear_winner", "message": (
+            f"{count} can't be told apart from the top model, {labels[top]}: {', '.join(others)}. "
+            "That doesn't show that they are equally good."
+        )})
 
     return RankingResult(
         {
@@ -307,7 +333,8 @@ def rank_models(
             "interpretation": (
                 "Rank intervals come from all pairwise paired tests with Holm correction: best rank = 1 + number of "
                 "models significantly better, worst rank = number of models minus the number significantly worse. "
-                "'Tied with top' means not significantly different from the best observed model. p_best_bootstrap "
+                "'Not told apart from the top' means not significantly different from the best observed model, which "
+                "doesn't show that the two are equally good. p_best_bootstrap "
                 "is the share of item resamples in which the model scored highest; it describes stability, not the "
                 "probability that the model is truly best."
             ),

@@ -39,6 +39,12 @@ class ModelComparisonEntry:
     def model_identifier(self) -> str:
         return f"{self.model_name} (v{self.model_version})"
 
+    @property
+    def without_result(self) -> dict[str, int]:
+        """How many items each metric gave no result for, such as answers without a mark (v0.6.0)."""
+        counts = {m: int((d.get("details") or {}).get("unscored_items") or 0) for m, d in self.metric_details.items()}
+        return {metric: count for metric, count in counts.items() if count}
+
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model_name": self.model_name,
@@ -144,6 +150,35 @@ class ComparisonResult:
         return payload
 
 
+def _what_is_missing(results: list[EvaluationResult]) -> list[str]:
+    """For each model, the answers that aren't there and the ones that a metric gave no result for (v0.6.0)."""
+    found = []
+    names = [r.model_name for r in results]
+    for r in results:
+        name = r.model_name if names.count(r.model_name) == 1 else f"{r.model_name} ({r.evaluation_id})"
+        total = r.total_dataset_items
+        if r.missing_responses_count:
+            found.append(
+                f"{name} has no answer for {r.missing_responses_count} of {total} items. They count as 0 here. "
+                "`openbench analyze` and `openbench rank` leave them out."
+            )
+        for metric, aggregate in r.aggregate_results.items():
+            without = int(aggregate.details.get("unscored_items") or 0)
+            if without:
+                found.append(
+                    f"{name} has no {metric} result for {without} of {total} items. "
+                    f"Its {metric} score covers the other {total - without} only, so it can be too high or too low."
+                )
+    return found
+
+
+def no_result_column(models: list[ModelComparisonEntry]) -> list[str] | None:
+    """A table cell for each model, or ``None`` if every metric has a result for every answer (v0.6.0)."""
+    if not any(m.without_result for m in models):
+        return None
+    return [", ".join(f"{metric}: {count}" for metric, count in m.without_result.items()) or "0" for m in models]
+
+
 class ModelComparator:
     """Compares two or more EvaluationResult objects across individual metrics, categories, and difficulties.
 
@@ -187,6 +222,8 @@ class ModelComparator:
             warnings.append(
                 f"Models were evaluated on datasets with differing item counts: {sorted(dataset_counts)}."
             )
+
+        warnings += _what_is_missing(results)
 
         with_looks = [r.model_name for r in results if (r.config or {}).get("looks")]
         if with_looks:

@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from openbench.comparison import ComparisonResult
+from openbench.comparison import ComparisonResult, no_result_column
 from openbench.evaluator import EvaluationResult
 from openbench.filewrite import write_text
 from openbench.places import file_name, map_settings
@@ -595,10 +595,15 @@ class ReportGenerator:
         if comparison.weights_used is not None:
             aligns.append("---:")
 
+        no_result = no_result_column(comparison.models)
+        if no_result is not None:
+            headers.append("Without a result")
+            aligns.append(":---")
+
         lines.append("| " + " | ".join(headers) + " |")
         lines.append("| " + " | ".join(aligns) + " |")
 
-        for entry in comparison.models:
+        for index, entry in enumerate(comparison.models):
             em = (
                 f"{entry.exact_match_score * 100:.2f}% ({entry.exact_match_score:.4f})"
                 if entry.exact_match_score is not None
@@ -629,6 +634,8 @@ class ReportGenerator:
             if comparison.weights_used is not None:
                 ws = entry.weighted_score
                 row_cells.append(f"{ws * 100:.2f}% ({ws:.4f})" if ws is not None else "N/A")
+            if no_result is not None:
+                row_cells.append(_plain_cell(no_result[index]))
 
             lines.append("| " + " | ".join(row_cells) + " |")
 
