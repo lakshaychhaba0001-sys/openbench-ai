@@ -9,6 +9,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from openbench.commands._ask import UsageError as _UsageError
+from openbench.commands._ask import check_numbers, whose
+from openbench.commands._ask import shell as _shell
+from openbench.commands._ask import show as _show
+
 NAME = "review"
 #: Two, because one person's marks can't show how far people agree with each other.
 DEFAULT_REVIEWERS = ("reviewer_1", "reviewer_2")
@@ -59,7 +64,7 @@ def register(subparsers: Any) -> None:
     )
     create.add_argument(
         "--dataset", default=None,
-        help="v0.6.0: the dataset with the checklists, if it isn't where the run found it.",
+        help="v0.6.0: the tasks with the checklists, if they aren't where the run found them.",
     )
     create.add_argument(
         "--key-output", default=None,
@@ -153,10 +158,12 @@ def handle(args: argparse.Namespace) -> int:
 
 
 def _create(args: argparse.Namespace) -> int:
+    from openbench.exceptions import ConfigurationError
     from openbench.experiments import ExperimentManager
+    from openbench.looks import stored_block
     from openbench.marking import CarriedMarks, carry_over, reviewers_of
     from openbench.paired import ComparisonArm
-    from openbench.review import build_review, check_reviewers, find_marks, write_review
+    from openbench.review import NO_ANSWER, build_review, check_reviewers, find_marks, write_review
 
     earlier = args.marks_from
     if earlier is not None and not find_marks(earlier):
@@ -172,6 +179,13 @@ def _create(args: argparse.Namespace) -> int:
         except KeyError as exc:
             print(f"Error: {exc.args[0]}", file=sys.stderr)
             return 1
+    for arm in arms:
+        if stored_block(arm) is not None:
+            raise ConfigurationError(
+                f"'{arm.arm_id}' is from a test with planned early looks. People's marks can't be combined with such a "
+                "test, because the marks of the metric decided when it stopped. For a review by people, compare the "
+                "models without --looks."
+            )
     review = build_review(arms, tasks=args.sample, seed=args.seed, dataset_path=args.dataset)
     carried = carry_over(earlier, review, reviewers) if earlier else CarriedMarks()
     if earlier:
@@ -209,7 +223,10 @@ def _create(args: argparse.Namespace) -> int:
     if review.key["not_shown"]:
         print(f"{len(review.key['not_shown'])} empty or unusable answer(s) count as not solved and aren't shown.")
     for reason, count in review.key["left_out"].items():
-        print(f"Warning: {count} task(s) left out ({reason.replace('_', ' ')}).", file=sys.stderr)
+        if reason != NO_ANSWER:
+            print(f"Warning: {count} task(s) left out ({reason.replace('_', ' ')}).", file=sys.stderr)
+        else:
+            _warn_unanswered(review.key, manager)
     if carried.uneven_tasks:
         print(
             f"Warning: for {carried.uneven_tasks} task(s), only some of the models' answers are left to mark. Someone who "
@@ -227,11 +244,26 @@ def _create(args: argparse.Namespace) -> int:
     return 0
 
 
-def _shell(*words: Any) -> str:
-    """Write words, such as a path, the way they can be pasted into this computer's terminal."""
-    from openbench.shell import command_line
+def _warn_unanswered(key: dict[str, Any], manager: Any) -> None:
+    """Say it before anyone marks: which models have no answer to a task, and how to get those answers."""
+    from openbench.missing_marks import resume_command, what_to_fill_in
+    from openbench.review import NO_ANSWER, _labels
+    from openbench.verdict import no_answer_text
 
-    return command_line([str(word) for word in words])
+    found, labels = key["left_out"][NO_ANSWER], _labels(key)
+    text = no_answer_text(
+        {labels[arm]: count for arm, count in found["by_model"].items()},
+        found["tasks"] + key["sampling"]["tasks_available"],
+    )
+    verdict = ", and that can keep a verdict from being settled" if len(labels) > 1 else ""
+    print(f"Warning: {text}. Those tasks can't be marked{verdict}.", file=sys.stderr)
+    commands = [c for arm in found["by_model"] if (c := resume_command(manager, arm, marks=False))]
+    if commands:
+        hints = what_to_fill_in(commands)
+        print("To get the missing answers before anyone marks:", file=sys.stderr)
+        for command in commands:
+            print(f"  {command}", file=sys.stderr)
+        print(" ".join([*hints, "Then make the review again."]), file=sys.stderr)
 
 
 def _mark_command(folder: Any, reviewer: str, *, alone: bool = False) -> str:
@@ -294,14 +326,14 @@ def _mark(args: argparse.Namespace) -> int:
     if not Path(args.folder).is_dir():
         raise FileNotFoundError(f"Folder does not exist: {args.folder}")
     try:
-        reviewer = _whose_marks(args)
+        reviewer = whose(
+            args.reviewer, reviewers_of(args.folder), option="--reviewer", files="marks files",
+            command=lambda name: _mark_command(args.folder, name),
+        )
         check_reviewers([reviewer])
         sheet = MarkSheet(args.folder, reviewer)
         total = len(sheet.tasks)
-        for option, numbers in (("--redo", args.redo), ("--only", args.only or [])):
-            wrong = [number for number in numbers if not 1 <= number <= total]
-            if wrong:
-                raise _UsageError(f"{option} takes numbers from 1 to {total}, not {', '.join(map(str, wrong))}.")
+        check_numbers(total, redo=args.redo, only=args.only)
     except _UsageError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -333,50 +365,6 @@ def _mark(args: argparse.Namespace) -> int:
     else:
         _show(f"Next: send {sheet.path.name} to the person who made this review.")
     return 0
-
-
-class _UsageError(ValueError):
-    """A wrong option. The command exits with code 2."""
-
-
-def _whose_marks(args: argparse.Namespace) -> str:
-    """Return the person's name: the one given, or the only one there is."""
-    from openbench.marking import reviewers_of
-
-    names = reviewers_of(args.folder)
-    if args.reviewer is None:
-        if len(names) == 1:
-            return names[0]
-        if not names:
-            raise _UsageError(f"There is no marks file in {args.folder} yet. Say who you are with --reviewer NAME.")
-        raise _UsageError(
-            f"This review is for {' and '.join(names)}. Say who you are, for example: "
-            f"{_mark_command(args.folder, names[0])}"
-        )
-    # On some systems marks-Ana and marks-ana are one file, so upper and lower case are the same person.
-    return next((name for name in names if name.lower() == args.reviewer.lower()), None) or _new_person(args, names)
-
-
-def _new_person(args: argparse.Namespace, names: list[str]) -> str:
-    """Let someone join a review later, but not by a slip of the keyboard."""
-    if names:
-        _show(f"There are marks files for {' and '.join(names)}, but none for {args.reviewer!r}.")
-        try:
-            answer = input(f"Start a new one for {args.reviewer!r}? (y/n): ")
-        except (EOFError, KeyboardInterrupt):
-            answer = ""
-        if answer.strip().lower() not in ("y", "yes"):
-            raise _UsageError(f"Nothing was changed. Use --reviewer with one of: {', '.join(names)}.")
-    return str(args.reviewer)
-
-
-def _show(text: str) -> None:
-    """Print a line, also where the terminal can't show every character of an answer."""
-    try:
-        print(text)
-    except UnicodeEncodeError:
-        encoding = sys.stdout.encoding or "ascii"
-        print(text.encode(encoding, "replace").decode(encoding))
 
 
 def _marks_files(args: argparse.Namespace) -> list[Path]:
@@ -493,15 +481,27 @@ def _report(args: argparse.Namespace) -> int:
             print(f"Warning: {warning['message']}", file=sys.stderr)
     print(f"Report: {markdown} and {data}")
     print("It names the models. Don't show it to anyone who is still marking.")
+    left_open = [row for row in report["people_results"] if row["left_open"]]
+    if left_open and (key["judge"] is not None or len(report["models"]) > 1):
+        harm = "can keep a verdict from being settled" if key["judge"] is None else "makes the corrected rates less exact"
+        print(
+            f"People left an answer open or unsure on {len(left_open)} task(s), and that {harm}. "
+            + settle_sentence(
+                sorted(number for row in left_open for number in row["answers"]),
+                sum(1 for row in report["reviewers"].values() if row["answers_started"]),
+                folder=_shell(args.folder),
+            )
+            + "\nDo that before you look at the report or the verdict."
+        )
     if key["judge"] is None and len(report["models"]) > 1 and any(row["people"] for row in report["people_results"]):
         runs = [model["arm_id"] for model in report["models"]]
         split = [row for row in report["people_results"] if row["reason"] == "split"]
         if split:
             print(
-                f"People were split evenly on {len(split)} task(s), and a verdict leaves them out. "
+                f"People were split evenly on {len(split)} task(s), so those can't show which model is better. "
                 + settle_sentence(
                     sorted(number for row in split for number in row["answers"]),
-                    sum(1 for row in report["reviewers"].values() if row["answers_marked"]),
+                    sum(1 for row in report["reviewers"].values() if row["answers_started"]),
                     folder=_shell(args.folder),
                 )
                 + "\nDo that before you look at the report or the verdict."

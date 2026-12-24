@@ -33,7 +33,7 @@ Each finding has a stable check ID, a severity (`error`, `warning` or `info`), a
 | DQ009d | warning | Category differs from the directory name. |
 | DQ010 | info | Reviewed record: an accepted answer variant cannot be represented by keyword lists. |
 | DQ011 | warning | Reviewed record: an ambiguous item with more than one valid answer. |
-| DQ012 | error | Malformed structure: invalid JSON, a line that is not an object, a missing ID or category, metadata that is not an object, keywords that are not a list of strings, a file that is not UTF-8, or a file that is too large. |
+| DQ012 | error | Malformed structure: invalid JSON, a line that is not an object, a missing ID or category, metadata that is not an object, an invalid `metadata.checklist`, keywords that are not a list of strings, a file that is not UTF-8, or a file that is too large. |
 | DQ013 | warning below 10 records, info below 30 | Too few records for statistical conclusions. |
 | DQ014 | info | The near-duplicate check was skipped: more than 5,000 records, or prompts longer than 20,000 characters. A skip is always reported, never silent. |
 
@@ -50,6 +50,19 @@ This is **not semantic duplicate detection**, and a high score is not proof of d
 - Notes are keyed by record ID and the SHA-256 of the record's full content, so they never apply to edited content or to a same-ID record elsewhere.
 - A note can only attach a classification to a DQ007 finding, or add a DQ010 or DQ011 finding.
 - Notes never suppress or alter heuristic findings; a test checks this.
+
+### Checklists
+
+*New in v0.6.0.* `validate-dataset` refuses a broken [checklist](checklists.md). These two checks point out
+one that loads but is probably a mistake:
+
+| Check | Severity | Rule |
+| --- | --- | --- |
+| DQ016 | warning | Two or more points of one checklist have the same text, after the normalisation of DQ002. The same thing then counts more than once. If one of them is an `avoid` point and another isn't, no answer can keep both. |
+| DQ017 | info | A checklist has only one point, so it can't show partial marks. |
+
+Tasks that have the same checklist get one finding together, for example when they share
+`ALL.checklist.md` in a [task folder](task_folders.md). It lists all their record IDs.
 
 ### Semantic near-duplicates (v0.5.0)
 

@@ -25,7 +25,6 @@ import json
 import random
 import re
 import secrets
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -41,6 +40,8 @@ from openbench.checklist import (
     score_checklist,
 )
 from openbench.exceptions import ConfigurationError, DatasetValidationError
+from openbench.filewrite import is_link, write_bytes
+from openbench.jsonread import MAX_IMPORT_BYTES, read_json
 from openbench.judge_check import (
     SIMPLE_RANDOM_TASKS,
     PointMark,
@@ -51,13 +52,14 @@ from openbench.judge_check import (
 from openbench.paired import ComparisonArm
 from openbench.preferences import (
     ANNOTATOR_ID_RE,
-    MAX_IMPORT_BYTES,
     PreferenceSource,
     PreferenceTaskBuilder,
     _seed_int,
 )
 from openbench.reporting import escape_markdown_cell
 from openbench.security import validate_safe_output_path
+from openbench.terminal import without_controls as _visible
+from openbench.verdict import _never_answered, no_answer_text
 
 SCHEMA_VERSION = "0.6.0"
 TASK_KIND = "checklist_review_task"
@@ -97,7 +99,16 @@ def _json_line(payload: Mapping[str, Any]) -> str:
 
 def _write(path: Path, text: str) -> None:
     # Bytes, so that Windows keeps "\n" and the stored SHA-256 matches everywhere.
-    path.write_bytes(text.encode("utf-8"))
+    write_bytes(path, text.encode("utf-8"))
+
+
+def _refuse_links(paths: Iterable[Path]) -> None:
+    """People send each other review folders, and a link in one can lead anywhere."""
+    for path in paths:
+        if is_link(path):
+            raise ConfigurationError(
+                f"{path} is a link to another place, so nothing is written there. Remove the link, or choose another folder."
+            )
 
 
 def _read(path: Path) -> str:
@@ -109,6 +120,10 @@ def _read(path: Path) -> str:
         return path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ConfigurationError(f"{path} is not UTF-8 text. Save it again as UTF-8.") from exc
+
+
+#: What people found of a model's answer to a task that they left open for at least one model.
+SOLVED, NOT_SOLVED, OPEN = "solved", "not_solved", "open"
 
 
 def solved_in_most(results: Iterable[bool | None]) -> bool | None:
@@ -125,9 +140,13 @@ def solved_in_most(results: Iterable[bool | None]) -> bool | None:
 # ---------------------------------------------------------------------------
 
 
+#: Some models answered the task and others have no answer, for example after a failed request.
+NO_ANSWER = "no_answer_from_every_model"
 #: Why a task can't be drawn, in words.
 LEFT_OUT_REASONS = {
-    "no_answer_from_every_model": "not answered by every model",
+    NO_ANSWER: "not answered by every model",
+    "no_answer_from_any_model": "not answered by any model",
+    "not_in_every_run": "not in every run",
     "prompt_differs": "asked with different prompts",
     "no_checklist": "no checklist found",
     "checklist_differs": "different checklists",
@@ -214,11 +233,6 @@ def blank_row(task: Mapping[str, Any], reviewer_id: str) -> dict[str, Any]:
         "points": {point["id"]: "" for point in task["points"]},
         "note": "",
     }
-
-
-def _visible(text: str) -> str:
-    """Replace control characters, so that an answer can't rewrite the screen it is read on."""
-    return "".join("\ufffd" if unicodedata.category(c) == "Cc" and c not in "\t\n" else c for c in text)
 
 
 def _quoted(text: str) -> str:
@@ -315,24 +329,25 @@ class _Checklists:
             self._loaded[path] = records
         return self._loaded[path]
 
-    def find(self, arm: ComparisonArm, answers: Sequence[_Answer]) -> tuple[ChecklistPoint, ...]:
+    def find(
+        self, arm: ComparisonArm, record_id: str, prompt: str, answers: Sequence[_Answer]
+    ) -> tuple[ChecklistPoint, ...]:
         from openbench.lineage import canonical_record_sha256
 
         run = arm.run_records[0] if arm.run_records else {}
         path = self.override or run.get("dataset_path")
-        first = answers[0]
-        record = self._records(str(path)).get(first.record_id) if path else None
+        record = self._records(str(path)).get(record_id) if path else None
         if record is not None:
             stored = ((run.get("lineage") or {}).get("record_content_sha256") or {}).get(record.id)
             same = stored is None or stored == canonical_record_sha256(record.to_dict())
-            if not same or record.prompt != first.prompt:
+            if not same or record.prompt != prompt:
                 self.changed.add(record.id)
             elif record.checklist:
                 return tuple(record.checklist)
         saved = None
         for evaluation in arm.evaluations:
             for item in evaluation.individual_results:
-                if item.id == first.record_id and item.metadata.get("checklist"):
+                if item.id == record_id and item.metadata.get("checklist"):
                     saved = item.metadata["checklist"]
                     break
         judged = next((answer.judge_points for answer in answers if answer.judge_points), None)
@@ -382,6 +397,10 @@ def build_review(
     Without ``tasks``, :func:`openbench.judge_check.recommended_marked_tasks` gives the number,
     from how many can be drawn. Without a ``seed`` a secret one is drawn. It is stored in the key only. With it, someone who
     marks could work out which answers stood next to each other before the shuffle.
+
+    A task for which some model has no answer can't be marked. The key says under ``left_out`` which
+    models lack how many answers. If only a part of the tasks is drawn, the same share of these tasks
+    goes with it, rounded up, so that a verdict can count them as open.
     """
     if seed is None:
         seed = secrets.randbits(64)  # too many to try one by one
@@ -405,20 +424,33 @@ def build_review(
     finder = _Checklists(dataset_path)
     checklists: dict[str, tuple[ChecklistPoint, ...]] = {}
     left_out: Counter[str] = Counter()
-    seen_ids = {item.id for arm in arms for ev in arm.evaluations for item in ev.individual_results}
-    for record_id in sorted(seen_ids):
-        reason, points = _eligible(record_id, arms, by_arm, finder)
+    prompts = {arm.arm_id: {item.id: item.prompt for ev in arm.evaluations for item in ev.individual_results} for arm in arms}
+    never_answered = _never_answered(arms)
+    unanswered: dict[str, list[str]] = {}
+    for record_id in sorted(set().union(*prompts.values())):
+        if record_id in never_answered:
+            left_out["no_answer_from_any_model"] += 1
+            continue
+        reason, points = _eligible(record_id, arms, by_arm, prompts, finder)
+        if reason == NO_ANSWER:
+            unanswered[record_id] = [arm_id for arm_id in arm_ids if record_id not in by_arm[arm_id]]
         if reason:
             left_out[reason] += 1
         else:
             checklists[record_id] = points
     if not checklists:
-        raise ConfigurationError(_nothing_to_mark(left_out, finder))
+        message = _nothing_to_mark(left_out, finder)
+        if unanswered:
+            named = _labels({"models": [{"arm_id": arm.arm_id, **arm.model_identity} for arm in arms]})
+            message += f" {no_answer_text(_count_by_model(unanswered, named), sum(left_out.values()))}."
+        raise ConfigurationError(message)
 
     available = sorted(checklists)
     if tasks is None:
         tasks = recommended_marked_tasks(len(available))
     picked = random.Random(_seed_int(f"{seed}|review_tasks")).sample(available, min(tasks, len(available)))
+    share = -(-len(unanswered) * len(picked) // len(available))
+    unanswered_drawn = random.Random(_seed_int(f"{seed}|review_unanswered")).sample(sorted(unanswered), share)
     answers: list[_Answer] = []
     not_shown: list[dict[str, Any]] = []
     for record_id in sorted(picked):
@@ -481,12 +513,28 @@ def build_review(
             for arm in arms
         ],
         "judge": _judge_block(arms, by_arm, checklists, pass_mark),
-        "left_out": dict(sorted(left_out.items())),
+        "left_out": {
+            reason: count if reason != NO_ANSWER else {
+                "tasks": count,
+                "by_model": _count_by_model(unanswered, {arm_id: arm_id for arm_id in arm_ids}),
+                "drawn": [
+                    {"record_id": record_id, "no_answer_from": unanswered[record_id]}
+                    for record_id in sorted(unanswered_drawn)
+                ],
+            }
+            for reason, count in sorted(left_out.items())
+        },
         "not_shown": not_shown,
         "leak_warnings": _leak_check(review.tasks, arms),
         "tasks": key_tasks,
     }
     return review
+
+
+def _count_by_model(unanswered: Mapping[str, Sequence[str]], names: Mapping[str, str]) -> dict[str, int]:
+    """How many tasks each model has no answer to, by its name in ``names``. Models with none aren't there."""
+    counts = Counter(arm_id for missing in unanswered.values() for arm_id in missing)
+    return {names[arm_id]: counts[arm_id] for arm_id in names if counts[arm_id]}
 
 
 def _identity(answer: _Answer) -> dict[str, Any]:
@@ -502,15 +550,20 @@ def _eligible(
     record_id: str,
     arms: Sequence[ComparisonArm],
     by_arm: Mapping[str, Mapping[str, list[_Answer]]],
+    prompts: Mapping[str, Mapping[str, str]],
     finder: _Checklists,
 ) -> tuple[str | None, tuple[ChecklistPoint, ...]]:
-    """Return why a task can't be drawn (or None) and its checklist."""
+    """Return why a task can't be drawn (or None) and its checklist.
+
+    ``NO_ANSWER`` is for a task that could have been marked if every model had answered it.
+    """
+    if not all(record_id in prompts[arm.arm_id] for arm in arms):
+        return "not_in_every_run", ()
     answers = [by_arm[arm.arm_id].get(record_id, []) for arm in arms]
-    if not all(answers):
-        return "no_answer_from_every_model", ()
-    if len({answer.prompt for group in answers for answer in group}) > 1:
+    asked = [group[0].prompt if group else prompts[arm.arm_id][record_id] for arm, group in zip(arms, answers, strict=True)]
+    if len({*asked, *(answer.prompt for group in answers for answer in group)}) > 1:
         return "prompt_differs", ()
-    found = [finder.find(arm, group) for arm, group in zip(arms, answers, strict=True)]
+    found = [finder.find(arm, record_id, asked[0], group) for arm, group in zip(arms, answers, strict=True)]
     if not all(found):
         return "no_checklist", ()
     views = {tuple(_point_view(point.to_dict()) for point in points) for points in found}
@@ -522,19 +575,19 @@ def _eligible(
     }
     if len(views | judged) > 1:
         return "checklist_differs", ()
-    return None, found[0]
+    return None if all(answers) else NO_ANSWER, found[0]
 
 
 def _nothing_to_mark(left_out: Counter[str], finder: _Checklists) -> str:
     counts = ", ".join(f"{LEFT_OUT_REASONS[name]}: {count}" for name, count in sorted(left_out.items()))
     message = f"No task can be marked ({counts or 'the runs hold no tasks'})."
     if left_out["no_checklist"]:
-        message += " The checklists are read from the dataset of the run."
+        message += " The checklists are read from the tasks of the run."
         if finder.unread:
-            message += f" It couldn't be read: {'; '.join(finder.unread.values())}."
+            message += f" They couldn't be read: {'; '.join(finder.unread.values())}."
         if finder.changed:
             message += f" {len(finder.changed)} task(s) have changed there since the run."
-        message += " Name the dataset as it was with --dataset."
+        message += " Name the tasks as they were with --dataset."
     return message
 
 
@@ -640,7 +693,7 @@ def _has_marks(path: Path) -> bool:
     try:
         for line in _read(path).split("\n"):
             if line.strip():
-                row = json.loads(line)
+                row = read_json(line)
                 if any(row["points"].values()) or row.get("note"):
                     return True
     except (ConfigurationError, ValueError, KeyError, TypeError, AttributeError):
@@ -668,6 +721,7 @@ def write_review(
     key_file = validate_safe_output_path(key_path) if key_path else folder / KEY_FILE
     sheets = {folder / _marks_name(name): review.sheet(name, (marks or {}).get(name)) for name in names}
     files = {folder / TASKS_FILE: review.tasks_jsonl(), folder / READING_FILE: review.reading_text(), **sheets}
+    _refuse_links((folder, *files, key_file))
     if key_file.resolve() in {path.resolve() for path in files}:
         raise ConfigurationError(f"The key needs a file of its own, not {key_file}")
 
@@ -719,7 +773,7 @@ def load_tasks(path: str | Path) -> list[dict[str, Any]]:
         if not line.strip():
             continue
         try:
-            row = json.loads(line)
+            row = read_json(line)
             if row["kind"] != TASK_KIND or row["schema_version"] != SCHEMA_VERSION:
                 raise ValueError("not a checklist review task")
             tid, ids = row["task_id"], [point["id"] for point in row["points"]]
@@ -749,7 +803,7 @@ def load_key(path: str | Path) -> dict[str, Any]:
     """Read ``tasks.key.json`` and check the parts that a report relies on."""
     target = Path(path)
     try:
-        key = json.loads(_read(target))
+        key = read_json(_read(target))
     except json.JSONDecodeError as exc:
         raise ConfigurationError(f"{target}, line {exc.lineno}: not valid JSON ({exc.msg})") from exc
     if not isinstance(key, dict) or key.get("kind") != KEY_KIND:
@@ -813,13 +867,15 @@ class MarksReport:
         return not self.errors
 
     def reviewers(self) -> dict[str, dict[str, int]]:
-        """Return how far each person got."""
+        """Return how far each person got. An answer is marked once every point of it has a mark."""
         out: dict[str, dict[str, int]] = {}
         for mark in self.marks:
             row = out.setdefault(
-                mark.reviewer_id, {"answers_marked": 0, "yes": 0, "no": 0, "unsure": 0, "points_left_empty": 0}
+                mark.reviewer_id,
+                {"answers_started": 0, "answers_marked": 0, "yes": 0, "no": 0, "unsure": 0, "points_left_empty": 0},
             )
-            row["answers_marked"] += 1
+            row["answers_started"] += 1
+            row["answers_marked"] += not mark.unmarked
             row["points_left_empty"] += len(mark.unmarked)
             for value in mark.points.values():
                 row["unsure" if value is None else "yes" if value else "no"] += 1
@@ -1066,6 +1122,13 @@ def _people_results(
     * ``undecided``: somebody did, but left a point that matters open or marked it "unsure";
     * ``split``: exactly half of its people found a model's answer solved.
 
+    ``left_open`` says whose answer kept a task without a result, as ``{arm_id: "solved" | "not_solved"
+    | "open"}``. An answer is open if somebody left a point that matters open or "unsure", or if
+    nobody marked it although later answers in the file have marks. If all answers have marks, but nobody
+    marked them all, an answer that somebody passed over is open too. It is ``None`` for every other
+    task. That includes the end of the file that nobody has got to yet: the file is in random order, so
+    which tasks are there says nothing about a model.
+
     ``answers`` are the numbers of the task's answers in the review file. ``failed_points`` are the
     points that made a model fail in the eyes of at least half of these people. ``points`` are all
     points of the first answer, each kept if more than half of the people who marked it say so.
@@ -1121,6 +1184,38 @@ def _people_results(
             for position, point in enumerate(by_person[0]["points"] if by_person else [])
         ]
 
+    position = {entry["task_id"]: number for number, entry in enumerate(key["tasks"])}
+    last_marked = max((position[task_id] for task_id, _ in scored), default=-1)
+    span = {
+        r: (min(seen), max(seen)) for r in reviewers if (seen := [position[task_id] for task_id, who in scored if who == r])
+    }
+
+    def left_open(record_id: str, rows: Mapping[str, Mapping[str, bool | None]]) -> dict[str, str] | None:
+        found = {}
+        for arm in arms:
+            answers = [entry["task_id"] for entry in shown.get((record_id, arm), [])]
+            if any(position[answer] > last_marked for answer in answers):
+                return None
+            marked = [[scored[answer, r] for r in reviewers if (answer, r) in scored] for answer in answers]
+            results = [row[arm] for row in rows.values() if row[arm] is not None]
+            if any(not by_person or any(one["solved"] is None for one in by_person) for by_person in marked):
+                found[arm] = OPEN
+            elif 2 * sum(map(bool, results)) == len(results):  # nobody or as many for as against
+                found[arm] = ""
+            else:
+                found[arm] = SOLVED if 2 * sum(map(bool, results)) > len(results) else NOT_SOLVED
+        if OPEN not in found.values():
+            # Every answer has marks, but from different people. If one of them passed over an answer in
+            # the part of the file they worked on, it stays open: another person's marks for that answer
+            # alone don't settle the task. If they shared the file, which tasks are left says nothing.
+            for arm in arms:
+                for answer in (entry["task_id"] for entry in shown.get((record_id, arm), [])):
+                    if any(low < position[answer] < high and (answer, r) not in scored for r, (low, high) in span.items()):
+                        found[arm] = OPEN
+        if OPEN not in found.values():
+            return None
+        return {arm: state or OPEN for arm, state in found.items()}
+
     out = []
     for record_id in key["sampling"]["record_ids"]:
         rows = {reviewer: {arm: result(reviewer, record_id, arm) for arm in arms} for reviewer in reviewers}
@@ -1138,6 +1233,7 @@ def _people_results(
             "people": len(people),
             "reason": reason,
             "solved": solved if people else None,
+            "left_open": None if people else left_open(record_id, rows),
             "failed_points": {
                 arm: failed_points(people, record_id, arm) for arm in arms if 2 * solved[arm] <= len(people)
             } if people else {},
@@ -1154,6 +1250,18 @@ def _people_solved(
         arm: {row["record_id"]: row["solved"][arm] / row["people"] if row["people"] else None for row in results}
         for arm in arm_ids
     }
+
+
+def _with_open_answers(
+    results: Sequence[Mapping[str, Any]], arm_ids: Sequence[str]
+) -> dict[str, dict[str, float | None]]:
+    """:func:`_people_solved`, and what is known beside an answer that people left open."""
+    known = {SOLVED: 1.0, NOT_SOLVED: 0.0, OPEN: None}
+    people = _people_solved(results, arm_ids)
+    for row in results:
+        for arm, state in (row["left_open"] or {}).items():
+            people[arm][row["record_id"]] = known[state]
+    return people
 
 
 def _differences(
@@ -1249,7 +1357,8 @@ def build_report(
     judge = key["judge"]
     pass_mark = judge["pass_mark"] if judge else DEFAULT_PASS_MARK
     people_results = _people_results(key, marks, reviewers, pass_mark)
-    people = _people_solved(people_results, [model["arm_id"] for model in key["models"]])
+    arm_ids = [model["arm_id"] for model in key["models"]]
+    people = _people_solved(people_results, arm_ids)
     corrected = None
     try:
         agreement = _named(judge_check(rows, **settings), labels)
@@ -1261,7 +1370,12 @@ def build_report(
                 for arm, by_record in judge["solved"].items()
             }
             corrected = _named(
-                corrected_rates(solved, people, sampling=key["sampling"]["method"], **settings), labels
+                corrected_rates(
+                    solved, _with_open_answers(people_results, arm_ids), sampling=key["sampling"]["method"],
+                    not_asked={row["record_id"] for row in people_results if not row["people"] and not row["left_open"]},
+                    **settings,
+                ),
+                labels,
             )
     except (ValueError, TypeError) as exc:
         raise ConfigurationError(str(exc)) from exc
@@ -1470,7 +1584,7 @@ def _is_own_report(path: Path) -> bool:
         text = _read(path)
         if path.suffix == ".md":
             return text.startswith(tuple(f"{title}\n" for title in _TITLES))
-        return json.loads(text)["analysis"] == "checklist_review"
+        return read_json(text)["analysis"] == "checklist_review"
     except (ConfigurationError, OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -1482,6 +1596,7 @@ def write_report(report: Mapping[str, Any], output_dir: str | Path, *, overwrite
     """
     folder = validate_safe_output_path(output_dir)
     markdown, data = (folder / name for name in REPORT_FILES)
+    _refuse_links((folder, markdown, data))
     foreign = [str(path) for path in (markdown, data) if path.exists() and not _is_own_report(path)]
     if foreign and not overwrite:
         raise ConfigurationError(

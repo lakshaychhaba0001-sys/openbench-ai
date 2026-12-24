@@ -54,7 +54,7 @@ def sent(monkeypatch) -> list[tuple[str, str | None]]:
         given = headers.get("Authorization") or headers.get("x-api-key") or headers.get("x-goog-api-key")
         log.append((urlparse(url).netloc, given.removeprefix("Bearer ") if given else None))
         prompt = json.dumps(payload)
-        reply = "1 | YES | yes" if "Points:" in prompt else "4"
+        reply = "1 | NO |" if "Points:" in prompt else "4"
         return {
             "choices": [{"message": {"content": reply}, "finish_reason": "stop"}],
             "content": [{"type": "text", "text": reply}],

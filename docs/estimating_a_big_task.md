@@ -35,6 +35,8 @@ print("\n".join(estimate["sentences"]))
 
 The prices are made up. If a kind has no tested part, the other kind's rate is used and the result carries a warning. A number that isn't known is `None`, never 0. Time is the sum over the parts, as if they were done one after another.
 
+**The share of the marks** is what an answer earned, divided by the marks of all points in its [checklist](checklists.md#how-marks-become-a-result). If a judge marked it, `openbench runs show RUN --item PART` says how many marks it got, such as 4 of 6. If you marked it by hand, add them up: an answer that missed only the 2-mark point of a checklist with 3, 2 and 1 marks earned 4 of 6, so its `marks_share` is 0.67. A point about something to avoid is earned when the answer doesn't do it.
+
 **Joining the parts isn't measured.** Turning ten sections into one report takes tokens and time too, and can change how good it is. No number here includes that, and every result says so.
 
 ---
@@ -55,11 +57,65 @@ What the 80% means:
 
 ---
 
+## Try it on your own job
+
+Save this as `big_job.py` and change the parts and their lengths in words. The job here is an invented staff
+handbook:
+
+```python
+from openbench.estimate import Measured, Part, choose_parts, predict_whole
+
+parts = [
+    Part("welcome", 400), Part("opening the shop", 900), Part("the till", 1200, "hard"),
+    Part("deliveries", 800), Part("returns", 1100, "hard"), Part("cleaning", 500),
+    Part("safety", 1000, "hard"), Part("closing the shop", 700), Part("who to call", 300),
+]
+choice = choose_parts(parts, share=0.2)
+print("Test these parts:", [part.id for part in choice.parts])
+print(f"That is {choice.share:.0%} of the job.")
+
+# Fill this in after the test, for one model: the seconds by your own watch, and its share of the marks.
+tested = [
+    # Measured("returns", input_tokens=None, output_tokens=None, seconds=95, marks_share=0.6),
+    # Measured("cleaning", input_tokens=None, output_tokens=None, seconds=40, marks_share=0.9),
+]
+if tested:
+    print("\n".join(predict_whole(parts, tested)["sentences"]))
+```
+
+```bash
+python big_job.py
+```
+
+```text
+Test these parts: ['returns', 'cleaning']
+That is 23% of the job.
+```
+
+Give those parts to the model and mark the answers. Then take the `#` away from the two lines, put in your
+numbers and run the file again. With the invented numbers above:
+
+```text
+Test these parts: ['returns', 'cleaning']
+That is 23% of the job.
+This is an experiment: nobody has shown yet that it works on real answers.
+2 of 9 parts were tested, 23% of the job by size.
+Cost: not known, because no prices were given.
+Time: about 573 seconds for the whole job. There is no tested range: that takes 10 finished jobs, and there are 0. The tested parts went from 0.08 seconds to 0.0864 seconds per unit of size (not a tested range).
+Marks: about 76% of them for the whole job. There is no tested range: that takes 10 finished jobs, and there are 0. The tested parts went from 60% to 90% (not a tested range).
+Joining the parts into one finished job isn't measured, so its cost, its time and its effect on the marks are not in these numbers.
+```
+
+Do this once for each model. If you pasted the answers in from a chat, you don't know how much text you were
+charged for, so the tokens are `None` and the cost stays unknown.
+
+---
+
 ## The test it must pass
 
 The limits below were fixed on 23 December 2026, before any real run. They are not options, and they don't change after the results are seen.
 
-**Material.** 12 jobs, each a report of 10 sections, done in full by 2 models. That gives 24 full results. For each result, 2 of the 10 sections count as tested, one typical and one hard. `choose_parts` picks them with a share so small that only the first part of each kind is taken. For each result, the range is built from the other 11 jobs of the same model.
+**Material.** 12 jobs, each a report of 10 sections, done in full by 2 models. That gives 24 full results. For each result, 2 of the 10 sections count as tested, one typical and one hard. `choose_parts` picks them with a share so small that only the first part of each kind is taken. For each result, the range is built from the other 11 jobs of the same model. `scripts/estimate_trial.py` runs this test, on the reports in [`examples/estimate_trial`](https://github.com/lakshaychhaba0001-sys/openbench-ai/tree/main/examples/estimate_trial).
 
 | Line | Pass |
 | --- | --- |

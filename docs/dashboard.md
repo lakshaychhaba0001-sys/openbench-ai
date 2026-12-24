@@ -163,6 +163,9 @@ The **Tokens** column shows the run total, with `(est.)` for locally estimated o
 counts. A dash means usage or cost data is unavailable, for example when pricing or
 `performance.json` is missing.
 
+A run's page also shows the median and 95th-percentile request latency in ms next to the
+estimated cost, or `unavailable` when the run has no usable latency data.
+
 ### See how a score moved
 
 Open **Filters** and choose one model and one dataset. When at least two completed runs match, a

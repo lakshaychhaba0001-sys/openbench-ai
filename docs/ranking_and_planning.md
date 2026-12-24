@@ -26,7 +26,7 @@ Output, one row per model:
 | Rank | Rank of the observed mean (1 = best). Equal means share the average rank. |
 | [Rank interval](glossary.md#rank-interval) | The ranks the data support. `1-1` means clearly first; `1-3` means it could be anywhere from first to third. All intervals hold together with about 95% confidence. |
 | Mean, 95% CI | The model's score with a percentile bootstrap [confidence interval](glossary.md#confidence-interval) over items. |
-| Tied with top | Not significantly different from the best observed model. |
+| Not told apart from the top | `yes`: not significantly different from the best observed model. That doesn't show that the two are equally good. `top` is that model itself. JSON and CSV keep the names they have had since v0.5.0, `tied_with_top` and `Tied with top`. |
 | p(best), bootstrap | Share of resampled item sets in which the model scored highest. It describes how stable the top spot is, not the probability that the model is truly best. |
 
 The report also lists every pairwise test with its [Holm-adjusted](glossary.md#holm-correction) p-value.
@@ -65,7 +65,8 @@ Rules that also apply to `analyze`:
 - Items are aligned by record ID; only items scored by every model are used.
 - Inputs that fail hard compatibility checks (different record content, metric version or
   normalization) are refused. `--exploratory` ranks them anyway, labelled [descriptive only](glossary.md#descriptive-only).
-- With few items, intervals are wide and several models are "tied with top". That means the data cannot tell them apart, not that they are equal.
+- With few items, intervals are wide and several models can't be told apart from the top. To show that two models are equally good, use `openbench verdict` with a gap, or `analyze --equivalence-margin`.
+- If one model lacks results, the item is left out for all of them. When the missing ones could change which of two models is ahead, a [warning](model_comparison.md#when-missing-results-could-change-the-result) names the pair (v0.6.0).
 
 ## `openbench plan`
 

@@ -242,7 +242,7 @@ def test_exact_match_stops_before_the_first_request_and_leaves_nothing_behind(tm
             with pytest.raises(ConfigurationError) as error:
                 ExperimentManager(root).execute_repeated(dataset, provider, repetitions, evaluation_config=config)
             assert str(error.value) == (
-                "Metric 'exact_match' needs an expected answer, but 2 of 2 task(s) have none (for example "
+                "Metric 'exact_match' needs a sample answer (expected_answer), but 2 of 2 task(s) have none (for example "
                 "'support_001'). For tasks with a checklist, use --metrics checklist_solved checklist."
             )
             assert provider.call_counts == {}
@@ -268,7 +268,7 @@ def test_a_metric_with_its_own_field_accepts_the_task_and_counts_only_the_others
     create_metric(metric).check_records(_load(tmp_path, own, _plain("m1")).records)
     with pytest.raises(ConfigurationError, match=r"but 1 of 3 task\(s\) have none \(for example 'support_001'\)"):
         create_metric(metric).check_records(_load(tmp_path, own, TASK, _plain("m1")).records)
-    with pytest.raises(ConfigurationError, match="'accuracy' needs an expected answer"):
+    with pytest.raises(ConfigurationError, match="'accuracy' needs a sample answer"):
         create_metric("accuracy").check_records(_load(tmp_path, own).records)
 
 
@@ -301,7 +301,7 @@ def test_an_empty_reply_never_matches_the_missing_answer(tmp_path, metric, field
 def test_fields_that_do_not_say_what_is_right_are_no_reference(tmp_path, field) -> None:
     records = _load(tmp_path, _task(metadata={"checklist": CHECKLIST, **field})).records
     for name in ("precision", "recall", "f1"):
-        with pytest.raises(ConfigurationError, match="needs an expected answer"):
+        with pytest.raises(ConfigurationError, match="needs a sample answer"):
             create_metric(name).check_records(records)
 
 
@@ -331,7 +331,7 @@ def test_evaluate_refuses_before_a_metric_prepares_anything(tmp_path) -> None:
 
 def test_an_old_plugin_metric_is_refused_here_and_unchanged_elsewhere(tmp_path) -> None:
     with_checklist = _load(tmp_path, TASK)
-    with pytest.raises(ConfigurationError, match="'test_old_plugin' needs an expected answer"):
+    with pytest.raises(ConfigurationError, match="'test_old_plugin' needs a sample answer"):
         Evaluator(metrics=[_Plugin()]).evaluate(with_checklist, _responses(with_checklist))
     ordinary = _load(tmp_path, _plain("m1"), _task(expected_answer="One good reply"))
     result = Evaluator(metrics=[_Plugin()]).evaluate(ordinary, _responses(ordinary))
@@ -450,7 +450,7 @@ def test_run_command_refuses_with_the_message_and_exit_code_1(tmp_path, capsys, 
     path = str(_write(tmp_path / "t.jsonl", TASK, _plain("m1")))
     assert main(["run", "--provider", "mock", "--model", "m", "--dataset", path,
                  "--experiments-dir", str(tmp_path / "runs")]) == 1
-    assert "'exact_match' needs an expected answer, but 1 of 2 task(s)" in capsys.readouterr().err
+    assert "'exact_match' needs a sample answer (expected_answer), but 1 of 2 task(s)" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
 
 

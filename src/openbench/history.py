@@ -9,6 +9,7 @@ from typing import Any
 
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import OpenBenchError
+from openbench.places import file_name, map_settings, shown_place
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,7 @@ class ResultHistoryStore:
             dataset_name=str(result.dataset_summary.get("name", "unknown")),
             dataset_version=str(result.dataset_summary.get("version", "0.1.0")),
             dataset_checksum=str(result.dataset_summary.get("checksum", "unknown")),
-            metric_configuration=dict(result.config),
+            metric_configuration=map_settings(result.config, file_name),
             openbench_version=result.project_version,
             result_summary={
                 k: round(v.score, 6) for k, v in result.aggregate_results.items()
@@ -80,7 +81,7 @@ class ResultHistoryStore:
             total_items=result.total_dataset_items,
             evaluated_items=result.evaluated_items_count,
             missing_responses_count=result.missing_responses_count,
-            report_path=str(report_path) if report_path else None,
+            report_path=shown_place(str(report_path)) if report_path else None,
         )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as fh:

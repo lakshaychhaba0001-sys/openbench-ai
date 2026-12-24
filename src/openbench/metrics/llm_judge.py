@@ -18,11 +18,16 @@ import string
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
+from openbench.interrupt import stop_requested
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
+
+if TYPE_CHECKING:
+    from openbench.performance import PricingConfig
+    from openbench.spend_guard import SpendGuard
 
 JUDGE_PROMPT_VERSION = "rubric-v1"
 
@@ -66,6 +71,68 @@ def parse_score(text: str, scale_min: int, scale_max: int) -> int | None:
         value = int(token)
         return value if scale_min <= value <= scale_max else None
     return None
+
+
+def first_error(outcome: Any) -> str:
+    """The first error of a judge's requests as a sentence, or nothing."""
+    return "".join(f". First error: {error}" for error in error_to_store(outcome).values())
+
+
+def error_to_store(outcome: Any) -> dict[str, str]:
+    """The first error of a judge's requests, for the details of its metric. Empty if none failed."""
+    errors = [str(log["error_message"]) for log in outcome.execution_logs if log.get("error_message")]
+    return {"judge_first_error": errors[0]} if errors else {}
+
+
+#: A judge isn't asked any more if none of its first replies, this many, can be used (v0.6.0).
+GIVE_UP_AFTER = 8
+
+
+def judge_problem(outcome: Any, calls: int, usable: int, unusable: str) -> str | None:
+    """Why the judge as a whole failed, as a sentence without its full stop. ``None`` if it didn't.
+
+    ``calls`` were planned and ``usable`` have a reply that can be read. ``unusable`` names the
+    other replies.
+    """
+    logs = outcome.execution_logs
+    if outcome.gave_up:
+        rest = calls - len(logs)
+        text = f"the judge wasn't asked any further, because {outcome.gave_up}"
+        return text + (f". {rest} of {calls} calls weren't made" if rest else "") + first_error(outcome)
+    if usable and key_refused(outcome):
+        return f"the judge stopped accepting the API key, so {calls - usable} of {calls} calls have no reply{first_error(outcome)}"
+    if usable or outcome.was_cancelled or not logs:
+        return None
+    if outcome.stopped_by_limit is not None:
+        return f"the judge failed on all {len(logs)} call(s) that were made before the cost limit{first_error(outcome)}"
+    return f"the judge failed on all {calls} call(s) (failed requests or {unusable}){first_error(outcome)}"
+
+
+def key_refused(outcome: Any) -> bool:
+    """Whether the judge's provider didn't accept the API key."""
+    return any(log.get("key_refused") for log in outcome.execution_logs)
+
+
+class JudgeCosts:
+    """What asking a judge uses, counted for the details of its metric (v0.6.0).
+
+    With a cost limit, ``guard`` is the run's own. Without one, it is a guard that only counts, so a
+    limit that is first given on resume knows what the judge used before. ``None`` without prices.
+    """
+
+    def __init__(self, run_guard: SpendGuard | None, pricing: PricingConfig | None) -> None:
+        from openbench.spend_guard import SpendGuard
+
+        covered = run_guard is not None and run_guard.covers(pricing)
+        self.guard = run_guard if covered else SpendGuard(None, pricing.currency) if pricing is not None else None
+        self._before = (self.guard.spent, self.guard.assumed) if self.guard is not None else (0.0, 0.0)
+
+    def details(self) -> dict[str, float]:
+        """``judge_used``, and the part of it that is counted at the most, for calls without token counts."""
+        if self.guard is None:
+            return {}
+        used, at_most = self.guard.spent - self._before[0], self.guard.assumed - self._before[1]
+        return {"judge_used": round(used, 9), "judge_used_at_most": round(at_most, 9)}
 
 
 class LLMJudgeMetric(BaseMetric):
@@ -159,6 +226,7 @@ class LLMJudgeMetric(BaseMetric):
             self.judge = judge
         else:
             self.judge = self._build_judge(provider, model, model_version, endpoint, api_key_env, max_tokens)
+            self.judge.endpoint_option = "--judge-endpoint"  # what a message tells people to use
 
         self._scores: dict[str, int | None] | None = None
         self._judge_stats: dict[str, Any] = {}
@@ -264,6 +332,11 @@ class LLMJudgeMetric(BaseMetric):
 
         self._scores = {}
         self._judge_stats = {}
+        earlier = self.earlier_marks
+        if earlier is not None:
+            stored = {record.id: earlier.details.get(record.id, {}).get("judge_score") for record, _ in items}
+            self._scores = dict(stored)
+            items = [item for item in items if item[0].id in earlier.open_ids and stored[item[0].id] is None]
         if not items:
             return
 
@@ -286,7 +359,8 @@ class LLMJudgeMetric(BaseMetric):
             est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
             amount = format_cost_amount(est["estimated_total_cost"])
             message += f"; estimated cost ceiling {amount} {est['currency']} (estimate, not an invoice)"
-        print(message, file=sys.stderr)
+        if not stop_requested():
+            print(message, file=sys.stderr)
 
         dataset = Dataset(
             name=f"openbench-llm-judge/{self.judge.model_name}",
@@ -300,9 +374,18 @@ class LLMJudgeMetric(BaseMetric):
             max_requests_per_minute=self.max_requests_per_minute,
             pricing=self.pricing,
         )
-        cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True)
-        guard = self.spend_guard if self.spend_guard is not None and self.spend_guard.covers(self.pricing) else None
-        outcome = ExecutionEngine(self.judge, config, cache, spend_guard=guard).execute_dataset(dataset)
+
+        def usable(record_id: str, reply: str) -> bool:
+            """Whether a reply can be read. Any other isn't kept, and is asked for again."""
+            return parse_score(reply, self.scale_min, self.scale_max) is not None
+
+        cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True, accept=usable)
+        marked_before = any(score is not None for score in self._scores.values())
+        costs = JudgeCosts(self.spend_guard, self.pricing)
+        outcome = ExecutionEngine(
+            self.judge, config, cache, spend_guard=costs.guard, is_usable=usable, give_up_after=GIVE_UP_AFTER,
+            known_usable=marked_before,
+        ).execute_dataset(dataset)
 
         raw = {item.id: item for item in outcome.response_set.responses}
         parsed = 0
@@ -317,18 +400,25 @@ class LLMJudgeMetric(BaseMetric):
             usage = item.token_usage if item is not None and item.token_usage else {}
             prompt_tokens_total += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens_total += int(usage.get("completion_tokens", 0) or 0)
-        # A run that its cost limit stopped keeps its answers. They can be judged after a resume.
-        if parsed == 0 and outcome.stopped_by_limit is None:
-            raise ConfigurationError(
-                f"llm_judge: the judge failed on all {planned} response(s) sent (failed requests or "
-                "replies that were not a single integer within the scale); no scores to report"
-            )
+        # A run that was stopped, by its cost limit or with Ctrl+C, keeps its answers. So does one that
+        # is stored in any case. They can be judged after a resume.
+        problem = judge_problem(outcome, planned, parsed, "replies that were not a single integer within the scale")
+        if problem and not parsed and outcome.stopped_by_limit is None and earlier is None and not self.keeps_answers:
+            raise ConfigurationError(f"llm_judge: {problem}. No scores to report")
+        if problem:
+            print(f"llm_judge: {problem}", file=sys.stderr)
+        if marked_before and not key_refused(outcome):
+            problem = None  # a few answers it can't mark don't make a judge that fails
         self._judge_stats = {
-            "judge_calls": planned,
+            # Only what was really asked: a judge that is stopped or given up isn't asked for the rest.
+            "judge_calls": len(outcome.execution_logs),
             "cached_judge_calls": sum(1 for log in outcome.execution_logs if log.get("event") == "cache_hit"),
             "judge_failed_items": planned - parsed,
             "judge_prompt_tokens": prompt_tokens_total,
             "judge_completion_tokens": completion_tokens_total,
+            **costs.details(),
+            **error_to_store(outcome),
+            **({"judge_problem": problem} if problem else {}),
         }
         if self.pricing is not None:
             self._judge_stats["judge_estimated_cost"] = self.pricing.estimate_cost(

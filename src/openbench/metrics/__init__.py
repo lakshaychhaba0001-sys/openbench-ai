@@ -65,6 +65,11 @@ METRIC_REGISTRY: dict[str, type[BaseMetric]] = {
 }
 
 
+def comma_message(name: str) -> str:
+    """What to say about names with a comma between them, as in ``--metrics exact_match,accuracy``."""
+    return f"No metric is called '{name}'. Write a space between two names, not a comma."
+
+
 def create_metric(
     name: str,
     normalization: NormalizationConfig | None = None,
@@ -78,6 +83,8 @@ def create_metric(
 
         load_plugins("metrics")
     if key not in METRIC_REGISTRY:
+        if "," in key:
+            raise MetricError(comma_message(name))
         available = sorted({m.name for m in METRIC_REGISTRY.values()})
         raise MetricError(
             f"Unknown metric '{name}'. Available metrics: {', '.join(available)}"

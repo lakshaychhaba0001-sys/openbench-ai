@@ -5,18 +5,22 @@ A local-first workflow for blinded pairwise judgements of two models' responses.
 ## 1. Create blind tasks
 
 ```bash
-openbench preferences create --runs run_<a> run_<b> --seed 7 \
+openbench preferences create --runs run_<a> run_<b> \
   --output tasks/ --key-output private/tasks.key.json [--rubric rubric.json] [--show-reference] [--csv]
 ```
 
 You can also use `--results a.json b.json` with evaluation files.
 
 - Eligible items are records with a valid response from both sources and an identical prompt, in sorted record-ID order. Excluded counts are recorded in the key.
-- Each task's display order (A/B or B/A) is random but **reproducible from `--seed`**.
+- Each task's display order (A/B or B/A) is random. Since v0.6.0 its seed is random too, and only the key holds it.
+  Before, the seed was 0 unless you named one, and anyone who knows the seed can work out the order. `--seed N` still
+  gives the same order every time. Name one only if nobody who annotates can see it.
 - **`tasks.jsonl` is the blind file** given to annotators. It holds the task ID, prompt, `response_1`, `response_2`, instructions, an optional rubric and, only with `--show-reference`, the reference answer. It contains no model name, version, provider, run ID, latency, token count, seed, record ID or display order. The task ID is a hash that does not reveal the order.
 - **`tasks.key.json` is the unblinded key**: model identities, record IDs, categories, difficulties and display orders. Keep it away from annotators; `--key-output` lets you store it elsewhere. It records the SHA-256 of `tasks.jsonl`.
 - A **leakage audit** warns, listing task IDs, if a model name, provider, run ID or non-trivial version appears in task text, for example a response saying "As model X...". Outputs are never edited.
-- Existing task files are never overwritten unless you pass `--overwrite`.
+- Existing task files are never overwritten unless you pass `--overwrite`. It keeps the seed of the key that it replaces,
+  so the same runs give the same tasks again. If someone has made choices with `preferences mark` and the tasks would
+  change, it refuses, because those choices would then point at the wrong model.
 
 Example `rubric.json`:
 
@@ -26,6 +30,49 @@ Example `rubric.json`:
 ```
 
 ## 2. Annotate
+
+### One pair at a time in the terminal (v0.6.0)
+
+Each person runs this, with a short name of their own:
+
+```bash
+openbench preferences mark tasks/ --annotator ana
+```
+
+It shows the task and the two answers, without the names of the models, and asks which one is better:
+
+```text
+========================================================================
+Pair 3 of 20
+========================================================================
+The task:
+  | I was charged twice for my order. When do I get the second payment back?
+
+Answer 1:
+  | We're sorry. You'll have it back in 5 to 7 working days.
+
+Answer 2:
+  | Refunds are handled by the payments team.
+------------------------------------------------------------------------
+Which answer is better?
+   1, 2, t for a tie or n for neither: 1
+Saved. 3 of 20 pairs have a choice.
+```
+
+- Type `1` or `2` for the better answer, `t` if they are equally good, and `n` if neither is good enough. `left` and
+  `right` work too.
+- **Every choice is saved at once.** Type `s` or press Ctrl+C to stop. The same command goes on where you stopped.
+- **`k` skips a pair.** The next time you run the command, it asks for it again.
+- **To correct a choice,** type `b` to go back one pair, or start the command with `--redo 7` to see pair 7 again. Enter
+  keeps a choice as it is.
+- `/note` and some text keeps the reason for a choice, as its `rationale`. `?` lists everything you can type.
+- Instructions and criteria from a rubric are shown at the start. The command doesn't ask for `rubric_scores`. You can
+  add them to the file by hand, and later choices keep them.
+
+The choices are in `annotations-ana.jsonl`, in the folder with the tasks. The command never reads the key, so you can
+send people a folder without it. At the end it prints the command for the result, or asks them to send you that file.
+
+### By hand, or with another tool
 
 Annotators write one record per judgement, as JSONL or CSV:
 

@@ -194,6 +194,11 @@ def test_a_judge_without_prices_leaves_the_dry_run_as_it_was(tmp_path, capsys, c
         "Estimated cost ceiling: 0.6 USD (prompt tokens estimated locally, judge calls not included; "
         "completions counted at max_tokens)",
         "Max cost check: 0.6 USD vs --max-cost 0.7 USD: within limit (would pass)",
+        "What is sent:",
+        f"  the tasks in {tmp_path / 'data.jsonl'}",
+        "Who gets your tasks:",
+        "  fake_model/m: the tasks, at a place its plugin decides",
+        "  fake_judge/judge-x (judge): the tasks and every answer, at a place its plugin decides",
         "No model requests were made. Cached answers are not looked up, so the real number can be lower.",
     ]
     assert "Note: --max-cost does not limit the judge of llm_judge (up to 4 call(s)" in captured.err
@@ -328,7 +333,8 @@ def test_a_run_with_prices_shows_the_dry_runs_ceiling_first_on_standard_error(tm
     line = next(row for row in capsys.readouterr().out.splitlines() if row.startswith("Estimated cost ceiling"))
     assert main(command) == 0
     captured = capsys.readouterr()
-    assert captured.err.splitlines() == [line]
+    first, *_, last = captured.err.splitlines()
+    assert first == line and last.startswith("This run cost about ")
     assert "Estimated" not in captured.out and captured.out.startswith("Run 'run_")
 
 
@@ -349,7 +355,7 @@ def test_the_ceiling_is_printed_before_the_first_request(tmp_path, calls, monkey
 
 def test_a_run_without_prices_prints_no_ceiling(tmp_path, capsys, calls) -> None:
     assert main(_run(tmp_path, PLAIN, "--metrics", "accuracy")) == 0
-    assert capsys.readouterr().err == ""
+    assert "cost" not in capsys.readouterr().err
 
 
 # -- naming a judge without a profile ---------------------------------------------------------
@@ -453,7 +459,7 @@ def test_a_dry_run_is_refused_where_the_run_would_be(tmp_path, capsys, calls) ->
         codes, errors = [], []
         for dry in ((), ("--dry-run",)):
             codes.append(main(_run(tmp_path, mixed, *extra, *dry)))
-            errors.append(capsys.readouterr().err)
+            errors.append(capsys.readouterr().err.splitlines()[-1])
         assert codes == [1, 1] and errors[0] == errors[1] and "1 of 2 task(s) have none" in errors[0]
     # With the limit only the first task counts, and that one has a checklist.
     assert main(_run(tmp_path, mixed, *extra, "--limit", "1", "--dry-run")) == 0
@@ -462,6 +468,8 @@ def test_a_dry_run_is_refused_where_the_run_would_be(tmp_path, capsys, calls) ->
 @pytest.mark.parametrize(("flags", "message"), [
     (("--judge-model", "j"), "need a metric that uses a judge model"),
     (("--pass-mark", "0.5"), "need a metric that uses a judge model"),
+    (("--metrics", "checklist_solved,checklist", "--judge-model", "j"),
+     "No metric is called 'checklist_solved,checklist'. Write a space between two names, not a comma."),
     (("--metrics", "llm_judge", "--judge-model", "=j"), "NAME or PROVIDER=NAME"),
     (("--metrics", "llm_judge", "--judge-model", "fake_judge="), "NAME or PROVIDER=NAME"),
     (("--metrics", "llm_judge", "--judge-model", "j", "--pass-mark", "0.5"), "pass_threshold"),

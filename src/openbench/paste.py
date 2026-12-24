@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
 from itertools import count
@@ -23,7 +22,12 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.evaluator import ModelResponseSet, ResponseItem, ResponseLoader
 from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.filewrite import write_text
+from openbench.jsonread import MAX_IMPORT_BYTES, TOO_LARGE, read_json
 from openbench.security import validate_safe_output_path
+from openbench.shell import command_line
+from openbench.terminal import on_one_line
+from openbench.terminal import without_controls as _visible
 
 if TYPE_CHECKING:
     from openbench.dataset import Dataset, DatasetRecord
@@ -43,11 +47,6 @@ def _digest(text: str) -> str:
 
 def _plain(text: str) -> str:
     return " ".join(text.split())
-
-
-def _visible(text: str) -> str:
-    """Replace control characters, so that a task can't rewrite the screen it is shown on."""
-    return "".join("\ufffd" if unicodedata.category(c) == "Cc" and c not in "\t\n" else c for c in text)
 
 
 def _short(text: str, limit: int = 50) -> str:
@@ -98,9 +97,11 @@ class AnswerFile:
     def load(cls, path: str | Path) -> AnswerFile:
         """Read an answer file. Raises for a file that ``openbench paste`` didn't write."""
         target = Path(path)
+        if target.is_file() and target.stat().st_size > MAX_IMPORT_BYTES:
+            raise ConfigurationError(f"{target} {TOO_LARGE}, too much for a file of pasted answers")
         answers = ResponseLoader.load_file(target)
         text = target.read_text(encoding="utf-8")
-        payload = json.loads(text)
+        payload = read_json(text)
         extra: Any = payload.get("paste") if isinstance(payload, dict) else None
         try:
             if extra["schema_version"] != SCHEMA_VERSION:
@@ -148,9 +149,7 @@ class AnswerFile:
         }
         text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, self.path)
+        write_text(self.path, text)
         self._on_disk = text
 
     def fit(self, records: Sequence[DatasetRecord], place: str) -> str:
@@ -294,7 +293,7 @@ def files_beside(
 def _may_be_ours(path: Path) -> bool:
     """Whether a file that can't be read could be an answer file: it is no JSON, or it says so."""
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = read_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return True
     return isinstance(payload, dict) and "paste" in payload
@@ -357,7 +356,7 @@ class PasteSession:
             queue.popleft()
             if action != KEEP:
                 again = f"type {BACK} now, or " if queue else ""
-                self._write(f"Not right? You can {again}use --redo {record.id} later.")
+                self._write(f"Not right? You can {again}use {command_line(['--redo', record.id])} later.")
         return True
 
     def ask_note(self) -> None:
@@ -390,7 +389,7 @@ class PasteSession:
                 return SKIP, None
             answer = self._without_glued_end(answer)
             if answer is None or not all(self._yes(question) for question in self._doubts(record, answer)):
-                self._write(f"Not saved. Paste the answer to \"{record.id}\" again.")
+                self._write(f"Not saved. Paste the answer to \"{on_one_line(record.id)}\" again.")
                 continue
             return "", answer
 
@@ -398,7 +397,7 @@ class PasteSession:
         name = self.file.model_name
         self._write("")
         self._write(_RULE)
-        self._write(f"Task {index + 1} of {len(self.records)}: {record.id}    (answers of {_visible(name)})")
+        self._write(f"Task {index + 1} of {len(self.records)}: {on_one_line(record.id)}    (answers of {_visible(name)})")
         self._write(_RULE)
         self._write(_visible(record.prompt))
         self._write("-" * len(_RULE))
@@ -466,12 +465,12 @@ class PasteSession:
             return doubts
         mine = self._same_text(self.file, text, but_not=record.id)
         if mine is not None:
-            doubts.append(f"You already pasted this text for the task \"{mine}\". Keep it for \"{record.id}\" too?")
+            doubts.append(f"You already pasted this text for the task \"{on_one_line(mine)}\". Keep it for \"{on_one_line(record.id)}\" too?")
         for other in self.others:
             same = self._same_text(other, text)
             if same is not None:
                 doubts.append(
-                    f"This is the text you pasted as the answer of {_visible(other.model_name)} to \"{same}\". "
+                    f"This is the text you pasted as the answer of {_visible(other.model_name)} to \"{on_one_line(same)}\". "
                     f"Is it really from {_visible(self.file.model_name)}?"
                 )
         return doubts
@@ -494,7 +493,7 @@ class PasteSession:
                 return False
 
     def _confirm(self, record: DatasetRecord, answer: str | None, index: int) -> None:
-        place = f"\"{record.id}\" ({index + 1} of {len(self.records)})"
+        place = f"\"{on_one_line(record.id)}\" ({index + 1} of {len(self.records)})"
         if answer is None:
             self._write(f"Skipped {place}. It will count as having no answer.")
         else:

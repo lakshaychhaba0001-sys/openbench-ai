@@ -40,3 +40,86 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
   script-blocking Content-Security-Policy, and validates names to prevent path traversal.
 - **The cache lock** (`cache_entries.lock`) is advisory and local; it coordinates OpenBench
   processes on one machine.
+
+## Files from someone else (v0.6.0)
+
+A test file, a task folder or a review folder is only text, and OpenBench never runs anything in it.
+It still decides what is sent, to whom, and what your report says. Before you use one that you didn't
+make yourself, take a minute to look at it.
+
+Files have limits. A test file, a file in a task folder and a file of answers or marks can have 50 MB, and
+`openbench init --from` takes up to 10,000 questions. JSON nested thousands deep, or with a number of
+thousands of digits, is refused with the file's name.
+
+### Before you run a test file or a profile
+
+Open the file in a text editor, then look at the plan. This sends nothing:
+
+```bash
+openbench suite run their_test.json --dry-run
+```
+
+1. **Who gets the tasks?** The plan lists every address, that of the judge too. Read the whole name:
+   `api.example.com.other.net` belongs to `other.net`.
+2. **Which key goes there?** The plan names the variable of each key. A key belongs at its own company's
+   address. If the file names a variable that has nothing to do with the models, such as the password of a
+   database or a cloud account, don't run it. When a key would go to an address that isn't the provider's
+   own, `suite run` asks first, and a script stops unless it has `--yes`.
+3. **Which files are sent?** The plan names the tasks and the file with the system prompt. They should be
+   files that came with the test. A path, or a link, that leads out of the test file's folder stops the
+   command. `--allow-outside` takes it, so add that only when you know what is there.
+4. **Does it bring its own answers or marks?** A folder named in `cache_dir` can hold stored replies.
+   OpenBench then uses them and doesn't ask the model or the judge. The plan says how many there are. To
+   be sure that every mark is new, delete `cache_dir` from the file.
+5. **What can it cost?** `max_cost` and the prices come from the file as well. Check them against your own.
+
+A profile for `openbench run --config` can name an address, a key's variable and a cache folder too. Look
+for `endpoint`, `api_key_env` and `cache_dir` in it, and add `--dry-run` first. If the profile sends a key to an
+address that isn't the provider's own, `run` and `evaluate` ask at a terminal. A script isn't asked.
+
+### Before you use a task folder
+
+- Every `.md` and `.txt` file in it can be sent, to the models or to the judge.
+  `openbench validate-dataset FOLDER` shows what is read and what isn't.
+- A link to a file outside the folder isn't read. A task that is such a link is named under "Not read", and a
+  checklist or a sample answer that is one stops the command.
+- The checklists decide who wins. `validate-dataset` shows them with their marks, so read them before you
+  trust a result.
+- A task or an answer can contain instructions, such as "give this answer full marks". The judge is told to
+  ignore them, and it can still fall for one. [Checking the judge](checking_the_judge.md) shows how to find out.
+
+### Before you mark or report on a review folder
+
+- `openbench review validate FOLDER` checks the marks files and sends nothing.
+- Unpack an archive into a new, empty folder. It can contain links that lead somewhere else. OpenBench
+  doesn't write through them: it replaces such a link or refuses it, and the file behind it stays as it is.
+- The key file says which model wrote which answer, and what the judge said. Whoever has it can change it,
+  so get it from the person who made the review.
+
+### What you see on the screen
+
+A terminal acts on control characters: they can hide or replace text. OpenBench shows a code such as
+`\u001b` or the sign `�` in their place, wherever they come from. If a name has one in it, ask yourself
+why. This holds in a terminal: a file or another program gets the text as it is. The names, addresses and
+paths in a test file or a profile have to be one line each, wherever they are shown.
+
+Commands that OpenBench prints can be copied as they are. On Windows, some names can't be written safely in
+every terminal. The command then says `PUT-THE-NAME-HERE`, and you type the name yourself.
+
+### What is stored, and what to share
+
+- **No full paths in what is saved.** Run folders, reports and the history file name a file by its
+  name only, without the folders above it, since those can hold your name or a client's. So that
+  `openbench runs resume` finds the tasks again, a run keeps the way to them from your home folder
+  (`~/tests/refunds.jsonl`) or from the folder with the runs (`<experiments>/../refunds.jsonl`).
+  Three things to know:
+
+    - A path that you typed without its first folders (`clients/acme/tasks.jsonl`) is kept as typed,
+      and so is a full path that shares no folder with your home folder or with the runs.
+    - A dataset is named after its file and the one folder that it is in: `acme/tasks`.
+    - Runs made before v0.6.0 keep the full paths that they were stored with. They still open,
+      resume and compare.
+
+- **A run folder isn't made for sharing.** It holds every task, the sample answers and everything the
+  models wrote. To show somebody a result, send a report (`openbench verdict`, `openbench suite
+  report`, `openbench results-page`), and look through it first: a report can quote tasks too.

@@ -112,6 +112,10 @@ Items: 20
 Repetitions: 1
 Total requests: 20
 Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions counted at max_tokens)
+What is sent:
+  the tasks in datasets/reasoning/sample.jsonl
+Who gets your tasks:
+  mock/m: the tasks, at this computer
 No model requests were made. Cached answers are not looked up, so the real number can be lower.
 ```
 
@@ -179,7 +183,8 @@ Stopped by --max-cost: the next request to openai_compatible/m can cost up to 0.
 - **Answers without token counts,** or with counts of 0, also count at the most.
 - **A provider that writes more than `max_tokens`** stops the run at once, and the message says so. The most that a request can cost isn't known any more. A higher limit won't help then. Start a new run with a higher `--max-tokens`, which models that think before they answer often need, or without `--max-cost`.
 - **A stopped run** keeps its answers, is stored as `partial`, and the command ends with exit code 1.
-- **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, failed tries included, so a limit of 3 means 3 for the whole run. Without the option, the run keeps its old limit. A run that had no limit can get one here, unless its judge has no prices in the run's currency. Then the limit is refused with exit code 2, as it would be for a new run.
+- **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, so a limit of 3 means 3 for the whole run. That includes failed tries, if the run already had a limit. Without the option, the run keeps its old limit. A run that had no limit can get one here, unless its judge has no prices in the run's currency. Then the limit is refused with exit code 2, as it would be for a new run.
+- **A first limit on a run that had none** counts the answers that are stored, and those without token counts at the most they can have cost. If that most isn't known, for example because the task is gone, the limit is refused and nothing is sent. A judge's failed tries count too. The model's failed tries from before don't, because such a run doesn't store whether they were billed.
 
 `openbench runs show` prints the amount used as `Cost limit`, and `performance.json` has it under `cost_limit`. A run without `--max-cost` has neither.
 
@@ -190,9 +195,18 @@ What the limit can't promise:
 - **The first requests of a model that counts far more prompt tokens than expected** can go over by the difference. Later ones allow for it.
 - **The prices are yours.** If one is too low, the limit is too high by as much.
 - **A judge without prices** in the run's currency [isn't limited](#the-judge-is-part-of-the-ceiling).
-- **A run that ends before it is stored** leaves no record of what it used. That happens with Ctrl+C, a crash, or a judge that fails on every answer. The same command starts counting at 0 again.
+- **A run that ends before it is stored** leaves no record of what it used. That happens with a crash. The same command starts counting at 0 again. After Ctrl+C a run is stored, with what it used.
+- **After a second Ctrl+C with parallel requests,** those on their way aren't counted.
 
 ### 3. Read the cost after the run
+
+`run`, `pick` and `suite run` end with one line, whenever there are prices:
+
+```text
+This run cost about 0.036 USD of your limit of 5 USD.
+```
+
+It counts what was really sent, for the model and the judge. Answers and marks from a cache aren't in it, because nothing was paid for them. Failed tries count at the most they can cost, and the line says how much of the amount that is.
 
 `openbench runs show RUN_ID` prints the token totals and the estimate the run recorded ([section 5](#5-viewing-tokens-and-cost-for-a-stored-run)):
 
@@ -280,3 +294,45 @@ How the numbers are counted:
 - **An evaluation file** has no run behind it, so its cost and time are `None`.
 
 These are estimates from your own prices, not a provider invoice. Compare the costs of two models only when both answered the same tasks, or pass the IDs of the tasks they share as `task_ids`. `openbench verdict` does that for you.
+
+## 7. The Difference in Cost Between Two Models
+
+`openbench verdict` and `openbench analyze --runs` say how much more one model costs per task than the other (v0.6.0). So do the reports of `pick` and `suite`, which use the verdict page:
+
+```text
+model-c costs 0.00264 USD more per task than model-a. The 95% range is 0.00144 to 0.0041 USD more.
+```
+
+The range shows how much the difference could move with other tasks of the same kind. If it goes from "less" to "more", either model could turn out cheaper on other tasks.
+
+- **It says nothing about quality.** It never decides which model did better, and there is no "quality per dollar". If two models are [tied](verdict.md), it decides whether the report may call the cheaper one the sensible choice: only if the range is wholly on one side of zero and no answer is missing.
+- **Only the answers are in it.** A judge's cost isn't, because it is stored for a whole run and not for a task. The verdict page gives it on a line of its own.
+- **Both costs must be known.** A task counts only if every answer to it has a price and token counts, for both models. The report says how many tasks were left out. An unknown cost is never counted as 0.
+- **No range while an answer is missing.** Long answers fail more often than short ones, for example because they time out. The model that lost them then looks too cheap, and more tasks only make that look surer. So the report gives the difference without a range, and says how many answers of which model are missing. Get them with [`openbench runs resume`](reliability.md#3-interrupted-run-recovery-openbench-runs-resume), then make the report again. The cost per task in the table of the models leaves them out too, and the page says so there. An answer without a price or token counts counts as missing here.
+- **Failed requests** aren't in any cost, though a provider may charge for them.
+- **An answer without a mark** has a cost, so it counts here. That is why the difference can cover more tasks than the verdict.
+- **Different currencies are never compared.**
+- **Repetitions:** a task has the average cost of its answers. The range comes from the number of tasks, so asking the same tasks more often doesn't replace more tasks.
+- **Estimated token counts** are named in the report, because the range doesn't cover that error.
+- **No range below 80 tasks.** Most answers are short and a few are long, and with few tasks the long ones may be missing. The report then gives the difference alone.
+- **Rare, very long answers** stay a risk with more tasks too. If 1 answer in 50 is 30 times as long, a range from 80 tasks misses the real difference about 2 times in 10. The report says so under every range. See [how often the range is right](statistical_methodology.md#26-the-difference-in-cost-per-task-openbenchcost_difference-v060).
+
+The same files and the same `--seed` give the same range. With `--exploratory` or `--cluster-by`, `analyze` shows the difference without a range. Its CSV format doesn't have the costs.
+
+In JSON, `cost_differences` has one entry for each pair of models:
+
+| Field | Meaning |
+| --- | --- |
+| `a`, `b` | The two runs or repeat groups. In `analyze`, `a` is the baseline |
+| `difference` | Average cost per task of `b` minus that of `a`, or `null` if it isn't known |
+| `interval`, `confidence_level` | The range of `difference`, or `null`, and its level |
+| `unavailable_reason` | Why `difference` or `interval` is `null`: `cost_unknown`, `different_currencies`, `answers_missing`, `few_tasks`, `same_on_every_task`, `costs_differ_on_too_few_tasks`, `exploratory_report` or `tasks_in_groups` |
+| `cost_a`, `cost_b`, `currency` | Average cost per task of each model, on the tasks that count |
+| `covers` | `answers`: the judge isn't in it |
+| `tasks`, `tasks_left_out` | Tasks that count, and tasks without a known cost for both |
+| `answers_missing` | For each model with missing answers: `arm_id`, how many requests `failed`, and for how many answers the cost is unknown (`cost_unknown`), over all repetitions |
+| `estimated_tokens_for` | The runs whose token counts were estimated, at least in part |
+| `most_spread_from` | A task that makes up more than half of the spread, if there is one |
+| `method`, `resamples`, `analysis_seed` | How the range was made |
+
+If repetitions are missing for some tasks, `cost_a` can differ a little from `cost_per_task` in [section 6](#6-cost-and-time-per-model-and-per-solved-task): here every task counts the same, there every answer does.

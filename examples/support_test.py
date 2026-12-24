@@ -114,7 +114,7 @@ def main() -> int:
 
     outcomes, details = outcomes_from_arms(arms, "checklist_solved")
     verdict = decide(outcomes, gap=GAP, details=details)
-    print(f"\nVerdict, for a gap of {GAP * 100:.0f} points:")
+    print(f"\nVerdict, for a gap of {GAP * 100:.0f} percentage points:")
     for sentence in verdict["sentences"]:
         print(sentence)
     print(f"\nThe runs are stored in {manager.root}")

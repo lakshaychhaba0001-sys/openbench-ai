@@ -17,6 +17,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from openbench.exceptions import ConfigurationError
+from openbench.filewrite import write_text
 from openbench.security import validate_safe_output_path
 
 #: In a folder of tasks, each file that ends like this can be a task.
@@ -95,7 +96,7 @@ def write_or_print(
     target.parent.mkdir(parents=True, exist_ok=True)
     head, tail = _marks(made_by)
     marked = head + text[1:] if text.startswith("{") else f"{text.rstrip()}\n{tail}\n"
-    target.write_text(marked, encoding="utf-8", newline="\n")
+    write_text(target, marked, newline="\n")
     print(f"{label} written to: {target}")
 
 

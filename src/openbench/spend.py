@@ -1,7 +1,7 @@
 """Cost and time of one model, per task and per solved task (v0.6.0).
 
-:func:`arm_spend` reads stored runs only. It never calls a provider, and every amount is an
-estimate from the user's own prices, not a provider invoice.
+:func:`arm_spend` and :func:`task_costs` read stored runs only. They never call a provider, and every
+amount is an estimate from the user's own prices, not a provider invoice.
 
 Assumptions:
 
@@ -16,7 +16,10 @@ Assumptions:
 from __future__ import annotations
 
 import math
-from collections.abc import Collection
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.performance import compute_percentile, stored_price_source
@@ -78,6 +81,100 @@ def stored_rates(performance: dict[str, Any], config: Any) -> tuple[float, float
     )
 
 
+def _stored_answers(
+    arm: ComparisonArm, manager: ExperimentManager | None, pricing: PricingConfig | None
+) -> Iterator[tuple[EvaluationResult, dict[str, Any], list[dict[str, Any]], tuple[float, float, str] | None]]:
+    """``(evaluation, performance, one row per request, prices)`` of every repetition of an arm."""
+    given = _rates(pricing.to_dict() if pricing is not None else None)
+    for index, evaluation in enumerate(arm.evaluations):
+        performance: dict[str, Any] = {}
+        config: Any = None
+        if manager is not None and index < len(arm.run_records):
+            record = arm.run_records[index]
+            performance = manager.load_performance(str(record["run_id"]))
+            config = record.get("execution_configuration")
+        rows = performance.get("per_request_telemetry")
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        # Runs and cached answers from before v0.6.0 can hold a 0 that the server sent without counting.
+        said = {item.id for item in evaluation.individual_results if item.is_valid_response}
+        rows = [
+            {**row, "completion_tokens": None} if row.get("completion_tokens") == 0 and row.get("record_id") in said else row
+            for row in rows
+        ]
+        # A run without any token counts stores no cost block, so its prices are read from its
+        # configuration. That keeps "no prices" and "no token counts" apart.
+        yield evaluation, performance, rows, given or stored_rates(performance, config)
+
+
+@dataclass(frozen=True)
+class TaskCost:
+    """What one task cost with one model: the average over its answers, if there are several."""
+
+    #: ``None`` when there is no answer, or when some answer has no price or no token counts.
+    amount: float | None
+    currencies: frozenset[str]
+    #: Whether the token counts of some answer were estimated, not reported by the provider.
+    estimated: bool
+    #: Answers that never came, because their request failed. They are in no cost.
+    failed: int = 0
+    #: Answers without a price or token counts.
+    unpriced: int = 0
+
+
+def task_costs(
+    arm: ComparisonArm, manager: ExperimentManager | None, *, pricing: PricingConfig | None = None
+) -> dict[str, TaskCost]:
+    """Return the cost of each task that this arm was asked, by task ID.
+
+    ``pricing`` is as for :func:`arm_spend`. A failed request has no answer and no cost, so a task
+    has the average of its other repetitions. It is counted, because long answers fail more often
+    than short ones, and then what is left looks too cheap. Only the answers are in a cost, never a
+    judge's calls.
+    """
+    failed: Counter[str] = Counter()
+    amounts: dict[str, list[float | None]] = {}
+    currencies: dict[str, set[str]] = {}
+    estimated: set[str] = set()
+    for evaluation, _, rows, rates in _stored_answers(arm, manager, pricing):
+        asked = {item.id: item.status for item in evaluation.individual_results}
+        for task in asked:
+            amounts.setdefault(task, [])
+        told = set()
+        for row in rows:
+            task = str(row.get("record_id"))
+            if task not in asked:
+                continue
+            told.add(task)
+            found = amounts[task]
+            if row.get("status") not in {"completed", "cached"}:
+                failed[task] += 1
+                continue
+            row_in, row_out = _amount(row.get("prompt_tokens")), _amount(row.get("completion_tokens"))
+            if rates is None or row_in is None or row_out is None:
+                found.append(None)
+                continue
+            found.append(_money(rates, row_in, row_out))
+            currencies.setdefault(task, set()).add(rates[2])
+            if row.get("token_source") == "locally_estimated":
+                estimated.add(task)
+        for task in asked.keys() - told:  # imported answers, or a stored run without this file
+            if asked[task] == "evaluated":
+                amounts[task].append(None)
+            else:
+                failed[task] += 1
+    out = {}
+    for task, found in amounts.items():
+        known = [amount for amount in found if amount is not None]
+        out[task] = TaskCost(
+            math.fsum(known) / len(known) if known and len(known) == len(found) else None,
+            frozenset(currencies.get(task, ())),
+            task in estimated,
+            failed[task],
+            len(found) - len(known),
+        )
+    return out
+
+
 def _count_solved(
     evaluation: EvaluationResult, metric: str, task_ids: Collection[str] | None
 ) -> tuple[int, int]:
@@ -108,14 +205,32 @@ def _judge_blocks(evaluation: EvaluationResult) -> list[dict[str, Any]]:
     return list(blocks.values())
 
 
-def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
-    calls = 0
+def _judge_folders(records: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Names of the folders with the judge's stored replies. Not the whole path: it can hold a user's name."""
+    from openbench.evaluator import EvaluationConfig
+    from openbench.judging import judge_metrics, judge_options
+    from openbench.metrics.llm_judge import JUDGE_CACHE_DIR
+
+    found = set()
+    for record in records:
+        stored = record.get("metric_configuration") or {}
+        config = EvaluationConfig(
+            metric_names=list(stored.get("metric_names") or []), metric_options=stored.get("metric_options") or {}
+        )
+        for name in judge_metrics(config.metric_names):
+            found.add(Path(str(judge_options(config, name).get("cache_dir") or JUDGE_CACHE_DIR)).name)
+    return sorted(found)
+
+
+def _judge_spend(evaluations: list[EvaluationResult], records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    calls = cached = 0
     amounts: list[float] = []
     currencies: set[str] = set()
     complete = True
     for evaluation in evaluations:
         for block in _judge_blocks(evaluation):
             calls += int(block["judge_calls"])
+            cached += int(_amount(block["cached_judge_calls"]) or 0)
             rates = _rates(block["judge_estimated_cost"])
             tokens_in = _amount(block["judge_prompt_tokens"])
             tokens_out = _amount(block["judge_completion_tokens"])
@@ -129,6 +244,7 @@ def _judge_spend(evaluations: list[EvaluationResult]) -> dict[str, Any]:
         "judge_calls": calls,
         "judge_cost": round(math.fsum(amounts), _MONEY_DECIMALS) if known else None,
         "judge_currency": currencies.pop() if known else None,
+        **({"judge_calls_cached": cached, "judge_reply_folders": _judge_folders(records)} if cached else {}),
     }
 
 
@@ -169,19 +285,11 @@ def arm_spend(
     has_rows = False
     unpriced_run = False
 
-    for index, evaluation in enumerate(arm.evaluations):
+    for evaluation, performance, rows, rates in _stored_answers(arm, manager, pricing):
         run_solved, run_scored = _count_solved(evaluation, metric, task_ids)
         solved += run_solved
         scored += run_scored
 
-        performance: dict[str, Any] = {}
-        config: Any = None
-        if manager is not None and index < len(arm.run_records):
-            record = arm.run_records[index]
-            performance = manager.load_performance(str(record["run_id"]))
-            config = record.get("execution_configuration")
-        rows = performance.get("per_request_telemetry")
-        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
         if not rows:
             answers += sum(
                 item.status == "evaluated" and (task_ids is None or item.id in task_ids)
@@ -189,10 +297,6 @@ def arm_spend(
             )
             continue
         has_rows = True
-
-        # A run without any token counts stores no cost block, so its prices are read from its
-        # configuration. That keeps "no prices" and "no token counts" apart.
-        rates = _rates(pricing.to_dict() if pricing is not None else None) or stored_rates(performance, config)
         unpriced_run = unpriced_run or rates is None
 
         for row in rows:
@@ -282,5 +386,5 @@ def arm_spend(
         "timed_answers": len(seconds),
         "median_seconds": round(compute_percentile(seconds, 50.0), 6) if seconds else None,
         "p95_seconds": round(compute_percentile(seconds, 95.0), 6) if seconds else None,
-        **_judge_spend(arm.evaluations),
+        **_judge_spend(arm.evaluations, arm.run_records),
     }

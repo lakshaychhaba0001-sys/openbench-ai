@@ -68,6 +68,11 @@ Note: the judge my-judge-model at api.example.com gets no API key. If it needs o
 
 The model you test with `run` still gets `OPENAI_API_KEY` by default wherever `--endpoint` points, as in v0.5. If you keep an OpenAI key in that variable and test a model somewhere else, name the right variable with `--api-key-env`.
 
+An address in a profile (`run --config`) follows the rule above, because the profile may come from someone else. **This is new:** up to v0.5.1, a profile with its own `endpoint` and no `api_key_env` sent the key in `OPENAI_API_KEY` there. Now name the variable in the profile, or with `--api-key-env`. Without it no key is sent, and a note says so.
+
+`run` says before its first request who gets the tasks and which variable holds the key, and `run --dry-run` says the same without sending anything. If a profile names both an address that isn't the provider's own and a key for it, `run` asks "Go on? (y/n)" at a terminal. `--yes` skips the question. A script is never asked. `evaluate` does the same for a judge, which gets the tasks and your
+stored answers.
+
 ### Reasoning effort (v0.6.0)
 
 `--reasoning-effort` compares one model at two effort levels like any other setting. A [variant name](model_comparison.md#comparing-two-prompts-or-settings-of-one-model-v060) keeps the runs apart in the reports:
@@ -156,3 +161,19 @@ openbench providers check mock
 openbench providers check ollama --endpoint http://localhost:11434 --model llama3.2
 openbench providers check huggingface --model gpt2
 ```
+
+Example text output of `openbench providers list` (from a current install):
+
+```
+Registered Model Providers (8):
+  - anthropic: Native Anthropic Messages API (/v1/messages, standard library only).
+  - gemini: Native Google Gemini generateContent API (standard library only).
+  - huggingface_transformers (aliases: hf, huggingface) [experimental]: Local Hugging Face transformers text-generation pipeline adapter (Experimental).
+  - local_callable: Wraps a user-supplied Python callable `fn(prompt) -> str | dict`.
+  - local_lookup [mock]: Deterministic in-memory ID lookup adapter for testing.
+  - mock [mock]: Deterministic mock provider for offline tests, CLI examples, and retry/failure simulation. Never represents a real language model.
+  - ollama: Local Ollama HTTP API adapter (/api/generate and /api/tags).
+  - openai_compatible (aliases: openai, openai-compatible): OpenAI-compatible chat completions API (vLLM, LM Studio, llama.cpp server, hosted APIs).
+```
+
+Providers that have short names show them after the primary identifier (for example `openai_compatible (aliases: openai, openai-compatible)`). The `--format json` form includes an `aliases` list for every provider; the list is empty when a provider has no aliases.

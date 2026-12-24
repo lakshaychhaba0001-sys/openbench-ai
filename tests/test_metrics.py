@@ -253,6 +253,8 @@ def test_custom_metric_registration_and_lookup() -> None:
 
     with pytest.raises(MetricError, match="Unknown metric"):
         create_metric("non_existent_metric_xyz")
+    with pytest.raises(MetricError, match="No metric is called 'exact_match,accuracy'. Write a space between two names"):
+        create_metric("exact_match,accuracy")
 
 
 def test_regex_match_search_default() -> None:

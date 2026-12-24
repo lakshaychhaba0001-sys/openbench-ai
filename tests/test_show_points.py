@@ -115,7 +115,7 @@ def test_item_shows_why_an_answer_failed(tmp_path, capsys) -> None:
         "                  checklist_solved 0.0000 (not passed)\n"
         "                  checklist 1.0000 (not passed)\n"
         "\nPrompt:\n  Question bad?\n"
-        "\nExpected answer:\n  yes\n"
+        "\nSample answer:\n  yes\n"
         "\nAnswer:\n  you get $50 | today\n"
         "\nPoints (checklist_solved, checklist, marked by judge-x):\n"
         "  Not solved: 1 must-pass point broken (6 of 6 marks, 5 needed).\n\n"
@@ -158,6 +158,15 @@ def test_a_quote_that_isnt_in_the_answer_is_never_shown_as_evidence(tmp_path, ca
     assert (payload["run_id"], payload["model_name"], payload["item"]["id"]) == (run_id, "m", "open")
 
 
+def test_a_quote_that_is_too_short_is_shown_as_such(tmp_path, capsys) -> None:
+    short = _marks({"p1": None, "p2": True, "p3": True, "p4": False}, {"p1": "we"}, {"p1": "quote_too_short"})
+    run_id, result = _evaluated(tmp_path, ANSWERS, {**MARKS, "open": short})
+    code, out, _ = _show(tmp_path, capsys, run_id, "open")
+    assert code == 0 and 'Not marked: the judge\'s quote is too short to prove anything: "we"' in out
+    assert "(the judge's quote is too short to prove anything)" in ReportGenerator.to_markdown(result)
+    assert evidence({"found": None, "reason": "quote_too_short", "quote": "we"}) is None
+
+
 def test_item_works_without_a_checklist(tmp_path, capsys) -> None:
     run_id, _ = _evaluated(tmp_path, {"a": "yes"})
     code, out, _ = _show(tmp_path, capsys, run_id, "a")
@@ -175,7 +184,7 @@ def test_item_with_an_empty_or_missing_answer(tmp_path, capsys) -> None:
     _, out, _ = _show(tmp_path, capsys, run_id, "a")
     assert "Answer:\n  (empty)\n" in out and "Not solved: the answer is empty or invalid" in out
     _, out, _ = _show(tmp_path, capsys, run_id, "b")
-    assert "none, because the run has no answer for this task" in out and "Answer:" not in out.replace("Expected answer:", "")
+    assert "none, because the run has no answer for this task" in out and "Answer:" not in out.replace("Sample answer:", "")
 
 
 def test_unknown_task_run_and_group(tmp_path, capsys) -> None:
@@ -298,8 +307,8 @@ def test_comparison_shows_each_model_side_by_side(tmp_path) -> None:
         "## Points Missed Most Often\n\nEach cell says how many of the marked answers missed the point.\n\n"
         "| Point | model-a | \\<b\\>\\|b | plain | Missed in |\n"
         "| :--- | ---: | ---: | ---: | :--- |\n"
-        "| Must not: Promises something the policy doesn't allow | 1 of 2 | 0 of 2 | n/a | u |\n"
-        "| Says the extra payment will be returned | 1 of 2 | 0 of 1 | n/a | t |\n"
+        "| Must not: Promises something the policy doesn't allow | 1 of 2 | 0 of 2 | not marked | u |\n"
+        "| Says the extra payment will be returned | 1 of 2 | 0 of 1 | not marked | t |\n"
     ) in text
     page = render_run_comparison_html(comparison, [(r, "", "") for r in ("run_a", "run_b", "run_c")])
     assert "<h2>Points Missed Most Often</h2>" in page and "<th>&lt;b&gt;|b</th>" in page and "<b>" not in page

@@ -34,6 +34,7 @@ from openbench.adapters import (
 )
 from openbench.adapters.base import (
     REASONING_EFFORTS,
+    check_names,
     format_registered_providers,
     no_reasoning_effort_message,
     reasoning_effort_of,
@@ -43,9 +44,11 @@ from openbench.adapters.openai_compatible import check_reasoning_effort_endpoint
 from openbench.analytics import BenchmarkAnalytics
 from openbench.cache import ResponseCache
 from openbench.catalog import DatasetCatalog
+from openbench.commands import _preferences_mark
 from openbench.commands._overview import OverviewFormatter, group_commands
 from openbench.comparison import ComparisonResult, ModelComparator
 from openbench.configuration import ProfileLoader
+from openbench.confirm import RUN_YES_HELP, keys_may_go
 from openbench.dataset import Dataset, DatasetLoader
 from openbench.evaluator import (
     DEFAULT_METRIC_NAMES,
@@ -62,7 +65,10 @@ from openbench.experiments import (
     JudgeNotLimitedError,
     ResumeSettingsError,
 )
+from openbench.filewrite import write_text
 from openbench.history import ResultHistoryStore
+from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c, stop_requested
+from openbench.jsonread import read_json
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
     CHECKLIST_METRICS,
@@ -76,10 +82,12 @@ from openbench.judging import (
     key_variable_for,
     no_key_note,
     require_judge_model,
+    takes_key_variable,
     why_not_limited,
     with_judge,
 )
 from openbench.lineage import validate_variant
+from openbench.looks import planned_tasks, run_notes, side_by_side_note
 from openbench.metrics import create_metric
 from openbench.metrics.base import JudgeCallPlan
 from openbench.performance import (
@@ -91,9 +99,20 @@ from openbench.performance import (
     load_pricing_file,
     summarize_arm_performance,
 )
+from openbench.places import file_name
 from openbench.reporting import ReportGenerator, escape_markdown_cell
+from openbench.run_marks import (
+    answers_without_marks,
+    run_time,
+    scored_answers,
+    scores_text,
+    with_counts,
+)
+from openbench.run_notice import RunNotice, judges_of, notice_of
 from openbench.security import sanitize_error_message
-from openbench.spend_guard import PAST_MAX_TOKENS
+from openbench.shell import command_line
+from openbench.spend_guard import PAST_MAX_TOKENS, SpendGuard
+from openbench.terminal import on_one_line, safe_terminal
 
 
 def _slugify(value: str) -> str:
@@ -287,6 +306,7 @@ def build_parser() -> argparse.ArgumentParser:
         "or checklist_solved checklist when every task has a checklist).",
     )
     _add_judge_arguments(eval_parser)
+    eval_parser.add_argument("--yes", action="store_true", help=RUN_YES_HELP)
     eval_parser.add_argument(
         "--pricing-file",
         type=str,
@@ -723,9 +743,10 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="v0.6.0: load the dataset and print the planned requests, judge calls and cost ceiling without "
-        "calling a model or writing files.",
+        help="v0.6.0: load the dataset and print the planned requests, judge calls, cost ceiling, and who gets "
+        "the tasks and which key, without calling a model or writing files.",
     )
+    run_parser.add_argument("--yes", action="store_true", help=RUN_YES_HELP)
     run_parser.add_argument(
         "--seed",
         type=int,
@@ -847,6 +868,8 @@ def build_parser() -> argparse.ArgumentParser:
             "openbench runs resume run_<id>",
             "openbench runs resume run_<id> --experiments-dir experiments",
             "openbench runs resume run_<id> --api-key-env MY_PROVIDER_KEY",
+            "openbench runs resume run_<id> --missing-marks",
+            "openbench runs resume run_<id> --judge-model PROVIDER=NAME",
         ),
     )
     runs_resume_p.add_argument("run_id", type=str, help="Run ID (run_...) or repeat group ID (grp_...) to resume.")
@@ -880,6 +903,25 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it "
         "was started with, if any).",
+    )
+    runs_resume_p.add_argument(
+        "--missing-marks",
+        action="store_true",
+        help="v0.6.0: ask the run's judge again, but only about answers without a mark. The model isn't asked, and "
+        "marks that are there stay. Also works for imported and pasted answers.",
+    )
+    runs_resume_p.add_argument(
+        "--judge-model",
+        default=None,
+        metavar="NAME",
+        help="v0.6.0: let another judge (NAME or PROVIDER=NAME) mark all answers of the run, and store that as a new "
+        "run. The model isn't asked, and the first run stays. With --max-cost, the limit is for this judge.",
+    )
+    runs_resume_p.add_argument(
+        "--judge-endpoint", default=None, help="v0.6.0: with --judge-model, the endpoint of that judge."
+    )
+    runs_resume_p.add_argument(
+        "--pricing-file", default=None, help="v0.6.0: with --judge-model, read that judge's token prices from this JSON file."
     )
 
     runs_compare_p = runs_subparsers.add_parser(
@@ -983,6 +1025,11 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser = subparsers.add_parser(
         "judge",
         help="v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.",
+        description=(
+            "Show a judge model the answers of two runs to the same task and ask which one is better. To have a judge\n"
+            "mark each answer against a checklist instead, name it with --judge-model in pick, paste, run or evaluate,\n"
+            "or in the test file for openbench suite."
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_examples(
             "openbench judge --runs run_<a> run_<b> --judge-provider ollama --judge-model qwen2.5:7b --format markdown",
@@ -1496,7 +1543,7 @@ def build_parser() -> argparse.ArgumentParser:
         ".csv, or .json). Other extensions and stdout default to JSON.",
     )
 
-    # 14. preferences (v0.4.0 new: create, validate, analyze)
+    # 14. preferences (v0.4.0 new: create, validate, analyze; mark is in commands/_preferences_mark.py)
     pref_parser = subparsers.add_parser(
         "preferences",
         help="v0.4.0: local blinded pairwise human preference evaluation.",
@@ -1524,13 +1571,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--experiments-dir", type=str, default=None,
         help="Directory holding the runs named by --runs (default: experiments).",
     )
-    pc.add_argument("--seed", type=int, default=0, help="Preference-order seed (default 0).")
+    pc.add_argument(
+        "--seed", type=int, default=None,
+        help="Seed for the order of the two answers (default: a random one that only the key file holds, or the seed "
+        "of the key that --overwrite replaces). Anyone who knows the seed can work out the order.",
+    )
     pc.add_argument("--output", required=True, type=str, help="Output directory for tasks.jsonl.")
     pc.add_argument("--key-output", type=str, default=None, help="Key file path (default OUTPUT/tasks.key.json).")
     pc.add_argument("--rubric", type=str, default=None, help="JSON rubric file.")
     pc.add_argument("--show-reference", action="store_true", help="Include reference answers in tasks.")
     pc.add_argument("--csv", action="store_true", help="Also write tasks.csv.")
     pc.add_argument("--overwrite", action="store_true", help="Allow overwriting existing task files.")
+    _preferences_mark.register(pref_sub)
     pv = pref_sub.add_parser(
         "validate",
         help="Validate completed annotation files against a task key.",
@@ -1730,14 +1782,16 @@ def _handle_validate_dataset(dataset_path: str) -> int:
     dataset = DatasetLoader.load(dataset_path)
     summary = dataset.summary()
     categories_str = ", ".join(
-        f"{cat}: {cnt}" for cat, cnt in summary["categories"].items()
-    )
-    print(
-        f"Dataset valid: '{dataset.name}' ({len(dataset)} records; categories: {categories_str})"
+        f"{on_one_line(cat)}: {cnt}" for cat, cnt in summary["categories"].items()
     )
     from openbench.taskfolder import describe_task_folder
 
-    for line in describe_task_folder(dataset):
+    lines = describe_task_folder(dataset)
+    if lines:  # a folder of text files holds tasks, and its records have no categories of their own
+        print(f"Valid: '{dataset.name}' ({len(dataset)} task{'' if len(dataset) == 1 else 's'})")
+    else:
+        print(f"Dataset valid: '{dataset.name}' ({len(dataset)} records; categories: {categories_str})")
+    for line in lines:
         print(line)
     return 0
 
@@ -1768,7 +1822,7 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
         except Exception as exc:  # missing optional dependency or model
             print(
                 f"Error: semantic near-duplicate detection needs the 'semantic' extra "
-                f"(pip install 'openbench-ai[semantic]') and a local model: {sanitize_error_message(str(exc))}",
+                f'(pip install "openbench-ai[semantic]") and a local model: {sanitize_error_message(str(exc))}',
                 file=sys.stderr,
             )
             return 2
@@ -1789,9 +1843,17 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
         )
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_audit(payload, output_format), encoding="utf-8")
+        write_text(out, render_audit(payload, output_format))
         print(f"Audit report ({output_format}) written to: {out}")
     return report.exit_code
+
+
+def _may_start(notice: RunNotice, *, yes: bool) -> bool:
+    """Say on standard error who gets what. ``False`` when someone doesn't want a profile's key to go there."""
+    for line in notice.lines() if notice.leaves_this_computer else notice.stored:
+        print(line, file=sys.stderr, flush=True)
+    # A script goes on, because profiles like this worked in one before.
+    return keys_may_go(notice.keys_to_confirm, "profile", yes=yes, scripts_too=False)
 
 
 def _handle_evaluate(args: argparse.Namespace) -> int:
@@ -1840,6 +1902,12 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     response_sets = ResponseLoader.load_all(args.responses)
+    notice = judges_of(
+        config, from_profile=args.judge_endpoint is None and args.judge_api_key_env is None,
+        tasks=str(dataset_path), answers=str(args.responses),
+    )
+    if not _may_start(notice, yes=args.yes):
+        return 2
     evaluator = Evaluator(config=config)
     results = evaluator.evaluate_multiple(dataset, response_sets)
 
@@ -1952,7 +2020,7 @@ def _handle_compare(results_args: list[list[str]], output_arg: str) -> int:
             raise FileNotFoundError(f"Evaluation result file does not exist: {target}")
         raw_text = target.read_text(encoding="utf-8")
         try:
-            payload = json.loads(raw_text)
+            payload = read_json(raw_text)
         except json.JSONDecodeError as exc:
             raise OpenBenchError(
                 f"Malformed JSON in result file {target}: {exc.msg}"
@@ -2032,7 +2100,7 @@ def _handle_inspect_dataset(args: argparse.Namespace) -> int:
     if info["sample_records"]:
         print(f"  Sample Records ({len(info['sample_records'])}):")
         for sample in info["sample_records"]:
-            print(f"    * [{sample['id']}] ({sample['category']}): {sample['prompt']}")
+            print(f"    * [{on_one_line(sample['id'])}] ({on_one_line(sample['category'])}): {sample['prompt']}")
     return 0
 
 
@@ -2259,7 +2327,7 @@ def _handle_export(args: argparse.Namespace) -> int:
 
     raw_text = in_path.read_text(encoding="utf-8")
     try:
-        payload = json.loads(raw_text)
+        payload = read_json(raw_text)
     except json.JSONDecodeError as exc:
         raise OpenBenchError(f"Malformed JSON in {in_path}: {exc.msg}") from exc
 
@@ -2586,6 +2654,19 @@ def _handle_run(args: argparse.Namespace) -> int:
         or prov_cfg.get("revision")
         or "1.0"
     )
+    check_names(provider=str(provider_name), model_name=str(model_name), model_version=str(model_version))
+
+    # v0.6.0: a profile may come from someone else, so its address gets no key that was meant for another one.
+    named_address = args.endpoint or prov_cfg.get("endpoint")
+    if args.endpoint is None and named_address and takes_key_variable(str(provider_name)):
+        given = prov_cfg.get("api_key_env")
+        prov_cfg["api_key_env"] = key_variable_for(str(provider_name), named_address, given)
+        note = no_key_note(
+            f"the model {model_name}", str(provider_name), named_address, given,
+            option="--api-key-env, or with provider.api_key_env in the profile",
+        )
+        if note:
+            print(f"Note: {note}", file=sys.stderr)
 
     # v0.6.0: prices from a JSON file, used only when the two cost flags are absent.
     pricing_file = getattr(args, "pricing_file", None)
@@ -2720,6 +2801,19 @@ def _handle_run(args: argparse.Namespace) -> int:
         if max_cost is not None and not ceiling.within(max_cost) and is_counted_high(record.prompt for record in items)
         else ""
     )
+    notice = notice_of(
+        tasks=str(dataset_path), provider=str(provider_name), model=str(model_name), endpoint=named_address,
+        settings=prov_cfg,
+        prompt_from=(
+            None if str(provider_name).strip().lower() not in _SYSTEM_PROMPT_PROVIDERS
+            else f"in {system_prompt_file}" if system_prompt_file is not None
+            else "from --system-prompt" if system_prompt is not None else "in the profile"
+        ),
+        evaluation=eval_cfg,
+        answers_from=profile.cache_dir if profile and use_cache and not args.cache_dir else None,
+        key_from_profile=args.endpoint is None and not getattr(args, "api_key_env", None),
+        judge_from_profile=args.judge_endpoint is None and args.judge_api_key_env is None,
+    )
     if dry_run:
         print("Dry run summary:")
         print(f"Provider: {provider_name}")
@@ -2748,6 +2842,13 @@ def _handle_run(args: argparse.Namespace) -> int:
             )
             if high_side_note:
                 print(high_side_note)
+        for line in notice.lines():
+            print(line)
+        if notice.keys_to_confirm:
+            print(
+                "At a terminal, a real run asks first, because the profile sends a key to an address that isn't the "
+                f"provider's own: {'; '.join(notice.keys_to_confirm)}."
+            )
         print("No model requests were made. Cached answers are not looked up, so the real number can be lower.")
         return 0
 
@@ -2761,9 +2862,11 @@ def _handle_run(args: argparse.Namespace) -> int:
         if high_side_note:
             print(high_side_note, file=sys.stderr)
         return 2
-    # On standard error and before the first request, so nothing is spent before it was shown.
+    # On standard error and before the first request, so nothing is spent or sent before it was shown.
     for line in ceiling.lines():
         print(line, file=sys.stderr, flush=True)
+    if not _may_start(notice, yes=args.yes):
+        return 2
 
     if max_cost is not None:
         exec_cfg = replace(exec_cfg, max_cost=max_cost)
@@ -2785,6 +2888,7 @@ def _handle_run(args: argparse.Namespace) -> int:
     manager = ExperimentManager(experiments_root=exp_dir)
 
     base_seed = args.seed if getattr(args, "seed", None) is not None else gen_cfg.seed
+    unmarked: list[bool] = []
 
     def _report(rec) -> None:
         group_note = (
@@ -2794,28 +2898,27 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
         print(
             f"Run '{rec.run_id}' [{rec.status}]{group_note}: {rec.completed_items}/{rec.total_items} completed "
-            f"(provider={rec.model_provider}, model={rec.model_label}, scores={rec.aggregate_scores}) -> {rec.run_dir}"
+            f"(provider={rec.model_provider}, model={rec.model_label}, scores={scores_text(rec)}) -> {rec.run_dir}"
         )
-        if rec.failed_items:
-            from openbench.experiments import first_run_error
+        _print_first_error(rec)
+        unmarked.append(_print_unmarked(manager, rec))
 
-            reason = first_run_error(rec)
-            if reason:
-                print(f"  {rec.failed_items} item(s) failed. First error: {reason}", file=sys.stderr)
-
-    group = manager.execute_repeated(
-        dataset=dataset,
-        provider=provider,
-        repetitions=repeat_count,
-        generation_base_seed=base_seed,
-        evaluation_config=eval_cfg,
-        execution_config=exec_cfg,
-        cache=cache,
-        experiment_id=getattr(args, "experiment_id", None),
-        parent_experiment_id=getattr(args, "parent_experiment_id", None),
-        on_repetition=_report,
-        variant=variant,
-    )
+    guard = SpendGuard(max_cost, exec_cfg.pricing.currency) if exec_cfg.pricing is not None else None
+    with finish_on_ctrl_c() as stop:
+        group = manager.execute_repeated(
+            dataset=dataset,
+            provider=provider,
+            repetitions=repeat_count,
+            generation_base_seed=base_seed,
+            evaluation_config=eval_cfg,
+            execution_config=exec_cfg,
+            cache=cache,
+            experiment_id=getattr(args, "experiment_id", None),
+            parent_experiment_id=getattr(args, "parent_experiment_id", None),
+            on_repetition=_report,
+            spend_guard=guard,
+            variant=variant,
+        )
     run_records = group.records
     eval_results = group.evaluations
     if group.repeat_group_id:
@@ -2830,7 +2933,7 @@ def _handle_run(args: argparse.Namespace) -> int:
     if len(eval_results) > 1:  # a cost limit can stop the run after the first repetition
         variance_summary = BenchmarkAnalytics.analyze_repeated_runs(eval_results)
         var_file = Path(run_records[-1].run_dir) / "repeated_runs_analysis.json"
-        var_file.write_text(json.dumps(variance_summary, indent=2) + "\n", encoding="utf-8")
+        write_text(var_file, json.dumps(variance_summary, indent=2) + "\n")
         print(f"Repeated-run variance analysis (n={len(eval_results)}) saved to: {var_file}")
 
     if args.output:
@@ -2841,8 +2944,85 @@ def _handle_run(args: argparse.Namespace) -> int:
         ReportGenerator.save_json(last_eval, out_dir / f"{slug}.json")
         ReportGenerator.save_markdown(last_eval, out_dir / f"{slug}.md")
 
+    if guard is not None and not guard.stopped:
+        judges = [plan.judge for plan in ceiling.judges if plan.calls and not guard.covers(plan.pricing)]
+        print(guard.cost_line(without=list(dict.fromkeys(f"the judge {judge}" for judge in judges))), file=sys.stderr)
+    if stop.requested and _print_interrupted(run_records, repeat_count, group.repeat_group_id, exp_dir):
+        return EXIT_CODE
     _print_cost_limit(run_records, group.performance_reports, group.repeat_group_id)
+    if any(unmarked):
+        judge_key = args.judge_api_key_env or next(
+            (o["api_key_env"] for o in (eval_cfg.metric_options or {}).values() if o.get("api_key_env")), None
+        )
+        _print_ask_judge_again(
+            group.repeat_group_id or run_records[-1].run_id, group.performance_reports, judge_key, exp_dir,
+            rest=len(run_records) < repeat_count,
+        )
+        return 1
     return 0 if all(r.status == "completed" for r in run_records) else 1
+
+
+def _print_first_error(record: Any) -> None:
+    """Say on standard error why answers of a run are missing."""
+    if not record.failed_items:
+        return
+    from openbench.experiments import first_run_error
+
+    reason = first_run_error(record)
+    if reason:
+        print(f"  {record.failed_items} item(s) failed. First error: {reason}", file=sys.stderr)
+
+
+def _print_unmarked(manager: ExperimentManager, record: Any) -> bool:
+    """Say on standard error how many answers have no mark, and why. ``False`` if a mark isn't missing.
+
+    After Ctrl+C the message about the stop says it, and what is missing isn't a fault.
+    """
+    missing = answers_without_marks(scored_answers(record))
+    if missing is None or stop_requested():
+        return False
+    limit = manager.load_performance(record.run_id).get("cost_limit")
+    if isinstance(limit, dict) and limit.get("stopped"):
+        why = ": the cost limit stopped the judge."
+    elif missing.first_error:
+        why = f". First error: {missing.first_error}"
+    else:
+        why = ": the judge gave no clear result."
+    print(f"  {missing.left_out} answered but not scored{why}", file=sys.stderr)
+    return True
+
+
+def _print_ask_judge_again(
+    run_or_group_id: str, reports: Sequence[Any], judge_key: str | None, experiments_dir: str | None,
+    *, rest: bool = False,
+) -> None:
+    """``rest``: the judge failed before the last repetition, so the whole group has to go on."""
+    if reports and (reports[-1].cost_limit or {}).get("stopped"):
+        return  # _print_cost_limit said how to go on
+    command = ["openbench", "runs", "resume", run_or_group_id, *([] if rest else ["--missing-marks"])]
+    command += ["--judge-api-key-env", str(judge_key)] if judge_key else []
+    command += ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
+    what = "To go on once the judge works" if rest else "To ask the judge for the missing marks"
+    print(f"{what}: {command_line(command)}", file=sys.stderr)
+
+
+def _print_interrupted(
+    records: Sequence[Any], repetitions: int, group_id: str | None, experiments_dir: str | None = None
+) -> bool:
+    """After Ctrl+C, say on standard error what is stored and how to go on. ``False`` if nothing is missing."""
+    if len(records) == repetitions and all(record.status == "completed" for record in records):
+        return False
+    identifier = group_id or records[-1].run_id
+    answered = sum(record.completed_items for record in records)
+    folder = ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
+    asked = records[0].total_items * repetitions
+    marks = ", but not all of them are marked" if answered == asked else ""
+    print(f"Stopped. {answered} of {asked} answers are stored in {identifier}{marks}.", file=sys.stderr)
+    print(
+        ("To go on without paying for them again: " if answered else "To go on: ")
+        + command_line(["openbench", "runs", "resume", identifier, *folder]), file=sys.stderr,
+    )
+    return True
 
 
 def _print_cost_limit(records: Sequence[Any], reports: Sequence[Any], group_id: str | None) -> None:
@@ -2883,13 +3063,16 @@ _RUNS_WIDE_FIELDS = ("RUN ID", "STATUS", "ORIGIN", "MODEL", "DATASET", "ITEMS")
 def _run_list_row(run: Any, *, wide: bool = False) -> tuple[str, ...]:
     model = f"{run.model_provider}:{run.model_name}"
     items = f"{run.completed_items}/{run.total_items}"
+    planned = planned_tasks(run)
+    if planned:
+        items += f" of {planned}"
     group = f"{run.repeat_group_id}#{run.repetition_index}" if run.repeat_group_id else "-"
     if wide:
         if run.is_mock_provider:
             model += " [MOCK]"
         return (
             run.run_id, str(run.status), str(run.execution_origin), model,
-            str(run.dataset_identifier), items, str(run.aggregate_scores), group,
+            str(run.dataset_identifier), items, scores_text(run), group,
         )
 
     if run.is_mock_provider:
@@ -2898,28 +3081,40 @@ def _run_list_row(run: Any, *, wide: bool = False) -> tuple[str, ...]:
     if run.aggregate_scores:
         first = min(run.aggregate_scores)
         value = run.aggregate_scores[first]
-        score = f"{first}={value:.3f}" if isinstance(value, (int, float)) else f"{first}={value}"
+        value = f"{value:.3f}" if isinstance(value, (int, float)) else value
+        counts = scored_answers(run)
+        if first in counts:
+            value = counts[first].text(value)
+        score = f"{first}={value}"
     return run.run_id, str(run.status), model, items, score, group
 
 
 def _compact_runs_table(runs: list[Any]) -> list[str]:
     """Aligned table for `openbench runs list` that fits in about 120 columns (v0.5.0)."""
-    header = _RUNS_COMPACT_HEADER
-    rows = [
-        (run_id, status, _truncate(model, 34), items, _truncate(score, 24), group)
-        for run_id, status, model, items, score, group in map(_run_list_row, runs)
-    ]
+    header = (_RUNS_COMPACT_HEADER[0], "DATE", *_RUNS_COMPACT_HEADER[1:])
+    rows = []
+    for run in runs:
+        run_id, status, model, items, score, group = _run_list_row(run)
+        name, sign, count = score.partition(" (")  # how many answers a score rests on is never cut off
+        rows.append(
+            (run_id, run_time(run)[:10], status, _truncate(model, 34), items, _truncate(name, 26) + sign + count, group)
+        )
     widths = [max(len(h), *(len(row[i]) for row in rows)) for i, h in enumerate(header)]
     fmt = "  ".join(f"{{:<{w}}}" for w in widths)
     lines = ["  " + fmt.format(*header).rstrip()]
     lines.extend("  " + fmt.format(*row).rstrip() for row in rows)
     lines.append("  (SCORE shows the first metric alphabetically; use --wide or --format json for all scores.)")
+    if any(planned_tasks(run) for run in runs):
+        lines.append("  (ITEMS with \"of N\": from a test with planned early looks, which only asks as many of its N tasks as it needs.)")
     return lines
 
 
 def _wide_run_export_row(run: Any, metrics: Sequence[str]) -> tuple[str | float, ...]:
     *fields, _, group = _run_list_row(run, wide=True)
-    scores = run.aggregate_scores or {}
+    scores = dict(run.aggregate_scores or {})
+    for metric, count in scored_answers(run).items():
+        if not count.scored:
+            scores[metric] = ""  # a number would read as a score of 0
     return (*fields, *(scores.get(metric, "") for metric in metrics), group)
 
 
@@ -3024,6 +3219,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
         print("Error: --max-cost must be a finite number of 0 or more.", file=sys.stderr)
         return 2
 
+    if args.runs_action == "resume" and (args.missing_marks or args.judge_model or args.judge_endpoint or args.pricing_file):
+        from openbench.commands._missing_marks import handle
+
+        return handle(args, manager)
+
     if args.runs_action == "show" and args.item is not None:
         from openbench.commands._run_item import show_item
 
@@ -3041,7 +3241,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             repeat_group_id=getattr(args, "group", None), dataset=getattr(args, "dataset", None),
         )
         if args.format == "json":
-            print(json.dumps([r.to_dict() for r in runs], indent=2))
+            print(json.dumps([with_counts(r) for r in runs], indent=2))
             return 0
         wide = getattr(args, "wide", False)
         if args.format in {"csv", "markdown"}:
@@ -3059,7 +3259,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
                     group_tag += f" | variant={r.variant}"
                 print(
                     f"  - {run_id} | {status} | origin={origin} | "
-                    f"{model} | dataset={dataset} ({items}) | scores={scores}{group_tag}"
+                    f"{model} | dataset={dataset} ({items}) | scores={scores} | date={run_time(r)}{group_tag}"
                 )
             return 0
         for line in _compact_runs_table(runs):
@@ -3072,12 +3272,14 @@ def _handle_runs(args: argparse.Namespace) -> int:
         except KeyError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
+        record = manager.load_run_record(args.run_id)
         if args.format == "json":
-            print(json.dumps(details, indent=2))
+            print(json.dumps({**details, "experiment": with_counts(record)}, indent=2))
             return 0
         exp = details["experiment"]
         integ = details["integrity"]
         print(f"Experiment Run: {exp['run_id']} ({exp['status']})")
+        print(f"  Date          : {run_time(record)}")
         print(f"  Origin        : {exp['execution_origin']}")
         print(f"  Provider      : {exp['model_provider']} (is_mock={exp['is_mock_provider']})")
         print(f"  Model         : {exp['model_name']} (v{exp['model_version']})")
@@ -3089,6 +3291,10 @@ def _handle_runs(args: argparse.Namespace) -> int:
             print(f"  Effort        : {effort} (reasoning_effort)")
         print(f"  Dataset       : {exp['dataset_identifier']} (checksum={exp['dataset_checksum']})")
         print(f"  Items         : {exp['completed_items']} / {exp['total_items']} completed ({exp['failed_items']} failed)")
+        looks = (exp.get("lineage") or {}).get("looks")
+        if looks:
+            for title, sentence in zip(("Early looks   :", " " * 15), run_notes(looks, exp["total_items"]), strict=True):
+                print(f"  {title} {sentence}")
         tokens_line, cost_line = _performance_lines(details.get("performance"))
         print(f"  Tokens        : {tokens_line}")
         print(f"  Est. cost     : {cost_line}")
@@ -3098,7 +3304,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             used = format_cost_amount(round(float(spend.get("used_in_all") or 0.0), 6))
             print(f"  Cost limit    : {used} of {format_cost_amount(spend.get('limit'))} {spend.get('currency')} used{stopped}")
         print(f"  Latency       : {_latency_line(details.get('performance'))}")
-        print(f"  Scores        : {exp['aggregate_scores']}")
+        print(f"  Scores        : {scores_text(record)}")
         print(f"  Integrity     : {'VALID' if integ['valid'] else 'INVALID'}")
         print(f"  Run Directory : {exp['run_dir']}")
         return 0
@@ -3149,18 +3355,26 @@ def _handle_runs(args: argparse.Namespace) -> int:
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
         _print_judge_key_notes(info, args)
         try:
-            rec, _, perf = manager.resume_run(
-                args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
-                max_cost=args.max_cost,
-            )
+            with finish_on_ctrl_c() as stop:
+                rec, _, perf = manager.resume_run(
+                    args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
+                    max_cost=args.max_cost,
+                )
         except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         print(
             f"Resumed run '{rec.run_id}' -> status={rec.status} "
-            f"({rec.completed_items}/{rec.total_items} completed, scores={rec.aggregate_scores})"
+            f"({rec.completed_items}/{rec.total_items} completed, scores={scores_text(rec)})"
         )
+        _print_first_error(rec)
+        unmarked = _print_unmarked(manager, rec)
+        if stop.requested and _print_interrupted([rec], 1, None, args.experiments_dir):
+            return EXIT_CODE
         _print_cost_limit([rec], [perf], None)
+        if unmarked:
+            _print_ask_judge_again(rec.run_id, [perf], args.judge_api_key_env, args.experiments_dir)
+            return 1
         return 0 if rec.status == "completed" else 1
 
     if args.runs_action == "compare":
@@ -3228,7 +3442,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             if args.output:
                 out_p = Path(args.output)
                 out_p.parent.mkdir(parents=True, exist_ok=True)
-                out_p.write_text(json_report, encoding="utf-8")
+                write_text(out_p, json_report)
                 print(f"Saved run comparison report to: {out_p}")
             else:
                 print(json_report, end="")
@@ -3269,7 +3483,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             if args.output:
                 out_p = Path(args.output)
                 out_p.parent.mkdir(parents=True, exist_ok=True)
-                out_p.write_text(csv_report, encoding="utf-8", newline="")
+                write_text(out_p, csv_report, newline="")
                 print(f"Saved run comparison report to: {out_p}")
             else:
                 sys.stdout.write(csv_report.replace("\r\n", "\n"))
@@ -3288,7 +3502,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
         if args.output:
             out_p = Path(args.output)
             out_p.parent.mkdir(parents=True, exist_ok=True)
-            out_p.write_text(md_report, encoding="utf-8")
+            write_text(out_p, md_report)
             print(f"Saved run comparison report to: {out_p}")
         else:
             print(md_report, end="")
@@ -3376,6 +3590,8 @@ def _print_judge_key_notes(info: dict[str, Any], args: argparse.Namespace) -> No
 def _stored_use_cache(info: dict[str, Any]) -> bool:
     """v0.4.0 runs honour their recorded cache setting on resume; v0.3.x runs keep using the cache."""
     lineage = info.get("lineage") or {}
+    if lineage.get("looks"):
+        return False  # a test with early looks takes no answers from elsewhere
     if lineage and not lineage.get("legacy_run"):
         return bool((info.get("execution_configuration") or {}).get("use_cache", True))
     return True
@@ -3392,7 +3608,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
             return 1
         payload = {
             "index": group["index"],
-            "members": [m.to_dict() for m in group["members"]],
+            "members": [with_counts(m) for m in group["members"]],
         }
         if args.format == "json":
             print(json.dumps(payload, indent=2))
@@ -3400,14 +3616,21 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         idx = group["index"]
         print(f"Repeat Group: {group_id} ({idx['status']})")
         print(f"  Repetitions   : {idx['completed_repetitions']} completed / {idx['planned_repetitions']} planned")
+        if group["members"]:
+            print(f"  Date          : {run_time(group['members'][0])}")
         print(f"  Experiment ID : {idx.get('experiment_id')}")
         if group["members"] and group["members"][0].variant:
             print(f"  Variant       : {group['members'][0].variant}")
         print(f"  Base seed     : {idx.get('generation_base_seed')}")
+        looks = group["members"][0].lineage.get("looks") if group["members"] else None
+        if looks:
+            asked = max(member.total_items for member in group["members"])
+            for title, sentence in zip(("Early looks   :", " " * 15), run_notes(looks, asked), strict=True):
+                print(f"  {title} {sentence}")
         for m in group["members"]:
             print(
                 f"  - #{m.repetition_index} {m.run_id} [{m.status}] seed={m.lineage.get('repetition_seed')} "
-                f"seed_status={m.lineage.get('seed_status')} scores={m.aggregate_scores}"
+                f"seed_status={m.lineage.get('seed_status')} scores={scores_text(m)}"
             )
         if idx.get("missing_repetition_indices"):
             print(f"  Missing repetitions: {idx['missing_repetition_indices']}")
@@ -3453,20 +3676,34 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
     _print_judge_key_notes(info, args)
     try:
-        result = manager.resume_group(
-            group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
-            max_cost=args.max_cost,
-        )
+        with finish_on_ctrl_c() as stop:
+            result = manager.resume_group(
+                group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
+                max_cost=args.max_cost,
+            )
     except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    unmarked = []
     for rec in result.records:
-        print(f"  - #{rec.repetition_index} {rec.run_id} [{rec.status}] scores={rec.aggregate_scores}")
+        print(f"  - #{rec.repetition_index} {rec.run_id} [{rec.status}] scores={scores_text(rec)}")
+        _print_first_error(rec)
+        unmarked.append(_print_unmarked(manager, rec))
     print(
         f"Resumed repeat group '{group_id}': {result.completed_repetitions}/{result.planned_repetitions} "
         "repetitions completed"
     )
+    if stop.requested and _print_interrupted(
+        result.records, result.planned_repetitions, group_id, args.experiments_dir
+    ):
+        return EXIT_CODE
     _print_cost_limit(result.records, result.performance_reports, group_id)
+    if any(unmarked):
+        _print_ask_judge_again(
+            group_id, result.performance_reports, args.judge_api_key_env, args.experiments_dir,
+            rest=len(result.records) < result.planned_repetitions,
+        )
+        return 1
     return 0 if result.is_complete else 1
 
 
@@ -3493,7 +3730,7 @@ def _verify_with_audit(args: argparse.Namespace, manager: ExperimentManager, che
         )
         out = validate_safe_output_path(args.audit_output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_audit(payload, audit_format), encoding="utf-8")
+        write_text(out, render_audit(payload, audit_format))
         stream = sys.stderr if args.format == "json" else sys.stdout
         print(f"Audit report ({audit_format}) written to: {out}", file=stream)
     return 0 if valid and report.exit_code == 0 else 1
@@ -3558,6 +3795,8 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         payload["arm"] = arm.summary()
         payload["provider_calls"] = 0
     else:
+        from openbench.cost_difference import EXPLORATORY, GROUPED, cost_differences
+
         policy = ComparisonPolicy(
             missing_policy=args.missing_policy,
             correction=args.correction,
@@ -3584,6 +3823,12 @@ def _handle_analyze(args: argparse.Namespace) -> int:
             for summary in payload["arms"]:
                 records = (manager.load_performance(run_id) for run_id in summary["run_ids"])
                 summary.update(summarize_arm_performance(records))
+            payload["cost_differences"] = cost_differences(
+                arms, manager, [(pair["baseline"], pair["challenger"]) for pair in payload["pairs"]],
+                selected=selected, confidence_level=args.confidence_level, resamples=args.resamples,
+                analysis_seed=args.seed,
+                no_range_because=EXPLORATORY if args.exploratory else GROUPED if args.cluster_by else None,
+            )
         payload["variability"] = {
             arm.arm_id: decompose_variability(
                 arm.evaluations,
@@ -3612,6 +3857,13 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         text = render_html(payload)
     else:
         text = render_analysis(payload, output_format)
+    _print_gap_warnings(
+        [
+            {**w, "message": f"{c['metric']['name']}, {c['baseline_label']} and {c['challenger_label']}: {w['message']}"}
+            for c in payload.get("comparisons", []) for w in c["warnings"]
+        ],
+        on_screen=args.output is None and output_format == "markdown",
+    )
     if args.output:
         out = validate_safe_output_path(args.output)
         for parent in out.resolve().parents:
@@ -3619,7 +3871,7 @@ def _handle_analyze(args: argparse.Namespace) -> int:
                 print("Error: analyses are never written into run directories; choose another --output.", file=sys.stderr)
                 return 2
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
+        write_text(out, text)
         print(f"Analysis ({payload.get('analysis')}, {output_format}) written to: {out}")
         if payload.get("analysis_mode") == "exploratory":
             print(f"Warning: {payload.get('banner')}", file=sys.stderr)
@@ -3676,17 +3928,20 @@ def _metric_human_agreement(args: argparse.Namespace, keys: list[dict[str, Any]]
 
 
 def _handle_preferences(args: argparse.Namespace) -> int:
-    """`openbench preferences create|validate|analyze` (v0.4.0)."""
+    """`openbench preferences create|mark|validate|analyze` (v0.4.0; mark in v0.6.0)."""
     from openbench import preferences as prefs
     from openbench.reporting_v040 import render_preferences
     from openbench.security import validate_safe_output_path
 
     action = getattr(args, "preferences_action", None)
     if not action:
-        print("Error: Specify a preferences subcommand (create, validate, analyze).", file=sys.stderr)
+        print("Error: Specify a preferences subcommand (create, mark, validate, analyze).", file=sys.stderr)
         return 2
+    if action == "mark":
+        return _preferences_mark.handle(args)
     if action == "create":
         sources = []
+        with_looks: list[str] = []
         if args.runs:
             manager = ExperimentManager(experiments_root=args.experiments_dir)
             for rid in args.runs:
@@ -3697,23 +3952,34 @@ def _handle_preferences(args: argparse.Namespace) -> int:
                     print(f"Error: {exc}", file=sys.stderr)
                     return 1
                 sources.append(prefs.PreferenceSource.from_evaluation(rec.run_id, ev))
+                if (ev.config or {}).get("looks"):
+                    with_looks.append(rid)
         else:
             from openbench.paired import ComparisonArm
 
             for path in args.results:
                 ev = ComparisonArm.from_evaluation_file(path).evaluations[0]
                 sources.append(prefs.PreferenceSource.from_evaluation(Path(path).stem, ev))
+                if (ev.config or {}).get("looks"):
+                    with_looks.append(Path(path).stem)
             if sources[0].source_id == sources[1].source_id:
                 sources[0].source_id += "#1"
                 sources[1].source_id += "#2"
         rubric, instructions = ([], None)
         if args.rubric:
             rubric, instructions = prefs.load_rubric(args.rubric)
-        builder = prefs.PreferenceTaskBuilder(args.seed, rubric, instructions, args.show_reference)
+        seed = args.seed
+        if seed is None:
+            seed = prefs.choose_seed(args.key_output or Path(args.output) / prefs.KEY_FILE, overwrite=args.overwrite)
+        builder = prefs.PreferenceTaskBuilder(seed, rubric, instructions, args.show_reference)
         task_set = builder.build(sources[0], sources[1])
         written = prefs.write_task_set(task_set, args.output, args.key_output, write_csv=args.csv, overwrite=args.overwrite)
         print(f"Created {len(task_set.tasks)} blind task(s): {written['tasks']}")
         print(f"Unblinded key (keep away from annotators): {written['key']}")
+        print("Next, each person chooses the better answer of every pair, under a short name of their own:")
+        print(f"  {_preferences_mark.command(args.output, 'me')}")
+        if with_looks:
+            print(f"Warning: {side_by_side_note(with_looks)}", file=sys.stderr)
         for w in task_set.leakage_warnings:
             print(f"Warning: possible identity leak in task text ({len(w['task_ids'])} task(s)): {', '.join(w['task_ids'][:10])}", file=sys.stderr)
         return 0
@@ -3753,8 +4019,8 @@ def _handle_preferences(args: argparse.Namespace) -> int:
     from openbench.integrity import compute_file_sha256
 
     analysis["provenance"]["inputs"] += [
-        {"annotation_file": str(a), "sha256": compute_file_sha256(a)} for a in args.annotations
-    ] + [{"key_file": str(k), "sha256": compute_file_sha256(k)} for k in args.key]
+        {"annotation_file": file_name(str(a)), "sha256": compute_file_sha256(a)} for a in args.annotations
+    ] + [{"key_file": file_name(str(k)), "sha256": compute_file_sha256(k)} for k in args.key]
     output_format = args.format or _format_from_output_extension(
         args.output, ("json", "markdown", "csv", "html"), default="json",
     )
@@ -3762,7 +4028,7 @@ def _handle_preferences(args: argparse.Namespace) -> int:
     if args.output:
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
+        write_text(out, text)
         print(f"Preference analysis ({output_format}) written to: {out}")
     else:
         print(text)
@@ -4087,7 +4353,7 @@ def _write_or_print(text: str, output: str | None, label: str) -> None:
     if output:
         out = validate_safe_output_path(output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
+        write_text(out, text)
         print(f"{label} written to: {out}")
     else:
         print(text, end="" if text.endswith("\n") else "\n")
@@ -4130,6 +4396,14 @@ def _load_arms(args: argparse.Namespace) -> list[Any]:
     return arms
 
 
+def _print_gap_warnings(warnings: list[dict[str, Any]], *, on_screen: bool) -> None:
+    """Say in the terminal too that missing results could change a result, unless the page is printed there."""
+    from openbench.reporting_v040 import split_warnings
+
+    for note in split_warnings(warnings)[0] if not on_screen else []:
+        print(f"Warning: {note}", file=sys.stderr)
+
+
 def _handle_rank(args: argparse.Namespace) -> int:
     """`openbench rank` (v0.5.0): rank stored arms with uncertainty; no provider calls."""
     from openbench.dataset import load_ids_file
@@ -4160,6 +4434,7 @@ def _handle_rank(args: argparse.Namespace) -> int:
         text = render_html(redact_sensitive_data(payload))
     else:
         text = render_ranking(redact_sensitive_data(payload), rank_format)
+    _print_gap_warnings(redact_sensitive_data(payload["warnings"]), on_screen=args.output is None and rank_format == "markdown")
     _write_or_print(text, args.output, f"Ranking ({rank_format})")
     if payload.get("banner"):
         print(f"Warning: {payload['banner']}", file=sys.stderr)
@@ -4173,6 +4448,11 @@ def _pilot_inputs(args: argparse.Namespace) -> dict[str, Any]:
     manager = ExperimentManager(experiments_root=args.experiments_dir)
     ev_a = manager.load_evaluation(args.pilot_runs[0])
     ev_b = manager.load_evaluation(args.pilot_runs[1])
+    if any((ev.config or {}).get("looks") for ev in (ev_a, ev_b)):
+        raise OpenBenchError(
+            "The pilot runs are from a test with planned early looks. When it stops early, it tends to show the lead "
+            "larger than it is, so a plan based on it would ask for too few tasks. Use runs with all their tasks."
+        )
     obs_a = collect_item_scores([ev_a], args.metric)
     obs_b = collect_item_scores([ev_b], args.metric)
     pairs = [(obs_a[i].mean, obs_b[i].mean) for i in sorted(set(obs_a) & set(obs_b))
@@ -4309,6 +4589,7 @@ def _handle_judge(args: argparse.Namespace) -> int:
     from openbench.security import redact_sensitive_data
 
     sources = []
+    with_looks: list[str] = []
     if args.runs:
         manager = ExperimentManager(experiments_root=args.experiments_dir)
         for rid in args.runs:
@@ -4319,12 +4600,16 @@ def _handle_judge(args: argparse.Namespace) -> int:
                 print(f"Error: {exc}", file=sys.stderr)
                 return 1
             sources.append(prefs.PreferenceSource.from_evaluation(rec.run_id, ev))
+            if (ev.config or {}).get("looks"):
+                with_looks.append(rid)
     else:
         from openbench.paired import ComparisonArm
 
         for path in args.results:
             ev = ComparisonArm.from_evaluation_file(path).evaluations[0]
             sources.append(prefs.PreferenceSource.from_evaluation(Path(path).stem, ev))
+            if (ev.config or {}).get("looks"):
+                with_looks.append(Path(path).stem)
         if sources[0].source_id == sources[1].source_id:
             sources[0].source_id += "#1"
             sources[1].source_id += "#2"
@@ -4348,6 +4633,7 @@ def _handle_judge(args: argparse.Namespace) -> int:
         endpoint=args.judge_endpoint, gen_cfg=GenerationConfig(temperature=0.0, max_tokens=8),
         timeout_seconds=args.timeout, extra_prov_cfg=extra,
     )
+    judge_adapter.endpoint_option = "--judge-endpoint"
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
     if args.criteria_preset:
         criteria = CRITERIA_PRESETS[args.criteria_preset]
@@ -4358,6 +4644,8 @@ def _handle_judge(args: argparse.Namespace) -> int:
                           show_reference=args.show_reference, execution_config=exec_cfg,
                           cache=cache, analysis_seed=args.seed, resamples=args.resamples)
     result = judge.judge_sources(sources[0], sources[1], record_ids=selected).to_dict()
+    if with_looks:
+        result["warnings"].append({"code": "planned_early_looks", "message": side_by_side_note(with_looks)})
     if args.limit is not None:
         result["pairs_available"] = len(eligible)
     if args.key or args.annotations:
@@ -4416,7 +4704,7 @@ def _handle_import_dataset(args: argparse.Namespace) -> int:
             print(f"  {unit} {s['line']}: {s['reason']}", file=sys.stderr)
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(result.to_jsonl(), encoding="utf-8")
+    write_text(out, result.to_jsonl())
     dataset = DatasetLoader.load(out)  # validate with the normal loader
     print(f"Imported {len(dataset)} record(s) into {out} (checksum {dataset.checksum[:12]}).")
     if result.skipped:
@@ -4657,6 +4945,13 @@ def _exit_quietly_after_closed_stdout() -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Main entry point for the `openbench` CLI."""
+    code = _main(argv)
+    if argv is None:  # the program itself, not a call from Python
+        end_program(code)
+    return code
+
+
+def _main(argv: Sequence[str] | None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -4676,6 +4971,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "--older-than, --provider, or --model."
         )
 
+    with safe_terminal():
+        return _run_command(args)
+
+
+def _run_command(args: argparse.Namespace) -> int:
     try:
         if args.command == "validate-dataset":
             if getattr(args, "quality_checks", False):
@@ -4742,11 +5042,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     except BrokenPipeError:
         # v0.4.0: output piped into a command that closed early (e.g. `| head`); exit quietly.
         return _exit_quietly_after_closed_stdout()
+    except KeyboardInterrupt:  # v0.6.0: outside of a run, or pressed again while a run was stopping
+        print("\nStopped.", file=sys.stderr)
+        return EXIT_CODE
     except FileNotFoundError as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 1
     except OpenBenchError as exc:
         print(f"Validation/Evaluation Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
+        return 1
+    except RecursionError:
+        print("Validation/Evaluation Error: something in the input is nested too deeply to work with", file=sys.stderr)
         return 1
     except Exception as exc:  # pragma: no cover
         if isinstance(exc, OSError) and _is_closed_pipe_error(exc):

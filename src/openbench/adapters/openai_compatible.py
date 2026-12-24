@@ -122,9 +122,11 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         headers = self._headers()
         hosted = (
             " Nothing told OpenBench to look anywhere else: for OpenAI or another hosted service, give its address "
-            "with --endpoint."
+            f"with {self.endpoint_option}."
             if self.endpoint == DEFAULT_OPENAI_COMPATIBLE_ENDPOINT else ""
         )
+        if hosted and self.endpoint_option == "--judge-endpoint":
+            hosted += " In a test file, that is the endpoint under judge."
         return request_json(
             method,
             url,
@@ -135,7 +137,8 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             connection_error_cls=OpenAICompatibleConnectionError,
             unreachable_template=(
                 f"Could not connect to the OpenAI-compatible server at {self.endpoint} ({{reason}}). "
-                "Check that the server is running and that --endpoint includes the /v1 prefix if the server needs it."
+                f"Check that the server is running and that {self.endpoint_option} includes the /v1 prefix if the server "
+                "needs it."
                 + hosted
             ),
             api_key_env=self._api_key_env,

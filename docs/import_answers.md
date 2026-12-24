@@ -11,7 +11,7 @@ openbench import-answers answers.csv --format csv --tasks my_tasks/ --judge-mode
 
 You need two things:
 
-- **Your tasks**, as a [folder of text files](task_folders.md) or a JSONL dataset. This is where the
+- **Your tasks**, as a [folder of text files](task_folders.md) or a JSONL file. This is where the
   questions and [checklists](checklists.md) come from.
 - **The file with the answers.** It is only read, never changed.
 
@@ -79,8 +79,8 @@ As JSONL, that is one object on each line:
   have been meant for.
 - In a CSV file, commas, semicolons and tabs all work. Save it as UTF-8 ("CSV UTF-8" in Excel).
 - **An empty cell means "no answer".** If the model really replied with nothing, use JSONL and
-  write `""`. An empty reply scores 0. A missing answer doesn't: a verdict leaves that task out for
-  every model.
+  write `""`. An empty reply scores 0. A missing answer doesn't in a verdict, which leaves that task
+  out for every model. Only the average score of a run counts it as 0, here and in `openbench runs list`.
 
 ## A Promptfoo file
 

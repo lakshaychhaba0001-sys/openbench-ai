@@ -52,6 +52,23 @@ prints the text. This list is `settings_differences` in the JSON output.
   - `missing_as_failure`: missing or invalid outputs score 0.0, as headline scores do.
 - Exclusions are counted per arm and reason: missing, invalid, metric unavailable, not in all arms, or filtered out by `--ids-file`.
 
+### When missing results could change the result
+
+Leaving items out is fair when results are missing by chance. If a judge can't mark just the answers that one
+model got wrong, the wrong model can come out ahead. So since v0.6.0, `analyze` and `rank` test a difference
+once more with every missing result counted against the model that is ahead. If it doesn't hold, they say so
+next to the result, in the terminal and in `warnings` in the JSON, with the code
+`missing_results_could_change_this`:
+
+> 20 of 60 items are left out, because model-b has no result for them. If those are the ones it got wrong,
+> the result can turn around. `openbench verdict` takes that into account.
+
+No score, interval or p-value changes. An empty or broken reply counts as 0 in this check. To get missing
+marks, see [verdict.md](verdict.md#when-marks-are-missing).
+
+`runs compare` tests nothing. It counts a missing answer as 0, and a score covers only the answers that have
+a mark. It now says both for each model, and shows the number in the column **Without a result**.
+
 ## Methods
 
 By default, the independent unit is a paired item.
@@ -62,7 +79,7 @@ By default, the independent unit is a paired item.
 | Continuous, or binary with repetitions | Paired percentile bootstrap | Paired [sign-flip permutation test](glossary.md#sign-flip-permutation-test) (exact enumeration up to 20 non-zero differences, otherwise Monte Carlo) | Mean difference, d_z (descriptive), probability of superiority |
 | `unknown` (custom metrics) | Paired percentile bootstrap | None (the reason is recorded) | Mean difference |
 
-Every test of no difference across all pairs and metrics forms one family. Raw and adjusted p-values are reported; `--correction` selects [Holm correction](glossary.md#holm-correction) (default), [Benjamini–Hochberg](glossary.md#familywise-error-rate-and-benjaminihochberg-fdr) (BH, controls the false discovery rate, flagged) or none (flagged). Category and difficulty breakdowns are [descriptive only](glossary.md#descriptive-only) unless `--stratum-tests` adds them to the family.
+Every test of no difference across all pairs and metrics forms one family. Raw and adjusted p-values are reported; `--correction` selects [Holm correction](glossary.md#holm-correction) (default), [Benjamini–Hochberg](glossary.md#familywise-error-rate-and-benjaminihochberg-fdr) (BH, controls the false discovery rate, flagged) or none (flagged). Without `--metrics`, every shared metric is tested, so the report says how many were (v0.6.0). A result can be clear with one metric and not with two. Category and difficulty breakdowns are [descriptive only](glossary.md#descriptive-only) unless `--stratum-tests` adds them to the family.
 
 ### What `descriptive_only` means on breakdowns
 

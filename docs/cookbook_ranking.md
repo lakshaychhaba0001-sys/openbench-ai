@@ -61,16 +61,16 @@ The Markdown command reported `Ranking (markdown) written to: ranking.md`;
 the HTML command reported `Ranking (html) written to: ranking.html`. The
 observed Markdown table was:
 
-| Rank | Rank interval | Model | Mean | 95% CI | Tied with top | p(best), bootstrap |
+| Rank | Rank interval | Model | Mean | 95% CI | Not told apart from the top | p(best), bootstrap |
 |---|---|---|---|---|---|---|
-| 2.0 | 1-3 | run_25c0408aaef3 | 1.0000 | [1.0000, 1.0000] | yes | 0.333 |
+| 2.0 | 1-3 | run_25c0408aaef3 | 1.0000 | [1.0000, 1.0000] | top | 0.333 |
 | 2.0 | 1-3 | run_379c411ea7e2 | 1.0000 | [1.0000, 1.0000] | yes | 0.333 |
 | 2.0 | 1-3 | run_e1e81697bfed | 1.0000 | [1.0000, 1.0000] | yes | 0.333 |
 
 In that captured report, the first ID is the birch run, the second is maple,
 and the third is cedar; generated IDs vary. Each `1-3`
 rank interval means the data do not rule out any of the three positions.
-“Tied with top” means the paired tests did not distinguish that run from
+“Not told apart from the top” means the paired tests did not distinguish that run from
 the best observed run; it does not establish that the models are equal. In
 this deliberately uniform mock example all pairwise Holm-adjusted p-values
 were `1`. On real data, rank intervals and indistinguishable groups express

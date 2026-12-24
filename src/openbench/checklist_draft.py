@@ -37,6 +37,7 @@ from openbench.taskfolder import (
     _Folder,
     _has_neither,
     _look,
+    _not_followed,
     _read,
     _together,
     parse_checklist_text,
@@ -440,6 +441,8 @@ def _look_for_tasks(folder: Path) -> tuple[_Folder, dict[str, dict[str, Path]]]:
     if found.problems:
         raise _together(found.problems, folder)
     tasks = {name: roles for name, roles in found.tasks.items() if _PROMPT in roles}
+    if not tasks and found.links:
+        raise DatasetValidationError(_not_followed(found.links), file_path=folder)
     if not tasks:
         raise DatasetValidationError("This folder has no task files, such as refund.md or refund.txt", file_path=folder)
     return found, tasks

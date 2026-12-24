@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
-from openbench.reporting import escape_markdown_cell
+from openbench.reporting import escape_markdown_cell, markdown_code
 from openbench.reporting_v040 import (
     REPORT_DOC_MARKDOWN,
     _csv,
@@ -23,8 +23,18 @@ from openbench.reporting_v040 import (
     name_with_id,
     report_doc_markdown,
     settings_lines,
+    split_warnings,
     to_json,
 )
+
+#: The heading of the ``tied_with_top`` column. Without a difference that was found, two models
+#: aren't "tied": nobody showed that they are equally good.
+NOT_TOLD_APART = "Not told apart from the top"
+
+
+def told_apart(payload: dict[str, Any], model: dict[str, Any]) -> str:
+    """The cell of that column. The top model itself is named as such."""
+    return "top" if model["model"] == payload.get("top_model") else fmt(model["tied_with_top"])
 
 
 def _check_format(fmt_name: str) -> str:
@@ -37,7 +47,9 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
     _check_format(fmt_name)
     if fmt_name == "json":
         return to_json(payload)
-    headers = ["Rank", "Rank interval", "Model", "Mean", "95% CI", "Tied with top", "p(best), bootstrap"]
+    # The CSV keeps the column name it has had since v0.5.0, because programs read it.
+    tied = "Tied with top" if fmt_name == "csv" else NOT_TOLD_APART
+    headers = ["Rank", "Rank interval", "Model", "Mean", "95% CI", tied, "p(best), bootstrap"]
     rows = [
         [
             fmt(m["observed_rank"], 1),
@@ -87,6 +99,7 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
     names = arm_names(payload)
     for row, model in zip(rows, payload["models"], strict=True):
         row[2] = name_with_id(names, model["model"])
+        row[5] = told_apart(payload, model)
     lines = ["# OpenBench AI model ranking", ""]
     if payload.get("banner"):
         lines += [f"> **{payload['banner']}**", ""]
@@ -99,10 +112,12 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
         "",
     ]
     lines += _table(headers, rows)
+    notes, others = split_warnings(payload.get("warnings"))
+    lines += [text for note in notes for text in ("", f"**Warning:** {escape_markdown_cell(note)}")]
     lines += ["", payload["interpretation"], ""]
     if baseline_comparisons:
         ci_label = f"{int(round(payload['confidence_level'] * 100))}% CI (unadjusted)"
-        lines += [f"## Comparisons against baseline `{escape_markdown_cell(names[payload['baseline']])}`", ""]
+        lines += [f"## Comparisons against baseline {markdown_code(names[payload['baseline']])}", ""]
         lines += [payload["baseline_interpretation"], ""]
         lines += _table(
             [
@@ -134,8 +149,8 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
         [[names[t["model_a"]], names[t["model_b"]], fmt(t["mean_difference_b_minus_a"]), t["test"], fmt_p(t["p_value"]),
           fmt_p(t.get("adjusted_p_value")), fmt(t.get("significant"))] for t in payload["pairwise_tests"]],
     )
-    if payload.get("warnings"):
-        lines += ["", "## Warnings", ""] + [f"- `{w['code']}`: {w['message']}" for w in payload["warnings"]]
+    if others:
+        lines += ["", "## Warnings", ""] + [f"- `{w['code']}`: {w['message']}" for w in others]
     lines += [""] + _provenance_md(payload.get("provenance"))
     lines.append(REPORT_DOC_MARKDOWN)
     return "\n".join(lines) + "\n"

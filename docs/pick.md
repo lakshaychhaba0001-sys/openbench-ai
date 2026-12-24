@@ -76,7 +76,7 @@ openbench pick --tasks my_tasks/ --models openai_compatible=MODEL-A --gap 0.2 \
 | Your tasks have | A task is solved when | Metric |
 | --- | --- | --- |
 | A checklist | A judge model finds enough of the checklist in the answer | `checklist_solved` |
-| Only an answer | The expected answer appears in the reply | `accuracy` |
+| Only a sample answer | The sample answer appears in the reply | `accuracy` |
 
 `accuracy` only looks for the text: "It is not Paris" contains "Paris" too. If all your answers are
 numbers, `--metric number_match` compares them by value. Any metric that says solved or not solved
@@ -103,8 +103,10 @@ Smallest difference that matters to you: 20 percentage points
   openai_compatible/judge (judge)  up to 40 calls  up to 0.68196 USD
   Together                               80 calls  up to 0.69786 USD
 ...
+What is sent:
+  the tasks in my_tasks
 Who gets your tasks:
-  openai_compatible/model-a: the tasks, at https://api.example.com/v1
+  openai_compatible/model-a: the tasks, at https://api.example.com/v1, with the key in MY_KEY
   ...
 ```
 
@@ -135,23 +137,74 @@ The limit goes by your prices and by the tokens that a provider reports, so it c
 [what a provider bills without saying so](performance_monitoring.md#the-limit-also-holds-during-the-run). For that,
 set a limit in your account at the provider too.
 
+## Stop as soon as it is settled
+
+If one model is clearly better, you often know that before the last task. With `--looks` the command
+checks 3, 4 or 5 times on the way, and stops at the first look that settles it:
+
+```bash
+openbench pick --tasks my_tasks/ --models openai_compatible=MODEL-A openai_compatible=MODEL-B \
+  --gap 0.2 --looks 3 --pricing-file prices.json
+```
+
+```text
+May stop early: 3 looks, after 34, 67 and 100 tasks, in a random order. The first look that settles it ends the test, and the rest isn't asked. The amounts below are for all tasks.
+...
+Look 1 of 3: this settles it, so the other 66 tasks aren't asked.
+```
+
+**What you get, and what it costs.** When one model is clearly better, a test asks a fifth to a third fewer tasks on
+average. All looks together share the usual 5% error rate, so each look needs a larger lead than a single look at
+the end. That makes a close case a little more likely to stay open, and a tie is rarely confirmed early with fewer
+than about 200 tasks.
+[How it works, and how it was checked](statistical_methodology.md#24-planned-early-looks-openbenchstatssequential-v060).
+
+- **It is for two models** (or one model with two variants) and 40 to 500 tasks, and it needs `--gap`. With more models,
+  compare two at a time, or leave `--looks` out.
+- **Everything is fixed before the first request:** the number of tasks and looks, the gap, and a random
+  order of the tasks. They can't be changed afterwards.
+- **A look comes only when both models have been asked the same tasks,** in every repetition. While the test runs, the
+  command says "not settled yet" and shows no scores.
+- **Ctrl+C, the cost limit or a failed request don't spoil it.** The same command goes on where the test stopped, and
+  pays for no answer twice. The cost limit then counts what was used so far. If the last run ended without a word,
+  for example because the computer went off, add `--go-on`.
+- **On a finished test, the same command shows the result again** and asks nothing. `--fresh` starts a new test. That gives luck
+  another chance, so the new result says how many such tests of these models came before it.
+- **Answers from other runs and from the cache aren't used.** You may already know their result. Nor are the answers of this
+  test used by a later `pick` or `suite`.
+- **Missing answers or marks** count as in [any verdict](verdict.md#when-marks-are-missing): a look settles the
+  test only if the result holds however they come out.
+
+`openbench verdict` on the two runs knows the plan and gives the same result. Every other comparison, such as `analyze`,
+`rank` and `review`, refuses them and says why, because the usual tests are for a single look. `runs show` and
+`runs list` say that these runs hold only a part of the tasks.
+
 ## When something fails
 
 - **A model that fails on some or all tasks doesn't stop the others.** It is named at the end, with
   the first error. A model with no answers at all isn't in the verdict. One that misses some tasks is,
   and then only the tasks that every model answered count. If that leaves too few, the command prints
   a second line that compares only the complete models.
-- **A judge that fails on every call stops the comparison**, before the next model is paid for.
+- **A judge that fails stops the comparison**, before the next model is paid for. If none of its first
+  8 replies can be used, it isn't asked for the rest, and you see the first error. The answers are kept,
+  so the same command goes on without paying for them again, and asks the judge again. With
+  `--repetitions` or `--fresh`, use the `openbench runs resume` line that the command prints first.
+- **A judge that leaves out some answers doesn't stop it.** The command that asks only for these marks
+  is printed at the end.
 - **A wrong API key stops it too.** Before the first task is sent, each provider is asked for its list of
   models with your key, which costs nothing. If a provider shows its list to anyone, the first task tells,
   and nothing more is sent.
 - **The same command again asks only for what is missing.** See the next section.
+- **Ctrl+C stops it and keeps the answers.** Press it once. Answers on their way are waited for, and the
+  command says what is stored and how to go on. That is the same command, or with `--repetitions` or
+  `--fresh` first an `openbench runs resume` line. A second Ctrl+C doesn't wait.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Every model answered every task, and there is a verdict. "Not settled yet" is a verdict too |
 | 1 | Something is incomplete: a model missed answers, or there is no verdict |
 | 2 | Refused before anything was sent |
+| 130 | You stopped it with Ctrl+C |
 
 Every run is stored as usual. At the end, the command prints the `openbench verdict` line that makes
 the same report again without asking a model.
@@ -213,4 +266,5 @@ if not plan.blockers():
 
 `plan_pick` sends nothing. `plan.total` is the estimate for everything together, or `None` if a price
 is missing. `run_pick` refuses a plan that has `blockers()`. Give `plan_pick` your `ExperimentManager`
-as `reuse_from` to use stored answers; without it, every model is asked.
+as `reuse_from` to use stored answers; without it, every model is asked. For a test that may stop early,
+`openbench.pick_looks.plan_with_looks` makes the plan, and `run_pick` runs it.

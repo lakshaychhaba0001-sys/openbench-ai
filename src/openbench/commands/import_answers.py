@@ -7,6 +7,8 @@ import math
 import sys
 from typing import Any
 
+from openbench.terminal import on_one_line
+
 NAME = "import-answers"
 
 
@@ -29,7 +31,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--format", required=True, choices=FORMATS,
                         help="v0.6.0: What the file is. promptfoo is Promptfoo's .json or .jsonl output.")
     parser.add_argument("--tasks", required=True, metavar="PATH",
-                        help="v0.6.0: Your tasks: a task folder or a JSONL dataset.")
+                        help="v0.6.0: Your tasks: a folder of text files, or a JSONL file.")
     parser.add_argument("--id-field", default=None, metavar="NAME",
                         help="v0.6.0: The column with the task's ID (default: task_id or id). For Promptfoo, the "
                              "variable or metadata field with it.")
@@ -49,7 +51,7 @@ def register(subparsers: Any) -> None:
     parser.add_argument("--metrics", nargs="+", default=None,
                         help="v0.6.0: Metrics to score with (default: checklist_solved checklist when every task has a "
                              "checklist and a judge is named, exact_match accuracy keyword_coverage when every task has "
-                             "an answer and no checklist, otherwise none: the answers are stored for people to mark).")
+                             "a sample answer and no checklist, otherwise none: the answers are stored for people to mark).")
     _add_judge_arguments(parser)
     parser.add_argument("--pricing-file", default=None, metavar="FILE",
                         help="v0.6.0: JSON file with token prices, for the cost estimate of the judge.")
@@ -117,11 +119,11 @@ def _show_what_was_read(imported: Any, file: str, dataset: Any) -> None:
         print(f"  {answers.model_name}" + (f", from the column {column!r}" if column not in (None, answers.model_name) else ""))
         print(f"    answers to {len(found)} of {len(tasks)} tasks"
               + (f", none to {_some(missing)}" if missing else ""))
-        print(f"    the first, to {first}: {_start_of(found[first])}")
+        print(f"    the first, to {on_one_line(first)}: {_start_of(found[first])}")
 
 
 def _some(names: list[str], limit: int = 5) -> str:
-    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+    return ", ".join(map(on_one_line, names[:limit])) + (f" and {len(names) - limit} more" if len(names) > limit else "")
 
 
 def _start_of(text: str, limit: int = 70) -> str:
@@ -276,5 +278,7 @@ def handle(args: argparse.Namespace) -> int:
         run_ids.append(record.run_id)
         scores = ", ".join(f"{name} {score:.3f}" for name, score in record.aggregate_scores.items())
         print(f"Stored {record.model_name} as {record.run_id}" + (f": {scores}" if scores else ""))
+    if config is not None and any(result.missing_response_ids for result in results):
+        print("These scores count a missing answer as 0. A verdict leaves that task out for every model.")
     print("\n".join(_next_steps(run_ids, config, dataset, args.experiments_dir)))
     return 0

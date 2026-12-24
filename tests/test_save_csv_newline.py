@@ -2,6 +2,7 @@
 translation on Windows). GH issue lakshaychhaba0001-sys/openbench-ai#129."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from openbench import DatasetLoader, EvaluationConfig, Evaluator, ModelResponseSet, ResponseItem
@@ -21,34 +22,11 @@ def test_save_csv_writes_exact_bytes(tmp_path, monkeypatch):
     result = _result()
     expected = ReportGenerator.to_csv(result).encode("utf-8")
 
-    # Emulate Windows text mode: open(newline=None) turns every \n into \r\n.
-    real_write_text = Path.write_text
-
-    def windows_write_text(self, data, encoding=None, errors=None, newline=None):
-        # Path.write_text passes newline straight to open(); with newline=None
-        # Python's TextIOWrapper translates "\n" -> os.linesep on Windows.
-        if newline is None:
-            data = data.replace("\n", "\r\n")
-        return real_write_text(self, data, encoding=encoding, errors=errors, newline="")
-
-    monkeypatch.setattr(Path, "write_text", windows_write_text)
+    # Emulate Windows text mode, which turns every \n into \r\n unless newline="" is given.
+    monkeypatch.setattr(os, "linesep", "\r\n")
+    ReportGenerator.save_json(result, tmp_path / "r.json")
+    assert b"\r\n" in (tmp_path / "r.json").read_bytes()
 
     out = ReportGenerator.save_csv(result, tmp_path / "r.csv")
     raw = out.read_bytes()
     assert raw == expected, (raw[:80], expected[:80])
-
-
-def test_save_csv_passes_newline_empty(tmp_path, monkeypatch):
-    """save_csv explicitly disables newline translation."""
-    result = _result()
-    captured = {}
-    real_write_text = Path.write_text
-
-    def spy(self, data, encoding=None, errors=None, newline=None):
-        captured["newline"] = newline
-        captured["data"] = data
-        return real_write_text(self, data, encoding=encoding, errors=errors, newline=newline)
-
-    monkeypatch.setattr(Path, "write_text", spy)
-    ReportGenerator.save_csv(result, tmp_path / "r.csv")
-    assert captured["newline"] == ""

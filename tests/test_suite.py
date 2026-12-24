@@ -290,14 +290,14 @@ def test_runs_from_before_a_change_are_named_and_not_compared(shop, tmp_path, ca
     capsys.readouterr()
     assert main(["suite", "report", str(suite)]) == 1
     err = capsys.readouterr().err
-    assert "matches the suite 'support bot' as it is now" in err and "2 stored runs were left out" in err
+    assert "matches the test 'support bot' as it is now" in err and "2 stored runs were left out" in err
 
     main(["suite", "run", str(suite)])
     capsys.readouterr()
     assert main(["suite", "report", str(suite)]) == 0
     text = capsys.readouterr().out.replace("\\", "")
-    assert f"2 stored runs were left out ({old[0]}, {old[1]}): the suite file or its tasks have changed since." in text
-    assert "Test: the suite support bot, last run on 20" in text
+    assert f"2 stored runs were left out ({old[0]}, {old[1]}): the test file or its tasks have changed since." in text
+    assert "Test: support bot, last run on 20" in text
     payload = report_json(suite, capsys)
     assert [r["run_id"] for r in payload["suite"]["not_matching"]] == old
 
@@ -396,7 +396,7 @@ OTHER = {"id": "b", "provider": "shop", "model": "other"}
     ({"suite_version": True}, "suite_version must be 1"),
     ({"name": " "}, "name must be text"),
     ({"name": "two\nlines"}, "name must be one line"),
-    ({"gap": 10}, "gap must be a number, above 0 and below 1, for example 0.1 for 10 points"),
+    ({"gap": 10}, "gap must be a number, above 0 and below 1, for example 0.1 for 10 percentage points"),
     ({"gap": "0.1"}, "gap must be a number"),
     ({"gap": float("nan")}, "gap must be a number"),
     ({"gap": 10**400}, "gap must be a number"),
@@ -449,7 +449,7 @@ def test_a_file_that_cant_be_read_exits_with_2(shop, tmp_path, capsys, text, mes
 
 
 @pytest.mark.parametrize(("changes", "message"), [
-    ({"tasks": "elsewhere"}, "Paths are read from the suite file's folder"),
+    ({"tasks": "elsewhere"}, "Paths are read from the test file's folder"),
     ({"system_prompt_file": "no.txt"}, "cannot read the system prompt file"),
     ({"pricing_file": "no.json"}, "pricing file not found"),
     ({"metrics": ["f1"]}, "doesn't say solved or not solved"),
@@ -479,7 +479,7 @@ def test_a_system_prompt_must_reach_every_model(shop, tmp_path, capsys):
 
 def test_a_missing_file_exits_with_2(tmp_path, capsys):
     assert main(["suite", "report", str(tmp_path / "no.json")]) == 2
-    assert "suite file not found" in capsys.readouterr().err
+    assert "test file not found" in capsys.readouterr().err
 
 
 def test_yaml_and_a_byte_order_mark_read_the_same(shop, tmp_path):
@@ -517,3 +517,27 @@ def test_a_later_run_sorts_after_an_earlier_one_in_the_same_second(shop, tmp_pat
 def test_names_that_lose_letters_stay_apart():
     assert suite_slug("support bot") == "support-bot"
     assert len({suite_slug(n) for n in ("ग्राहक", "सेवा", "a: b", "a b", "x" * 50, "x" * 51)}) == 6
+
+
+# --- the same test, run before ---------------------------------------------------------------------
+
+
+def test_a_report_says_how_often_the_test_was_run_before(shop, tmp_path, capsys):
+    path = write_suite(tmp_path)
+    before = "before. This report is about the last run only."
+    for times in (None, "once", "2 times"):
+        main(["suite", "run", str(path)])
+        ran = capsys.readouterr().out
+        main(["suite", "report", str(path)])
+        report = capsys.readouterr().out
+        payload = suite_report(open_suite(path), ExperimentManager())
+        found = [w["message"] for w in payload["warnings"] if w["code"] == "run_before"]
+        if times is None:
+            assert before not in ran + report and found == []
+        else:
+            line = f"This test was run {times} {before}"
+            assert line in ran.splitlines() and line in report and found == [line]
+    # A changed test is another test. Its earlier runs are named as ones that don't match.
+    change(path, temperature=0.5)
+    main(["suite", "run", str(path)])
+    assert before not in capsys.readouterr().out

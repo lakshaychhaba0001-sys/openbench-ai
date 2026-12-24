@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import platform
 import shutil
 import stat
 import sys
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +30,7 @@ from openbench.evaluator import (
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, ExecutionEngine
+from openbench.filewrite import write_text
 from openbench.history import ResultHistoryStore
 from openbench.integrity import (
     IntegrityCheckResult,
@@ -37,6 +38,7 @@ from openbench.integrity import (
     compute_dict_sha256,
     compute_file_sha256,
 )
+from openbench.interrupt import stop_requested
 from openbench.judging import (
     judge_metrics,
     judge_options,
@@ -66,12 +68,14 @@ from openbench.performance import (
     PerformanceReport,
     PricingConfig,
     RequestTelemetry,
+    ceiling_tokens,
     stored_price_source,
     token_source_of,
 )
+from openbench.places import file_name, from_stored, map_settings, to_stored
 from openbench.reporting import ReportGenerator
 from openbench.security import hidden_setting_names, redact_sensitive_data
-from openbench.spend_guard import SpendGuard
+from openbench.spend_guard import SpendGuard, SpendLimitError
 
 
 @dataclass
@@ -281,7 +285,9 @@ class ExperimentManager:
 
         v0.6.0: ``spend_guard`` holds a cost limit for the model and its judges, and can be shared
         by several runs. Without one, ``execution_config.max_cost`` makes one for this run. A run
-        that the limit stops keeps its answers and is stored as ``partial``. A resumed run is
+        that is stopped, by the limit or with Ctrl+C (:mod:`openbench.interrupt`), keeps its answers
+        and is stored as ``partial``. So is one whose judge failed as a whole (:func:`judge_failure`), and
+        resuming it asks the judge again. A resumed run is
         stored with ``stored_metric_configuration``, the one it began with, so that the members of
         a repeat group still agree on it. The items that ran are in its lineage.
         """
@@ -298,16 +304,32 @@ class ExperimentManager:
         exec_cfg = execution_config or ExecutionConfig(timeout_seconds=provider.timeout_seconds)
 
         spend_guard = spend_guard or _guard_from_config(exec_cfg)
+        only_counts = spend_guard if spend_guard is not None and spend_guard.limit is None else None
         spent_before = spend_guard.spent if spend_guard is not None else 0.0
         evaluator = Evaluator(config=eval_cfg, spend_guard=spend_guard)
         active_dataset = evaluator._apply_configured_filters(dataset)
+        for metric in evaluator.metrics:
+            metric.keeps_answers = True  # they are paid for, so a judge that fails doesn't lose them
         # Before the run folder and the first request: nothing is stored or paid for if refused.
         evaluator.check_dataset(dataset)
+
+        judged_before = None
+        if run_lineage.looks is not None:
+            from openbench.missing_marks import add_up_judge_calls, keep_marks
+
+            with suppress(KeyError):
+                judged_before = self.load_evaluation(run_id) if run_id else None
+            keep_marks(evaluator, judged_before, active_dataset)
 
         resolved_run_id = run_id or self._new_run_id()
         if not resolved_run_id.startswith("run_"):
             resolved_run_id = f"run_{resolved_run_id}"
         run_dir = self._run_dir(resolved_run_id)
+        is_new = not run_dir.exists()
+        judges_before: dict[str, tuple[float, float]] = {}
+        if not is_new:
+            with suppress(KeyError, OpenBenchError):
+                judges_before = self._used_by_judges(self.load_run_record(resolved_run_id))
         run_dir.mkdir(parents=True, exist_ok=True)
 
         created_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -317,15 +339,31 @@ class ExperimentManager:
             config=exec_cfg,
             cache=cache,
             repetition_context=run_lineage.repetition_context,
-            spend_guard=spend_guard,
+            # One that only counts leaves out what has no price. A limit refuses it.
+            spend_guard=None if only_counts and not only_counts.covers(exec_cfg.pricing) else spend_guard,
         )
-        outcome = engine.execute_dataset(
-            active_dataset,
-            existing_responses=existing_responses,
-        )
-        forwarded = int(getattr(provider, "seed_forward_count", 0)) - forwarded_before
-
-        eval_result = evaluator.evaluate(active_dataset, outcome.response_set)
+        try:
+            outcome = engine.execute_dataset(
+                active_dataset,
+                existing_responses=existing_responses,
+            )
+            forwarded = int(getattr(provider, "seed_forward_count", 0)) - forwarded_before
+            eval_result = evaluator.evaluate(active_dataset, outcome.response_set)
+            if run_lineage.looks is not None:
+                add_up_judge_calls(evaluator, judged_before, eval_result)
+                judges_before = {}  # added up with the calls
+            for name, before in judges_before.items():
+                if not before[0] or name not in eval_result.aggregate_results:
+                    continue
+                # Asked again, the marks from before come from the judge's cache, but they were paid for.
+                details = eval_result.aggregate_results[name].details
+                for key, amount in zip(("judge_used", "judge_used_at_most"), before, strict=True):
+                    details[key] = round(float(details.get(key) or 0.0) + amount, 9)
+        except BaseException:
+            if is_new:  # nothing was stored, and an empty folder looks like a broken run
+                with suppress(OSError):
+                    run_dir.rmdir()
+            raise
         perf_report = outcome.performance_report
 
         if len(outcome.failed_record_ids) == 0 and not outcome.was_cancelled:
@@ -334,22 +372,20 @@ class ExperimentManager:
             status = "partial"
         else:
             status = "failed"
-        if spend_guard is not None:
+        # Every task may have its answer and the judging still not be finished.
+        if status == "completed" and stop_requested() and any(
+            item.status == "evaluated" and item.is_valid_response and len(item.metrics) < len(evaluator.metrics)
+            for item in eval_result.individual_results
+        ):
+            status = "partial"
+        if status == "completed" and judge_failure(eval_result):
+            status = "partial"
+        if spend_guard is not None and spend_guard.limit is not None:
             if spend_guard.stopped and status == "completed":
-                status = "partial"  # every task has its answer, but the judging isn't finished
+                status = "partial"
             earlier = self.load_performance(resolved_run_id).get("cost_limit")  # when resumed
             used_before = float(earlier.get("used_by_run") or 0.0) if isinstance(earlier, dict) else 0.0
-            perf_report.cost_limit = {
-                "budget_id": spend_guard.budget_id,
-                "limit": spend_guard.limit,
-                "currency": spend_guard.currency,
-                "used_by_run": round(used_before + spend_guard.spent - spent_before, 9),
-                "used_in_all": round(spend_guard.spent, 9),
-                "counted_at_most": round(spend_guard.assumed, 9),
-                "stopped": spend_guard.reason,
-                # Finer than completed_at, to tell which limit of a repeat group was given last.
-                "updated_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
-            }
+            perf_report.cost_limit = spend_guard.to_dict(used_by_run=used_before + spend_guard.spent - spent_before)
 
         failure_info = {
             "failed_record_ids": list(outcome.failed_record_ids),
@@ -363,6 +399,13 @@ class ExperimentManager:
             failure_info["rate_limited_retries"] = outcome.rate_limited_retries
         if exec_cfg.max_requests_per_minute:
             failure_info["rate_limit_wait_seconds"] = outcome.rate_limit_wait_seconds
+        logs = outcome.execution_logs
+        if run_lineage.looks is not None:
+            # A look may only count tasks that were really asked, so a stop in the middle is noted.
+            sent = {entry["record_id"] for entry in logs if not entry.get("key_refused")}
+            failure_info["not_sent"] = sum(task not in sent for task in outcome.failed_record_ids)
+            # Such a run grows with every look. Its log still says when each answer was given.
+            logs = self._logs_of_answers(run_dir, existing_responses or {}) + logs
 
         env_meta = self._environment_metadata()
         gen_cfg_dict = redact_sensitive_data(provider.reproducibility_metadata())
@@ -415,7 +458,7 @@ class ExperimentManager:
             response_set=outcome.response_set,
             eval_result=eval_result,
             perf_report=perf_report,
-            logs=outcome.execution_logs,
+            logs=logs,
         )
 
         if self.history_store is not None:
@@ -425,6 +468,18 @@ class ExperimentManager:
             self.rebuild_group_index(run_lineage.repeat_group_id)
 
         return record, eval_result, perf_report
+
+    @staticmethod
+    def _log_entries(run_dir: Path) -> list[dict[str, Any]]:
+        try:
+            lines = (run_dir / "logs.jsonl").read_text(encoding="utf-8").split("\n")
+            return [json.loads(line) for line in lines if line.strip()]
+        except (OSError, ValueError):
+            return []
+
+    def _logs_of_answers(self, run_dir: Path, answers: dict[str, ResponseItem]) -> list[dict[str, Any]]:
+        """The log entries of a stored run that say when these answers were given."""
+        return [e for e in self._log_entries(run_dir) if e.get("event") in ("completed", "cache_hit") and e.get("record_id") in answers]
 
     def _new_run_id(self) -> str:
         while True:
@@ -575,7 +630,7 @@ class ExperimentManager:
                 {
                     "timestamp": now_iso,
                     "event": execution_origin,
-                    "source_path": response_set.source_path,
+                    "source_path": file_name(response_set.source_path),
                 }
             ],
         )
@@ -587,7 +642,7 @@ class ExperimentManager:
         record: ExperimentRecord,
         response_set: ModelResponseSet,
         eval_result: EvaluationResult,
-        perf_report: PerformanceReport,
+        perf_report: PerformanceReport | dict[str, Any],
         logs: list[dict[str, Any]],
     ) -> None:
         config_path = run_dir / "config.json"
@@ -598,8 +653,17 @@ class ExperimentManager:
         repro_path = run_dir / "reproducibility.json"
         logs_path = run_dir / "logs.jsonl"
 
-        config_payload = record.to_dict()
-        config_path.write_text(json.dumps(config_payload, indent=2) + "\n", encoding="utf-8")
+        block = record.lineage.get("looks") if record.lineage else None
+        if block:
+            from openbench.looks import run_notes
+
+            # An evaluation file can be read on its own, so it says too that this isn't a full test.
+            eval_result.config = {**eval_result.config, "looks": block}
+            notes = run_notes(block, len(eval_result.individual_results))
+            eval_result.limitations = [*notes, *(text for text in eval_result.limitations if text not in notes)]
+
+        config_payload = _stored_record(record, self.root)
+        write_text(config_path, json.dumps(config_payload, indent=2) + "\n")
 
         model_meta_payload = {
             "run_id": record.run_id,
@@ -613,7 +677,7 @@ class ExperimentManager:
         if record.lineage:
             model_meta_payload["repeat_group_id"] = record.lineage.get("repeat_group_id")
             model_meta_payload["repetition_index"] = record.lineage.get("repetition_index", 0)
-        model_meta_path.write_text(json.dumps(model_meta_payload, indent=2) + "\n", encoding="utf-8")
+        write_text(model_meta_path, json.dumps(model_meta_payload, indent=2) + "\n")
 
         responses_payload = {
             "model_name": response_set.model_name,
@@ -622,13 +686,14 @@ class ExperimentManager:
             "inference_config": redact_sensitive_data(response_set.inference_config),
             "responses": [item.to_dict() for item in response_set.responses],
         }
-        responses_path.write_text(json.dumps(responses_payload, indent=2) + "\n", encoding="utf-8")
+        write_text(responses_path, json.dumps(responses_payload, indent=2) + "\n")
 
         ReportGenerator.save_json(eval_result, eval_path)
-        perf_path.write_text(json.dumps(perf_report.to_dict(), indent=2) + "\n", encoding="utf-8")
+        performance = perf_report if isinstance(perf_report, dict) else perf_report.to_dict()
+        write_text(perf_path, json.dumps(performance, indent=2) + "\n")
 
         log_lines = [json.dumps(entry, ensure_ascii=False) for entry in logs]
-        logs_path.write_text(("\n".join(log_lines) + "\n") if log_lines else "", encoding="utf-8")
+        write_text(logs_path, ("\n".join(log_lines) + "\n") if log_lines else "")
 
         repro_payload = {
             "schema_version": RUN_SCHEMA_VERSION if record.lineage else "0.3.0",
@@ -669,7 +734,7 @@ class ExperimentManager:
             repro_payload["generation_configuration_without_seed_checksum"] = compute_dict_sha256(
                 generation_config_without_seed(record.generation_configuration)
             )
-        repro_path.write_text(json.dumps(repro_payload, indent=2) + "\n", encoding="utf-8")
+        write_text(repro_path, json.dumps(repro_payload, indent=2) + "\n")
 
     def list_runs(
         self,
@@ -849,7 +914,8 @@ class ExperimentManager:
         if not isinstance(stored, dict):
             stored = self._limit_of_group(self.load_run_record(run_id))
         if not isinstance(stored, dict):
-            return _guard_from_config(config, already_spent=self._reported_cost(run_id))
+            used, assumed = self._used_without_limit(run_id)
+            return _guard_from_config(config, already_spent=used, already_assumed=assumed)
         newest = stored
         for record in self.list_runs():
             if record.execution_configuration.get("max_cost") is None:
@@ -882,19 +948,82 @@ class ExperimentManager:
                     newest, found = age, limit
         return found
 
-    def _reported_cost(self, run_id: str) -> float:
-        """What a run without a limit cost by its reported tokens, with the rest of its group."""
+    def _used_without_limit(self, run_id: str) -> tuple[float, float]:
+        """What a run without a limit used so far, with the rest of its group, and how much of it is assumed.
+
+        Every stored answer counts as a :class:`SpendGuard` counts a new one: without token counts, at
+        the most it can have cost. Answers and marks from a cache cost nothing. A failed request isn't
+        in it, because a run without a limit doesn't store whether the provider refused it.
+        """
         record = self.load_run_record(run_id)
         group_id = record.lineage.get("repeat_group_id")
-        total = 0.0
+        used = assumed = 0.0
         for member in self.list_runs(repeat_group_id=group_id) if group_id else [record]:
-            details = [self.load_performance(member.run_id).get("estimated_cost")]
-            details += [
-                result.details.get("judge_estimated_cost")
-                for result in self.load_evaluation(member.run_id).aggregate_results.values()
-            ]
-            total += sum(float(cost.get("estimated_total_cost") or 0.0) for cost in details if isinstance(cost, dict))
-        return total
+            for spent, at_most in (self._used_by_model(member), *self._used_by_judges(member).values()):
+                used += spent
+                assumed += at_most
+        return used, assumed
+
+    def _used_by_model(self, record: ExperimentRecord) -> tuple[float, float]:
+        performance = self.load_performance(record.run_id)
+        prices = _stored_prices(record)
+        if prices is None:
+            return 0.0, 0.0
+        rows = [r for r in performance.get("per_request_telemetry") or [] if r.get("status") in ("completed", "cached")]
+        sent = {entry.get("record_id") for entry in self._log_entries(Path(record.run_dir)) if entry.get("event") == "completed"}
+        # A resumed run no longer says that an older answer came from the cache. It keeps its 0 ms.
+        rows = [r for r in rows if not r.get("cache_hit") and (r.get("latency_ms") != 0 or r.get("record_id") in sent)]
+        counts = [None if r.get("token_source") == "locally_estimated" else r for r in rows]
+        prompts: dict[str, int] = {}
+        config = record.generation_configuration or {}
+        if not all(SpendGuard.is_counted(usage) for usage in counts):
+            system = ceiling_tokens(str(config["system_prompt"])) if config.get("system_prompt") else 0
+            prompts = {task.id: ceiling_tokens(task.prompt) + system for task in DatasetLoader.load(str(record.dataset_path))}
+        try:
+            guard = SpendGuard.for_stored_answers(
+                [(usage, prompts.get(str(row.get("record_id")))) for usage, row in zip(counts, rows, strict=True)],
+                prices, config.get("max_tokens"),
+            )
+        except SpendLimitError as exc:
+            raise CostNotKnownError(
+                f"Run '{record.run_id}' has answers without token counts, and the most that they can have cost isn't "
+                f"known: {exc}. So a cost limit can't count them, and nothing was sent. Resume the run without "
+                "--max-cost, or start a new one."
+            ) from exc
+        return guard.spent, guard.assumed
+
+    def _used_by_judges(self, record: ExperimentRecord) -> dict[str, tuple[float, float]]:
+        """The same for the judges of a run, by the metric that holds their numbers."""
+        used = {}
+        for name, result in self.load_evaluation(record.run_id).aggregate_results.items():
+            found = result.details
+            paid = int(found.get("judge_calls") or 0) - int(found.get("cached_judge_calls") or 0)
+            if "judge_used" in found:
+                used[name] = (float(found["judge_used"]), float(found.get("judge_used_at_most") or 0.0))
+            elif paid > 0 and found.get("judge_prompt_tokens") and found.get("judge_completion_tokens"):
+                used[name] = (float((found.get("judge_estimated_cost") or {}).get("estimated_total_cost") or 0.0), 0.0)
+            elif paid > 0:
+                # Stored before a judge's calls were counted one by one, by a server that counts no tokens.
+                at_most = self._most_of_judge(record, name, paid)
+                used[name] = (at_most, at_most)
+        return used
+
+    @staticmethod
+    def _most_of_judge(record: ExperimentRecord, metric: str, calls: int) -> float:
+        """The most that this many calls of a run's judge can have cost: those about its longest tasks."""
+        evaluator = Evaluator(config=evaluation_config_from_record(record, check_judge_key=False))
+        tasks = evaluator._apply_configured_filters(DatasetLoader.load(str(record.dataset_path))).records
+        longest = int((record.generation_configuration or {}).get("max_tokens") or 0)
+        costs: list[float] = []
+        for task in tasks:
+            for plan in judge_plans([m for m in evaluator.metrics if m.name == metric], [task], max_response_tokens=longest):
+                if plan.calls and plan.pricing is not None:
+                    tokens = plan.prompt_tokens / 1000, plan.completion_tokens / 1000
+                    cost = tokens[0] * plan.pricing.prompt_cost_per_1k_tokens
+                    cost += tokens[1] * plan.pricing.completion_cost_per_1k_tokens
+                    costs += [cost / plan.calls] * plan.calls
+        costs.sort(reverse=True)
+        return sum(costs[:calls]) + (costs[0] * max(calls - len(costs), 0) if costs else 0.0)
 
     def compare_runs(self, run_ids: list[str]) -> ComparisonResult:
         """Compare two or more stored experiment runs using `ModelComparator`."""
@@ -1047,7 +1176,7 @@ class ExperimentManager:
             perfs.append(perf)
             if on_repetition is not None:
                 on_repetition(rec)
-            if spend_guard is not None and spend_guard.stopped:
+            if stop_requested() or (spend_guard is not None and spend_guard.stopped) or judge_failure(ev):
                 break
         index_path = self._group_index_path(group_id)
         return RepeatGroupResult(group_id, repetitions, records, evaluations, perfs, str(index_path))
@@ -1077,9 +1206,7 @@ class ExperimentManager:
         index = self._compose_group_index(repeat_group_id, planned, members, extra, warnings)
         self.root.mkdir(parents=True, exist_ok=True)
         path = self._group_index_path(repeat_group_id)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        write_text(path, json.dumps(index, indent=2) + "\n")
         return index
 
     def _compose_group_index(
@@ -1230,6 +1357,35 @@ class ExperimentManager:
             raise KeyError(f"Repeat group '{repeat_group_id}' has no member runs in {self.root}")
         return [self.load_evaluation(m.run_id) for m in members]
 
+    def update_evaluation(
+        self, record: ExperimentRecord, evaluation: EvaluationResult, performance: dict[str, Any], event: dict[str, Any]
+    ) -> None:
+        """Store new marks for a run whose answers stay as they are (v0.6.0).
+
+        Rewrites the run's record, evaluation and performance, adds ``event`` to its log and renews
+        the checksums. The answers and what is known about the model aren't touched.
+        """
+        run_dir = self._run_dir(record.run_id)
+        paths = {
+            "config_sha256": run_dir / "config.json",
+            "evaluation_sha256": run_dir / "evaluation.json",
+            "performance_sha256": run_dir / "performance.json",
+        }
+        write_text(paths["config_sha256"], json.dumps(_stored_record(record, self.root), indent=2) + "\n")
+        ReportGenerator.save_json(evaluation, paths["evaluation_sha256"])
+        write_text(paths["performance_sha256"], json.dumps(performance, indent=2) + "\n")
+        logs_path = run_dir / "logs.jsonl"
+        log = logs_path.read_text(encoding="utf-8") if logs_path.exists() else ""
+        write_text(logs_path, log + json.dumps(event, ensure_ascii=False) + "\n")
+        repro_path = run_dir / "reproducibility.json"
+        repro = json.loads(repro_path.read_text(encoding="utf-8"))
+        repro["artifact_checksums"].update({name: compute_file_sha256(path) for name, path in paths.items()})
+        write_text(repro_path, json.dumps(repro, indent=2) + "\n")
+        if self.history_store is not None:
+            self.history_store.record(evaluation, report_path=paths["evaluation_sha256"])
+        if record.repeat_group_id is not None:
+            self.rebuild_group_index(record.repeat_group_id)
+
     def resume_group(
         self,
         repeat_group_id: str,
@@ -1237,13 +1393,15 @@ class ExperimentManager:
         cache: ResponseCache | None = None,
         judge_api_key_env: str | None = None,
         max_cost: float | None = None,
+        spend_guard: SpendGuard | None = None,
     ) -> RepeatGroupResult:
         """Resume a repeat group: finish partial members and create missing repetitions.
 
         Completed members are never re-requested. Partial members are resumed in place,
         keeping their completed items. Missing repetition indices are executed under the
         same group ID with their own lineage, seed and cache context. ``judge_api_key_env`` and
-        ``max_cost`` are as for :meth:`resume_run`, with one limit for the whole group.
+        ``max_cost`` are as for :meth:`resume_run`, with one limit for the whole group. A
+        ``spend_guard`` is one that is shared with other runs.
         Every member must have the ``extra_options`` and reasoning effort of ``provider`` (v0.6.0).
         """
         group = self.load_group(repeat_group_id)
@@ -1273,8 +1431,7 @@ class ExperimentManager:
             max_cost = (self._limit_of_group(template) or {}).get("limit")
         if max_cost is not None:
             template_config = replace(template_config, max_cost=max_cost)
-        spend_guard = None
-        if any(not by_index.get(i) or not _is_finished(by_index[i][0]) for i in range(planned)):
+        if spend_guard is None and any(not by_index.get(i) or not _is_finished(by_index[i][0]) for i in range(planned)):
             _check_judges_are_limited(
                 template,
                 evaluation_config_from_record(template, judge_api_key_env=judge_api_key_env),
@@ -1302,6 +1459,7 @@ class ExperimentManager:
                     experiment_id=template.lineage.get("experiment_id"),
                     parent_experiment_id=template.lineage.get("parent_experiment_id"),
                     variant=template.variant,
+                    looks=template.lineage.get("looks"),
                 )
                 rec, ev, perf = self.execute_and_record(
                     dataset=DatasetLoader.load(template.dataset_path),
@@ -1316,7 +1474,7 @@ class ExperimentManager:
             records.append(rec)
             evaluations.append(ev)
             perfs.append(perf)
-            if spend_guard is not None and spend_guard.stopped:
+            if stop_requested() or (spend_guard is not None and spend_guard.stopped) or judge_failure(ev):
                 break
         final_index = self.rebuild_group_index(repeat_group_id)
         return RepeatGroupResult(
@@ -1434,14 +1592,16 @@ class ExperimentManager:
             status=str(data["status"]),
             execution_origin=str(data.get("execution_origin", "provider_executed")),
             dataset_identifier=str(data["dataset_identifier"]),
-            dataset_path=str(data["dataset_path"]),
+            dataset_path=from_stored(str(data["dataset_path"]), run_dir.parent),
             dataset_version=str(data.get("dataset_version", "0.2.0")),
             dataset_checksum=str(data.get("dataset_checksum", "unknown")),
             model_provider=str(data.get("model_provider", "unspecified")),
             model_name=str(data["model_name"]),
             model_version=str(data["model_version"]),
             is_mock_provider=bool(data.get("is_mock_provider", False)),
-            metric_configuration=dict(data.get("metric_configuration", {})),
+            metric_configuration=map_settings(
+                dict(data.get("metric_configuration", {})), lambda path: from_stored(path, run_dir.parent)
+            ),
             generation_configuration=dict(data.get("generation_configuration", {})),
             execution_configuration=dict(data.get("execution_configuration", {})),
             openbench_version=str(data.get("openbench_version", "0.3.0")),
@@ -1454,6 +1614,17 @@ class ExperimentManager:
             failure_info=dict(data.get("failure_info", {})),
             lineage=lineage,
         )
+
+
+def _stored_record(record: ExperimentRecord, root: Path) -> dict[str, Any]:
+    """What ``config.json`` holds of a run: no full paths, since people pass run folders on (v0.6.0)."""
+    payload = record.to_dict()
+    payload["run_dir"] = Path(record.run_dir).name
+    payload["dataset_path"] = to_stored(record.dataset_path, root)
+    payload["metric_configuration"] = map_settings(
+        payload["metric_configuration"], lambda path: to_stored(path, root)
+    )
+    return payload
 
 
 def _filled_in_by_older_resume(members: list[ExperimentRecord]) -> list[ExperimentRecord]:
@@ -1507,6 +1678,10 @@ def _guard_from_config(
 
 class ResumeSettingsError(ConfigurationError):
     """A stored run can't be continued with the model settings it was started with (v0.6.0)."""
+
+
+class CostNotKnownError(ResumeSettingsError):
+    """A first cost limit can't count what a stored run used so far (v0.6.0)."""
 
 
 def _check_resume_settings(records: list[ExperimentRecord], provider: BaseModelAdapter) -> None:
@@ -1645,7 +1820,7 @@ def _with_judge_key_variable(config: EvaluationConfig, api_key_env: str | None) 
 
 
 def evaluation_config_from_record(
-    rec: ExperimentRecord, *, judge_api_key_env: str | None = None
+    rec: ExperimentRecord, *, judge_api_key_env: str | None = None, check_judge_key: bool = True
 ) -> EvaluationConfig:
     """Rebuild the evaluation configuration of a stored run (for resumption; v0.4.0).
 
@@ -1702,7 +1877,21 @@ def evaluation_config_from_record(
             f"a run doesn't store settings that could hold a secret, and this one has some: {', '.join(hidden)}. "
             "The run would be scored with other settings, so nothing was sent. Start a new run instead."
         )
-    return _with_judge_key_variable(config, judge_api_key_env)
+    return _with_judge_key_variable(config, judge_api_key_env) if check_judge_key else config
+
+
+def _stored_prices(rec: ExperimentRecord) -> PricingConfig | None:
+    raw = rec.execution_configuration or {}
+    if not isinstance(raw.get("pricing"), dict):
+        return None
+    source, source_file = stored_price_source(raw)
+    return PricingConfig(
+        prompt_cost_per_1k_tokens=float(raw["pricing"]["prompt_cost_per_1k_tokens"]),
+        completion_cost_per_1k_tokens=float(raw["pricing"]["completion_cost_per_1k_tokens"]),
+        currency=str(raw["pricing"].get("currency") or "USD"),
+        source=source,
+        source_file=source_file,
+    )
 
 
 def execution_config_from_record(
@@ -1718,21 +1907,8 @@ def execution_config_from_record(
 
     raw = rec.execution_configuration or {}
     retry_raw = raw.get("retry_policy") or {}
-    pricing_raw = raw.get("pricing")
-    price_source, price_source_file = stored_price_source(raw)
     rate_raw = raw.get("max_requests_per_minute")
     try:
-        pricing = (
-            PricingConfig(
-                prompt_cost_per_1k_tokens=float(pricing_raw["prompt_cost_per_1k_tokens"]),
-                completion_cost_per_1k_tokens=float(pricing_raw["completion_cost_per_1k_tokens"]),
-                currency=str(pricing_raw.get("currency") or "USD"),
-                source=price_source,
-                source_file=price_source_file,
-            )
-            if isinstance(pricing_raw, dict)
-            else None
-        )
         retry = RetryPolicy(
             max_attempts=int(retry_raw.get("max_attempts", 3)),
             initial_backoff_seconds=float(retry_raw.get("initial_backoff_seconds", 0.05)),
@@ -1747,13 +1923,22 @@ def execution_config_from_record(
             use_cache=bool(raw.get("use_cache", True)),
             estimate_missing_tokens=bool(raw.get("estimate_missing_tokens", False)),
             privacy_mode=bool(raw.get("privacy_mode", False)),
-            pricing=pricing,
+            pricing=_stored_prices(rec),
             max_requests_per_minute=float(rate_raw) if rate_raw is not None else None,
             max_retry_after_seconds=float(raw.get("max_retry_after_seconds", 60.0)),
             max_cost=float(raw["max_cost"]) if raw.get("max_cost") is not None else None,
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ConfigurationError(f"Stored execution configuration is invalid: {exc}") from exc
+
+
+def judge_failure(evaluation: EvaluationResult) -> str | None:
+    """Why the judge as a whole failed, as a sentence without its full stop, or ``None`` (v0.6.0).
+
+    A judge that only left out some answers didn't fail.
+    """
+    details = (aggregate.details for aggregate in evaluation.aggregate_results.values())
+    return next((str(found["judge_problem"]) for found in details if found.get("judge_problem")), None)
 
 
 def first_run_error(record: ExperimentRecord) -> str | None:

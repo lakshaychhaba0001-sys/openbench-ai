@@ -36,6 +36,12 @@ The familywise error rate is the chance of at least one false positive across a 
 
 See [Multiple comparisons](statistical_methodology.md#6-multiple-comparisons).
 
+## Gap
+
+The gap is the smallest difference in solved tasks that matters to you, chosen before you look at a result. `openbench pick`, `verdict` and `suite` ask for it as `--gap` or `gap`. It is what `openbench analyze` calls the equivalence margin.
+
+See [Choose the gap first](verdict.md#choose-the-gap-first).
+
 ## Holm correction
 
 Holm correction adjusts a group of p-values to control the chance of at least one false positive across the group. It works through the ordered p-values, starting with the smallest. OpenBench adjusts difference tests and equivalence tests in separate families.
@@ -47,6 +53,12 @@ See [Multiple comparisons](statistical_methodology.md#6-multiple-comparisons).
 The exact McNemar test is used for binary metrics with one repetition per arm. It tests the null that, among discordant items, either direction is equally likely. The p-value is computed from the binomial distribution on the discordant counts in exact rational arithmetic.
 
 See [Exact McNemar test](statistical_methodology.md#4-exact-mcnemar-test-binary-one-repetition-per-arm).
+
+## Not settled yet
+
+A verdict is "not settled yet" if the tasks could show neither that one model is better nor that the models are tied. It doesn't mean that they are equally good: more tasks, or marks that are missing, could still show a difference.
+
+See [The verdict](verdict.md).
 
 ## Paired comparison
 
@@ -83,6 +95,12 @@ See [Metric kinds](statistical_methodology.md#2-metric-kinds-score_kind).
 The paired sign-flip permutation test is used for bounded-continuous metrics and for per-item means of repeated runs. It tests the null of no difference by comparing the observed mean of the within-item differences against the distribution obtained by flipping the sign of each difference. Studentization does not change the p-value relative to the plain mean.
 
 See [Paired sign-flip permutation test](statistical_methodology.md#5-paired-sign-flip-permutation-test-difference-test).
+
+## Tied
+
+Two models are tied if a test confirmed that the difference between them is smaller than the gap. Finding no difference isn't enough for that.
+
+See [The verdict](verdict.md).
 
 ## TOST (two one-sided tests)
 

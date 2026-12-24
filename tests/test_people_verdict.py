@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import random
+from collections import Counter
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -13,10 +15,12 @@ from openbench import ExperimentManager
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.metrics import METRIC_REGISTRY
-from openbench.people_verdict import METRIC, UNEVEN_SPLITS, _result
-from openbench.report_verdict import render_verdict, verdict_report
+from openbench.people_verdict import METRIC, _result, _uneven, leans_to, not_asked, settled_against
+from openbench.report_verdict import render_verdict, result_in_short, verdict_report
 from openbench.review import _people_results
 from openbench.stats import mcnemar_exact
+from openbench.verdict import LEFT_OPEN, SPLIT
+from openbench.verdict import decide as verdict_on
 
 RUNS = ["run_a1", "run_b1"]
 FAST = {"gap": 0.1, "resamples": 200}
@@ -157,7 +161,8 @@ def test_left_out_tasks_are_counted_with_the_reason(tmp_path):
     payload = by_people(manager, mark(manager, tmp_path, {"ana": gaps}))
     assert payload["tasks_compared"] == 27
     assert (payload["people"]["not_marked"], payload["people"]["undecided"]) == (2, 1)
-    assert payload["missing"] is None  # said in the words for people's marks, not as gaps of a judge
+    # All three tasks were skipped or left unsure for both models, in the middle of a finished sheet.
+    assert payload["people"]["open_answers"] == {"run_a1": 3, "run_b1": 3}
     message = warnings(payload)["tasks_not_settled_by_people"]
     assert "Left out: 3 of the 30 tasks to mark, 2 because nobody marked every model's answer and 1 because a point" in message
     assert "tasks_left_out" not in warnings(payload)
@@ -170,6 +175,7 @@ def test_a_task_marked_for_one_model_only_does_not_count(tmp_path):
         "ana": lambda prompt, answer, point: "" if "1005" in prompt and answer != ex.SOLVED else honest(answer, point)
     }))
     assert payload["tasks_compared"] == 29 and payload["people"]["not_marked"] == 1
+    assert payload["people"]["open_answers"] == {"run_a1": 0, "run_b1": 1}
 
 
 def test_a_random_part_of_the_tasks(tmp_path):
@@ -179,6 +185,7 @@ def test_a_random_part_of_the_tasks(tmp_path):
     assert payload["tasks_compared"] == 25 and "The 25 tasks were drawn at random from 60. No task was marked" in page
     assert "If you chose those tasks" not in page and "could be compared" not in page
     assert payload["left_out"] == {}  # tasks that weren't drawn aren't missing
+    assert payload["missing"] is None and payload["people"]["tasks_left_open"] == 0
 
 
 def changed(report: Path, change) -> Path:
@@ -219,6 +226,454 @@ def test_an_empty_reply_is_not_solved(tmp_path):
     payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}))
     assert {m["arm_id"]: m["solved"] for m in payload["models"]} == {"run_a1": 10, "run_b1": 9}
     assert "not solved. The reply was empty or unusable" in render_verdict(payload, "markdown")
+
+
+# --- answers that people left open ------------------------------------------------------------
+
+
+def not_sure_about(wrong_answers):
+    """A person who can't decide on these answers, and marks all others well."""
+    def person(_prompt, answer, point):
+        return "unsure" if answer in wrong_answers else honest(answer, point)
+    return person
+
+
+def skips(wrong_answers):
+    def person(_prompt, answer, point):
+        return "" if answer in wrong_answers else honest(answer, point)
+    return person
+
+
+def hidden_winner(folder: Path, person):
+    """model-a gets 8 of 60 tasks wrong and model-b 20, and people settle none of these 20."""
+    manager = two_runs(folder, 60, set(range(8)), set())
+    tasks = folder / "tasks.jsonl"
+    texts = {**ex.replies(60, set()), **{f"support_{i:03d}": "action, time" for i in range(30, 50)}}
+    ex.store_run(manager, tasks, "run_c1", ex.Invented("model-b", texts), metrics=("exact_match",))
+    return manager, mark(manager, folder, person, ["run_a1", "run_c1"], "--sample", "60")
+
+
+@pytest.mark.parametrize("person", [not_sure_about({"action, time"}), skips({"action, time"})], ids=["unsure", "skipped"])
+def test_open_answers_cant_make_the_weaker_model_win(tmp_path, capsys, person):
+    runs = ["run_a1", "run_c1"]
+    manager, report = hidden_winner(tmp_path, {"ana": person})
+    printed = capsys.readouterr().out
+    payload = by_people(manager, report, runs)
+    # On the 40 tasks with a result for both, model-b solved all and model-a 32.
+    assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {"model-b": (40, 40), "model-a": (32, 40)}
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["missing"]["could_change_result"] and payload["missing"]["result_without_them"] == "better"
+    assert payload["missing"]["by_model"] == {
+        "run_c1": {"answers": 60, "no_mark": 0, "request_failed": 0, "left_open": 20, "split": 0, "not_marked": 0, "tasks_open": 20},
+    }
+    assert payload["sentences"][:3] == [
+        "Not settled yet.",
+        "People left model-b's answer open or unsure on 20 of 60 tasks, and that could change the result.",
+        "What helps: have another person look at those answers.",
+    ]
+    answers = payload["people"]["open_answers_to_settle"]
+    assert len(answers) == 40  # both models' answers, because a person counts only with all of a task's answers
+    settle = f"To settle these tasks, let one more person mark just answer {answers[0]}, {answers[1]},"
+    for style in ("markdown", "html"):
+        page = render_verdict(payload, style)
+        assert settle in page and "40 of 40 (100%), 20 more without a result" in page
+    advice = printed[printed.index("People left an answer open or unsure on 20 task"):].splitlines()[:2]
+    assert advice[1].endswith(f"--reviewer NAME --only {' '.join(map(str, answers))}") and "model-" not in "".join(advice)
+
+    # Another person looks at just these answers, and the true winner shows.
+    named = {row["record_id"] for row in payload["people"]["results"] if row["left_open"]}
+    numbers = {1000 + int(record[-3:]) for record in named}
+
+    def second(prompt, answer, point):
+        return honest(answer, point) if any(f"rder {n}" in prompt for n in numbers) else ""
+
+    (tmp_path / "review").rename(tmp_path / "first")
+    settled = mark(manager, tmp_path, {"ana": person, "ben": second}, runs, "--sample", "60")
+    payload = by_people(manager, settled, runs)
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1"
+    assert payload["missing"] is None and payload["tasks_compared"] == 60
+
+
+def test_marking_only_the_skipped_answers_does_not_settle_them(tmp_path):
+    """The second person marks model-b's skipped answers and passes over model-a's to the same tasks."""
+    skipped = {"action, time"}
+    manager, report = hidden_winner(tmp_path, {
+        "ana": skips(skipped), "ben": lambda _prompt, answer, point: honest(answer, point) if answer in skipped else "",
+    })
+    payload = by_people(manager, report, ["run_a1", "run_c1"])
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["people"]["open_answers"]["run_c1"] == 20
+    assert "Mark all the answers listed, not only the empty ones." in render_verdict(payload, "markdown")
+
+
+def test_open_answers_cant_make_a_tie(tmp_path):
+    """Both models solve what was marked. model-b's 12 other answers are open."""
+    manager = two_runs(tmp_path, 60, set(), set())
+    report = mark(manager, tmp_path, {"ana": one_person}, RUNS, "--sample", "60")
+    assert by_people(manager, report, gap=0.15)["outcome"] == "tied"
+    payload = by_people(manager, left_open(report, {"run_b1": set(range(12))}), gap=0.15)
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["missing"]["result_without_them"] == "tied"
+
+
+def left_open(report: Path, open_answers: dict[str, set[int]]) -> Path:
+    """Leave these answers open, straight in a report of one person."""
+    def change(data):
+        for row in data["people_results"]:
+            open_for = {arm for arm, tasks in open_answers.items() if int(row["record_id"][-3:]) in tasks}
+            if open_for:
+                row["left_open"] = {
+                    arm: "open" if arm in open_for else "solved" if count else "not_solved"
+                    for arm, count in row["solved"].items()
+                }
+                row.update(people=0, reason="undecided", solved=None, failed_points={}, points={})
+    return changed(report, change)
+
+
+def test_open_answers_come_before_more_tasks(tmp_path):
+    """The marked tasks show no winner, but the open answers could. Then the page names no number of tasks."""
+    manager = two_runs(tmp_path, 60, {1, 2, 3}, {4, 5, 6, 7, 8})
+    report = mark(manager, tmp_path, {"ana": one_person}, RUNS, "--sample", "60")
+    assert any("more tasks would be needed" in text for text in by_people(manager, report)["sentences"])
+    payload = by_people(manager, left_open(report, {"run_b1": set(range(20, 40))}))
+    assert payload["missing"]["result_without_them"] == "not_settled" and payload["missing"]["could_change_result"]
+    assert payload["more_tasks"] is None
+    assert not any("more tasks" in text for text in payload["sentences"])
+
+
+def test_a_clear_result_stands_with_a_few_open_answers(tmp_path):
+    manager = two_runs(tmp_path, 40, {1}, set(range(20)))
+    report = mark(manager, tmp_path, {"ana": one_person})
+    payload = by_people(manager, left_open(report, {"run_a1": {30}, "run_b1": {30, 31}}))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1"
+    note = "People left model-a's answer open or unsure on 1 of 40 tasks and model-b's on 2. That can't change the result."
+    assert note in payload["sentences"]
+    assert "To settle these tasks" not in render_verdict(payload, "markdown")
+
+
+def test_a_known_answer_beside_an_open_one_is_used(tmp_path):
+    """model-b failed 20 tasks, and model-a's answers to four of them are open. These can only help model-a."""
+    manager = two_runs(tmp_path, 40, set(range(30, 34)), set(range(20)))
+    report = mark(manager, tmp_path, {"ana": one_person})
+    payload = by_people(manager, left_open(report, {"run_a1": {0, 1, 2, 3}}))
+    pair = payload["pairs"][0]
+    assert pair["open_tasks"] == 4 and (pair["only_a"], pair["only_b"]) == (16, 4)
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1"
+
+
+def test_only_open_answers_leave_nothing_to_compare(tmp_path):
+    manager = two_runs(tmp_path, 8, set(), set(range(8)))
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": lambda prompt, answer, point: (
+        honest(answer, point) if answer == ex.SOLVED else "unsure")}))
+    assert payload["outcome"] == "no_comparison"
+    assert payload["sentences"] == [
+        "These runs can't be compared: there is no task that every model has a result for.",
+        "People left model-b's answer open or unsure on 8 of 8 tasks.",
+        "What helps: have another person look at those answers.",
+    ]
+    assert "let one more person mark just answer 1, 2," in render_verdict(payload, "markdown")
+
+
+def test_open_answers_of_repeated_runs_count_once(tmp_path):
+    groups = ["grp_" + "a" * 12, "grp_" + "b" * 12]
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 10)
+    for group, model, fails in zip(groups, ("model-a", "model-b"), (set(), {1, 2}), strict=True):
+        ex.store_run(manager, tasks, group, ex.Invented(model, ex.replies(10, fails)), metrics=("exact_match",), repetitions=3)
+    person = {"ana": lambda prompt, answer, point: honest(answer, point) if answer == ex.SOLVED else "unsure"}
+    payload = by_people(manager, mark(manager, tmp_path, person, groups), groups)
+    assert payload["missing"]["by_model"][groups[1]]["left_open"] == 2
+    assert "People left model-b's answer open or unsure on 2 of 10 tasks." in payload["sentences"]
+
+
+def test_splits_and_open_answers_stay_apart(tmp_path):
+    manager = two_runs(tmp_path, 40, set(range(30, 40)), set(range(20, 40)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person})
+    report = left_open(split_report(report, {"run_a1": {0, 1, 2}}), {"run_b1": {10, 11}})
+    payload = by_people(manager, report)
+    assert payload["tasks_compared"] == 35 and payload["people"]["split_answers"] == {"run_a1": 3, "run_b1": 0}
+    assert payload["missing"]["by_model"] == {
+        "run_b1": {"answers": 37, "no_mark": 0, "request_failed": 0, "left_open": 2, "split": 0, "not_marked": 0, "tasks_open": 2},
+    }
+
+
+class Sheet:
+    """Marks for ``_people_results``: two models, one point for each answer, in the order of the file."""
+
+    def __init__(self, tasks: int):
+        point = {"id": "p", "text": "Does it", "marks": 1, "must_pass": False, "avoid": False, "quote": False}
+        records = [str(i) for i in range(tasks)]
+        self.key = {
+            "models": [{"arm_id": "a"}, {"arm_id": "b"}], "not_shown": [], "sampling": {"record_ids": records},
+            "tasks": [{"task_id": record + arm, "record_id": record, "arm_id": arm, "repetition_index": 0, "checklist": [point]}
+                      for record in records for arm in "ab"],
+        }
+
+    def rows(self, *people: str):
+        """One character for each answer: ``y``, ``n``, ``?`` for unsure and ``-`` for not marked."""
+        class Mark:
+            def __init__(self, found):
+                self.points = {"p": found}
+
+        marks = {
+            (entry["task_id"], str(who)): Mark({"y": True, "n": False, "?": None}[mark])
+            for who, sheet in enumerate(people)
+            for entry, mark in zip(self.key["tasks"], sheet, strict=True) if mark != "-"
+        }
+        return _people_results(self.key, marks, [str(i) for i in range(len(people))], 0.7)
+
+
+@pytest.mark.parametrize(("people", "expected"), [
+    pytest.param(["yy" "yn"], [None, None], id="all-marked"),
+    pytest.param(["y?" "nn"], [("solved", "open"), None], id="unsure"),
+    pytest.param(["n-" "nn"], [("not_solved", "open"), None], id="skipped"),
+    pytest.param(["--" "nn"], [("open", "open"), None], id="skipped-for-both"),
+    pytest.param(["yy" "n-"], [None, None], id="not-got-to-the-end"),
+    pytest.param(["yy" "--"], [None, None], id="not-got-to-the-last-task"),
+    pytest.param(["y?" "--"], [("solved", "open"), None], id="unsure-then-stopped"),
+    pytest.param(["y?" "yy", "yn" "yy"], [None, None], id="another-person-settled-it"),
+    pytest.param(["y?" "yy", "?n" "yy"], [("open", "open"), None], id="each-settled-another-half"),
+    pytest.param(["y?" "yy", "n?" "yy"], [("open", "open"), None], id="split-on-the-other-model"),
+    pytest.param(["y?" "yy", "y?" "yy", "n?" "yy"], [("solved", "open"), None], id="most-of-three"),
+    pytest.param(["y-" "y-", "-n" "-n"], [("solved", "open"), ("open", "not_solved")], id="one-model-each"),
+    pytest.param(["yy" "y-", "--" "-n"], [None, None], id="shared-the-file-in-halves"),
+    pytest.param(["y-" "yy", "-n" "--"], [("solved", "open"), None], id="marked-only-what-was-skipped"),
+    pytest.param(["y?" "yy", "--" "--"], [("solved", "open"), None], id="blank-second-sheet"),
+    pytest.param(["yy" "yy", "ny" "yy"], [None, None], id="split"),
+])
+def test_whose_answer_was_left_open(people, expected):
+    rows = Sheet(2).rows(*people)
+    assert [row["left_open"] and tuple(row["left_open"][arm] for arm in "ab") for row in rows] == expected
+    assert all(row["left_open"] is None or not row["people"] for row in rows)
+    assert all(row["left_open"] for row in rows if row["reason"] == "undecided")
+
+
+def test_no_result_is_said_that_the_open_answers_could_change():
+    """Fill the open answers in every way and decide again. A result that was said has to stay."""
+    rng = random.Random(20261223)
+    said = held_back = 0
+    decided: dict[tuple, tuple] = {}
+    for _ in range(24):
+        lean = rng.random() < 0.7
+        sheet = Sheet(20)
+        solved = "".join("y" if rng.random() < (0.9 if arm == "a" else 0.3) else "n" for _ in range(20) for arm in "ab")
+        wrong = [i for i, mark in enumerate(solved) if i % 2 and mark == "n"] if lean else list(range(40))
+        gaps = set(rng.sample(wrong, min(3, len(wrong))))
+        person = "".join(rng.choice("?-") if i in gaps else mark for i, mark in enumerate(solved))
+
+        def outcome(marks, sheet=sheet):
+            rows = sheet.rows(marks)
+            left_out = not_asked({"results": rows})
+            outcomes = {arm: {} for arm in "ab"}
+            for row in rows:
+                if row["record_id"] not in left_out:
+                    for arm in "ab":
+                        result = _result(row, arm)
+                        outcomes[arm][row["record_id"]] = result[METRIC].score if result else None
+            # Only how often each pair of results comes up matters, so each such table is decided once.
+            table = tuple(sorted(Counter((outcomes["a"][t], outcomes["b"][t]) for t in outcomes["a"]).items(), key=str))
+            if table not in decided:
+                payload = verdict_on(outcomes, gap=0.3, resamples=50)
+                decided[table] = payload["outcome"], [m["arm_id"] for m in payload["models"] if m["candidate"]]
+            return decided[table]
+
+        verdict = outcome(person)
+        # The last answers of the sheet can count as not reached, so only the others are filled.
+        gaps = sorted(i for i in gaps if any(mark != "-" for mark in person[i:]))
+        rest = ["".join(dict(zip(gaps, fill, strict=True)).get(i, mark) for i, mark in enumerate(person))
+                for fill in product("yn", repeat=len(gaps))]
+        if verdict[0] in ("better", "tied"):
+            said += 1
+            assert all(outcome(marks) == verdict for marks in rest)
+        else:
+            held_back += 1
+    assert said >= 5 and held_back >= 5
+
+
+# --- tasks that a model has no answer to ------------------------------------------------------
+
+
+class Failing(ex.Invented):
+    """Its requests fail for the tasks in ``down``, given as numbers."""
+
+    down: frozenset[int] = frozenset()
+
+    def generate_one(self, record):
+        if int(record.id[-3:]) in self.down:
+            raise RuntimeError("the model is down")
+        return super().generate_one(record)
+
+
+def runs_with_failures(folder: Path, count: int, answers: dict[str, dict[int, str]], down: dict[str, set[int]], **options):
+    """Runs named ``run_a1``, ``run_b1`` and so on. ``answers`` says what each model gets wrong."""
+    manager = ExperimentManager(folder / "exp")
+    tasks = ex.write_tasks(folder / "tasks.jsonl", count)
+    models = {}
+    for letter, wrong in answers.items():
+        texts = {**ex.replies(count, set()), **{f"support_{i:03d}": text for i, text in wrong.items()}}
+        models[letter] = Failing(f"model-{letter}", texts)
+        models[letter].down = frozenset(down.get(letter, ()))
+        ex.store_run(manager, tasks, f"run_{letter}1", models[letter], metrics=("exact_match",), **options)
+    return manager, models
+
+
+def test_failed_requests_cant_hide_the_better_model(tmp_path, capsys):
+    """model-b would have got 20 of 60 tasks wrong, but its requests for exactly these failed."""
+    answers = {"a": dict.fromkeys(range(8), "action"), "b": dict.fromkeys(range(30, 50), "action, time")}
+    manager, models = runs_with_failures(tmp_path, 60, answers, {"b": set(range(30, 50))})
+    report = mark(manager, tmp_path, {"ana": one_person})
+    printed = capsys.readouterr().err
+    assert (
+        "Warning: model-b has no answer to 20 of 60 tasks. Those tasks can't be marked, and that can keep a verdict from "
+        "being settled.\nTo get the missing answers before anyone marks:\n  openbench runs resume run_b1"
+    ) in printed
+    payload = by_people(manager, report)
+    # On the 40 tasks that both answered, model-b solved all and model-a 32.
+    assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {"model-b": (40, 40), "model-a": (32, 40)}
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["missing"]["could_change_result"] and payload["missing"]["result_without_them"] == "better"
+    assert payload["missing"]["by_model"] == {"run_b1": {
+        "answers": 60, "no_mark": 0, "request_failed": 20, "left_open": 0, "split": 0, "not_marked": 0, "tasks_open": 20,
+    }}
+    assert payload["sentences"][:3] == [
+        "Not settled yet.",
+        "model-b has no answer to 20 of 60 tasks, and that could change the result.",
+        "What helps: get the missing answers, and then let people mark them in a new review.",
+    ]
+    assert "tasks_that_could_not_be_marked" not in warnings(payload)
+    for style in ("markdown", "html"):
+        page = render_verdict(payload, style)
+        assert "openbench runs resume run_b1" in page and "40 of 40 (100%), 20 more without a result" in page
+        assert "Then make a new review with " in page and "--missing-marks" not in page
+
+    # The run is finished now, but people have seen none of the new answers.
+    models["b"].down = frozenset()
+    manager.resume_run("run_b1", provider=models["b"])
+    payload = by_people(manager, report)
+    assert payload["outcome"] == "not_settled"
+    assert payload["sentences"][1:3] == [
+        "People haven't marked model-b's answer to 20 of 60 tasks, and that could change the result.",
+        "What helps: let people mark those answers in a new review.",
+    ]
+    assert "openbench runs resume" not in render_verdict(payload, "markdown")
+
+    (tmp_path / "review").rename(tmp_path / "first")
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, RUNS, "--sample", "60"))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1" and payload["missing"] is None
+
+
+def test_a_review_of_one_model_doesnt_talk_of_a_verdict(tmp_path, capsys):
+    manager, _ = runs_with_failures(tmp_path, 5, {"a": {}}, {"a": {1}})
+    mark(manager, tmp_path, {"ana": one_person}, ["run_a1"])
+    printed = capsys.readouterr().err
+    assert "Warning: model-a has no answer to 1 of 5 tasks. Those tasks can't be marked.\n" in printed
+    assert "openbench runs resume run_a1" in printed
+
+
+def test_a_few_missing_answers_that_cant_matter_are_a_note(tmp_path):
+    answers = {"a": {1: "action"}, "b": dict.fromkeys(range(20), "action")}
+    manager, _ = runs_with_failures(tmp_path, 40, answers, {"a": {30}, "b": {30, 31}})
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1" and payload["tasks_compared"] == 38
+    assert ("model-a has no answer to 1 of 40 tasks and model-b to 2. That can't change the result."
+            in payload["sentences"])
+    assert "openbench runs resume" not in render_verdict(payload, "markdown")
+
+
+def test_missing_answers_cant_make_a_tie(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 60, {"a": {}, "b": {}}, {"b": set(range(12))})
+    report = mark(manager, tmp_path, {"ana": one_person}, RUNS, "--sample", "60")
+    payload = by_people(manager, report, gap=0.15)
+    assert payload["outcome"] == "not_settled" and payload["missing"]["result_without_them"] == "tied"
+
+
+def test_missing_and_open_answers_together(tmp_path):
+    answers = {"a": dict.fromkeys(range(8), "action"), "b": dict.fromkeys(range(30, 40), "action, time")}
+    manager, _ = runs_with_failures(tmp_path, 60, answers, {"b": set(range(40, 50))})
+    person = {"ana": not_sure_about({"action, time"})}
+    payload = by_people(manager, mark(manager, tmp_path, person, RUNS, "--sample", "60"))
+    assert payload["sentences"][1:3] == [
+        "People left model-b's answer open or unsure on 10 of 60 tasks and model-b has no answer to 10 of 60 tasks, "
+        "and that could change the result.",
+        "What helps: have another person look at the open ones. Also, get the missing answers, and then let people mark "
+        "them in a new review.",
+    ]
+    page = render_verdict(payload, "markdown")
+    assert page.index("To settle these tasks") < page.index("openbench runs resume run_b1")
+
+
+def test_a_random_part_takes_the_same_share_of_the_unanswered_tasks(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 60, {"a": {}, "b": {}}, {"b": set(range(10))})
+    report = mark(manager, tmp_path, {"ana": one_person}, RUNS, "--sample", "25")
+    payload = by_people(manager, report)
+    assert payload["tasks_compared"] == 25
+    assert payload["missing"]["by_model"]["run_b1"]["request_failed"] == 5  # 10 of 50, so 5 beside 25
+    assert payload["missing"]["tasks_asked"] == 30
+    assert (
+        "The 25 tasks were drawn at random from 50. 10 more couldn't be marked, because not every model has an answer. "
+        "The same share of those counts as open here: 5."
+    ) in render_verdict(payload, "markdown")
+
+
+def test_three_models_of_which_two_lack_answers(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 30, {"a": {}, "b": {}, "c": {}}, {"b": {1, 2}, "c": {2, 3, 4}})
+    runs = ["run_a1", "run_b1", "run_c1"]
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, runs), runs)
+    assert payload["tasks_compared"] == 26
+    assert "model-b has no answer to 2 of 30 tasks and model-c to 3." in payload["sentences"]
+
+
+def test_repetitions_without_an_answer(tmp_path):
+    """With one answer of three, the other two could still turn the task around."""
+    groups = ["grp_" + "a" * 12, "grp_" + "b" * 12]
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 10)
+    calls: Counter[str] = Counter()
+
+    class Tired(ex.Invented):
+        def generate_one(self, record):
+            calls[record.id] += 1
+            if record.id == "support_004" or (record.id == "support_005" and calls[record.id] > 1):
+                raise RuntimeError("the model is down")
+            return super().generate_one(record)
+
+    for group, provider in zip(groups, (ex.Invented, Tired), strict=True):
+        model = provider(f"model-{group[4]}", ex.replies(10, set()))
+        ex.store_run(manager, tasks, group, model, metrics=("exact_match",), repetitions=3)
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, groups), groups)
+    assert payload["missing"]["by_model"] == {groups[1]: {
+        "answers": 10, "no_mark": 0, "request_failed": 2, "left_open": 0, "split": 0, "not_marked": 0, "tasks_open": 2,
+    }}
+    assert "model-b has no answer, or too few, to 2 of 10 tasks." in payload["sentences"]
+    assert payload["tasks_compared"] == payload["people"]["tasks_counted"] == 8
+
+
+def test_a_review_from_before_names_no_model_and_still_works(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 40, {"a": {}, "b": dict.fromkeys(range(20), "action")}, {"b": {30, 31}})
+    mark(manager, tmp_path, {"ana": one_person})
+    folder = tmp_path / "review"
+    key = json.loads((folder / "tasks.key.json").read_text(encoding="utf-8"))
+    key["left_out"] = {"no_answer_from_every_model": 2}
+    (folder / "tasks.key.json").write_text(json.dumps(key), encoding="utf-8")
+    assert main(["review", "report", str(folder), "--resamples", "200", "--overwrite"]) == 0
+    payload = by_people(manager, folder / "report.json")
+    assert payload["outcome"] == "better" and payload["tasks_compared"] == 38 and payload["missing"] is None
+    assert "2 not answered by every model" in warnings(payload)["tasks_that_could_not_be_marked"]
+
+
+def test_damaged_names_of_unanswered_tasks_are_refused(tmp_path):
+    manager, _ = runs_with_failures(tmp_path, 10, {"a": {}, "b": {}}, {"b": {3}})
+    report = mark(manager, tmp_path, {"ana": one_person})
+    found = json.loads(report.read_text(encoding="utf-8"))["left_out"]["no_answer_from_every_model"]
+    assert found == {"tasks": 1, "by_model": {"run_b1": 1}, "drawn": [{"record_id": "support_003", "no_answer_from": ["run_b1"]}]}
+    row = found["drawn"][0]
+    for bad in (
+        {"drawn": []}, {"drawn": [row, row]}, {"tasks": 0}, {"drawn": [{**row, "no_answer_from": []}]},
+        {"drawn": [{**row, "no_answer_from": ["run_c1"]}]}, {"drawn": [{**row, "record_id": "support_004"}]},
+    ):
+        damaged = changed(report, lambda data, bad=bad: data["left_out"].update(no_answer_from_every_model={**found, **bad}))
+        with pytest.raises(ConfigurationError, match="damaged review report"):
+            by_people(manager, damaged)
 
 
 # --- several people ---------------------------------------------------------------------------
@@ -263,15 +718,161 @@ def split_report(report: Path, splits: dict[str, set[int]]) -> Path:
 def test_a_split_on_one_model_leaves_the_task_out_for_all(tmp_path):
     manager = two_runs(tmp_path, 40, set(range(30, 40)), set(range(20, 40)))
     report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person})
+    payload = by_people(manager, split_report(report, {"run_a1": {0, 1, 2, 3}, "run_b1": {6}}))
+    # Counted as not solved, the four splits would speak against model-a only: 26 of 40 instead of 25 of 35.
+    assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {"model-a": (25, 35), "model-b": (15, 35)}
+    assert payload["people"]["split_answers"] == {"run_a1": 4, "run_b1": 1}
+    assert payload["missing"] is None and payload["outcome"] == "better"
+    message = warnings(payload)["people_split_evenly"]
+    assert "much more often" not in message and "let a third person mark just answer" in message
+
+
+def test_uneven_splits_count_as_open(tmp_path):
+    manager = two_runs(tmp_path, 40, set(range(30, 40)), set(range(20, 40)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person})
     payload = by_people(manager, split_report(report, {"run_a1": {0, 1, 2, 3, 4, 5}, "run_b1": {6}}))
-    # Before, the six splits counted against model-a only: 24 of 40 instead of 23 of 33.
     assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {"model-a": (23, 33), "model-b": (13, 33)}
     assert payload["people"]["split_answers"] == {"run_a1": 6, "run_b1": 1}
+    pair = payload["pairs"][0]
+    assert pair["open_tasks"] == 7 and (pair["only_a"], pair["only_b"]) == (10, 0)
+    assert payload["missing"]["by_model"]["run_a1"]["split"] == 6 and payload["missing"]["result_without_them"] == "better"
+    assert payload["outcome"] == "not_settled"
+    assert payload["sentences"][1:3] == [
+        "People were split evenly on model-a's answer to 6 of 40 tasks and model-b's answer to 1 of 40 tasks, and that "
+        "could change the result.",
+        "What helps: have another person look at those answers.",
+    ]
     message = warnings(payload)["people_split_evenly"]
     assert "People were split evenly on 6 answers of run_a1 and 1 of run_b1." in message
     assert "People disagreed much more often about run_a1 than about run_b1. That can count against run_a1 or for it" in message
     assert "tasks split" not in message  # 7 of 40 are fewer than one in five
-    assert "much more often about model-a than about model-b" in render_verdict(payload, "markdown")
+    page = render_verdict(payload, "markdown")
+    assert "much more often about model-a than about model-b" in page
+    answers = payload["people"]["open_answers_to_settle"]
+    assert len(answers) == 14 and page.count("let a third person mark just answer") == 1
+
+
+def test_a_person_who_takes_wrong_answers_for_right_cant_crown_the_weaker_model(tmp_path):
+    """model-b got 20 of 60 tasks wrong and model-a 8. One of two people takes all 20 for right."""
+    answers = {"a": dict.fromkeys(range(8), "action"), "b": dict.fromkeys(range(30, 50), "action, time")}
+    manager, _ = runs_with_failures(tmp_path, 60, answers, {})
+    fooled = {"ana": one_person, "ben": lambda _prompt, answer, point: honest(
+        ex.SOLVED if answer == "action, time" else answer, point)}
+    payload = by_people(manager, mark(manager, tmp_path, fooled, RUNS, "--sample", "60"))
+    assert payload["people"]["split_answers"] == {"run_a1": 0, "run_b1": 20}
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert payload["missing"]["result_without_them"] == "better"
+
+
+LEAN = (
+    "This result rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, which is "
+    "ahead, than about model-a. If they were settled against model-b, the result wouldn't hold. Let a third person settle "
+    "them before you rely on it."
+)
+
+
+def test_a_winner_that_rests_on_the_splits_is_said_right_under_the_verdict(tmp_path):
+    """13 splits on the winner and 7 on the other model are below the limit from which splits count as open."""
+    manager = two_runs(tmp_path, 100, set(range(58, 80)), set(range(74, 80)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--sample", "100")
+    payload = by_people(manager, split_report(report, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_b1"
+    assert payload["people"]["rests_on_splits"] is True and payload["people"]["split_counts_as_open"] is False
+    assert payload["people"]["splits_lean_to"] == "run_b1"
+    assert payload["sentences"][0] == "model-b solved more of these tasks: 74 of 80, against 58 for model-a."
+    for style in ("markdown", "html"):
+        page = render_verdict(payload, style).replace("&#x27;", "'")
+        assert page.index("That is more than luck would explain") < page.index(LEAN) < page.index("80 tasks compared")
+    # In the terminal it comes before the result, like every other notice.
+    assert payload["notices"] == [LEAN] and result_in_short(payload).startswith(f"{LEAN}\nmodel-b solved more")
+
+
+@pytest.mark.parametrize(("fails_a", "splits"), [
+    pytest.param(22, {"run_b1": set(range(80, 84)), "run_a1": {93}}, id="fewer-than-five"),
+    pytest.param(22, {"run_b1": set(range(80, 90)), "run_a1": set(range(90, 97))}, id="nearly-even"),
+    pytest.param(22, {"run_b1": set(range(80, 87)), "run_a1": set(range(87, 100))}, id="mostly-the-other-model"),
+    pytest.param(50, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}, id="holds-anyway"),
+])
+def test_a_winner_that_does_not_rest_on_its_splits_gets_no_such_sentence(tmp_path, fails_a, splits):
+    manager = two_runs(tmp_path, 100, set(range(80 - fails_a, 80)), set(range(74, 80)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--sample", "100")
+    payload = by_people(manager, split_report(report, splits))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_b1"
+    assert payload["people"]["rests_on_splits"] is False
+    assert "This result rests on leaving out" not in render_verdict(payload, "markdown")
+
+
+TIED_LEAN = (
+    "This result rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b than about "
+    "model-a. If they were settled against model-b, the result wouldn't hold. Let a third person settle them before you "
+    "rely on it."
+)
+
+
+@pytest.mark.parametrize(("fails_b", "splits", "rests"), [
+    pytest.param(16, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}, True, id="mostly-on-one-model"),
+    pytest.param(16, {"run_b1": set(range(80, 91)), "run_a1": set(range(91, 100))}, False, id="nearly-even"),
+    pytest.param(16, {"run_b1": set(range(80, 84)), "run_a1": {93}}, False, id="fewer-than-five"),
+    pytest.param(4, {"run_b1": set(range(80, 93)), "run_a1": set(range(93, 100))}, False, id="holds-anyway"),
+])
+def test_a_tie_that_rests_on_the_splits_is_said_right_under_the_verdict(tmp_path, fails_b, splits, rests):
+    """model-a fails 12 of the 80 settled tasks. The limits are those for a winner."""
+    manager = two_runs(tmp_path, 100, set(range(12)), set(range(20, 20 + fails_b)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, RUNS, "--sample", "100")
+    payload = by_people(manager, split_report(report, splits), gap=0.2)
+    assert payload["outcome"] == "tied" and payload["people"]["split_counts_as_open"] is False
+    assert payload["people"]["rests_on_splits"] is rests
+    assert payload["people"]["splits_lean_to"] == ("run_b1" if rests else None)
+    for style in ("markdown", "html"):
+        page = render_verdict(payload, style).replace("&#x27;", "'")
+        assert (TIED_LEAN in page) is rests and "which is ahead" not in page
+        if rests:
+            assert page.index(payload["sentences"][0]) < page.index(TIED_LEAN) < page.index("80 tasks compared")
+
+
+@pytest.mark.parametrize(("fails_a", "outcome", "ahead"), [
+    pytest.param(12, "tied", "", id="tie"), pytest.param(34, "better", ", which is ahead,", id="winner"),
+])
+def test_with_three_models_the_sentence_compares_with_the_fewest_splits(tmp_path, fails_a, outcome, ahead):
+    """model-c is out and has the most splits, so "more of those splits are about model-b" alone would be wrong."""
+    wrong = {"a": set(range(fails_a)), "b": set(range(40, 54)), "c": set(range(50))}
+    manager, _ = runs_with_failures(tmp_path, 130, {k: dict.fromkeys(v, "action") for k, v in wrong.items()}, {})
+    runs = ["run_a1", "run_b1", "run_c1"]
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, runs, "--sample", "130")
+    splits = {"run_a1": set(range(60, 68)), "run_b1": set(range(70, 83)), "run_c1": set(range(85, 100))}
+    payload = by_people(manager, split_report(report, splits), runs, gap=0.2)
+    assert payload["outcome"] == outcome and payload["people"]["split_answers"] == {"run_a1": 8, "run_b1": 13, "run_c1": 15}
+    assert payload["people"]["splits_lean_to"] == "run_b1"
+    assert (
+        f"This result rests on leaving out 36 tasks on which people were split, and more of those splits are about model-b{ahead} than "
+        "about model-a. If they were settled against model-b, the result wouldn't hold."
+    ) in render_verdict(payload, "markdown")
+
+
+def test_of_two_equally_split_models_the_one_that_breaks_the_tie_is_named():
+    splits = {"a": 9, "b": 9, "c": 5}
+    people = {"split_counts_as_open": False, "split_answers": splits}
+    assert leans_to(people, ["b", "a", "c"]) == ["b", "a"]
+    assert leans_to(people, ["c"]) == [] and leans_to({**people, "split_counts_as_open": True}, ["a", "b"]) == []
+
+
+def test_settling_the_splits_against_one_model_leaves_other_gaps_open():
+    outcomes = {"a": {"t1": None, "t2": 1.0, "t3": None}, "b": {"t1": None, "t2": None, "t3": 0.0}}
+    why = {"a": {"t1": SPLIT, "t3": LEFT_OPEN}, "b": {"t1": SPLIT, "t2": SPLIT}}
+    assert settled_against(outcomes, why, "b") == {
+        "a": {"t1": 1.0, "t2": 1.0, "t3": None}, "b": {"t1": 0.0, "t2": 0.0, "t3": 0.0}
+    }
+
+
+def test_a_split_beside_a_known_answer_uses_the_known_one(tmp_path):
+    """model-b failed 20 tasks. People are split on model-a's answers to five of them, which can only help model-a."""
+    manager = two_runs(tmp_path, 40, set(), set(range(20)))
+    report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person})
+    payload = by_people(manager, split_report(report, {"run_a1": set(range(5))}))
+    assert payload["outcome"] == "better" and payload["recommended"] == "run_a1"
+    assert ("People were split evenly on model-a's answer to 5 of 40 tasks. That can't change the result."
+            in payload["sentences"])
+    assert "To settle these tasks" not in render_verdict(payload, "markdown")
 
 
 def test_many_splits_are_named_and_even_ones_blame_no_model(tmp_path):
@@ -403,7 +1004,7 @@ def simulated(sims: int, count: int, slips: list[dict[str, float]], seed: int) -
         if mcnemar_exact(pairs.count((True, False)), pairs.count((False, True))).p_value <= 0.05:
             split = [sum(row["reason"] == "split" and 2 * row["solved"][arm] == row["people"] for row in rows) for arm in "ab"]
             wrong += 1
-            silent += not (max(split) >= UNEVEN_SPLITS and max(split) >= 2 * min(split))
+            silent += not _uneven(dict(zip("ab", split, strict=True)))
     return wrong, silent
 
 
@@ -443,6 +1044,11 @@ def test_wrong_options_and_files(tmp_path, capsys):
     refused(lambda data: data["models"].pop(), "about other runs")
     refused(lambda data: data["models"][0].update(arm_id="run_c1"), "about other runs")
     refused(lambda data: data.pop("people_results"), "Make it again")
+    refused(lambda data: data["people_results"][0].pop("left_open"), "whose answers people left open. Make it again")
+    refused(lambda data: data["people_results"][0].update(left_open={"run_a1": "open", "run_b1": "solved"}), "damaged")
+    nobody = {"people": 0, "reason": "undecided", "solved": None, "failed_points": {}, "points": {}}
+    for found in (None, {"run_a1": "open"}, {"run_a1": "solved", "run_b1": "solved"}, {"run_a1": "open", "run_b1": "?"}):
+        refused(lambda data, found=found: data["people_results"][0].update(nobody, left_open=found), "damaged")
     refused(lambda data: data.update(analysis="verdict"), "isn't a report.json")
     refused(lambda data: data["people_results"].append(data["people_results"][0]), "damaged")
     refused(lambda data: data["people_results"][0].update(people=0), "damaged")
@@ -504,9 +1110,13 @@ def test_marking_that_is_not_finished_is_said_first(tmp_path):
     payload = by_people(manager, mark(manager, tmp_path, {"ana": person}))
     page = render_verdict(payload, "markdown")
     compared = payload["tasks_compared"]
-    said = f"Marking isn't finished: 20 of 30 answers are marked. This result is about {compared} of the 15 tasks."
+    said = f"Marking isn't finished: 20 of 30 answers are marked. This result is about {compared} of the 15 tasks. Finish " \
+        "before you decide. Stopping as soon as a result shows finds a better model by luck too often."
+    assert payload["notices"] == [said] and result_in_short(payload) == f"{said}\n{' '.join(payload['sentences'])}"
     assert 0 < compared < 15 and page.index(said) < page.index("Not settled yet")
     assert "without a result" not in page
+    # The sheet is in random order, so the end that nobody got to says nothing about a model.
+    assert payload["missing"] is None and payload["people"]["tasks_left_open"] == 0
 
 
 def test_two_people_who_have_not_finished(tmp_path):
@@ -517,7 +1127,8 @@ def test_two_people_who_have_not_finished(tmp_path):
         return "" if first in prompt else honest(answer, point)
 
     page = render_verdict(by_people(manager, mark(manager, tmp_path, {"ana": person, "bo": person})), "markdown")
-    assert "Marking isn't finished: on 3 of the 10 tasks, nobody has marked every model's answer." in page
+    assert "Marking isn't finished: on 3 of the 10 tasks, nobody has marked every model's answer. This result is about the others " \
+        "only. Finish before you decide." in page
 
 
 def test_no_folder_is_shown_and_the_marks_are_never_replaced(tmp_path, capsys):

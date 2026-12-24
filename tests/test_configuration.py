@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,3 +48,15 @@ def test_profile_rejects_unknown_fields_and_invalid_metrics(tmp_path: Path) -> N
     )
     with pytest.raises(ConfigurationError, match="Unknown metric"):
         ProfileLoader.load_file(bad_metric_yaml)
+
+
+def test_without_yaml_the_hint_works_for_everyone(tmp_path: Path, monkeypatch) -> None:
+    """``-e .`` works only in a copy of the source, and the Windows prompt doesn't know single quotes."""
+    from openbench.suite import SuiteError, load_suite
+
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    profile = tmp_path / "test.yaml"
+    profile.write_text("name: x\n", encoding="utf-8")
+    for read, error in ((ProfileLoader.load_file, ConfigurationError), (load_suite, SuiteError)):
+        with pytest.raises(error, match=re.escape('pip install "openbench-ai[config]"')):
+            read(profile)

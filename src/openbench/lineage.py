@@ -112,7 +112,8 @@ class RunLineage:
     ``repeat_group_id`` is ``None`` for a single run, which then has
     ``repetition_index = 0`` and ``repetition_count = 1``. ``repetition_seed`` is
     ``generation_base_seed + repetition_index`` when a base seed was supplied. ``variant``
-    (v0.6.0) is an optional short name for the run's settings; it never changes a request.
+    (v0.6.0) is an optional short name for the run's settings; it never changes a request. ``looks``
+    (v0.6.0) is the plan of a test that may stop early (:mod:`openbench.looks`), stored as it is.
     """
 
     repeat_group_id: str | None = None
@@ -123,6 +124,7 @@ class RunLineage:
     experiment_id: str | None = None
     parent_experiment_id: str | None = None
     variant: str | None = None
+    looks: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         for name in ("repetition_index", "repetition_count"):
@@ -168,6 +170,7 @@ class RunLineage:
         experiment_id: str | None = None,
         parent_experiment_id: str | None = None,
         variant: str | None = None,
+        looks: dict[str, Any] | None = None,
     ) -> RunLineage:
         seed = None if generation_base_seed is None else generation_base_seed + repetition_index
         return cls(
@@ -179,6 +182,7 @@ class RunLineage:
             experiment_id=experiment_id,
             parent_experiment_id=parent_experiment_id,
             variant=variant,
+            looks=looks,
         )
 
     @classmethod
@@ -193,6 +197,7 @@ class RunLineage:
             experiment_id=payload.get("experiment_id"),
             parent_experiment_id=payload.get("parent_experiment_id"),
             variant=payload.get("variant"),
+            looks=payload.get("looks"),
         )
 
     @property
@@ -213,6 +218,7 @@ class RunLineage:
             "repetition_seed": self.repetition_seed,
             # Written only when set, so runs without a name are stored as before.
             **({"variant": self.variant} if self.variant is not None else {}),
+            **({"looks": dict(self.looks)} if self.looks is not None else {}),
         }
 
 
@@ -284,6 +290,7 @@ LINEAGE_CROSS_CHECK_FIELDS = (
     "selected_record_ids_sha256",
     "record_content_sha256",
     "variant",
+    "looks",
 )
 
 

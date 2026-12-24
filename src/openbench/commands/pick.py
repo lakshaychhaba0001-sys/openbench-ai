@@ -7,6 +7,7 @@ import json
 import math
 import os
 import sys
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from openbench.commands.verdict import _WHAT_A_GAP_IS, _gap
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
 
 NAME = "pick"
 _MADE_BY = "openbench pick"
+#: How a stopped test with looks is finished. Its runs hold the answers, so it needs neither cache nor resume.
+_GO_ON_LOOKS = "To go on with this test without paying for its answers again, use the same command{}."
 _VARIANT_SETTINGS = ("system-prompt-file", "temperature", "max-tokens", "reasoning-effort")
 
 
@@ -43,7 +46,7 @@ def register(subparsers: Any) -> None:
     )
     add = parser.add_argument
     add("--tasks", required=True, metavar="PATH",
-        help="v0.6.0: Your tasks: a folder of text files, or anything that `openbench run --dataset` takes.")
+        help="v0.6.0: Your tasks: a folder of text files, a JSONL file or a folder of JSONL files.")
     add("--models", nargs="+", required=True, metavar="[PROVIDER=]NAME",
         help="v0.6.0: Two or more models, or one with two --variant. A NAME alone uses --provider. Split at the "
              "first '='.")
@@ -51,9 +54,15 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: Ask every model with these settings, under a short name, for example --variant brief "
              "system-prompt-file=brief.txt. Repeat it for each variant. Settings: system-prompt-file, temperature, "
              "max-tokens, reasoning-effort (openai_compatible only). What it doesn't set is as for every model.")
+    add("--looks", type=int, default=None, metavar="N",
+        help="v0.6.0: Look at the results N times (3, 4 or 5) while the test runs, and stop as soon as a look settles "
+             "it. For two models and 40 to 500 tasks. The tasks are asked in a random order.")
+    add("--go-on", action="store_true",
+        help="v0.6.0: Finish a test with --looks that didn't say how it ended, for example because the computer went "
+             "off. Make sure that it isn't still running in another window: both would then be paid for.")
     add("--provider", default=None, help="v0.6.0: Provider of the models that name none.")
     add("--gap", type=_gap, default=None,
-        help="v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 points. "
+        help="v0.6.0: The smallest difference in solved tasks that matters to you, between 0 and 1. 0.1 is 10 percentage points. "
              "Needed, except with --dry-run; there is no default.")
     add("--metric", default=None,
         help="v0.6.0: The metric that says solved or not solved (default: checklist_solved when every task has a "
@@ -87,7 +96,7 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: Seed sent to models that accept one (repetition i uses seed + i).")
     add("--fresh", "--no-cache", dest="fresh", action="store_true",
         help="v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, "
-             "and answers in the cache aren't asked for again.")
+             "and answers in the cache aren't asked for again. With --looks, it starts a new test.")
     add("--cache-dir", default=None, help="v0.6.0: Directory of the answer cache (default: .openbench_cache).")
     add("--experiments-dir", default=None, help="v0.6.0: Directory for the stored runs (default: experiments).")
     add("--alpha", type=float, default=0.05, help="v0.6.0: Error rate of the verdict's tests (default: 0.05).")
@@ -241,12 +250,18 @@ def _timeout(args: argparse.Namespace) -> float:
 
 
 def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseCache) -> PickPlan:
+    from openbench.cli import _read_system_prompt_file
     from openbench.dataset import DatasetLoader
     from openbench.evaluator import EvaluationConfig
     from openbench.exceptions import ConfigurationError
     from openbench.execution import ExecutionConfig
-    from openbench.judging import judge_metrics, judge_options, with_judge
+    from openbench.judging import (
+        judge_metrics,
+        judge_options,
+        with_judge,
+    )
     from openbench.pick import choose_metric, plan_pick
+    from openbench.pick_looks import plan_with_looks
 
     dataset = DatasetLoader.load(args.tasks)
     metric, names = choose_metric(dataset, args.metric)
@@ -268,16 +283,33 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
         raise ConfigurationError(
             f"the judge options need tasks with a checklist, and the metric here is {metric}, which uses no judge."
         )
-    return plan_pick(
-        dataset, _models(args), evaluation, metric=metric, gap=args.gap, repetitions=args.repetitions,
-        execution=ExecutionConfig(
-            timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.fresh,
-            max_requests_per_minute=args.max_requests_per_minute,
-        ),
-        generation_base_seed=args.generation_seed, max_cost=args.max_cost, alpha=args.alpha,
-        resamples=args.resamples, analysis_seed=args.seed,
-        reuse_from=None if args.fresh else manager, cache=cache,
+    models = _models(args)
+    execution = ExecutionConfig(
+        timeout_seconds=_timeout(args), concurrency=args.concurrency, use_cache=not args.fresh and args.looks is None,
+        max_requests_per_minute=args.max_requests_per_minute,
     )
+    if args.looks is not None:
+        plan = plan_with_looks(
+            dataset, models, evaluation, metric=metric, looks=args.looks, manager=manager, fresh=args.fresh,
+            go_on=args.go_on, gap=args.gap, repetitions=args.repetitions, execution=execution,
+            generation_base_seed=args.generation_seed, max_cost=args.max_cost, alpha=args.alpha,
+            resamples=args.resamples, analysis_seed=args.seed,
+        )
+    elif args.go_on:
+        raise ConfigurationError("--go-on finishes a test with --looks. Without --looks, the same command goes on by itself.")
+    else:
+        plan = plan_pick(
+            dataset, models, evaluation, metric=metric, gap=args.gap, repetitions=args.repetitions,
+            execution=execution, generation_base_seed=args.generation_seed, max_cost=args.max_cost, alpha=args.alpha,
+            resamples=args.resamples, analysis_seed=args.seed,
+            reuse_from=None if args.fresh else manager, cache=cache,
+        )
+    files = dict.fromkeys(
+        settings.get("system-prompt-file", args.system_prompt_file) for _, settings in _variants(args.variant)
+    )
+    return replace(plan, prompt_files=tuple(
+        (str(file), len(_read_system_prompt_file(file))) for file in files if file is not None and plan.requests
+    ))
 
 
 def _check_can_write(path: str | None, *, folder: bool, option: str) -> None:
@@ -319,9 +351,30 @@ def _tell(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
+def missing_marks_command(
+    manager: ExperimentManager, identifier: str, *, marks: bool = True, api_key_env: str | None = None,
+    judge_api_key_env: str | None = None, experiments_dir: str | None = None,
+) -> str | None:
+    """The ``runs resume`` command for a stored run, with the names that the caller knows filled in."""
+    from openbench.missing_marks import resume_command
+    from openbench.shell import command_line
+
+    command = resume_command(manager, identifier, marks=marks)
+    for option, value, unknown in (
+        ("--api-key-env", api_key_env, "NAME"),
+        ("--judge-api-key-env", judge_api_key_env, "NAME"), ("--experiments-dir", experiments_dir, "FOLDER"),
+    ):
+        if command is not None and value is not None:
+            command = command.replace(f"{option} {unknown}", command_line([option, str(value)]))
+    return command
+
+
+def _summary(
+    args: argparse.Namespace, plan: PickPlan, result: PickResult, manager: ExperimentManager | None = None
+) -> list[str]:
     """What is worth knowing beside the verdict itself."""
     from openbench.cache import ResponseCache
+    from openbench.missing_marks import what_to_fill_in
     from openbench.shell import command_line
 
     lines = list(result.problems)
@@ -331,11 +384,25 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
             f"{run.label} ({run.how_far})" for run in unfinished
         ))
     cut = next((run for run in result.runs if run.cut_short), None)
+    if plan.looks is not None:
+        report = result.report or {}
+        open_gaps = (report.get("missing") or {}).get("could_change_result")
+        if not (report.get("looks") or {}).get("finished") or open_gaps:
+            lines.append(_GO_ON_LOOKS.format(" without --fresh" if args.fresh else "")
+                         + (" Its limit also counts what was used so far." if cut else ""))
+        if result.report is not None:
+            lines.append("The whole report, without asking a model again:" if not args.output and not args.format else
+                         "To make this verdict again without asking a model:")
+            page = " --output verdict.html" if not args.output and not args.format else ""
+            lines.append(f"  {_verdict_command(args, plan, result, result.compared)}{page}")
+        return lines
     if not result.is_complete and not args.fresh:
         again = (
             "Answers are kept in the cache, so the same command asks only for those that are missing."
             if plan.repetitions == 1 else "The same command asks only the models that aren't complete."
         )
+        if any(run.judge_failed for run in result.runs):
+            again += " It asks the judge again too."
         lines.append(again + (" Its limit then counts from 0 again." if cut else ""))
     # A setting that may hold a secret isn't stored in full: no cache for that model, and no resume.
     secret = {
@@ -350,6 +417,25 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
         lines.append(f"To finish {cut.label} without asking for its answers again, with a limit that includes what was used:")
         resume = ["openbench", "runs", "resume", str(cut.identifier), *folder, "--max-cost", "LIMIT"]
         lines.append(f"  {command_line(resume)}")
+    # The same command asks a failed judge again by itself, unless the answers aren't in the cache.
+    lacking = [] if manager is None else [
+        (run, command) for run in result.runs
+        if run.unmarked and run.identifier is not None and run is not cut
+        and (run.is_complete or args.fresh or plan.repetitions > 1 or run.label in secret)
+        and (command := missing_marks_command(
+            manager, run.identifier, marks=run.answered == run.expected, api_key_env=args.api_key_env,
+            judge_api_key_env=_judge_key_variable(args), experiments_dir=args.experiments_dir,
+        )) is not None
+    ]
+    if lacking:
+        failed = any(run.judge_failed for run, _ in lacking)
+        count = sum(run.unmarked for run, _ in lacking)
+        lines.append("To go on without paying for these answers again, use this once the judge works:" if failed else
+                     f"To ask the judge again, only for the missing mark{'s' if count > 1 else ''} ({count}):")
+        lines += [f"  {command}" for _, command in lacking]
+        lines += [f"  {text}" for text in what_to_fill_in([command for _, command in lacking])]
+        if failed:
+            lines.append(f"Then use the same command{' without --fresh' if args.fresh else ''}.")
     if len(result.compared) >= 2:
         lines.append("The whole report, without asking a model again:" if not args.output and not args.format else
                      "To make this verdict again without asking a model:")
@@ -362,15 +448,38 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
     return lines
 
 
+def _how_to_go_on(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
+    """After Ctrl+C: what is stored, and what to type to go on."""
+    from openbench.shell import command_line
+
+    lines = [f"Stopped. What is stored: {', '.join(f'{run.label} ({run.how_far})' for run in result.runs)}."]
+    if plan.looks is not None:
+        return [*lines, _GO_ON_LOOKS.format(" without --fresh" if args.fresh else "")]
+    part = next((run for run in result.runs if run.identifier and run.answered and not run.is_complete), None)
+    if part is not None and (args.fresh or plan.repetitions > 1):
+        # The cache has no use for these answers, so the stopped run itself has to be finished.
+        folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
+        resume = command_line(["openbench", "runs", "resume", str(part.identifier), *folder])
+        same = "the same command without --fresh" if args.fresh else "the same command"
+        lines.append(f"To go on without paying for them again: {resume}, and then {same}")
+    elif args.fresh:
+        lines.append("To go on without paying for them again, use the same command without --fresh.")
+    else:
+        lines.append("To go on without paying for them again, use the same command.")
+    return lines
+
+
 def handle(args: argparse.Namespace) -> int:
     from openbench.cache import ResponseCache
     from openbench.cli import _format_from_output_extension
     from openbench.confirm import go_on
-    from openbench.exceptions import OpenBenchError
+    from openbench.exceptions import ConfigurationError, OpenBenchError
     from openbench.experiments import ExperimentManager
+    from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
     from openbench.output_file import check_output, write_or_print
     from openbench.pick import refused_keys, run_pick
-    from openbench.report_verdict import FORMATS, render_verdict
+    from openbench.pick_looks import LookTestStillOpenError
+    from openbench.report_verdict import FORMATS, render_verdict, result_in_short
     from openbench.security import sanitize_error_message
 
     if args.gap is None and not args.dry_run:
@@ -385,6 +494,11 @@ def handle(args: argparse.Namespace) -> int:
         manager = ExperimentManager(experiments_root=args.experiments_dir)
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.fresh)
         plan = _plan(args, manager, cache)
+    except LookTestStillOpenError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print("Nothing was sent. If it isn't running any more, finish it with the same command and --go-on. To start "
+              "a new test instead, use --fresh.", file=sys.stderr)
+        return 2
     except (OpenBenchError, ValueError, OSError) as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 2
@@ -416,8 +530,20 @@ def handle(args: argparse.Namespace) -> int:
         print("No task was sent.", file=sys.stderr)
         return 2
 
-    result = run_pick(plan, manager, cache=cache, on_progress=_tell)
-    for line in _summary(args, plan, result):
+    try:
+        with finish_on_ctrl_c():
+            result = run_pick(plan, manager, cache=cache, on_progress=_tell)
+    except ConfigurationError as exc:
+        if plan.looks is None:
+            raise
+        # Another window was faster.
+        print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
+        return 2
+    if result.interrupted:
+        for line in _how_to_go_on(args, plan, result):
+            _tell(line)
+        return EXIT_CODE
+    for line in _summary(args, plan, result, manager):
         _tell(line)
     if result.report is not None:
         if args.output or args.format:
@@ -427,7 +553,7 @@ def handle(args: argparse.Namespace) -> int:
                 overwrite=args.overwrite, protected=reads,
             )
         if args.output or not args.format:
-            print(" ".join(result.report["sentences"]))
+            print(result_in_short(result.report))
             if any(run["is_mock_provider"] for run in result.report["runs"]):
                 print("This is test data: the mock provider isn't a real model, so the result means nothing.")
     return 0 if result.is_complete else 1

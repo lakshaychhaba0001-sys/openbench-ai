@@ -44,6 +44,8 @@ nav:
   - Getting started:
       - Installation: installation.md
       - Usage: usage.md
+      - Test your support bot: guide_support_bot.md
+      - One person, one task: guide_one_task.md
       - Your own tasks as text files: task_folders.md
       - Paste answers from a chat: paste_answers.md
       - Troubleshooting: troubleshooting.md

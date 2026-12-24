@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from openbench import answer_import
+from openbench import answer_import, jsonread
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.answer_import import read_answers
 from openbench.checklist import ChecklistPoint
@@ -228,8 +228,8 @@ def test_size_limits(work, monkeypatch) -> None:
     assert "line 1: the answer is longer than 20 characters" in _problem(work, rows, "jsonl")
     monkeypatch.setattr(answer_import, "MAX_MODELS", 1)
     assert "names 2 different models" in _problem(work, "id,model,answer\nrefund,a,x\nrefund,b,x\n")
-    monkeypatch.setattr(answer_import, "MAX_IMPORT_BYTES", 10)
-    assert "is larger than" in _problem(work, LONG)
+    monkeypatch.setattr(jsonread, "MAX_IMPORT_BYTES", 1000)
+    assert "is larger than" in _problem(work, LONG + "x" * 1000)
 
 
 def test_a_folder_and_a_missing_file_are_refused(work) -> None:
@@ -643,6 +643,19 @@ def test_a_model_that_is_also_the_judge_is_pointed_out(work, judge, capsys) -> N
     assert "'mine' is also the judge (judge-x)" in capsys.readouterr().err
 
 
+def test_the_scores_say_how_they_count_a_missing_answer(work, capsys) -> None:
+    write_task(work / "sums", "one", "1 + 1?", answer="2")
+    write_task(work / "sums", "two", "2 + 2?", answer="4")
+    _write(work / "answers.csv", "id,model,answer\none,a,2\none,b,2\ntwo,b,4\n")
+    assert main(["import-answers", "answers.csv", "--format", "csv", "--tasks", "sums"]) == 0
+    out = capsys.readouterr().out
+    assert "exact_match 0.500" in out
+    assert out.count("These scores count a missing answer as 0. A verdict leaves that task out for every model.\n") == 1
+    (compare,) = _printed_commands(out)
+    assert main([*compare, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["tasks_compared"] == 1
+
+
 def test_tasks_with_an_answer_use_the_usual_metrics(work, capsys) -> None:
     write_task(work / "sums", "one", "1 + 1?", answer="2")
     write_task(work / "sums", "two", "2 + 2?", answer="4")
@@ -650,7 +663,9 @@ def test_tasks_with_an_answer_use_the_usual_metrics(work, capsys) -> None:
     command = ["import-answers", "answers.csv", "--format", "csv", "--tasks", "sums"]
     assert main(command) == 0
     assert _runs(work)[0].aggregate_scores["exact_match"] == 0.5
-    (show,) = _printed_commands(capsys.readouterr().out)
+    out = capsys.readouterr().out
+    assert "count a missing answer as 0" not in out  # none is missing
+    (show,) = _printed_commands(out)
     assert show[:2] == ["runs", "show"] and main(show) == 0
     _write(work / "two.csv", "id,model,answer\none,a,2\ntwo,a,5\none,b,2\ntwo,b,4\n")
     for extra, metric in ((), "accuracy"), (("--metrics", "keyword_coverage"), "keyword_coverage"):
@@ -669,7 +684,7 @@ def test_tasks_with_an_answer_use_the_usual_metrics(work, capsys) -> None:
     ("options", "expected"),
     [
         (["--metrics", "checklist"], "needs a judge model"),
-        (["--metrics", "exact_match"], "needs an expected answer"),
+        (["--metrics", "exact_match"], "needs a sample answer"),
         (["--pass-mark", "0.5"], "need a metric that uses a judge model"),
         (["--max-cost", "nan"], "--max-cost must be a number"),
     ],

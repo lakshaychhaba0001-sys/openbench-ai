@@ -11,6 +11,7 @@ from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError
 from openbench.security import redact_request_options, redact_sensitive_data
+from openbench.terminal import is_one_line
 
 #: Levels that ``run --reasoning-effort`` accepts (v0.6.0). A server may take more of them.
 REASONING_EFFORTS = ("low", "medium", "high")
@@ -67,6 +68,13 @@ class ProviderHealthStatus:
         }
 
 
+def check_names(**names: str) -> None:
+    """Refuse a name that doesn't stay on its line wherever it is shown (v0.6.0)."""
+    for what, name in names.items():
+        if not is_one_line(name.strip()):
+            raise ConfigurationError(f"{what} must be one line, without control characters")
+
+
 class BaseModelAdapter(ABC):
     """Abstract interface for connecting local or external language models to OpenBench AI.
 
@@ -88,6 +96,8 @@ class BaseModelAdapter(ABC):
     #: True only for adapters that send ``GenerationConfig.reasoning_effort`` (v0.6.0). Any other
     #: adapter refuses it, so a setting is never dropped without a word.
     supports_reasoning_effort: bool = False
+    #: The option that gives this server's address, for messages (v0.6.0). A judge has one of its own.
+    endpoint_option: str = "--endpoint"
 
     def __init__(
         self,
@@ -99,6 +109,7 @@ class BaseModelAdapter(ABC):
     ) -> None:
         if not model_name or not model_name.strip():
             raise ValueError("model_name must be a non-empty string")
+        check_names(model_name=model_name, model_version=model_version)
         if timeout_seconds <= 0:
             raise ConfigurationError("timeout_seconds must be positive")
         self.model_name = model_name.strip()
@@ -236,6 +247,10 @@ def reasoning_effort_of(provider_name: str, generation: dict[str, Any]) -> str |
     return None if effort is None else str(effort)
 
 
+class _OnlyFromPythonError(ConfigurationError, TypeError):
+    """An adapter needs something that only a program can give. Before v0.6.0 this was a ``TypeError``."""
+
+
 def create_provider(provider_name: str, **kwargs: Any) -> BaseModelAdapter:
     """Instantiate a registered provider adapter by name."""
     key = provider_name.strip().lower()
@@ -262,6 +277,14 @@ def create_provider(provider_name: str, **kwargs: Any) -> BaseModelAdapter:
             raise ConfigurationError(
                 f"Provider '{provider_name}' does not accept configuration argument '{k}'"
             )
+    needed = [
+        name for name, p in list(sig.parameters.items())[1:]
+        if p.default is p.empty and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY) and name not in filtered_kwargs
+    ]
+    if needed and not {"model_name", "model_id"} & set(needed):
+        raise _OnlyFromPythonError(
+            f"Provider '{provider_name}' can only be used from Python, because it needs {' and '.join(needed)}"
+        )
     return adapter_cls(**filtered_kwargs)
 
 

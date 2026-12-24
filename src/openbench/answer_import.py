@@ -32,7 +32,7 @@ from openbench.evaluator import (
     ResponseItem,
 )
 from openbench.exceptions import ConfigurationError, ResponseValidationError
-from openbench.preferences import MAX_IMPORT_BYTES
+from openbench.jsonread import TOO_LARGE, read_json, read_limited
 
 if TYPE_CHECKING:
     from openbench.dataset import Dataset
@@ -154,10 +154,9 @@ def _read_bytes(path: Path) -> bytes:
         raise FileNotFoundError(f"File does not exist: {path}")
     if not path.is_file():
         raise ResponseValidationError(f"{path} is not a file")
-    with path.open("rb") as handle:
-        data = handle.read(MAX_IMPORT_BYTES + 1)
-    if len(data) > MAX_IMPORT_BYTES:
-        raise ResponseValidationError(f"{path} is larger than {MAX_IMPORT_BYTES // (1024 * 1024)} MB")
+    data = read_limited(path)
+    if data is None:
+        raise ResponseValidationError(f"{path} {TOO_LARGE}")
     if not data.strip():
         raise ResponseValidationError(f"{path} is empty")
     if data.startswith(_NOT_TEXT):
@@ -179,21 +178,13 @@ def _decode(data: bytes, path: Path) -> str:
         ) from exc
 
 
-def _parse_json(text: str) -> Any:
-    """``json.loads`` that turns every way of failing into a ``ValueError``."""
-    try:
-        return json.loads(text)
-    except RecursionError:
-        raise ValueError("nested too deeply") from None
-
-
 def _json_lines(text: str, problems: _Problems) -> Iterator[tuple[str, dict[str, Any]]]:
     for number, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
         where = f"line {number}"
         try:
-            row = _parse_json(line)
+            row = read_json(line)
         except ValueError as exc:
             problems.add(where, f"not valid JSON ({getattr(exc, 'msg', exc)})")
             continue
@@ -434,12 +425,12 @@ def _count(value: Any) -> int | None:
 def _promptfoo_table(path: Path, text: str, problems: _Problems) -> list[tuple[str, dict[str, Any]]]:
     """The result rows of a JSON export (one object) or a JSONL export (one row per line)."""
     try:
-        whole = _parse_json(text)
+        whole = read_json(text)
     except ValueError as exc:
         # A JSONL export fails here on its second line. A broken JSON export fails elsewhere too.
         first = text.lstrip().split("\n", 1)[0]
         try:
-            is_jsonl = isinstance(_parse_json(first), dict)
+            is_jsonl = isinstance(read_json(first), dict)
         except ValueError:
             is_jsonl = False
         if is_jsonl:

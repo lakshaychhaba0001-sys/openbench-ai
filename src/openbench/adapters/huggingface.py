@@ -9,6 +9,7 @@ from openbench.adapters.base import BaseModelAdapter, GenerationConfig, Provider
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
 from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.terminal import library_output
 
 
 class HuggingFaceAdapter(BaseModelAdapter):
@@ -89,7 +90,7 @@ class HuggingFaceAdapter(BaseModelAdapter):
                 available=False,
                 message=(
                     "Optional dependency 'transformers' is not installed. "
-                    "Install it with `pip install -e '.[huggingface]'`."
+                    'Install it with `pip install "openbench-ai[huggingface]"`.'
                 ),
                 details={"model_id": self.model_id, "device": self.device},
             )
@@ -108,17 +109,18 @@ class HuggingFaceAdapter(BaseModelAdapter):
         except ImportError as exc:
             raise ConfigurationError(
                 "Optional dependency 'transformers' is not installed. "
-                "Install it with `pip install -e '.[huggingface]'` to use HuggingFaceAdapter."
+                'Install it with `pip install "openbench-ai[huggingface]"` to use HuggingFaceAdapter.'
             ) from exc
 
         try:
-            self._pipeline = pipeline(
-                "text-generation",
-                model=self.model_id,
-                revision=self.revision,
-                device=self.device,
-                model_kwargs={"local_files_only": not self.allow_download},
-            )
+            with library_output():
+                self._pipeline = pipeline(
+                    "text-generation",
+                    model=self.model_id,
+                    revision=self.revision,
+                    device=self.device,
+                    model_kwargs={"local_files_only": not self.allow_download},
+                )
         except MemoryError as exc:
             raise OpenBenchError(
                 f"Insufficient system memory to load Hugging Face model '{self.model_id}' on device '{self.device}'."

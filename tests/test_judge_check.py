@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -317,15 +318,108 @@ def test_three_models_give_three_pairs():
 def test_missing_results_are_counted_and_compared_on_the_same_tasks():
     judge, people = hand_example()
     judge["a"]["t9"] = None       # no judge result for a: the task goes for both models
-    people["b"]["t3"] = None      # people were unsure: t3 stays, as an unmarked task
-    result = corrected_rates(judge, people, **RANDOM)
+    people["b"]["t3"] = None      # nobody got to it: t3 stays, as an unmarked task
+    result = corrected_rates(judge, people, not_asked=["t3"], **RANDOM)
     a, b = result["models"]
     assert (result["tasks"], result["tasks_drawn"], result["tasks_marked"]) == (9, 4, 3)
     assert a["judge_rate"] == pytest.approx(6 / 9) and b["judge_rate"] == pytest.approx(8 / 9)
     assert a["correction"] == pytest.approx(1 / 3) and b["correction"] == pytest.approx(-2 / 3)
     assert result["left_out"] == {"tasks_without_a_judge_result": 1, "no_judge_result": {"a": 1, "b": 0},
-                                  "drawn_tasks_not_used": 1, "no_people_result": {"a": 0, "b": 1}}
+                                  "tasks_with_open_answers": 0, "drawn_tasks_not_used": 1, "no_people_result": {"a": 0, "b": 1}}
     assert {"tasks_without_a_judge_result", "drawn_tasks_not_used"} <= set(codes(result))
+
+
+def test_open_answers_give_a_range_worked_out_by_hand():
+    judge, people = hand_example()
+    people["b"]["t3"] = None
+    result = corrected_rates(judge, people, **RANDOM)
+    a, b = result["models"]
+    # b: the judge says 0.8. On t0 to t3, people minus judge is 0, -1, -1 and then -1 or 0.
+    assert b["corrected_range"] == pytest.approx([0.8 - 0.75, 0.8 - 0.5]) and b["open_answers"] == 1
+    assert b["corrected_rate"] == pytest.approx(0.175)
+    # a is known on t3 too, so it is the same as without the gap.
+    assert a["corrected_range"] == pytest.approx([0.85, 0.85]) and a["open_answers"] == 0
+    pair = result["pairs"][0]
+    assert pair["corrected_range"] == pytest.approx([0.05 - 0.85, 0.3 - 0.85])
+    assert pair["ahead_corrected"] == "a" and pair["open_answers_decide"] is False
+    settled = corrected_rates(judge, people, not_asked=["t3"], **RANDOM)["pairs"][0]
+    assert pair["without_open_tasks"] == {name: settled[name] for name in ("corrected_difference", "interval", "order_changed")}
+    assert settled["without_open_tasks"] is None
+    assert (result["tasks_marked"], result["left_out"]["tasks_with_open_answers"]) == (3, 1)
+    assert "b: 80.0% solved by the judge's marks, 5.0% to 30.0% after the correction" in result["sentences"][1]
+    assert "After the correction, a is 55.0 to 80.0 percentage points ahead of b" in result["sentences"][2]
+    # The two ends are what a full set of marks would have given.
+    for end, found in enumerate((0.0, 1.0)):
+        full = corrected_rates(judge, {**people, "b": {**people["b"], "t3": found}}, **RANDOM)
+        assert full["models"][1]["corrected_rate"] == pytest.approx(b["corrected_range"][end])
+        assert full["models"][1]["interval"][end] == pytest.approx(b["interval"][end])
+        assert full["pairs"][0]["interval"][end] == pytest.approx(pair["interval"][end])
+        assert full["models"][0] == {**a, "corrected_range": None, "judge_rate_marked": 0.5, "people_rate_marked": 0.75,
+                                     "correction": 0.25, "tasks_with_a_difference": 1}
+
+
+def test_every_way_to_settle_the_open_answers_lies_in_the_range():
+    judge = {arm: judged(60, k) for k, arm in enumerate("ab")}
+    people = {arm: {t: float(int(t[1:]) % 4 > 0) for t in list(judge[arm])[:30]} for arm in "ab"}
+    gaps = [("a", list(judge["a"])[3]), ("a", list(judge["a"])[7]), ("b", list(judge["b"])[7]), ("b", list(judge["b"])[20])]
+    for arm, task in gaps:
+        people[arm][task] = None
+    result = corrected_rates(judge, people, **RANDOM)
+    low, high = result["pairs"][0]["corrected_range"]
+    seen = []
+    for values in product((0.0, 1.0), repeat=4):
+        filled = {arm: dict(row) for arm, row in people.items()}
+        for (arm, task), value in zip(gaps, values, strict=True):
+            filled[arm][task] = value
+        full = corrected_rates(judge, filled, **RANDOM)
+        seen.append(full["pairs"][0]["corrected_difference"])
+        for mine, theirs in zip(result["models"], full["models"], strict=True):
+            assert mine["corrected_range"][0] - 1e-9 <= theirs["corrected_rate"] <= mine["corrected_range"][1] + 1e-9
+    assert (min(seen), max(seen)) == pytest.approx((low, high))
+
+
+def test_open_answers_that_decide_who_is_ahead_name_no_leader():
+    judge = {arm: {f"t{i:03d}": float(i % 5 > 0) for i in range(100)} for arm in "abc"}
+    people = {arm: {t: v for t, v in list(row.items())[:50]} for arm, row in judge.items()}
+    for i in (1, 2, 3):
+        people["a"][f"t{i:03d}"] = 0.0
+    for i in range(10, 20):
+        people["b"][f"t{i:03d}"] = None
+    people["c"]["t010"] = None
+    result = corrected_rates(judge, people, **RANDOM)
+    ab, ac, _ = result["pairs"]
+    assert ab["corrected_range"][0] < 0 < ab["corrected_range"][1]
+    assert ab["open_answers_decide"] is True and ab["ahead_corrected"] is None and ab["order_changed"] is None
+    text = next(s for s in result["sentences"] if "decide whether" in s)
+    assert text.startswith("After the correction, the answers that people left open decide whether a or b is ahead. "
+                           "b minus a is between -10.0 and +10.0 percentage points (95% interval ")
+    assert not any("ahead of b" in s and "a is" in s for s in result["sentences"])
+    assert ac["ahead_corrected"] == "c"
+
+
+def test_a_range_only_where_the_two_models_have_open_answers():
+    """Only c has some, so the difference between a and b is one number."""
+    judge = {arm: judged(60, k) for k, arm in enumerate("abc")}
+    people = {arm: dict(list(row.items())[:30]) for arm, row in judge.items()}
+    people["a"]["t003"] = 1.0 - people["a"]["t003"]
+    people["c"]["t005"] = None
+    result = corrected_rates(judge, people, **RANDOM)
+    ab, ac = (next(s for s in result["sentences"] if f"ahead of {y}" in s and f"{x} is" in s or f"ahead of {x}" in s and f"{y} is" in s)
+              for x, y in ("ab", "ac"))
+    assert " to " not in ab.split(" percentage points")[0] and " to " in ac.split(" percentage points")[0]
+
+
+def test_open_answers_are_named_with_their_models():
+    judge = {arm: {f"t{i:03d}": float(i % 5 > 0) for i in range(100)} for arm in "abc"}
+    people = {arm: {t: v for t, v in list(row.items())[:50]} for arm, row in judge.items()}
+    for i in range(10, 20):
+        people["b"][f"t{i:03d}"] = None
+    people["c"]["t010"] = None
+    result = corrected_rates(judge, people, **RANDOM)
+    message = next(w["message"] for w in result["warnings"] if w["code"] == "answers_left_open")
+    assert message == ("People left 10 answers of b open and 1 of c. So the corrected rates are given as a range: with all "
+                       "of these answers solved, and with none.")
+    assert "drawn_tasks_not_used" not in codes(result)
 
 
 @pytest.mark.parametrize("marked", [0, 1])

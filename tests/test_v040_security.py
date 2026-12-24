@@ -20,6 +20,7 @@ from openbench import (
     ResponseCache,
 )
 from openbench.cli import main
+from openbench.security import csv_safe
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = ROOT / "datasets" / "reasoning" / "sample.jsonl"
@@ -169,3 +170,12 @@ def test_every_module_imports_standalone_without_cycles():
         res = subprocess.run([sys.executable, "-c", probe, module], capture_output=True, text=True,
                              env={"PYTHONPATH": str(ROOT / "src"), "PATH": ""}, timeout=60)
         assert res.returncode == 0, (module, res.stderr[-500:])
+
+
+@pytest.mark.parametrize("value", ["\uff1d1+1", "\uff0b1", "\uff0d1", "\uff201", "\n=1", "\n\n@x", "\n-5"])
+def test_csv_safe_also_covers_wide_signs_and_line_feeds(value: str) -> None:
+    assert csv_safe(value) == "'" + value
+
+
+def test_csv_safe_leaves_an_answer_that_starts_on_a_new_line() -> None:
+    assert csv_safe("\nHello") == "\nHello"

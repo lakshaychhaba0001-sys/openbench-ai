@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -111,3 +112,22 @@ def test_other_labels_in_a_response_file_are_ignored(tmp_path, label):
     item = ResponseLoader.load_file(path).responses[0]
     assert item.token_source is None
     assert item.token_usage == usage
+
+
+@pytest.mark.parametrize("estimate", [True, False])
+def test_an_answer_with_0_tokens_has_no_token_counts(tmp_path, manager, data, monkeypatch, estimate):
+    """Some servers send a usage of 0. Such a model would look free, and so the cheaper one."""
+    ask = MockModelProvider.generate_one
+
+    def generate_one(self, record):
+        item = ask(self, record)
+        return dataclasses.replace(item, token_usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
+
+    monkeypatch.setattr(MockModelProvider, "generate_one", generate_one)
+    record = _run(manager, data, tmp_path, reported=True, estimate=estimate)
+    usages = [item.get("token_usage") for item in _responses(record)[1]]
+    if estimate:
+        assert all(usage["completion_tokens"] > 0 for usage in usages)
+        assert _usage(manager, record)["provider_reported_count"] == 0
+    else:
+        assert usages == [None] * len(usages)

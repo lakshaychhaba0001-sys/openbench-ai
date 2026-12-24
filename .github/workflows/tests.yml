@@ -95,13 +95,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,config,metrics]"
 
-      - name: Validate all 10 built-in datasets and self-consistency
+      - name: Validate the built-in datasets and self-consistency
         run: python scripts/validate_datasets.py
 
       - name: Run pytest suite with SyntaxWarning treated as error
         run: |
           if [ "${{ matrix.python-version }}" = "3.12" ]; then
-            pytest -W error::SyntaxWarning -v --cov=openbench --cov-report=term-missing --cov-report=xml
+            # sysmon measures the same lines as the default in about half the time
+            COVERAGE_CORE=sysmon pytest -W error::SyntaxWarning -v --cov=openbench --cov-report=term-missing --cov-report=xml
           else
             pytest -W error::SyntaxWarning -v
           fi

@@ -107,6 +107,20 @@ def test_marking_everything_and_the_way_to_the_report(folder: Path, mark, capsys
     assert captured.err == ""
 
 
+def test_an_answer_with_an_open_point_counts_the_same_everywhere(folder: Path, mark, capsys) -> None:
+    """It isn't marked yet. The person who gave the other marks counts all the same."""
+    assert "Stopped. 1 of 6 answers are marked" in mark("y", "y", "n", "y", "s")
+    for command in (["validate"], ["report", "--resamples", "1000"]):
+        assert main(["review", command[0], str(folder), *command[1:]]) == 0
+        assert "me: 1 of 6 answers marked\n" in capsys.readouterr().out
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert report["reviewers"]["me"] == {
+        "answers_started": 2, "answers_marked": 1, "yes": 3, "no": 1, "unsure": 0, "points_left_empty": 2
+    }
+    assert "Not every answer is marked: me 1 of 6." in [warning["message"] for warning in report["warnings"]]
+    assert "| me | 1 of 6 | 3 | 1 | 0 | 2 |" in (folder / "report.md").read_text(encoding="utf-8")
+
+
 def test_nothing_on_the_screen_names_a_model_and_the_key_isnt_needed(folder: Path, mark) -> None:
     key = (folder / "tasks.key.json").read_text(encoding="utf-8")
     (folder / "tasks.key.json").unlink()
@@ -228,7 +242,7 @@ def test_whose_marks(root: Path, tmp_path: Path, mark) -> None:
     two = tmp_path / "two"
     create(root, two, "--reviewers", "ana", "ben")
     screen = mark(at=two, code=2)
-    assert "This review is for ana and ben." in screen and "--reviewer ana" in screen
+    assert "There are marks files for ana and ben. Say who you are" in screen and "--reviewer ana" in screen
     mark("y", "s", at=two, options=("--reviewer", "BEN"))  # the same file on some systems, so the same person
     assert reviewers_of(two) == ["ana", "ben"]
     assert marks(two, "ben")[0][0] == "yes" and marks(two, "ana")[0][0] == ""
@@ -257,11 +271,11 @@ def test_a_terminal_that_cant_show_every_character(monkeypatch) -> None:
     import io
     import sys
 
-    from openbench.commands.review import _show
+    from openbench.commands._ask import show
 
     out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "stdout", out)
-    _show("  | price: 5 \u20ac \U0001f600")
+    show("  | price: 5 \u20ac \U0001f600")
     out.flush()
     assert out.buffer.getvalue().decode("cp1252").replace(os.linesep, "\n") == "  | price: 5 \u20ac ?\n"
 

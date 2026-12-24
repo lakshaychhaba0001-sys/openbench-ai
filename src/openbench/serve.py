@@ -17,7 +17,6 @@ Safety rules:
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,7 +47,12 @@ from openbench.html_report import (
     ranking_html_body,
     render_html,
 )
-from openbench.performance import format_cost_amount, format_performance_lines
+from openbench.jsonread import read_json
+from openbench.performance import (
+    extract_run_latency_and_cost_per_item,
+    format_cost_amount,
+    format_performance_lines,
+)
 from openbench.reporting_v040 import fmt
 
 RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_-]{1,80}$")
@@ -333,7 +337,7 @@ class Dashboard:
                 run,
                 status_badge(r.status, v),
                 f"{esc(getattr(r, 'dataset_identifier', '') or '—')}<small>{provider}</small>",
-                f"{esc(r.completed_items)}/{esc(r.total_items)}",
+                esc(v.items(r)),
                 scores or "—",
                 esc(self._estimated_cost(perf)),
                 esc(self._token_total(perf, v)),
@@ -455,15 +459,18 @@ class Dashboard:
         path = "/runs/" + run_id
         perf = self.manager.load_performance(run_id)
         tokens_text, cost_text = format_performance_lines(perf)
+        median_text, p95_text = self._latency(perf)
         meta = [
             [t("status"), rec.status],
             [t("model"), f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],
             [t("mock_provider"), fmt(rec.is_mock_provider)],
             [t("dataset"), f"{rec.dataset_identifier} v{rec.dataset_version}"],
             [t("dataset_checksum"), rec.dataset_checksum],
-            [t("items"), f"{rec.completed_items}/{rec.total_items}"],
+            [t("items"), v.items(rec)],
             [t("tokens"), tokens_text],
             [t("estimated_cost"), cost_text],
+            [t("median_latency"), median_text],
+            [t("p95_latency"), p95_text],
             [t("repeat_group"), rec.repeat_group_id or "-"],
             [t("created"), rec.created_at],
             [t("openbench_version"), rec.openbench_version],
@@ -490,7 +497,9 @@ class Dashboard:
         body.append(
             f'<section class="panel summary">{scores}'
             f"<div><span>{t('tokens')}</span><b>{esc(self._token_total(perf, v))}</b></div>"
-            f"<div><span>{t('estimated_cost')}</span><b>{esc(self._estimated_cost(perf))}</b></div></section>"
+            f"<div><span>{t('estimated_cost')}</span><b>{esc(self._estimated_cost(perf))}</b></div>"
+            f"<div><span>{t('median_latency')}</span><b>{esc(median_text)}</b></div>"
+            f"<div><span>{t('p95_latency')}</span><b>{esc(p95_text)}</b></div></section>"
             f'<details class="panel metadata"><summary>{icon("data")}{t("run_details")}{icon("down")}</summary>'
             + _table([t("field"), t("value")], meta)
             + "</details>"
@@ -647,7 +656,7 @@ class Dashboard:
         route = "/reports/" + name
 
         try:
-            payload = json.loads(text)
+            payload = read_json(text)
             if not isinstance(payload, dict):
                 return None
             if view == "standalone":
@@ -705,6 +714,14 @@ class Dashboard:
         if usage.get("source") in ("locally_estimated", "mixed_provider_and_estimated"):
             return view.tr("estimated_tokens", total=total)
         return total
+
+    @staticmethod
+    def _latency(perf_data: dict[str, Any]) -> tuple[str, str]:
+        """Median and p95 request latency text, read the same way as `runs show`."""
+        stats = extract_run_latency_and_cost_per_item(perf_data, 0)
+        if stats["median_latency_ms"] is None and stats["p95_latency_ms"] is None:
+            return "unavailable", "unavailable"
+        return stats["median_latency_text"], stats["p95_latency_text"]
 
     @staticmethod
     def _estimated_cost(perf_data: dict[str, Any]) -> str:

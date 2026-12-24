@@ -66,3 +66,4 @@ register_provider(MyCustomAdapter)
 1. **Preserve Record IDs**: `generate_one(record)` must set `ResponseItem.id = record.id`.
 2. **Never Fabricate Telemetry**: Set `latency_ms=None` and `token_usage=None` if your backend does not measure or report them.
 3. **Redact Secrets**: Never include raw API keys in `self.inference_config`.
+4. **Progress Bars**: In a terminal, OpenBench shows control characters as codes (v0.6.0). If your backend draws its own progress bar, call it inside `with openbench.terminal.library_output():`.

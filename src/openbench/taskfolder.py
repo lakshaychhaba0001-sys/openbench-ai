@@ -27,6 +27,8 @@ from typing import Any
 from openbench.checklist import MAX_MARKS, ChecklistError, ChecklistPoint, parse_checklist
 from openbench.dataset import Dataset, DatasetLoader, DatasetRecord
 from openbench.exceptions import DatasetValidationError, EmptyDatasetError
+from openbench.filewrite import is_link
+from openbench.jsonread import TOO_LARGE, read_limited
 from openbench.security import validate_safe_output_path
 
 TASK_CATEGORY = "tasks"
@@ -231,7 +233,10 @@ def _decode(data: bytes) -> str:
 
 def _read(path: Path) -> str:
     try:
-        text = _decode(path.read_bytes())
+        data = read_limited(path)
+        if data is None:
+            raise DatasetValidationError(f"{path.name} {TOO_LARGE}, too much for one task", file_path=path)
+        text = _decode(data)
     except UnicodeDecodeError as exc:
         raise DatasetValidationError(
             f"{path.name} is not UTF-8 text; save it again as UTF-8", file_path=path
@@ -251,11 +256,19 @@ class _Folder:
     shared: Path | None = None
     #: Names of what is there and isn't read, without hidden files and ``README``.
     left_out: list[str] = field(default_factory=list)
+    #: Names of links to a place outside the folder. They aren't read either.
+    links: list[str] = field(default_factory=list)
     problems: list[DatasetValidationError] = field(default_factory=list)
+
+
+def _leads_outside(path: Path, folder: Path) -> bool:
+    """Whether a file is a link to a place outside the folder. Such a file could be anything private."""
+    return is_link(path) and not path.resolve().is_relative_to(folder.resolve())
 
 
 def _look(folder: Path) -> _Folder:
     found = _Folder()
+    outside: list[tuple[str, str, Path]] = []
     for name in sorted(os.listdir(folder)):
         # macOS can store an accented letter as two characters; the ID must not depend on that.
         kind = _classify(unicodedata.normalize("NFC", name))
@@ -265,6 +278,10 @@ def _look(folder: Path) -> _Folder:
                 found.left_out.append(name + ("/" if path.is_dir() else ""))
             continue
         task_name, role = kind
+        if _leads_outside(path, folder):
+            found.links.append(name)
+            outside.append((task_name, role, path))
+            continue
         if role == _CHECKLIST and task_name.lower() == SHARED_NAME.lower():
             if found.shared is not None:
                 found.problems.append(DatasetValidationError(
@@ -279,6 +296,17 @@ def _look(folder: Path) -> _Folder:
             ))
             continue
         roles[role] = path
+    for task_name, role, path in outside:
+        roles = found.tasks.get(task_name, {})
+        if role == _PROMPT and roles and _PROMPT not in roles:
+            # The rest of a task whose prompt isn't read.
+            found.left_out += [other.name for other in found.tasks.pop(task_name).values()]
+        elif role != _PROMPT and (_PROMPT in roles or task_name.lower() == SHARED_NAME.lower()):
+            # Without it the task would be scored in another way, and nobody would notice.
+            found.problems.append(DatasetValidationError(
+                f"{path.name} is a link to a place outside this folder, so it isn't read; put a copy of the file here "
+                "instead", file_path=path,
+            ))
     if found.shared is not None:
         for task_name, roles in found.tasks.items():
             if task_name.lower() == SHARED_NAME.lower() and _PROMPT in roles:
@@ -421,6 +449,8 @@ def load_task_folder(path: str | Path, dataset_name: str | None = None) -> Datas
         records[record.id] = record
     if problems:
         raise _together(problems, folder)
+    if not records and found.links:
+        raise EmptyDatasetError(_not_followed(found.links), file_path=folder)
     if not records:
         raise EmptyDatasetError(
             f"No .jsonl dataset files found in directory: {folder}, and no .md or .txt task files "
@@ -466,7 +496,15 @@ def describe_task_folder(dataset: Dataset) -> list[str]:
     if found.left_out:
         lines.append(f"Not read: {_listed(found.left_out, 30)}. Only .md and .txt files directly in the folder are "
                      "tasks, and a checklist draft counts once you rename it.")
+    if found.links:
+        lines.append(_not_followed(found.links))
     return lines
+
+
+def _not_followed(links: Sequence[str]) -> str:
+    lead = "is a link" if len(links) == 1 else "are links"
+    return (f"Not read: {_listed(links, 30)} {lead} to a place outside the folder. To use such a file as a task, put a "
+            "copy of it in the folder.")
 
 
 def _tasks(records: Sequence[DatasetRecord]) -> str:

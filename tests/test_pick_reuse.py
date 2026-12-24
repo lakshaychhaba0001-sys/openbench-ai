@@ -304,7 +304,7 @@ def test_the_total_counts_only_what_is_asked_now(capsys):
     assert "Together now" in out
     # The limit is about the new money too. The stored answers of the others cost ten times that.
     assert pick(*FAST, *words, "--max-cost", "1", models=THREE) == 0
-    assert "0.9 of 1.0 USD used." in capsys.readouterr().err
+    assert "This run cost about 0.9 USD of your limit of 1.0 USD." in capsys.readouterr().err
     # With everything stored there is nothing to spend, whatever the limit is.
     assert pick(*FAST, *words, "--max-cost", "0", models=THREE) == 0
 
@@ -408,7 +408,7 @@ def test_a_missing_key_doesnt_matter_for_stored_answers(capsys):
     assert plan_pick(data, models, evaluation, **options).blockers()
     manager.execute_repeated(data, models[0].provider, 1, evaluation_config=evaluation)
     plan = plan_pick(data, models, evaluation, reuse_from=manager, **options)
-    assert plan.blockers() == [] and [who for who, _, _ in plan.destinations] == ["fake/bad"]
+    assert plan.blockers() == [] and [service.who for service in plan.destinations] == ["fake/bad"]
 
 
 def test_from_python_nothing_is_reused_unless_asked():

@@ -167,6 +167,28 @@
       "judge_currency": "USD"
     }
   ],
+  "cost_differences": [
+    {
+      "a": "run_a1",
+      "b": "run_b1",
+      "difference": 0.0018,
+      "interval": null,
+      "confidence_level": 0.95,
+      "unavailable_reason": "same_on_every_task",
+      "currency": "USD",
+      "cost_a": 0.0018,
+      "cost_b": 0.0036,
+      "covers": "answers",
+      "tasks": 60,
+      "tasks_left_out": 0,
+      "answers_missing": [],
+      "estimated_tokens_for": [],
+      "most_spread_from": null,
+      "method": null,
+      "resamples": null,
+      "analysis_seed": 0
+    }
+  ],
   "differences": {
     "tasks": 23,
     "kinds": [
@@ -708,10 +730,12 @@
           "people_rate_marked": 0.56,
           "correction": 0.0,
           "corrected_rate": 0.55,
+          "corrected_range": null,
           "interval": [
             0.4166666666666667,
             0.6666666666666666
           ],
+          "open_answers": 0,
           "tasks_with_a_difference": 0
         },
         {
@@ -721,10 +745,12 @@
           "people_rate_marked": 0.74,
           "correction": -0.06,
           "corrected_rate": 0.74,
+          "corrected_range": null,
           "interval": [
             0.6233333333333333,
             0.8466666666666667
           ],
+          "open_answers": 0,
           "tasks_with_a_difference": 3
         }
       ],
@@ -739,8 +765,11 @@
             0.33333333333333337
           ],
           "ahead_by_judge": "run_b1",
+          "corrected_range": null,
           "ahead_corrected": "run_b1",
-          "order_changed": false
+          "order_changed": false,
+          "open_answers_decide": false,
+          "without_open_tasks": null
         }
       ],
       "order_changed": false,
@@ -751,6 +780,7 @@
           "run_a1": 0,
           "run_b1": 0
         },
+        "tasks_with_open_answers": 0,
         "drawn_tasks_not_used": 0,
         "no_people_result": {
           "run_a1": 0,
@@ -789,7 +819,8 @@
         "message": "People and the judge differ on only 3 marked task(s) for model-b, so its interval may be too narrow."
       }
     ],
-    "in_doubt": false
+    "in_doubt": false,
+    "not_confirmed_yet": false
   },
   "provenance": {
     "openbench_version": "0.6.0",
@@ -896,5 +927,6 @@
     ],
     "provider_calls": 0,
     "integrity_disclaimer": "SHA-256 checksums show that files match recorded checksums. They do not prove that results are factually correct, that a model produced them, or who produced them."
-  }
+  },
+  "notices": []
 }

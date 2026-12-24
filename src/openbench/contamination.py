@@ -33,6 +33,7 @@ from typing import Any
 
 from openbench.dataset import Dataset
 from openbench.exceptions import ConfigurationError
+from openbench.places import file_name
 
 DEFAULT_NGRAM = 13
 DEFAULT_THRESHOLD = 0.5
@@ -192,7 +193,7 @@ def audit_contamination(
         "schema_version": "0.5.0",
         "analysis": "contamination_audit",
         "dataset": {"name": dataset.name, "version": dataset.version, "checksum": dataset.checksum, "records": len(dataset)},
-        "corpus": {"path": str(corpus_path), "files": len(index.files), "documents": index.documents, "words": index.words},
+        "corpus": {"path": file_name(str(corpus_path)), "files": len(index.files), "documents": index.documents, "words": index.words},
         "parameters": {"ngram": ngram, "threshold": threshold, "min_words": min_words, "fields": list(fields),
                        "normalisation": "NFKC, casefold, punctuation removed, whitespace collapsed; word n-grams"},
         "summary": {

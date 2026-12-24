@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from openbench.dataset import DatasetRecord
+from openbench.jsonread import read_json
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, MetricResult
 from openbench.metrics.normalization import NormalizationConfig, normalize_text
 
@@ -109,7 +110,7 @@ class StructuredOutputMetric(BaseMetric):
             candidate_text, fence_stripped = extract_fenced_json(response_text)
 
         try:
-            parsed_resp = json.loads(candidate_text)
+            parsed_resp = read_json(candidate_text)
         except json.JSONDecodeError as exc:
             return MetricResult(
                 metric_name=self.name,
@@ -130,7 +131,7 @@ class StructuredOutputMetric(BaseMetric):
 
         expected_json: Any = None
         try:
-            expected_json = json.loads(record.expected_answer.strip())
+            expected_json = read_json(record.expected_answer.strip())
         except json.JSONDecodeError:
             expected_json = None
 

@@ -17,6 +17,7 @@ from openbench.adapters import (
     list_registered_providers,
 )
 from openbench.adapters.base import format_registered_providers
+from openbench.cli import main
 from openbench.configuration import ProfileLoader
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
@@ -171,3 +172,24 @@ def test_provider_list_exposes_aliases_in_text_and_json(capsys):
     assert providers["mock"]["aliases"] == []
     assert main(["providers", "list"]) == 0
     assert "openai_compatible (aliases: openai, openai-compatible)" in capsys.readouterr().out
+
+
+def test_a_provider_that_needs_a_function_says_that_it_is_for_python(tmp_path, capsys) -> None:
+    """A command and a test file can't give it one. Python code that expects a TypeError still gets it."""
+    for expected in (ConfigurationError, TypeError):
+        with pytest.raises(expected, match="'local_callable' can only be used from Python, because it needs generate_fn"):
+            create_provider("local_callable", model_name="x")
+    with pytest.raises(TypeError, match="model_name"):
+        create_provider("local_callable")  # this one is a slip in the code that calls it
+
+    (tmp_path / "tasks").mkdir()
+    (tmp_path / "tasks" / "q1.md").write_text("What is 1 plus 1?\n", encoding="utf-8")
+    (tmp_path / "tasks" / "q1.answer.md").write_text("2\n", encoding="utf-8")
+    test = {
+        "suite_version": 1, "name": "t", "tasks": "tasks/", "gap": 0.2, "metrics": ["accuracy"],
+        "models": [{"id": "a", "provider": "local_callable", "model": "a"}, {"id": "b", "provider": "mock", "model": "b"}],
+    }
+    (tmp_path / "test.json").write_text(json.dumps(test), encoding="utf-8")
+    assert main(["suite", "run", str(tmp_path / "test.json"), "--dry-run"]) == 2
+    error = capsys.readouterr().err
+    assert "'local_callable' can only be used from Python" in error and "Unexpected" not in error

@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from openbench.dashboard_messages import MESSAGES
 from openbench.experiments import ExperimentRecord
 from openbench.html_report import CSP, esc
+from openbench.looks import planned_tasks
 from openbench.metrics import METRIC_REGISTRY
 from openbench.reporting_v040 import fmt
 
@@ -94,6 +95,12 @@ class View:
     def tr(self, key: str, **values: Any) -> str:
         template = MESSAGES[self.lang].get(key, MESSAGES["en"][key])
         return template.format(**values)
+
+    def items(self, run: ExperimentRecord) -> str:
+        """Answered and asked tasks. A test that may stop early also says how many it planned."""
+        planned = planned_tasks(run)
+        counts = f"{run.completed_items}/{run.total_items}"
+        return self.tr("items_of_planned", items=counts, planned=planned) if planned else counts
 
     def run_count(self, count: int) -> str:
         return self.tr("one_run" if count == 1 else "run_count", count=count)

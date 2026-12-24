@@ -1,0 +1,12 @@
+{
+  "suite_version": 1,
+  "name": "shop prices",
+  "tasks": "tasks.jsonl",
+  "gap": 0.1,
+  "models": [
+    {"id": "current", "provider": "mock", "model": "model-a"},
+    {"id": "candidate", "provider": "mock", "model": "model-b"}
+  ],
+  "metrics": ["accuracy"],
+  "baseline": "current"
+}

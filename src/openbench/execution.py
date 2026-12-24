@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import threading
 import time
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from openbench.cache import ResponseCache
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError, ProviderRateLimitError
+from openbench.interrupt import active_event, leave_open_requests
 from openbench.performance import (
     PerformanceMonitor,
     PerformanceReport,
@@ -185,6 +187,8 @@ class ExecutionOutcome:
     #: v0.6.0: why the cost limit stopped the run, or ``None``. Records that weren't sent are in
     #: ``failed_record_ids`` and have no telemetry.
     stopped_by_limit: str | None = None
+    #: v0.6.0: why no more was sent, if the engine was told to give up when nothing works.
+    gave_up: str | None = None
 
 
 class ExecutionEngine:
@@ -206,8 +210,23 @@ class ExecutionEngine:
         sleep_fn: Callable[[float], None] | None = None,
         clock_fn: Callable[[], float] | None = None,
         spend_guard: SpendGuard | None = None,
+        *,
+        is_usable: Callable[[str, str], bool] | None = None,
+        give_up_after: int | None = None,
+        known_usable: bool = False,
     ) -> None:
+        """``is_usable(record_id, response)`` (v0.6.0) says whether a reply is worth keeping: any other
+        isn't put into the cache, so it is asked for again the next time.
+
+        ``give_up_after`` (v0.6.0) sends nothing more if none of the first requests, that many, got a
+        usable reply. It is for a judge: the requests that are left would most likely be paid for and
+        fail in the same way. Those first ones are drawn from all over the dataset. Once a usable reply is
+        there, or with ``known_usable``, nothing is given up any more, and neither is a small dataset.
+        """
         self.provider = provider
+        self.is_usable = is_usable
+        self.give_up_after = give_up_after
+        self.known_usable = known_usable
         # Resolved at call time so tests can patch ``time.sleep`` / ``time.monotonic``.
         self._sleep: Callable[[float], None] = sleep_fn or (lambda seconds: time.sleep(seconds))
         self._clock: Callable[[], float] = clock_fn or (lambda: time.monotonic())
@@ -240,8 +259,14 @@ class ExecutionEngine:
         - Duplicate request protection across dataset records.
         - Deterministic configuration-aware caching via `self.cache`.
         - Configurable thread-pool concurrency and exponential retry backoff.
-        - Cooperative cancellation via `cancel_event`.
+        - Cooperative cancellation via `cancel_event`: no more requests are sent, and what was answered
+          is returned. Inside `openbench.interrupt.finish_on_ctrl_c`, Ctrl+C does the same (v0.6.0).
         """
+        cancel_event = cancel_event or active_event()
+
+        def _cancelled() -> bool:
+            return cancel_event is not None and cancel_event.is_set()
+
         started_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         run_start_perf = time.perf_counter()
 
@@ -294,11 +319,44 @@ class ExecutionEngine:
         guard = self.spend_guard
         #: v0.6.0: the error of the first request whose API key wasn't accepted. No more are sent.
         key_error: list[BaseException] = []
+        gave_up: list[str] = []
+        # With only a few requests, giving up would save next to nothing.
+        may_give_up = (
+            self.give_up_after is not None and not self.known_usable and len(pending_records) > 2 * self.give_up_after
+        )
+        ended = {"failed": 0, "unusable": 0}
+        any_usable = False
+        # Requests that are on their way together fail together, so they count as one.
+        enough = (self.give_up_after or 0) + self.config.concurrency - 1
+        if may_give_up and self.give_up_after is not None:
+            # The first ones are drawn from the whole dataset, the same each time. Hard tasks that stand
+            # side by side, or in every second place, then don't look like a provider that fails on all.
+            drawn = random.Random(1).sample(range(len(pending_records)), self.give_up_after)
+            first = [pending_records[i] for i in drawn]
+            pending_records = first + [rec for i, rec in enumerate(pending_records) if i not in drawn]
+
+        def _count_for_giving_up(how: str | None) -> None:
+            """Note how a request ended: ``"failed"``, ``"unusable"``, or ``None`` for a usable reply."""
+            nonlocal any_usable
+            if not may_give_up or key_error:
+                return
+            with lock:
+                any_usable = any_usable or how is None
+                if how is not None:
+                    ended[how] += 1
+                count = sum(ended.values())
+                if any_usable or gave_up or count < enough:
+                    return
+                gave_up.append(
+                    f"its first {count} requests failed" if not ended["unusable"]
+                    else f"none of its first {count} replies could be read" if not ended["failed"]
+                    else f"its first {count} requests failed or got a reply that can't be read"
+                )
 
         def _process_one(
             record: DatasetRecord,
         ) -> tuple[ResponseItem | None, RequestTelemetry, dict[str, Any]] | None:
-            """Answer one record. ``None`` means that the cost limit kept it from being sent."""
+            """Answer one record. ``None`` means that it wasn't sent: the cost limit or a stop came first."""
             # Duplicate in-flight protection
             with lock:
                 if record.id in in_flight_ids:
@@ -354,6 +412,7 @@ class ExecutionEngine:
                         "cached_at": cached_rec.cached_at,
                         "prompt": redact_prompt_if_private(record.prompt, self.config.privacy_mode),
                     }
+                    _count_for_giving_up(None)  # the cache gives out no other
                     return item, telem, log_entry
 
                 # 2. Execute with retry policy
@@ -364,12 +423,11 @@ class ExecutionEngine:
                 sent = 0
 
                 for attempt in range(1, max_attempts + 1):
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise RuntimeError("Execution cancelled by caller")
+                    if _cancelled() or gave_up:
+                        break
                     if key_error:
                         last_error = key_error[0]
                         break
-
                     ticket: Reservation | None = None
                     if guard is not None:
                         try:
@@ -378,8 +436,9 @@ class ExecutionEngine:
                             break
                     if limiter is not None:
                         limiter.acquire()
-                        if guard is not None and ticket is not None and guard.stopped:
-                            ticket.not_sent()  # stopped by another answer while this one waited
+                        if _cancelled() or gave_up or (guard is not None and guard.stopped):
+                            if ticket is not None:
+                                ticket.not_sent()  # stopped while this one waited
                             break
                     sent = attempt
                     call_start = time.perf_counter()
@@ -396,6 +455,8 @@ class ExecutionEngine:
 
                         # Determine token usage source
                         tok_usage = resp_item.token_usage
+                        if tok_usage is not None and tok_usage.get("completion_tokens") == 0 and resp_item.response.strip():
+                            tok_usage = None  # an answer can't have 0 tokens: the server doesn't report them
                         if tok_usage is not None:
                             tok_source = "provider_reported"
                             p_tok = tok_usage.get("prompt_tokens")
@@ -426,18 +487,21 @@ class ExecutionEngine:
                         )
 
                         # Store in cache
-                        self.cache.put(
-                            provider_name=self.provider.provider_name,
-                            model_name=self.provider.model_name,
-                            model_version=self.provider.model_version,
-                            dataset_name=dataset.name,
-                            dataset_version=dataset.version,
-                            record_id=record.id,
-                            prompt=record.prompt,
-                            response_item=final_item,
-                            generation_config=self.provider.inference_config,
-                            repetition_context=self.repetition_context,
-                        )
+                        usable = self.is_usable is None or self.is_usable(record.id, final_item.response)
+                        if usable:
+                            self.cache.put(
+                                provider_name=self.provider.provider_name,
+                                model_name=self.provider.model_name,
+                                model_version=self.provider.model_version,
+                                dataset_name=dataset.name,
+                                dataset_version=dataset.version,
+                                record_id=record.id,
+                                prompt=record.prompt,
+                                response_item=final_item,
+                                generation_config=self.provider.inference_config,
+                                repetition_context=self.repetition_context,
+                            )
+                        _count_for_giving_up(None if usable else "unusable")
 
                         telem = RequestTelemetry(
                             record_id=record.id,
@@ -465,6 +529,10 @@ class ExecutionEngine:
                         }
                         return final_item, telem, log_entry
 
+                    except KeyboardInterrupt:
+                        if ticket is not None and active_event() is not None:
+                            ticket.failed()  # the run goes on without the answer, but it may be billed
+                        raise
                     except Exception as exc:
                         if ticket is not None:
                             ticket.failed(exc)
@@ -493,11 +561,12 @@ class ExecutionEngine:
                             if delay > 0:
                                 self._sleep(delay)
 
-                if guard is not None and not sent and not key_error:
+                if not sent and not key_error and (guard is not None or gave_up or _cancelled()):
                     return None
+                _count_for_giving_up("failed")
                 clean_err_msg = sanitize_error_message(str(last_error)) if last_error else "Unknown error"
                 attempts = max_attempts if last_error_type != "validation_error" else 1
-                if guard is not None or key_error:
+                if guard is not None or key_error or gave_up or _cancelled():
                     attempts = sent
                 telem = RequestTelemetry(
                     record_id=record.id,
@@ -527,41 +596,59 @@ class ExecutionEngine:
                 with lock:
                     in_flight_ids.discard(record.id)
 
-        if self.config.concurrency == 1:
-            for rec in pending_records:
-                if cancel_event is not None and cancel_event.is_set():
-                    was_cancelled = True
-                    break
-                answered = _process_one(rec)
-                if answered is None:
-                    continue
-                item, telem, log_entry = answered
+        def _keep(
+            rec: DatasetRecord, answered: tuple[ResponseItem | None, RequestTelemetry, dict[str, Any]] | None
+        ) -> None:
+            if answered is None:
+                return
+            item, telem, log_entry = answered
+            with lock:
                 telemetry_by_id[rec.id] = telem
                 logs.append(log_entry)
                 if item is not None:
                     responses_by_id[rec.id] = item
                 if on_item_complete is not None:
                     on_item_complete(item, telem)
+
+        def _stopped_at_once() -> bool:
+            """A second Ctrl+C: keep what is there. Without `finish_on_ctrl_c` it isn't ours to handle."""
+            stop = active_event()
+            if stop is not None:
+                stop.set()
+            return stop is not None
+
+        if self.config.concurrency == 1:
+            for rec in pending_records:
+                if _cancelled():
+                    was_cancelled = True
+                    break
+                try:
+                    answered = _process_one(rec)
+                except KeyboardInterrupt:
+                    if not _stopped_at_once():
+                        raise
+                    was_cancelled = True
+                    break
+                _keep(rec, answered)
         else:
-            with ThreadPoolExecutor(max_workers=self.config.concurrency) as pool:
-                future_to_rec = {
-                    pool.submit(_process_one, rec): rec for rec in pending_records
-                }
+            pool = ThreadPoolExecutor(max_workers=self.config.concurrency)
+            future_to_rec = {pool.submit(_process_one, rec): rec for rec in pending_records}
+            wait = True
+            try:
                 for fut in as_completed(future_to_rec):
-                    rec = future_to_rec[fut]
-                    if cancel_event is not None and cancel_event.is_set():
-                        was_cancelled = True
                     answered = fut.result()
-                    if answered is None:
-                        continue
-                    item, telem, log_entry = answered
-                    with lock:
-                        telemetry_by_id[rec.id] = telem
-                        logs.append(log_entry)
-                        if item is not None:
-                            responses_by_id[rec.id] = item
-                        if on_item_complete is not None:
-                            on_item_complete(item, telem)
+                    was_cancelled = was_cancelled or (answered is None and _cancelled())
+                    _keep(future_to_rec[fut], answered)
+            except KeyboardInterrupt:
+                if not _stopped_at_once():
+                    raise
+                was_cancelled, wait = True, False
+                leave_open_requests()
+                for fut, rec in future_to_rec.items():
+                    if rec.id not in telemetry_by_id and fut.done() and not fut.cancelled():
+                        _keep(rec, fut.result())
+            finally:
+                pool.shutdown(wait=wait, cancel_futures=not wait)
 
         total_duration_ms = (time.perf_counter() - run_start_perf) * 1000.0
         completed_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -608,4 +695,5 @@ class ExecutionEngine:
             rate_limited_retries=rate_limited_retries[0],
             rate_limit_wait_seconds=round(limiter.total_wait_seconds, 6) if limiter else 0.0,
             stopped_by_limit=guard.reason if guard is not None else None,
+            gave_up=gave_up[0] if gave_up else None,
         )

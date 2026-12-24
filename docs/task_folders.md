@@ -34,7 +34,7 @@ A reply to a customer has no single right wording, so `refund.checklist.md` list
 - [must not] Promises something the policy doesn't allow
 ```
 
-Every command that takes a dataset takes the folder:
+Every command that takes tasks or a dataset takes the folder:
 
 ```bash
 openbench validate-dataset my_tasks/
@@ -91,6 +91,10 @@ Each `.md` or `.txt` file directly inside the folder is one task. Its text is th
 - These are not read: a file called `README`, hidden files, other kinds of files, and folders
   inside the folder. A file that ends in `.checklist.draft.md` isn't read either, so you can keep
   an unfinished checklist there. `validate-dataset` names what it left out.
+- A link to a file outside the folder isn't read, because in a folder from someone else it could lead to any private
+  file of yours, whose text would then go to the models. `validate-dataset` names it under "Not read". If the link is
+  an answer or a checklist, there is an error, so that no task is scored in another way than its files say. Links
+  inside the folder work.
 - **A folder that has a `.jsonl` file anywhere inside it is a JSONL dataset**, as before. Its text
   files are then ignored.
 - Save the files as UTF-8, which most editors do by default. Line breaks at the end of a file
@@ -138,7 +142,7 @@ that has no answer. The default metrics can't.
 - The category of every task is `tasks`.
 - The same files give the same dataset checksum on Linux, macOS and Windows.
 - `openbench runs resume` reads the folder again. If you changed, added or removed a task since the
-  run started, it isn't the same dataset any more, so start a new run.
+  run started, these aren't the same tasks any more, so start a new run.
 
 ## In Python
 

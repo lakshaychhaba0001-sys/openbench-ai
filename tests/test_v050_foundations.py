@@ -554,7 +554,7 @@ def test_runs_list_compact_and_wide(tmp_path, capsys):
     capsys.readouterr()
     assert main(["runs", "list", "--experiments-dir", str(exp)]) == 0
     compact = capsys.readouterr().out.splitlines()
-    assert compact[1].split() == ["RUN", "ID", "STATUS", "MODEL", "ITEMS", "SCORE", "GROUP"]
+    assert compact[1].split() == ["RUN", "ID", "DATE", "STATUS", "MODEL", "ITEMS", "SCORE", "GROUP"]
     assert max(len(line) for line in compact[:-1]) <= 120
     assert main(["runs", "list", "--experiments-dir", str(exp), "--wide"]) == 0
     wide = capsys.readouterr().out
@@ -652,8 +652,8 @@ def test_compact_table_handles_no_scores():
     from types import SimpleNamespace
 
     make_run = lambda: SimpleNamespace(  # noqa: E731
-        run_id="run_x", status="failed", model_provider="mock", model_name="m", is_mock_provider=True,
-        aggregate_scores={}, repeat_group_id=None, repetition_index=0, completed_items=0, total_items=3,
+        run_id="run_x", created_at="2026-12-01T10:00:00+00:00", status="failed", model_provider="mock", model_name="m",
+        is_mock_provider=True, aggregate_scores={}, repeat_group_id=None, repetition_index=0, completed_items=0, total_items=3,
     )
 
     lines = _compact_runs_table([make_run()])

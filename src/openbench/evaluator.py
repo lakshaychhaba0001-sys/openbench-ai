@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.dataset import Dataset, DatasetLoader, load_ids_file
 from openbench.exceptions import ConfigurationError, ResponseValidationError
+from openbench.jsonread import read_json
 from openbench.metrics import (
     AggregateMetricResult,
     BaseMetric,
@@ -121,7 +122,7 @@ class ResponseLoader:
             )
 
         try:
-            payload = json.loads(raw_text)
+            payload = read_json(raw_text)
         except json.JSONDecodeError as exc:
             raise ResponseValidationError(
                 f"Malformed JSON in response file: {exc.msg} at line {exc.lineno}",
@@ -723,7 +724,7 @@ class Evaluator:
                     struct_candidate, _ = extract_fenced_json(resp_text)
                     break
             try:
-                json.loads(struct_candidate)
+                read_json(struct_candidate)
             except json.JSONDecodeError as exc:
                 is_valid_resp = False
                 inv_reason = f"invalid_json_structure: {exc.msg}"

@@ -44,6 +44,9 @@ Missing values appear as `-` in the table and `null` in JSON. Each JSON arm incl
 `estimated_cost`, `cost_currency`, `priced_runs` and `median_latency_ms`. These values do
 not affect the statistics. Comparisons from `--results` omit the columns.
 
+Below the table, **Difference in cost per task** compares the models task by task, from 80 tasks up
+with a [range](performance_monitoring.md#7-the-difference-in-cost-between-two-models).
+
 ## 3. Read the difference and confidence interval
 
 Here is an excerpt from the generated report:

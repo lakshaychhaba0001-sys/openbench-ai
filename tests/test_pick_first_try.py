@@ -283,6 +283,27 @@ def test_a_server_that_isnt_there_mentions_hosted_services_only_without_an_endpo
     assert "hosted service" not in error(endpoint="http://localhost:9/v1")
 
 
+def _nobody(*args, **kwargs):
+    raise urllib.error.URLError("refused")
+
+
+@pytest.mark.parametrize("provider", ["openai_compatible", "ollama"])
+@pytest.mark.parametrize("metric", ["checklist_solved", "llm_judge"])
+def test_a_judge_that_isnt_there_names_the_judges_own_option(provider, metric):
+    from openbench.metrics import ChecklistSolvedMetric, LLMJudgeMetric
+
+    options = {"provider": provider, "model": "j"}
+    judge = (
+        ChecklistSolvedMetric(**options).checklist_judge.model if metric == "checklist_solved"
+        else LLMJudgeMetric(**options).judge
+    )
+    with mock.patch("urllib.request.urlopen", _nobody), pytest.raises(Exception, match="refused") as found:
+        judge.generate_one(DatasetRecord("r", "c", "word", "yes", {}))
+    message = str(found.value)
+    assert "--judge-endpoint" in message and " --endpoint" not in message
+    assert ("In a test file, that is the endpoint under judge." in message) == (provider == "openai_compatible")
+
+
 # --- go on? ------------------------------------------------------------------------------------
 
 

@@ -17,13 +17,11 @@ from openbench.points import (
     marks_needed,
     point_label,
 )
+from openbench.terminal import DIRECTION_MARKS
 
 if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult, ItemEvaluationResult
     from openbench.experiments import ExperimentManager
-
-#: Characters that change the direction of the text around them.
-_DIRECTION_MARKS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def show_item(args: argparse.Namespace, manager: ExperimentManager) -> int:
@@ -83,7 +81,7 @@ def _printable(text: str) -> str:
     """Show control characters as codes, so that a model's answer can't steer the terminal."""
     return "".join(
         f"\\x{ord(char):02x}"
-        if char in _DIRECTION_MARKS or (unicodedata.category(char) == "Cc" and char not in "\n\t")
+        if char in DIRECTION_MARKS or (unicodedata.category(char) == "Cc" and char not in "\n\t")
         else char
         for char in text.replace("\r\n", "\n")
     )
@@ -109,7 +107,7 @@ def item_text(run_id: str, result: EvaluationResult, item: ItemEvaluationResult)
             lines.append(f"  {'Scores        :' if position == 0 else ' ' * 15} {name} {shown}")
     lines += _block("Prompt", item.prompt)
     if item.expected_answer:
-        lines += _block("Expected answer", item.expected_answer)
+        lines += _block("Sample answer", item.expected_answer)
     if item.model_response is not None:
         lines += _block("Answer", item.model_response or "(empty)")
 
@@ -145,7 +143,8 @@ def _marks_lines(names: list[str], judge: str | None, marks: dict[str, Any]) -> 
         if quote is not None:
             lines.append(f"{'':<26}In the answer: \"{' '.join(quote.split())}\"")
         elif point["kept"] is None:
-            lines.append(f"{'':<26}Not marked: {NOT_MARKED.get(str(point.get('reason')), 'no decision')}")
+            short = f': "{point["quote"]}"' if point.get("reason") == "quote_too_short" else ""
+            lines.append(f"{'':<26}Not marked: {NOT_MARKED.get(str(point.get('reason')), 'no decision')}{short}")
     return lines
 
 

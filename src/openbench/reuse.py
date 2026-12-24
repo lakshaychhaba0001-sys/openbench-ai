@@ -111,11 +111,27 @@ class StoredAnswers:
     identifier: str
     answers: int
     days: AnswerDays
-    #: What the answers and their marking cost then, at the prices stored with them. ``None`` if unknown.
+    #: What the answers and their marking cost then, at the prices stored with them. ``None`` if unknown,
+    #: and for marks that all came from the judge's cache.
     cost: float | None
     currency: str | None
     judge_cost: float | None
     judge_currency: str | None
+    #: Some marks came from the judge's cache, so less than ``judge_cost`` was paid then.
+    judge_part_cached: bool = False
+
+
+@dataclass(frozen=True)
+class StartedRun:
+    """A stored run or repeat group that was stopped. The rest of it can be asked for."""
+
+    identifier: str
+    #: The tasks that have an answer, for each repetition.
+    answered: tuple[frozenset[str], ...]
+
+    @property
+    def answers(self) -> int:
+        return sum(map(len, self.answered))
 
 
 class StoredRuns:
@@ -170,19 +186,28 @@ class StoredRuns:
     def _describe(
         self, identifier: str, members: Sequence[ExperimentRecord], evaluator: Evaluator
     ) -> StoredAnswers:
-        from openbench.paired import ComparisonArm
+        return describe_stored(self.manager, identifier, members, metric=evaluator.metrics[0].name)
 
-        arm = ComparisonArm.from_experiments(self.manager, identifier)
-        spend = arm_spend(arm, self.manager, metric=evaluator.metrics[0].name)
-        return StoredAnswers(
-            identifier=identifier,
-            answers=sum(r.completed_items for r in members),
-            days=answer_days([r.to_dict() for r in members]),
-            cost=spend["cost_total"],
-            currency=spend["currency"],
-            judge_cost=spend["judge_cost"],
-            judge_currency=spend["judge_currency"],
-        )
+
+def describe_stored(
+    manager: ExperimentManager, identifier: str, members: Sequence[ExperimentRecord], *, metric: str
+) -> StoredAnswers:
+    """A complete stored run or repeat group, with its days and what it cost then."""
+    from openbench.paired import ComparisonArm
+
+    spend = arm_spend(ComparisonArm.from_experiments(manager, identifier), manager, metric=metric)
+    cached = spend.get("judge_calls_cached", 0)
+    return StoredAnswers(
+        identifier=identifier,
+        answers=sum(r.completed_items for r in members),
+        days=answer_days([r.to_dict() for r in members]),
+        cost=spend["cost_total"],
+        currency=spend["currency"],
+        # Marks from the judge's cache were paid for before, if at all.
+        judge_cost=spend["judge_cost"] if cached < spend["judge_calls"] else None,
+        judge_part_cached=0 < cached < spend["judge_calls"],
+        judge_currency=spend["judge_currency"],
+    )
 
 
 def _plain(value: Any) -> Any:
@@ -209,6 +234,8 @@ def _what_differs(
     variant: str | None,
 ) -> list[str]:
     """Everything about the answers themselves that isn't as asked for now, in words."""
+    if any(member.lineage.get("looks") for member in members):
+        return ["they are from a test with early looks, and those answers only count in that test"]
     found: list[str] = []
     wanted = _plain(provider.reproducibility_metadata())
     settings: set[str] = set()
@@ -241,7 +268,8 @@ def _what_differs(
     if planned != repetitions:
         found.append(f"it has {planned} repetition{'s' if planned > 1 else ''}, not {repetitions}")
     if [m.repetition_index for m in members] != list(range(planned)) or any(m.status != "completed" for m in members):
-        found.append("some of its answers are missing")
+        answered = all(m.completed_items == m.total_items for m in members)
+        found.append(f"some of its answers {'have no mark' if answered and len(members) == planned else 'are missing'}")
     return found
 
 

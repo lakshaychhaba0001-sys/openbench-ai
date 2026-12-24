@@ -125,7 +125,12 @@ its key variable.
   That item has no `llm_judge` entry, is left out of the means (overall, category and difficulty),
   and is counted in `details` (`unscored_items`, `judge_failed_items`); the evaluation output warns
   whenever the count is above zero. A category or difficulty group where every item failed is shown
-  as `n/a`, not `0.0`. If the judge fails on every response sent, the run stops with an error.
+  as `n/a`, not `0.0`.
+- **A judge that fails altogether (v0.6.0).** If none of its first 8 replies can be used, it isn't
+  asked for the rest (with 16 calls or fewer, all are made). OpenBench says so with the first error.
+  A run is stored as `partial`, with its answers and without marks, and `openbench runs resume`
+  asks only the judge. `evaluate` and `import-answers` stop with an error, because they made no
+  answers that could be lost. With `concurrency`, requests on their way at the same time count too.
 - **Empty and structurally invalid responses are not sent** to the judge and score 0 (missing
   responses are penalised as for every metric).
 - **Cost.** The number of planned judge calls is printed to stderr before any call, with an
@@ -136,7 +141,8 @@ its key variable.
 - **Cache.** Judge calls are cached in their own directory (`cache_dir`, default
   `.openbench_judge_cache`), separate from the model cache. The key covers the judge provider,
   model, generation settings and the full prompt, so a different rubric, scale or `show_reference`
-  makes new calls. A judge whose settings hold a possible secret isn't cached (v0.6.0, see
+  makes new calls. A reply that can't be read isn't kept, so the judge is asked again the next time.
+  A judge whose settings hold a possible secret isn't cached (v0.6.0, see
   [reliability.md](reliability.md#4-configuration-aware-deterministic-response-cache-responsecache)).
 - **Provenance.** `config_summary()` records the judge provider, model, model version, generation
   settings, prompt version (`rubric-v1`) and a SHA-256 over the template, rubric, scale and
@@ -146,6 +152,13 @@ its key variable.
   judge isn't on this machine, `openbench runs resume` asks for it before any request:
   `openbench runs resume run_<id> --judge-api-key-env JUDGE_API_KEY`. You can also name one for a
   judge that got no key.
+- **Asking again for missing marks (v0.6.0).** `openbench runs resume run_<id> --missing-marks` asks
+  the judge only about the answers it gave no mark for. The model isn't asked, and other marks stay.
+  It also takes a repeat group, and runs from imported or pasted answers. An unusable reply
+  isn't taken from the judge's cache again. The cost limit of the run holds (`--max-cost` sets
+  a new one). The calls, tokens and cost in `details` then cover all the times the judge was asked.
+  With `--judge-model PROVIDER=NAME` instead, another judge marks all answers, stored as a new run
+  (see [verdict.md](verdict.md#when-marks-are-missing)).
 
 ## Limits
 

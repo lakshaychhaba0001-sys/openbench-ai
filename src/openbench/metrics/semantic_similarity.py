@@ -171,7 +171,7 @@ class HuggingFaceEmbeddingProvider(EmbeddingProvider):
         except ImportError as exc:
             raise MetricError(
                 "Optional dependency 'sentence-transformers' is not installed. "
-                "Install it with `pip install -e '.[semantic]'` or supply a local EmbeddingProvider."
+                'Install it with `pip install "openbench-ai[semantic]"` or supply a local EmbeddingProvider.'
             ) from exc
 
         self._model = SentenceTransformer(
