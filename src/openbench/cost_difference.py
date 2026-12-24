@@ -154,9 +154,12 @@ def cost_difference(
 
 
 def cheaper(row: Mapping[str, Any]) -> str | None:
-    """The model that costs less, if that isn't chance and no answer is missing."""
+    """The model that costs less, if that isn't chance and no answer is missing.
+
+    The same difference on a few tasks doesn't show that the next task has it too.
+    """
     low, high = row["interval"] or [row["difference"]] * 2
-    if row["interval"] is None and row["unavailable_reason"] != SAME_ON_EVERY_TASK:
+    if row["interval"] is None and (row["unavailable_reason"] != SAME_ON_EVERY_TASK or row["tasks"] < MIN_TASKS):
         return None
     return str(row["a"]) if low > 0 else str(row["b"]) if high < 0 else None
 

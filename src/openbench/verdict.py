@@ -482,8 +482,8 @@ def use_costs(payload: dict[str, Any], cost_differences: Sequence[Mapping[str, A
 
     ``cost_differences`` has a row of :func:`openbench.cost_difference.cost_difference` for each pair.
     A model is named if it is clearly cheaper than every other tied one: its range is wholly on one
-    side of zero, or the difference is the same on every task, and no answer is missing. A model
-    that costs nothing needs no range. Who is better or tied never changes.
+    side of zero, or the difference is the same on each of 80 tasks or more, and no answer is
+    missing. A model that costs nothing needs no range. Who is better or tied never changes.
     """
     if cost_differences:
         payload["cost_differences"] = list(cost_differences)

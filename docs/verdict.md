@@ -61,8 +61,8 @@ Cost never decides who is better or tied. Between tied models, the report names 
 sensible choice, but only if that isn't chance: the range of the
 [difference in cost](performance_monitoring.md#7-the-difference-in-cost-between-two-models) has to be
 wholly on one side of zero, so it takes at least 80 tasks, and no answer may be missing. A difference
-that is the same on every task, or a model that costs nothing, needs no range. Otherwise the report
-says what each model cost and why that doesn't decide it.
+that is the same on every task needs no range from 80 tasks on, and a model that costs nothing never
+does. Otherwise the report says what each model cost and why that doesn't decide it.
 
 If the runs were stored without prices, or with old ones, add `--pricing-file prices.json`. The report
 then uses these prices for every model and says so. If the answers are from different days, a warning

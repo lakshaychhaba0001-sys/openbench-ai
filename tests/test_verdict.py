@@ -191,7 +191,12 @@ AVERAGES = "Average cost per task: A 1.00 USD and B 2.00 USD."
     ("row", "recommended", "ending"),
     [
         pytest.param(cost_row("a", "b", [0.5, 1.5]), "a", SURE, id="range-on-one-side"),
-        pytest.param(cost_row("a", "b", reason="same_on_every_task"), "a", SURE, id="same-on-every-task"),
+        pytest.param(cost_row("a", "b", reason="same_on_every_task", tasks=80), "a", SURE, id="same-on-80-tasks"),
+        pytest.param(
+            cost_row("a", "b", reason="same_on_every_task", tasks=79), None,
+            f"{AVERAGES} With fewer than 80 tasks, that difference could be chance, so cost doesn't decide it.",
+            id="same-on-79-tasks",
+        ),
         pytest.param(
             cost_row("a", "b", [-0.1, 2.1]), None,
             f"{AVERAGES} That difference could be chance, so cost doesn't decide it.", id="range-over-zero",
