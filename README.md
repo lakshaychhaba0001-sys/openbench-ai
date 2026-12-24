@@ -60,23 +60,18 @@ python examples/v040_workflow.py demo   # writes comparison, variability, prefer
 
 ## Coming in v0.6.0
 
-v0.6.0 is in progress on `main` and not yet on PyPI. Its goal is to make OpenBench AI as useful to one person choosing a model for their own work as it is to a team running evaluations every week, while spending as few model calls as possible. The [roadmap](ROADMAP.md) lists what v0.6.0 will do at least; more can still be added from your ideas in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
-
-Planned:
-
-- **Which model for my work?** Bring a few of your own tasks and candidate models, and get one report with quality, tokens, cost, time and run-to-run noise side by side, which says honestly when a few tasks can't separate the models.
-- **Count the cost.** Tokens, cost and time in every comparison, with budget caps and a dry run that shows the estimate first. Prices are never built in.
-- **Tasks without an answer key**, **spending less to learn the same**, **comparing prompts and settings as well as models**, and **evaluation as a weekly routine** with a baseline check for CI.
+v0.6.0 is in progress on `main` and not yet on PyPI. It should tell you which model gets your real task done, at what cost and in how much time. You bring examples of your own work and say what a good answer must do. OpenBench runs the models, marks the answers, checks the marks against people, and tells you when it doesn't know yet.
 
 Already on `main` (see "Unreleased" in the [changelog](CHANGELOG.md)):
 
-- `openbench pick`, `openbench verdict`, `openbench suite` and `openbench init`, with checklists for partial marks and your own tasks as text files, as described at the top of this page.
-- Token prices from the command line or a `--pricing-file`, a dated example pricing file, `run --dry-run` with an estimated cost ceiling, `run --max-cost` to stop a run whose ceiling is above a limit, `judge --dry-run` and `--limit`, estimated cost in `plan --pilot-runs`, reasoning tokens, tokens and cost in `runs show`, `runs compare` and the dashboard, and latency and cost in `runs compare` and `analyze`.
-- The rubric judge metric `llm_judge`, judge criteria presets, the `regex_match` metric, and accepted answers for `exact_match`.
-- Native `anthropic` and `gemini` providers, clustered intervals, `rank --baseline`, and Bradley–Terry ratings for blind preferences.
-- HTML for `plan`, `judge`, `runs compare`, repeated-run variability, preference reports and quality audits.
-- A dashboard that compares two runs, filters answers by score change and switches between English and Chinese.
-- `openbench runs delete`, `openbench doctor` (which can check every entry of a pricing file), the built-in datasets inside the installed package, and 57 more built-in records, including Hindi, Gujarati and Telugu items.
+- **A verdict in words.** [`pick`](docs/pick.md) and [`verdict`](docs/verdict.md) say which model did better, that they are tied, or that it isn't settled yet and how many more tasks would settle it, with cost and time beside it.
+- **Tasks without an answer key.** You write a [checklist](docs/checklists.md) in a text file. A judge model marks each point with a quote from the answer, or people [mark the answers blind](docs/checking_the_judge.md), and the report says how far the judge agrees with them.
+- **Tests you can repeat.** A [suite file](docs/suites.md) asks the same tasks every time, and `suite check` fails a build when a model got worse.
+- **No surprises with cost.** A plan and the highest cost before the first request, one limit for the models and the judge that holds during the run, and Ctrl+C keeps what was paid for. `pick --looks` stops a comparison as soon as a planned look settles it. Prices are never built in.
+- **Your own way in.** Tasks as plain text files, answers pasted from a [chat window](docs/paste_answers.md), and [answers from other tools](docs/import_answers.md).
+- **More to compare and share.** Named prompts and settings of one model, a [results page](docs/dashboard.md) from your own runs, native `anthropic` and `gemini` providers, HTML for more reports, and 77 more built-in examples, including a customer support starter set.
+
+The [roadmap](ROADMAP.md) lists what v0.6.0 will do at least; more can still be added from your ideas in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
 
 ## What's new in v0.5.0
 
