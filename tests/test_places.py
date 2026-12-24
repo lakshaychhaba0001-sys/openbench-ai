@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 
 import pytest
 
+from openbench import places
 from openbench.cli import main
 from openbench.experiments import ExperimentManager, ExperimentRecord
 from openbench.judging import comparable_options
@@ -61,6 +64,7 @@ def test_file_name_cuts_only_full_paths():
     assert file_name("/home/jane/tasks.jsonl") == "tasks.jsonl"
     assert file_name("C:\\Users\\jane\\tasks.jsonl") == "tasks.jsonl"
     assert file_name("C:/Users/jane/tasks.jsonl") == "tasks.jsonl"
+    assert file_name("\\home\\jane\\tasks.jsonl") == "tasks.jsonl", "from the top of a drive that isn't named"
     assert file_name(Path("/home/jane/tasks.jsonl")) == "tasks.jsonl"
     for same in ("tests/tasks.jsonl", "memory://ds", "plugin:numbers", "tasks.jsonl", "/", None, 3):
         assert file_name(same) == same
@@ -99,6 +103,50 @@ def test_runs_in_the_home_folder_keep_the_name_of_the_person_out(tmp_path, monke
     assert shown_place(str(home / "r" / "a.json")) == "~/r/a.json"
     assert shown_place(str(other)) == "t.jsonl"
     assert shown_place(str(tmp_path / "run_1" / "evaluation.json")) == "run_1/evaluation.json"
+
+
+class WindowsPath(PureWindowsPath):
+    """The path rules of Windows, on every computer."""
+
+    @classmethod
+    def home(cls):
+        return cls("C:\\Users\\jane")
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    def abspath(path):
+        return ntpath.normpath(ntpath.join("C:\\work\\repo", path))
+
+    names = ("commonpath", "isabs", "join", "normpath", "relpath")
+    path = SimpleNamespace(abspath=abspath, **{name: getattr(ntpath, name) for name in names})
+    monkeypatch.setattr(places, "os", SimpleNamespace(path=path, sep="\\"))
+    monkeypatch.setattr(places, "Path", WindowsPath)
+    monkeypatch.setattr(places, "PurePath", PureWindowsPath)
+
+
+@pytest.mark.parametrize(("path", "experiments", "stored", "full"), [
+    ("C:/Users/jane/t/a.jsonl", "D:\\exp", "~/t/a.jsonl", "C:/Users/jane/t/a.jsonl"),
+    ("\\Users\\jane\\t\\a.jsonl", "D:\\exp", "~/t/a.jsonl", "C:/Users/jane/t/a.jsonl"),
+    ("/Users/jane/t/a.jsonl", "D:\\exp", "~/t/a.jsonl", "C:/Users/jane/t/a.jsonl"),
+    ("D:/tests/a.jsonl", "D:\\tests\\exp", "<experiments>/../a.jsonl", "D:/tests/a.jsonl"),
+    ("/work/a.jsonl", "exp", "<experiments>/../../a.jsonl", "C:/work/a.jsonl"),
+    ("E:/x/a.jsonl", "D:\\exp", "E:/x/a.jsonl", "E:/x/a.jsonl"),
+    ("t/a.jsonl", "exp", "t/a.jsonl", "t/a.jsonl"),
+])
+def test_a_stored_path_on_windows(windows, path, experiments, stored, full):
+    assert to_stored(path, experiments) == stored
+    assert from_stored(stored, experiments) == full
+
+
+def test_reports_on_windows_hold_no_full_path(windows):
+    for start in ("C:", ""):
+        folder = PureWindowsPath(f"{start}\\work\\jane")
+        texts = [f"{folder}\\x.md: line 2", f"{folder.as_posix()}/y.md"]
+        assert without_folder(texts, folder) == ["x.md: line 2", "y.md"]
+        assert shown_place(f"{start}\\Users\\jane\\r\\a.json") == "~/r/a.json"
+        assert shown_place(f"{start}\\work\\run_1\\evaluation.json") == "run_1/evaluation.json"
+        assert shown_place(f"{start}\\work\\a.json") == "a.json"
 
 
 def test_map_settings_changes_paths_at_any_depth():

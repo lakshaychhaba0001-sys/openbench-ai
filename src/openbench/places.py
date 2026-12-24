@@ -31,16 +31,29 @@ def file_name(path: Any) -> Any:
         return path
     for kind in (PurePosixPath, PureWindowsPath):
         full = kind(path)
-        if full.is_absolute() and full.name:
+        if full.root and full.name:
             return full.name
     return path
 
 
+def _full(path: str) -> str | None:
+    """The full path when ``path`` starts at the top of a drive, else ``None``.
+
+    On Windows ``\\work\\a.jsonl`` starts there without naming the drive. Python doesn't call that
+    absolute, but it holds the same folders.
+    """
+    start = Path(path)
+    if not start.root:
+        return None
+    return path if start.is_absolute() else os.path.abspath(path)
+
+
 def shown_place(path: str) -> str:
     """Say where a file is, for a list that people read: from the home folder, or its name (and run)."""
-    if not os.path.isabs(path):
+    full = _full(path)
+    if full is None:
         return path
-    home = _home()
+    path, home = full, _home()
     if home and Path(path).is_relative_to(home):
         return _HOME + Path(path).relative_to(home).as_posix()
     folder = Path(path).parent.name
@@ -49,7 +62,7 @@ def shown_place(path: str) -> str:
 
 def without_folder(value: Any, folder: str | PurePath) -> Any:
     """Cut a full folder path from every text in a JSON value."""
-    if not PurePath(folder).is_absolute() or len(PurePath(folder).parts) < 2:
+    if not PurePath(folder).root or len(PurePath(folder).parts) < 2:
         return value
     if isinstance(value, dict):
         return {key: without_folder(one, folder) for key, one in value.items()}
@@ -63,13 +76,14 @@ def without_folder(value: Any, folder: str | PurePath) -> Any:
 
 def to_stored(path: Any, experiments: str | Path) -> Any:
     """Write a full path so that it names no person, if there is a way back to it."""
-    if not isinstance(path, str) or not os.path.isabs(path):
+    full = _full(path) if isinstance(path, str) else None
+    if full is None:
         return path
     home = _home()
     places = [(_HOME, home)] if home else []
     for start, place in (*places, (_EXPERIMENTS, os.path.abspath(experiments))):
         try:
-            shared = os.path.commonpath([path, place])
+            shared = os.path.commonpath([full, place])
         except ValueError:  # another drive on Windows
             continue
         if start == _HOME and shared != place:
@@ -77,8 +91,8 @@ def to_stored(path: Any, experiments: str | Path) -> Any:
         # Steps up to the root, or to the folder with all homes, would lead down through every name again.
         if len(Path(shared).parts) < 2 or (home and shared != home and Path(home).is_relative_to(shared)):
             continue
-        stored = start + os.path.relpath(path, place).replace("\\", "/")
-        if from_stored(stored, experiments) == Path(path).as_posix():
+        stored = start + os.path.relpath(full, place).replace("\\", "/")
+        if from_stored(stored, experiments) == Path(full).as_posix():
             return stored
     return path
 

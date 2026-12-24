@@ -62,6 +62,7 @@ def test_read_limited(tmp_path, monkeypatch):
         pytest.param("s.yaml", "suite_version: " + GIANT, "has a value that can't be read", marks=has_digit_limit),
         ("s.yaml", "suite_version: 2026-13-45", "has a value that can't be read"),
     ],
+    ids=["nested-json", "giant-json", "nested-yaml", "giant-yaml", "date-yaml"],
 )
 def test_a_suite_file_that_cannot_be_read(tmp_path, capsys, name, text, why):
     if name.endswith("yaml"):
