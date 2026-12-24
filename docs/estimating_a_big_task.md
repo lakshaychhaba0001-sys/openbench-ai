@@ -35,6 +35,8 @@ print("\n".join(estimate["sentences"]))
 
 The prices are made up. If a kind has no tested part, the other kind's rate is used and the result carries a warning. A number that isn't known is `None`, never 0. Time is the sum over the parts, as if they were done one after another.
 
+**The share of the marks** is what an answer earned, divided by the marks of all points in its [checklist](checklists.md#how-marks-become-a-result). If a judge marked it, `openbench runs show RUN --item PART` says how many marks it got, such as 4 of 6. If you marked it by hand, add them up: an answer that missed only the 2-mark point of a checklist with 3, 2 and 1 marks earned 4 of 6, so its `marks_share` is 0.67. A point about something to avoid is earned when the answer doesn't do it.
+
 **Joining the parts isn't measured.** Turning ten sections into one report takes tokens and time too, and can change how good it is. No number here includes that, and every result says so.
 
 ---
