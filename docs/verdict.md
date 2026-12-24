@@ -6,7 +6,7 @@ results support, in plain sentences, and never more than that:
 | Result | What it means | Recommended |
 | --- | --- | --- |
 | **Better** | One model solved more tasks than the others, by more than luck would explain. | That model |
-| **Tied** | A test confirmed that the difference is smaller than the gap you chose. | The cheapest one, if every tied model has a price in one currency |
+| **Tied** | A test confirmed that the difference is smaller than the gap you chose. | The cheaper one, if that isn't chance. It takes a price for each and usually 80 tasks |
 | **Not settled yet** | Neither of the two could be shown. More tasks would be needed, or marks that are missing. | Nothing, even if one model is much cheaper |
 | **No comparison** | The runs share one task, or none. For one task, the report shows [what each model kept and missed](#one-task-or-a-few). | Nothing |
 

@@ -33,7 +33,7 @@ Each finding has a stable check ID, a severity (`error`, `warning` or `info`), a
 | DQ009d | warning | Category differs from the directory name. |
 | DQ010 | info | Reviewed record: an accepted answer variant cannot be represented by keyword lists. |
 | DQ011 | warning | Reviewed record: an ambiguous item with more than one valid answer. |
-| DQ012 | error | Malformed structure: invalid JSON, a line that is not an object, a missing ID or category, metadata that is not an object, keywords that are not a list of strings, a file that is not UTF-8, or a file that is too large. |
+| DQ012 | error | Malformed structure: invalid JSON, a line that is not an object, a missing ID or category, metadata that is not an object, an invalid `metadata.checklist`, keywords that are not a list of strings, a file that is not UTF-8, or a file that is too large. |
 | DQ013 | warning below 10 records, info below 30 | Too few records for statistical conclusions. |
 | DQ014 | info | The near-duplicate check was skipped: more than 5,000 records, or prompts longer than 20,000 characters. A skip is always reported, never silent. |
 

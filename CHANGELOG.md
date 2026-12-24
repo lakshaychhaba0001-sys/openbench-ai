@@ -6,9 +6,54 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. No breaking changes to commands, public Python names, run directories or scores. The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
+On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. Existing commands, public Python names, run directories and scores work as before, with a few exceptions for safety, all listed below:
+- A judge, or a model in a `run --config` profile, at another company's address no longer gets a provider's usual API key by itself.
+- `run --config` and `evaluate --config` ask once at a terminal before they send a key to such an address. Scripts go on.
+- Run folders, reports and the history file no longer hold full folder paths. 0.5.1 can show such a run, but can't resume it if the tasks were named by a full path.
+- `preferences create` uses a random seed unless you give one.
+- If `--output` names a link, the report replaces the link, and the file behind it stays as it was.
+
+The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
 ### Added
+- **Pick a model in one command:** `openbench pick` gives your own tasks to two or more models and says which did better, that they are tied, or that it isn't settled yet. It first shows the requests, the cost and who gets your tasks, checks the API keys, and asks before it spends an unknown amount. `--dry-run` stops there. `--max-cost` is one limit for all models and the judge while it runs. `--variant NAME SETTING=VALUE` compares one model with itself under other settings. A complete stored run that matches in everything is used again instead of asking the model twice; `--fresh` asks again. See `docs/pick.md` (#496, #508, #511).
+- **`openbench init`:** writes a first test that runs right away, without a key or a cost: three example tasks and `my_test.json`. `--from questions.txt` (or a CSV) makes the test from your own questions, with one checklist for all of them. Nothing is sent and no file is replaced (#424, #503, #509).
+- **Tests you can repeat:** a suite file holds the tasks, the models, the metrics, the judge and the gap that matters. `openbench suite run FILE` asks every model again and says which did better, and `suite report` writes the report on the last run. Runs from before a change to the file or its tasks are never compared. See `docs/suites.md` (#499).
+- **Fail a build when a model got worse:** `openbench suite check FILE` compares every candidate of the last run with the suite's `baseline`. It exits with 0 (better or no worse), 1 (worse), 2 (can't be checked, for example because answers are missing) or 3 (not settled yet, see `--not-settled ok|fail`). `examples/github_actions/` has a workflow to copy that needs no secret. It says when the full report can be less sure, because the report asks a harder question (#425, #519, #532).
+- **The verdict report:** `openbench verdict` compares stored runs and says which model did better, which are tied, or that it isn't settled yet, with a gap you choose. "No difference found" is never called a tie. The report shows cost and time, the tasks on which the models differed, how the judge was checked and what would settle it, as Markdown, JSON or a web page. From Python: `openbench.verdict`. See `docs/verdict.md` (#477, #490, #504).
+- **Missing marks can't change the winner:** if requests failed or a judge couldn't mark some answers, the verdict is also worked out for the worst case. If that would change it, it is "not settled yet", with how many answers of which model are missing (#507). `openbench runs resume RUN --missing-marks` asks the judge again for just those, never the model, and `--judge-model` lets another judge mark all answers as a new run (#515).
+- **Tasks as text files:** a dataset can be a folder: `NAME.md` with the prompt, and next to it `NAME.answer.md` with a sample answer or `NAME.checklist.md` with one point per line (`- [3] ...`, `- [must] ...`, `- [must not] ...`, `- [1, overall] ...`). `ALL.checklist.md` counts for every task that has neither. A link that leads outside the folder isn't read. Errors name the file and the line. See `docs/task_folders.md` (#474, #509).
+- **Tasks without a sample answer:** a task can have a checklist instead of an `expected_answer` (#469).
+- **A judge that marks each point:** the `checklist_solved` and `checklist` metrics ask a judge model whether an answer does what each point of the checklist says. A yes counts only when the judge's quote is really in the answer and long enough to show something: three letters or digits, a whole number, or the whole answer. A quote that cuts a number in two doesn't count. Points that couldn't be marked are left out and counted, not scored 0 (#473, #526).
+- **Checklist drafts:** `openbench checklist draft` lets a model propose a checklist for one task, for every task of a folder that has none, or with `--shared` one for the whole folder. It says what is sent and, with prices, the highest cost first. Nothing uses a draft until you rename its file. See `docs/checklists.md` (#478, #489, #513).
+- **A judge from the command line:** `run` and `evaluate` take `--judge-model NAME` or `PROVIDER=NAME`, `--judge-endpoint`, `--judge-api-key-env` and `--pass-mark`. With prices for the judge, `run --dry-run` and `--max-cost` count its calls too (#455, #480).
+- **Mark answers blind:** `openbench review create`, `mark`, `validate` and `report` let people mark checklist answers without knowing which model wrote them, one at a time in the terminal, with every mark saved at once. The report compares the judge with people and people with each other, and corrects each model's solved rate. `--marks-from` keeps earlier marks for answers that didn't change. See `docs/checking_the_judge.md` (#482, #486, #506).
+- **A verdict from people's marks alone:** `openbench verdict --people review/report.json` needs no judge and no API key. A judge's marks are never mixed in (#501). Answers that people left open, tasks that one model has no answer to, and split marks that are mostly about one model can't change the winner, and the page says so when a winner or a tie rests on split tasks (#518, #520, #523). If people left answers open, the judge's corrected rates are shown as a range (#520).
+- **Compare models without an API key:** `openbench paste` shows your tasks one by one, reads the answers you paste from a chat window and stores them as a run. It says before the first task how much your tasks can show. You can stop and go on later. Cost and time say "not measured". See `docs/paste_answers.md` (#501, #514).
+- **Answers from other tools:** `openbench import-answers` reads finished answers from a CSV, a JSONL or a Promptfoo output file, also from a table with one column for each model, and stores one run per model, marked `manually_imported`. It shows what it read before it stores anything or calls a judge. See `docs/import_answers.md` (#492, #510).
+- **Stop a run and go on later:** the first Ctrl+C during `run`, `pick`, `suite run` or `runs resume` waits for the answers on their way, stores everything and names the command that goes on. The same `suite run` command asks only for what is missing. The commands end with a line that says what was really spent (#519).
+- **Compare numbers by value:** the `number_match` metric reads the final number of an answer and compares it as an exact fraction, so `8.750` and `35/4` pass for `8.75`. It has an optional `tolerance` (#470).
+- **Score extracted facts field by field:** the `field_match` metric reads a JSON object or `name: value` lines and gives the share of the expected fields that are right, without a judge. Data extraction was suggested by TejasDharmale in #9 (#475).
+- **See why an answer passed or failed:** `openbench runs show RUN --item TASK` prints one task with its answer, its scores and each checklist point. Evaluation reports list the points missed most often, and `runs compare` shows them side by side (#476).
+- **Compare two prompts or settings of one model:** `openbench run --variant NAME` gives a run's settings a short name, and `analyze`, `rank` and `runs compare` call the run `MODEL [NAME]`. When runs share a model, `analyze` and `rank` say which stored settings differ, never the text of a prompt (#419, #487).
+- **`run --reasoning-effort low|medium|high`** for `openai_compatible` servers, stored with the run (#420, #487).
+- **`run --limit N`:** run only the first N items, for a small and cheap first look. In Python, `Dataset.head(n)` (#275, #472).
+- **A results page from your own runs:** `openbench results-page --runs ... --output site/` builds a folder of plain web pages, with a table for each dataset and metric and a page for each model. Models get a range of places instead of one bare order, and every score leads to its run, date and dataset checksum (#93, #493, #505).
+- **Where a run's prices came from:** `runs show` and `runs compare` name the source next to the cost, for example `0.283 USD (prices from prices.json; tokens reported by the provider)`. Only the file's name is stored (#422, #484).
+- **Difference in cost, with a range:** `openbench verdict`, `openbench analyze --runs` and the reports of `pick` and `suite` say how much more one model costs per task than the other, from 80 tasks up with a 95% range over the same tasks. Only the answers are in it, not the judge. While an answer of either model is missing or has no known cost, there is no range, and the report says whose answers and how many. Different currencies are never compared. It never decides which model did better. Of tied models, the report calls the cheaper one the sensible choice only if that isn't chance (#530).
+- **A judge that fails doesn't cost the answers:** if none of its first 8 replies can be used, it isn't asked for the rest, and you see the first error. The answers stay stored, so going on asks only the judge again (#531).
+- **A score says how many answers it rests on:** when a judge left answers without a mark, `run`, `runs resume`, `runs list` and `runs show` write "1.0 (5 of 60 marked)" or "no marks". `run` and `runs resume` then print the command that asks for the missing marks, and end with exit code 1. `runs list` and `runs show` also have the date of a run (#531).
+- **Missing results that matter:** `analyze` and `rank` warn when missing answers or marks could change which model is ahead, and `runs compare` shows how many answers have no result (#532).
+- **Cost and time per solved task:** `openbench.spend.arm_spend` in Python, and in the verdict report (#471).
+- **Customer support starter set:** 20 invented tasks for one invented shop, each with a checklist, in `datasets/customer_support/starter.jsonl`. The built-in catalog now has 277 examples in 11 categories. `examples/support_test.py` shows a whole test offline (#483).
+- **Stop a comparison as soon as it is settled:** `openbench pick --looks 3` asks two models the tasks in a random order, looks at the results three times on the way and stops at the first look that settles it. All looks together keep the usual 5% error rates. The plan is fixed before the first request, and `openbench verdict` gives the same result later (#529).
+- **Planned early looks in Python:** `openbench.stats.sequential` lets a test of 40 to 500 tasks stop at one of 3 to 5 planned looks and keeps both error rates at 5%. (#485).
+- **Estimating a big task from a part (experiment):** `openbench.estimate` and `scripts/estimate_trial.py`. `docs/estimating_a_big_task.md` lists the test it must pass on real answers before it counts as a feature (#481, #495).
+- **Quality audits, checklists:** `validate-dataset --quality-checks` warns when two points of one checklist have the same text (DQ016) and notes a checklist with only one point (DQ017). Tasks that share a checklist, such as `ALL.checklist.md` in a task folder, get one finding together (#517).
+- **For contributors:** a new command can live in its own file in `openbench/commands/` and is found automatically (#468).
+- **Plans name what is sent:** `pick` and `suite run` list every file, who gets it, the variable of every key, and how many replies of the judge are already stored. Paths in a test file stay in its folder unless you add `--allow-outside`. When the file sends a key to an address that isn't the provider's own, `suite run` asks first, and a script needs `--yes` (#525).
+- **`openbench preferences mark`:** choose the better of two answers in the terminal, one pair at a time and without the names of the models. Every choice is saved at once in the format that `preferences validate` reads, and you can stop, skip, go back and correct (#524).
+- **Limits for large and damaged files:** a test file, a file in a task folder and a file of pasted answers can have 50 MB, and `openbench init --from` takes up to 10,000 questions. JSON that is nested too deeply or has a giant number is refused with the file's name (#527).
 - **`doctor --pricing-file` without `--model`:** checks every entry in the pricing file and reports how many are valid, naming each invalid entry and its error in text and `--format json` output. With `--model`, the check is unchanged (#447, #454).
 - **Judge budget controls:** `openbench judge --dry-run` previews pair and request counts without calling the provider; `--limit N` judges the first N eligible pairs and reports coverage (#391, #459).
 - **Latency in stored runs:** `openbench runs show` prints a `Latency` line after `Est. cost` with the run's median and 95th-percentile request latency in ms, read the same way as `runs compare`, or `unavailable` when the run has no usable latency data. `--format json` is unchanged (#444, #449).
@@ -58,6 +103,21 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - **Pricing example file:** `examples/pricing_example_2026-12.json`, a dated example for `--pricing-file` with USD prices checked on 2026-12-21, to copy and check before use, with a docs note and a test (#357, #429).
 
 ### Changed
+- **API keys stay with their address:** a judge gets `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` by itself only at that provider's own address or on this computer. For any other address, name the variable with `--judge-api-key-env` or `api_key_env`. A note says when a judge gets no key. The model that `run` tests gets its key as before when its address is typed or is the default. An address in a profile follows the rule (#502, #525).
+- **`--max-cost` holds during the run:** before every request, the most it can cost is set aside, for the model and its judges and for all repetitions together. A stopped run keeps its answers and ends with exit code 1. `runs resume --max-cost LIMIT` goes on and counts what was already used (#491).
+- **Cost ceilings count from above:** a whole Chinese paragraph counted as one token, and Hindi, Tamil, code and numbers too low. The ceiling is now higher for the same run, and it is printed before the first request (#423, #480).
+- **`openbench --help` is in groups,** with the commands for a first try on top. No command, option or exit code changed (#488).
+- **A refused API key is tried once:** after an HTTP 401, no more requests are sent with that key. Before, every task was tried three times (#511).
+- **`rank` no longer calls models "tied" that it can't tell apart.** The column is now "Not told apart from the top". The names in JSON and CSV stay (#532).
+- **Clearer messages:** a judge's server that can't be reached names `--judge-endpoint`, a provider that works only from Python says so, names after `--metrics` with a comma between them are explained, and the hints for add-ons work without a copy of the source (#532).
+- `run --dry-run` is refused where the real run would be, for example when a metric can't score the tasks (#480).
+- A dataset whose `metadata.checklist` has another shape no longer loads, and `precision`, `recall` and `f1` refuse a yes/no record with an empty expected answer instead of counting it as "no" (#469).
+- **`openbench preferences create` uses a random seed** that only the key file holds. It was 0, so the order of the answers could be worked out without the key. `--seed N` works as before, and `--overwrite` keeps the seed of the key it replaces. It no longer replaces tasks that people have made choices about with `preferences mark` (#524).
+- **An address in a profile needs its own key:** up to 0.5.1, `run --config` with an `endpoint` and no `api_key_env` sent the key in `OPENAI_API_KEY` there. Now that key only goes to OpenAI and to servers on your computer. Name the right variable with `api_key_env` in the profile, or with `--api-key-env`. Without it no key is sent, and a note says so (#525).
+- **`run` says who gets the tasks and which key goes along,** before its first request. If a profile names both another address and a key for it, `run` asks once at a terminal. `--yes` skips the question, and scripts are never asked. `evaluate` does the same for a judge (#525).
+- **If `--output` names a link, the report replaces the link.** Before, the file behind it was overwritten. `/dev/stdout` and other devices are written to as before (#527).
+- **Files are written in one step,** so a stopped command leaves the old file or the new one, never half of one (#527).
+- **Run folders, reports and the history file no longer hold full folder paths,** which can include a person's name. A run keeps the way to its tasks from your home folder or from the folder with the runs, so it can still be resumed. Runs made by earlier versions open, resume and compare as before (#527).
 - **`plan` no longer accepts `--discordance` together with `--pilot-runs`.** The pilot estimate used to replace a typed `--discordance` without a word; giving both is now a usage error with exit code 2 (#266, #270).
 - **A pricing file that repeats a model name or a field is now an error** (exit code 2, naming the key). Python's JSON reader kept the last copy without a word (#417).
 - `ExperimentManager.load_performance(run_id)` reads stored performance data for `runs compare`, the dashboard and Python callers (#329; #305, #331, #342).
@@ -71,6 +131,16 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - Ranking and Monte Carlo sign-flip tests are about 4.8 times faster on large comparisons, with bit-for-bit identical results for every seed (#73, #240).
 
 ### Fixed
+- `--output /dev/stdout > report.md` no longer writes the last message over the start of the report (#527).
+- **The cache never gives one setting the answers of another:** two system prompts, options or endpoints that differed only in text that looks like a secret shared their cached answers, so the second run silently got the answers of the first. 0.5.1 has this fault too. Such settings are no longer cached, and the run says so. If you compared settings like that, run them again. A custom adapter that puts its API key in `inference_config` is no longer cached either; leave the key out of there (#498).
+- **A resumed run keeps all its model settings:** `runs resume` left out the profile's `generation.extra_options`. A run with a setting that could be a secret isn't continued: the command names the setting and stops before any request. From Python, `resume_run` and `resume_group` refuse a provider with other options than the stored run (#494).
+- `runs resume` on a run with a hosted judge asks for `--judge-api-key-env` before any request, instead of paying for the model and then failing (#480). It also refuses a judge's rubric from which a possible secret was cut (#498).
+- When a possible secret was cut from two runs' settings, comparisons say that a difference there can't be seen (#498).
+- A new price for the same judge no longer makes two runs incomparable (#480).
+- `runs verify` accepts repeat groups whose missing repetition was filled in with `runs resume`, also by an older version, and names those repetitions (#491, #497).
+- Token counts that OpenBench AI estimated itself stay marked as estimates when they come from the cache or a resumed run (#471).
+- `openbench export` of a saved comparison keeps the points missed most often (#491).
+- An interrupted run no longer leaves an empty folder that `runs resume` can't read. `ExecutionEngine` with a `cancel_event` and several requests at once returns what it has, and no longer raises `RuntimeError` (#519).
 - **Anthropic provider check:** follow model list pages to find the configured model (#380).
 - **Packaging:** include Hypothesis in the `all` extra so property-based tests collect after installing `.[all]` (#371).
 - Keep Unicode line and paragraph separators (such as `U+2028`) inside JSONL records in the response cache, history store, run log reader, annotation importer and contamination corpus reader (#288, #289).
@@ -83,6 +153,8 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - A `performance.json` that is not valid UTF-8 shows as unavailable in `runs show` and on the dashboard instead of raising (#257).
 
 ### Documentation
+- **Two guides for people who don't write code:** "Test your support bot" goes from a file of customer questions to a verdict, with a judge and a check of that judge by people. "One person, one task" compares two models with answers pasted from a chat, without an API key (#533). The first page and the README start with the four commands to begin with (#516).
+- The README lists all 277 built-in examples, every command and metric, and the new pages (#533).
 - Recipes for hosted OpenAI-compatible APIs and routers (#207, #224).
 - A walkthrough of cost from before a run to after it in `docs/performance_monitoring.md` (#255, #259).
 - A cookbook for comparing models on grouped questions, with a teaching dataset in `examples/clustered_sample.jsonl` (#244, #252, #254).
@@ -103,6 +175,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - The troubleshooting example for an unknown provider shows the current message, with aliases.
 
 ### Maintenance
+- Measuring the test coverage on GitHub takes about half the time (#533).
 - **macOS tests** run after a merge to `main` and once a day, no longer on every pull request, where they waited longest for a machine. Linux and Windows still run on every pull request. When several pull requests are merged in a row, a test run on `main` that hasn't started yet is skipped as soon as a newer one arrives.
 - CI reports test coverage on the Python 3.12 job and uploads `coverage.xml` as a build artifact (#86, #192).
 - Issue templates are now GitHub issue forms, with a new form for proposing a dataset (#85, #299). CONTRIBUTING and BUILD_INSTRUCTIONS describe the forms, and a test checks that every form is valid (#306, #307, #310, #311), including field types, options and markdown text (#315, #318), and field ids and required flags (#323, #328). The same test checks the `contact_links` in `.github/ISSUE_TEMPLATE/config.yml` (#335, #344).
@@ -113,6 +186,15 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 - CI type-checks `quality.py`, `paired.py` and the `stats` package with mypy, against Python 3.10 (#94; #261, #262, #264, #268).
 - The offline rank and plan example test passes on Windows: its subprocess now also gets `SystemDrive` (#368, #369).
 - An optional pre-commit hook runs the Ruff lint check on each commit, and CI pins Ruff 0.17.6 so local and CI results agree (#84, #233).
+
+### Security
+- **Keys in model options are never stored:** names such as `hfToken` and `accesstoken` in `extra_options` now count as secrets, as `hf_token` already did. 0.5.1 stored their values with the run, so look at such runs before you share them (#494).
+- An API key that a server repeats in an error message is never shown or stored, whatever the key looks like (#512).
+- An API key is no longer sent on when a server redirects to another address (#502).
+- **Text from files and models can't steer your terminal:** control characters in names, answers and error messages show as codes. Files and pipes get the text as it is (#528).
+- Names in a test file, a profile or a command are one line each (#528).
+- **Commands that OpenBench prints can be copied safely,** whatever a file is called. On Windows, a name that can't be written safely is left out, and the command says where to type it (#528).
+- Markdown reports show links, pictures and HTML in names and notes as text. More kinds of cells are protected in CSV files (#528).
 
 ## [0.5.1] - 2026-11-30
 

@@ -37,9 +37,9 @@ Most model comparisons report two averages and pick the higher one. On a benchma
 
 | You want to know | OpenBench AI gives you |
 | --- | --- |
-| Which of these models should we ship? | `openbench rank`: several models ranked with rank intervals and "tied with top" flags. |
+| Which of these models should we ship? | [`openbench pick`](docs/pick.md) asks them your own tasks, and [`openbench verdict`](docs/verdict.md) reads runs that you already have. Both say in plain sentences whether one did better, whether they are tied, or whether it isn't settled yet. For many models, `openbench rank` gives each a range of ranks and says which ones can't be told apart from the top. |
 | How many questions do I need? | `openbench plan`: exact sample sizes for the paired test, or what a given number of items can detect. |
-| Is model B really better than model A? | `openbench analyze`: item-by-item pairing, bootstrap confidence intervals, an exact McNemar or sign-flip test, Holm or BH correction, and effect sizes. A non-significant result is never reported as "equivalent". |
+| Is model B really better than model A? | `openbench verdict` answers it for the smallest difference that matters to you. `openbench analyze` shows the full statistics: item-by-item pairing, bootstrap confidence intervals, an exact McNemar or sign-flip test, Holm or BH correction, and effect sizes. A non-significant result is never reported as "equivalent". |
 | How much do scores move between runs? | `openbench run --repetitions N --seed S`: repeat groups with full lineage. Within-item noise, item spread and failures are reported separately. |
 | Which answers do people prefer? | `openbench preferences`: blinded A/B task files, validated annotations, clustered win rates, position bias and inter-annotator agreement. |
 | Can I trust an LLM judge? | `openbench judge`: both display orders, position and length bias checks, and agreement with people. |
@@ -107,7 +107,7 @@ Every new statistical method has reference tests and a committed calibration stu
   - optional equivalence testing (TOST) with a pre-specified margin.
 - **Compatibility checks**: incompatible inputs, such as different record content, metric versions or scoring options, are refused unless you request a clearly labelled exploratory comparison.
 - **Repeated-run variability**: generation variability (within items), item-to-item variation and provider failures are reported separately.
-- **Human preference evaluation**: `openbench preferences create|validate|analyze` is a local-first, blinded A/B workflow. The task file contains no model identities; the identity key is a separate file. Analysis covers validated annotation import, task-weighted win rates with task-clustered CIs, tie and neither outcomes, position bias, Cohen's and Fleiss' kappa, and optional Elo with stated limitations.
+- **Human preference evaluation**: `openbench preferences create|mark|validate|analyze` is a local-first, blinded A/B workflow. The task file contains no model identities; the identity key is a separate file. Analysis covers validated annotation import, task-weighted win rates with task-clustered CIs, tie and neither outcomes, position bias, Cohen's and Fleiss' kappa, and optional Elo with stated limitations.
 - **Quality audits**: `openbench validate-dataset PATH --quality-checks` and `openbench runs verify ID --quality-checks` run read-only checks for:
   - duplicate IDs, and exact and near-duplicate prompts (a lexical 5-gram heuristic);
   - malformed or placeholder references, and keyword expectations missing from references;
@@ -193,10 +193,10 @@ openbench analyze --runs grp_<id> --output results/variability.json   # one repe
 ### 4. Collect blinded human preferences
 
 ```bash
-openbench preferences create --runs run_<a> run_<b> --seed 7 --output tasks/ --key-output private/tasks.key.json
-# annotators fill annotations.jsonl from tasks/tasks.jsonl
-openbench preferences validate --key private/tasks.key.json --annotations annotations.jsonl
-openbench preferences analyze --key private/tasks.key.json --annotations annotations.jsonl --format markdown --output results/preferences.md
+openbench preferences create --runs run_<a> run_<b> --output tasks/ --key-output private/tasks.key.json
+openbench preferences mark tasks/ --annotator ana   # each person, on a copy of tasks/ without the key
+openbench preferences validate --key private/tasks.key.json --annotations tasks/annotations-ana.jsonl
+openbench preferences analyze --key private/tasks.key.json --annotations tasks/annotations-ana.jsonl --format markdown --output results/preferences.md
 ```
 
 ### 5. Audit quality
@@ -221,22 +221,29 @@ A complete runnable walkthrough using the mock provider is in [`examples/v040_wo
 
 | Command | Purpose |
 | :--- | :--- |
-| `validate-dataset`, `list-datasets`, `inspect-dataset`, `dataset-stats` | Dataset validation and exploration (`--quality-checks` adds the audit) |
-| `evaluate`, `compare`, `export`, `history list/show` | Evaluate response files, descriptive comparison, export, history |
-| `run`, `runs list/show/verify/resume/compare` | Provider execution, repeat groups, run management and integrity |
-| `providers list/check`, `cache stats/prune/clear` | Providers and the response cache |
-| `analyze` | v0.4.0 paired comparison or repeated-run variability of stored results |
-| `preferences create/validate/analyze` | v0.4.0 blinded pairwise human preference evaluation (`--compare-metric` in v0.5.0) |
-| `rank`, `plan` | v0.5.0 ranking with uncertainty; sample-size planning |
-| `judge` | v0.5.0 pairwise LLM-as-judge with bias checks |
-| `import-dataset`, `audit-contamination`, `dataset-card` | v0.5.0 benchmark import, contamination risk, dataset cards |
-| `serve`, `metrics list`, `plugins list` | v0.5.0 read-only dashboard; metric and plugin listings |
+| `init` | A small example test, free and without a key, or one from your own questions |
+| `pick` | Ask two or more models your own tasks and get a verdict |
+| `paste` | The same without a key: paste the answers from a chat window |
+| `suite run/report/check` | A test in a file that you repeat; `check` can stop a build when a model got worse |
+| `validate-dataset`, `inspect-dataset`, `list-datasets`, `dataset-stats` | Check tasks and look at them (`--quality-checks` adds the audit) |
+| `checklist draft` | Let a model draft what a good answer has to do |
+| `import-dataset`, `audit-contamination`, `dataset-card` | Benchmark import, contamination risk, dataset cards |
+| `run`, `runs list/show/verify/resume/compare/delete` | Ask a model, store the run, and manage stored runs |
+| `import-answers`, `evaluate` | Score answers that you already have, from a table or a response file |
+| `verdict` | Better, tied or not settled yet, from stored runs, in plain sentences |
+| `analyze`, `rank`, `plan` | The full paired statistics, ranking with uncertainty, sample-size planning |
+| `compare`, `export`, `history list/show/compare` | Descriptive comparison, export, history |
+| `review create/mark/validate/report` | People mark answers without knowing the model, and check a judge |
+| `preferences create/mark/validate/analyze` | People choose the better of two answers, blind |
+| `judge` | A model chooses the better of two answers, with bias checks |
+| `results-page`, `serve` | Web pages from stored runs, and a read-only dashboard |
+| `doctor`, `providers list/check`, `metrics list`, `plugins list`, `cache stats/prune/clear` | Setup, providers, metrics, plugins and the response cache |
 
 See the [CLI reference](docs/cli_reference.md) for every flag.
 
 ---
 
-## Built-in Dataset Catalog (257 Examples)
+## Built-in Dataset Catalog (277 Examples)
 
 | Category | Path | Examples | Highlights |
 | :--- | :--- | ---: | :--- |
@@ -250,8 +257,9 @@ See the [CLI reference](docs/cli_reference.md) for every flag.
 | `multilingual` | `datasets/multilingual/sample.jsonl` + `indian_languages.jsonl` | 50 | 13 languages (`es`, `fr`, `de`, `hi`, `gu`, `te`, `pt`, `it`, `ja`, `zh`, `ru`, `nl`, `la`) |
 | `summarization` | `datasets/summarization/sample.jsonl` | 20 | Single-sentence technical and scientific summarization |
 | `structured_output` | `datasets/structured_output/sample.jsonl` | 20 | JSON generation with `required_keys`, `field_types`, `expected_schema` |
+| `customer_support` | `datasets/customer_support/starter.jsonl` | 20 | Replies to customers of an invented shop, each with a checklist |
 
-The built-in quality audit reports 0 errors, 6 warnings and 8 informational findings. These are documented historical keyword exceptions, one ambiguous item and accepted answer variants; see [quality audits](docs/quality_audits.md). The other seven categories have 20 items each, so comparisons within one of them have low power, and the reports warn below 30 aligned items (`low_power_wide_intervals`). The 35-item mathematics, 32-item safety, and 50-item multilingual sets clear that warning threshold, but comparisons with these sample sizes can still be underpowered.
+The built-in quality audit reports 0 errors, 6 warnings and 8 informational findings. These are documented historical keyword exceptions, one ambiguous item and accepted answer variants; see [quality audits](docs/quality_audits.md). The other eight categories have 20 items each, so comparisons within one of them have low power, and the reports warn below 30 aligned items (`low_power_wide_intervals`). The 35-item mathematics, 32-item safety, and 50-item multilingual sets clear that warning threshold, but comparisons with these sample sizes can still be underpowered.
 
 ---
 
@@ -261,6 +269,7 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | :--- | :--- | :--- | :--- | :--- |
 | `exact_match` | `0.1.0` | binary | Normalized string equality (`1.0` or `0.0`). | Penalizes conversational framing. |
 | `accuracy` | `0.1.0` | binary | Deterministic correctness via exact or word-bounded answer containment. | Does not parse negation or complex paraphrases. |
+| `number_match` | `0.1.0` | binary | The final number in the answer, compared by value (`8.750` and `35/4` match `8.75`), with an optional `tolerance`. | Ignores units and percent signs, so `50%` counts as 50. |
 | `keyword_coverage` | `0.1.0` | continuous | Proportion of expected keywords present in the response. | **Not equivalent to semantic correctness.** |
 | `precision` | `0.2.0` | continuous | $\text{TP} / (\text{TP} + \text{FP})$ for binary decisions or element sets. | Applies to discrete decisions/sets, not free-form prose truth. |
 | `recall` | `0.2.0` | continuous | $\text{TP} / (\text{TP} + \text{FN})$ for binary decisions or element sets. | Does not penalize extra false-positive elements alone. |
@@ -270,6 +279,9 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | `semantic_similarity` | `0.2.0` | continuous | Embedding cosine similarity via configurable `EmbeddingProvider`; with the default `local_ngram_hash` provider it is a legacy alias for `lexical_similarity`. | **Not factual correctness**; opposite statements can have high similarity. |
 | `lexical_similarity` | `0.3.1` | continuous | Cosine similarity of hashed word and character 3-gram features. | Surface wording only; paraphrases score low and negations score high. |
 | `structured_output` | `0.2.0` | continuous | Validates JSON syntax, required keys, field types, and JSON Schema. | Structural validity is separate from factual value accuracy. |
+| `field_match` | `0.1.0` | continuous | Share of the expected fields that are right in a JSON object or `name: value` lines. | Compares values, not meaning; other wordings of a value need a judge. |
+| `checklist_solved` | `0.1.0` | binary | A judge model marks each point of the task's checklist; the task is solved or not. | As good as the judge. [Check it](docs/checking_the_judge.md) against people's marks. |
+| `checklist` | `0.1.0` | continuous | The share of the checklist's marks, from the same judge calls as `checklist_solved`. | As good as the judge, as above. |
 
 The **kind** (`score_kind`) selects the statistical procedure in `analyze`. Metric scores and versions are unchanged in v0.4.0 and v0.5.0.
 
@@ -289,6 +301,7 @@ See the [statistical methodology](docs/statistical_methodology.md).
 
 ## Documentation Index
 
+- **Your own tasks**: [Test your support bot](docs/guide_support_bot.md) | [One person, one task](docs/guide_one_task.md) | [Pick a model in one go](docs/pick.md) | [The verdict](docs/verdict.md) | [A test that you repeat](docs/suites.md) | [Checklists](docs/checklists.md) | [Checking the judge](docs/checking_the_judge.md) | [Your own tasks as text files](docs/task_folders.md) | [Paste answers from a chat](docs/paste_answers.md) | [Answers from other tools](docs/import_answers.md) | [Estimating a big task](docs/estimating_a_big_task.md) | [Glossary](docs/glossary.md) | [Troubleshooting](docs/troubleshooting.md)
 - **Comparison, ranking & reports**: [Repeated runs](docs/repeated_runs.md) | [Model comparison](docs/model_comparison.md) | [Reading a comparison report](docs/reading_a_report.md) | [Ranking & planning](docs/ranking_and_planning.md) | [LLM judge](docs/llm_judge.md) | [Benchmark tools](docs/benchmark_tools.md) | [HTML reports & dashboard](docs/dashboard.md) | [Human preferences](docs/human_preferences.md) | [Quality audits](docs/quality_audits.md) | [Reproducibility & reports](docs/reproducibility.md) | [Statistical methodology](docs/statistical_methodology.md) | [CLI reference](docs/cli_reference.md) | [Python API](docs/api_reference.md) | [Migration from v0.3.1](V0_4_0_MIGRATION_GUIDE.md)
 - **Execution, providers & integrity**: [Model Execution Engine](docs/model_execution.md) | [Providers](docs/providers.md) | [Ollama](docs/ollama.md) | [Hugging Face (experimental)](docs/huggingface.md) | [Custom providers](docs/custom_provider.md) | [Plugins](docs/plugins.md) | [Experiment tracking](docs/experiment_tracking.md) | [Performance monitoring](docs/performance_monitoring.md) | [Reliability & caching](docs/reliability.md) | [Benchmark integrity](docs/benchmark_integrity.md) | [Security & privacy](docs/security_and_privacy.md)
 - **Datasets, metrics & configuration**: [Installation](docs/installation.md) | [Usage](docs/usage.md) | [Architecture](docs/architecture.md) | [Dataset catalog](docs/dataset_catalog.md) | [Core metrics](docs/metrics.md) | [Advanced metrics](docs/advanced_metrics.md) | [YAML profiles](docs/configuration.md) | [Historical tracking](docs/historical_tracking.md) | [v0.3 compatibility](docs/v0_3_compatibility.md)

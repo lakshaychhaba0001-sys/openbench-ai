@@ -33,8 +33,8 @@ never changes scores.
 
 | Metrics | `score_kind` |
 | --- | --- |
-| `exact_match`, `accuracy` | `binary` |
-| `keyword_coverage` (`keyword_match`), `precision`, `recall`, `f1`, `rouge`, `rouge_1`, `rouge_l`, `bleu`, `semantic_similarity`, `lexical_similarity`, `structured_output` | `bounded_continuous` |
+| `exact_match`, `accuracy`, `number_match`, `regex_match`, `checklist_solved` | `binary` |
+| `keyword_coverage` (`keyword_match`), `precision`, `recall`, `f1`, `rouge`, `rouge_1`, `rouge_l`, `bleu`, `semantic_similarity`, `lexical_similarity`, `structured_output`, `field_match`, `checklist`, `llm_judge` | `bounded_continuous` |
 
 `select_difference_test(score_kind, repetitions_a, repetitions_b)` returns
 `"mcnemar_exact"` (binary, one repetition per arm), `"sign_flip"` (bounded-continuous, or
