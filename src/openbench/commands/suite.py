@@ -156,6 +156,7 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.report_verdict import result_in_short
     from openbench.security import sanitize_error_message
     from openbench.suite import (
+        RUN_BEFORE,
         SuiteStillOpenError,
         outside_option,
         plan_suite,
@@ -254,6 +255,9 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 1
     print(result_in_short(payload))
+    for warning in payload["warnings"]:
+        if warning["code"] == RUN_BEFORE:
+            print(warning["message"])
     page = ["openbench", "suite", "report", args.suite_file, *place, "--output", "report.html"]
     print(f"Full report: {command_line(page)}")
     return 0 if result.is_complete else 1

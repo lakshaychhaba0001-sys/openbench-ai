@@ -1010,11 +1010,18 @@ have to be planned from the start: a test that was already looked at can't be tu
   repetitions, a task has no result when a missing mark could change its majority.
 - **Agreement with the verdict.** For two models, a tie or a win in section 23 also passes here, and
   a win of the baseline there is "worse" here. The one-sided questions settle more often, so a
-  result that is open there can be settled here.
+  result that is open there can be settled here. The check compares `k` pairs, one for each candidate, and
+  the verdict `k (k + 1) / 2`, which adds to it.
+- **What the text says then.** The check runs the verdict on the same results. It says "more than luck would
+  explain" without a condition only if the verdict finds the same: the pair is "better" there, or tied with
+  a two-sided p-value (Holm, worst case of the missing results) at or below `alpha`. Otherwise it says "On
+  this one question". `holds_both_ways` and `verdict_result` in the JSON hold this. They change no result
+  and no exit code.
 - **More tasks.** *Approximate:* `(z_{1-alpha/k} + z_{0.8})^2 * psi / gap^2` tasks for `k` candidates,
   with `psi` as in section 23, for 80% power when the candidate does equally well.
 - **Error rates, one candidate.** Computed by adding up the probability of every outcome, with nominal
-  `alpha` 0.05. "Disagree" is the share of tasks that exactly one model solves.
+  `alpha` 0.05. "Disagree" is the share of tasks that exactly one model solves. In these tests an equal
+  candidate is called better just as often as worse, so the first column of rates holds for both.
 
 | Tasks | Gap | Disagree | Equal, called worse | Worse by the gap, passes | Equal, passes | Worse by the gap, called worse |
 | --- | --- | --- | --- | --- | --- | --- |

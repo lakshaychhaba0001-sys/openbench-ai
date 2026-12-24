@@ -17,6 +17,10 @@ isn't worse by the gap or more passes (``no_worse``), even if a real loss smalle
 found. Otherwise it is worse if the first test says so, and otherwise the result isn't settled. "No
 loss found" alone never passes.
 
+These are one-sided questions, so they settle more often than the verdict, which asks both ways and
+about every pair of models. :func:`ask_both_ways` says where the verdict of the same run isn't as sure,
+and the text then says it too.
+
 A task without a result can't change the answer. "Better" and "no worse" are tested as if every such
 task had gone against the candidate, as far as the marks that are there allow it, and "worse" as if
 every one had gone for it (:func:`openbench.verdict.pair_counts`).
@@ -25,7 +29,7 @@ every one had gone for it (:func:`openbench.verdict.pair_counts`).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from statistics import NormalDist
 from typing import Any
 
@@ -33,7 +37,16 @@ from openbench.exceptions import ConfigurationError
 from openbench.stats import BINARY_EXACT_MAX_N, adjust_p_values, binary_exact_p_lower
 from openbench.stats.equivalence import NonMonotoneRejectionRegionError
 from openbench.stats.tests import _binary_sign_probabilities
-from openbench.verdict import _ROUGH_TOLERANCE, _check_number, _points, _round_up, pair_counts
+from openbench.verdict import (
+    _ROUGH_TOLERANCE,
+    TIED,
+    _check_number,
+    _loser,
+    _points,
+    _round_up,
+    pair_counts,
+)
+from openbench.verdict import BETTER as _VERDICT_BETTER
 
 SCHEMA_VERSION = "0.6.0"
 
@@ -119,6 +132,33 @@ def compare_with_baseline(
     return rows
 
 
+def speaks_of_luck(row: Mapping[str, Any], alpha: float) -> bool:
+    """Whether the text about this row says that a difference is more than luck would explain."""
+    return row["result"] in (BETTER, WORSE) or (row["result"] == NO_WORSE and row["p_worse"] <= alpha)
+
+
+def ask_both_ways(
+    rows: Sequence[dict[str, Any]], pairs: Sequence[Mapping[str, Any]], *, baseline: str, alpha: float
+) -> None:
+    """Note on each row of :func:`compare_with_baseline` what the verdict of the same results says about it.
+
+    ``pairs`` are those of :func:`openbench.verdict.decide`, with the models' names as in ``rows``.
+    ``verdict_result`` is its result for the two. ``holds_both_ways`` says whether the verdict finds the
+    same difference to be more than luck. It is ``None`` where the check speaks of no such difference.
+    """
+    found = {frozenset((p["a"], p["b"])): p for p in pairs}
+    for row in rows:
+        pair = found.get(frozenset((baseline, row["model"])))
+        row["verdict_result"] = pair["result"] if pair else None
+        row["holds_both_ways"] = None
+        if speaks_of_luck(row, alpha):
+            behind = baseline if row["result"] == BETTER else row["model"]
+            row["holds_both_ways"] = (
+                pair is not None and _loser(pair) == behind and pair["p_difference_worst"] <= alpha
+                and pair["result"] in (_VERDICT_BETTER, TIED)
+            )
+
+
 def _holm(p_values: list[float]) -> tuple[float, ...]:
     return adjust_p_values(p_values, "holm").adjusted
 
@@ -169,6 +209,17 @@ def _more_tasks(row: Mapping[str, Any], candidates: int, gap: float, alpha: floa
 # ---------------------------------------------------------------------------
 
 
+def _luck(row: Mapping[str, Any], question: str) -> str:
+    """How sure a difference is: on its own, or only as the answer to this one question."""
+    if row.get("holds_both_ways"):
+        return "That is more than luck would explain."
+    says = "tied" if row.get("verdict_result") == TIED else "not settled yet"
+    return (
+        f"On this one question, whether {question}, that is more than luck would explain. The full report asks which "
+        f"of the two is better, which takes more, so it can still say '{says}'."
+    )
+
+
 def describe_row(row: Mapping[str, Any], *, name: str, baseline: str, gap: float, alpha: float) -> str:
     """One paragraph about one candidate. Says no more than its two tests support."""
     counts = (
@@ -177,13 +228,13 @@ def describe_row(row: Mapping[str, Any], *, name: str, baseline: str, gap: float
     )
     points = _points(gap)
     if row["result"] == BETTER:
-        text = f"{name} is better than {baseline}. {counts} That is more than luck would explain."
+        text = f"{name} is better than {baseline}. {counts} {_luck(row, f'{name} is better')}"
     elif row["result"] == NO_WORSE:
         text = f"{name} isn't worse than {baseline} by {points} or more. {counts} A loss that large can be ruled out."
-        if row["p_worse"] <= alpha:
-            text += " It is behind by a smaller amount, and that is more than luck would explain."
+        if speaks_of_luck(row, alpha):
+            text += f" It is behind by a smaller amount. {_luck(row, f'{name} is worse')}"
     elif row["result"] == WORSE:
-        text = f"{name} is worse than {baseline}. {counts} That is more than luck would explain."
+        text = f"{name} is worse than {baseline}. {counts} {_luck(row, f'{name} is worse')}"
         if (row["only_baseline"] - row["only_candidate"]) / row["tasks"] < gap - 1e-9:
             text += f" The loss seen here is smaller than {points}, but a loss that large can't be ruled out."
     elif not row["tasks"]:
@@ -211,8 +262,8 @@ def what_it_rests_on(rows: list[dict[str, Any]], *, gap: float, alpha: float) ->
     points, share = _points(gap), f"{100 * alpha:g}%"
     return [
         "\"Worse\" means: on the tasks that only one of the two solved, the baseline won more often than luck "
-        "explains (one-sided exact paired test). A model that does equally well is called worse at most "
-        f"{share} of the time.",
+        "explains (one-sided exact paired test). \"Better\" is the same question the other way round. A model that "
+        f"does equally well is called worse at most {share} of the time, and better at most {share} of the time.",
         f"\"Isn't worse by {points} or more\" means: a loss that large can be ruled out (one-sided exact test). A "
         f"model that is worse by {points} passes at most {share} of the time. A smaller loss can pass, and finding "
         f"no loss isn't enough.{several}",

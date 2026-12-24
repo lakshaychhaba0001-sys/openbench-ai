@@ -29,6 +29,7 @@ from openbench.gate import (
     NO_WORSE,
     NOT_SETTLED,
     WORSE,
+    ask_both_ways,
     compare_with_baseline,
     describe_row,
     what_it_rests_on,
@@ -114,9 +115,9 @@ def test_both_questions_are_adjusted_for_the_number_of_candidates():
 def test_a_small_loss_that_is_more_than_luck_is_told():
     found = row(300, 16, 3)
     assert found["result"] == NO_WORSE and found["p_worse"] < 0.01
-    text = describe_row(found, name="new", baseline="base", gap=0.1, alpha=0.05)
+    text = told(counts(300, 16, 3))["new"]
     assert text.startswith("new isn't worse than base by 10 percentage points or more.")
-    assert text.endswith("It is behind by a smaller amount, and that is more than luck would explain.")
+    assert text.endswith("It is behind by a smaller amount. That is more than luck would explain.")
 
 
 @pytest.mark.parametrize("candidates", [1, 2, 5])
@@ -202,6 +203,70 @@ def test_the_advice_on_more_tasks_lets_an_equal_model_pass_most_of_the_time():
     assert 0.79 <= power <= 0.85
 
 
+# --- what the full report says about the same results ------------------------------------------
+
+LUCK = "That is more than luck would explain."
+ONE_QUESTION = "On this one question, whether new is {}, that is more than luck would explain."
+TAKES_MORE = "The full report asks which of the two is better, which takes more, so it can still say '{}'."
+
+
+def told(outcomes, *, gap: float = 0.1) -> dict[str, str]:
+    """The text about each candidate, after the verdict on the same results was looked at."""
+    rows = compare_with_baseline(outcomes, baseline="base", gap=gap)
+    ask_both_ways(rows, decide(outcomes, gap=gap, resamples=1)["pairs"], baseline="base", alpha=0.05)
+    return {r["model"]: describe_row(r, name=r["model"], baseline="base", gap=gap, alpha=0.05) for r in rows}
+
+
+@pytest.mark.parametrize(("n", "lost", "won", "gap", "kind", "says"), [
+    (60, 12, 4, 0.1, "worse", "not settled yet"), (60, 4, 12, 0.1, "better", "not settled yet"),
+    (60, 5, 0, 0.1, "worse", "not settled yet"), (60, 0, 5, 0.2, "better", "tied"),
+    (100, 5, 0, 0.15, "worse", "tied"),
+])
+def test_a_difference_that_doesnt_hold_both_ways_says_so(n, lost, won, gap, kind, says):
+    text = told(counts(n, lost, won), gap=gap)["new"]
+    assert f"{ONE_QUESTION.format(kind)} {TAKES_MORE.format(says)}" in text and LUCK not in text
+
+
+@pytest.mark.parametrize(("lost", "won"), [(19, 4), (4, 19), (6, 0)])
+def test_a_difference_that_holds_both_ways_is_said_plainly(lost, won):
+    assert LUCK in (text := told(counts(60, lost, won))["new"]) and "one question" not in text
+
+
+def test_without_the_verdict_the_text_doesnt_claim_more():
+    text = describe_row(row(60, 19, 4), name="new", baseline="base", gap=0.1, alpha=0.05)
+    assert ONE_QUESTION.format("worse") in text and TAKES_MORE.format("not settled yet") in text
+
+
+def the_verdict_finds(payload, model: str) -> bool:
+    """Whether the verdict calls the difference between ``model`` and the baseline more than luck."""
+    pair = next(p for p in payload["pairs"] if {p["a"], p["b"]} == {"base", model})
+    return pair["result"] == "better" or (pair["result"] == "tied" and pair["p_difference_worst"] <= 0.05)
+
+
+@pytest.mark.parametrize("models", [2, 3])
+def test_the_check_and_the_report_never_differ_about_luck(models):
+    """Random tests, some with missing results: only what both find is said without a condition."""
+    draw = random.Random(models)
+    plain = limited = 0
+    for _ in range(20):
+        n, missing = draw.choice([12, 20, 30]), draw.choice([0.0, 0.0, 0.05])
+        names = ["base", "new", "other"][:models]
+        skill = {name: draw.uniform(0.5, 1.0) for name in names}
+        outcomes = {
+            name: {t: None if draw.random() < missing else float(draw.random() < skill[name]) for t in range(n)}
+            for name in names
+        }
+        verdict = decide(outcomes, gap=0.2, resamples=1)
+        for name, text in told(outcomes, gap=0.2).items():
+            if LUCK in text:
+                assert the_verdict_finds(verdict, name), (outcomes, text)
+                plain += 1
+            elif "On this one question" in text:
+                assert not the_verdict_finds(verdict, name), (outcomes, text)
+                limited += 1
+    assert plain and limited
+
+
 @pytest.mark.parametrize(("outcomes", "options", "message"), [
     ({"a": {1: 1.0}}, {"baseline": "b"}, "has no results"),
     ({"a": {1: 1.0}}, {"baseline": "a"}, "no candidate"),
@@ -219,7 +284,8 @@ def test_wrong_input_is_refused(outcomes, options, message):
 
 @pytest.fixture
 def down(monkeypatch, tmp_path) -> set[str]:
-    """Provider ``shop``: the model ``bad-N`` gets N tasks wrong. Models in this set don't answer."""
+    """Provider ``shop``: the model ``bad-N`` gets the first N tasks wrong, and ``bad-N-M`` those from N to M.
+    Models in this set don't answer."""
     names: set[str] = set()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("openbench.execution.time.sleep", lambda seconds: None)  # the pause before a retry
@@ -231,7 +297,9 @@ def down(monkeypatch, tmp_path) -> set[str]:
             number = int(record.id[1:])
             if self.model_name in names or f"{self.model_name}:{number}" in names:
                 raise RuntimeError("the shop is closed")
-            wrong = number < int(self.model_name.partition("-")[2] or 0)
+            _, *ends = self.model_name.split("-")
+            first, last = [0, 0, *map(int, ends)][-2:]
+            wrong = first <= number < last
             return ResponseItem(record.id, "no idea" if wrong else record.expected_answer, 1.0)
 
     monkeypatch.setitem(PROVIDER_REGISTRY, "shop", Model)
@@ -278,6 +346,35 @@ def test_one_worse_candidate_is_enough_to_fail(down, tmp_path, capsys):
     assert "Result: failed, a model is worse (exit code 1)." in out
 
 
+@pytest.mark.parametrize(("now", "new", "kind", "code"), [
+    ("bad-12-16", "bad-12", "worse", 1), ("bad-12", "bad-12-16", "better", 0),
+])
+def test_the_command_says_that_the_report_can_be_less_sure(down, tmp_path, capsys, now, new, kind, code):
+    suite = suite_file(tmp_path, now, new, tasks=60)
+    capsys.readouterr()
+    assert check(suite) == code
+    out = capsys.readouterr().out
+    assert f"new1 is {kind} than now." in out and TAKES_MORE.format("not settled yet") in out
+    assert f"On this one question, whether new1 is {kind}, that is more than luck would explain." in out and LUCK not in out
+    main(["suite", "report", suite])
+    assert "Not settled yet." in (report := capsys.readouterr().out) and "which could still be luck" in report
+    assert check(suite, "--format", "json") == code
+    row = json.loads(capsys.readouterr().out)["candidates"][0]
+    assert row["holds_both_ways"] is False and row["verdict_result"] == "not_settled"
+
+
+def test_three_models_are_compared_in_three_pairs_by_the_report(down, tmp_path, capsys):
+    """6 lost tasks are more than luck between two models. With a third one, the report asks for more."""
+    alone = suite_file(tmp_path, "good", "bad-6")
+    capsys.readouterr()
+    assert check(alone) == 1 and LUCK in capsys.readouterr().out
+    three = suite_file(tmp_path, "good", "bad-6", "bad-5-10")
+    capsys.readouterr()
+    assert check(three) == 1
+    first = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("new1 is worse"))
+    assert LUCK not in first and TAKES_MORE.format("not settled yet") in first
+
+
 def test_the_output_says_what_worse_rests_on(down, tmp_path, capsys):
     suite = suite_file(tmp_path, "good", "bad-20")
     capsys.readouterr()
@@ -285,7 +382,8 @@ def test_the_output_says_what_worse_rests_on(down, tmp_path, capsys):
     out = capsys.readouterr().out
     for line in what_it_rests_on([{}], gap=0.1, alpha=0.05):
         assert line in out
-    assert '"Worse" means' in out and "one-sided exact paired test" in out and "at most 5% of the time" in out
+    assert '"Worse" means' in out and "one-sided exact paired test" in out
+    assert "called worse at most 5% of the time, and better at most 5% of the time." in " ".join(out.split())
     assert "Isn't worse by 10 percentage points or more" in out
     assert "Holm" not in out  # one candidate
     assert "(Holm)" in what_it_rests_on([{}, {}], gap=0.1, alpha=0.05)[1]

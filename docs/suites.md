@@ -192,7 +192,7 @@ A candidate that is worse however the missing results come out gives 1.
 
 1. **Worse?** Look only at the tasks that exactly one of the two models solved. Did the baseline win
    more of them than luck would explain? A model that does equally well is called worse at most 5%
-   of the time.
+   of the time. Asked the other way round, it is called better at most 5% of the time too.
 2. **Not worse by the gap or more?** Can a loss that large be ruled out? A model that really is worse
    by the gap passes at most 5% of the time.
 
@@ -201,6 +201,12 @@ it is behind. If it doesn't pass and
 the first answer is yes, it is worse. If neither is answered, it isn't settled. Seeing no loss is
 not enough to pass: with ten tasks, even a much worse model can look the same. With several
 candidates, both questions are made stricter, so that these limits hold for all of them together.
+
+**The check can be surer than the report.** The check asks one thing: is this candidate worse than the
+baseline? The report asks which of the two is better, and it compares every model with every other. That
+takes more. So the check can say that a candidate is worse, while the report on the same run says "Not
+settled yet". Both are right. The check then says "On this one question", and adds that the report can be
+less sure. The exit code is the same either way.
 
 **How many tasks?** With 30 tasks and a gap of 10 percentage points, a single lost task already leaves the result
 open, unless the candidate wins two others. This is how often the check gives the right answer:
@@ -267,7 +273,8 @@ If you rename a test, its earlier runs no longer belong to it.
 A provider can change a hosted model without changing its name. The fingerprint can't show that.
 It is a reason to run the test again.
 
-**Running the same tasks again is not more evidence.** The report looks at the last run only. If you
+**Running the same tasks again is not more evidence.** The report looks at the last run only, and says how
+often the same test was run before. If you
 repeat a run until the result pleases you, luck decides. To settle an open result, add tasks, as
 many as the report suggests, and run it once.
 

@@ -885,6 +885,8 @@ class SuiteRuns:
     still_open: bool = False
 
 
+#: Code of the warning in a report that the same test was run before.
+RUN_BEFORE = "run_before"
 _CHANGED = "the test file or its tasks have changed since"
 _OTHER_TASKS = "the tasks had changed when they were finished"
 #: How many runs that don't match are named in a warning. The JSON report names all.
@@ -1008,6 +1010,8 @@ def suite_report(
         resamples=resamples, analysis_seed=analysis_seed,
     )
     payload["warnings"] += _suite_warnings(test, runs)
+    if runs.earlier:
+        payload["warnings"].append({"code": RUN_BEFORE, "message": _run_before(len(runs.earlier))})
     payload["suite"] = {
         "name": test.suite.name,
         "file": test.suite.path.name,
@@ -1024,6 +1028,12 @@ def suite_report(
         "not_matching": [{"run_id": run_id, "reason": why} for run_id, why in runs.not_matching],
     }
     return payload
+
+
+def _run_before(times: int) -> str:
+    """Every new run gives luck another chance, so a report says that there were others."""
+    how_often = "once" if times == 1 else f"{times:,} times"
+    return f"This test was run {how_often} before. This report is about the last run only."
 
 
 def _suite_warnings(test: SuiteTest, runs: SuiteRuns) -> list[dict[str, str]]:
@@ -1068,10 +1078,16 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
 
     Raises :class:`ConfigurationError` when the suite names no baseline or no run matches.
     """
-    from openbench.gate import BETTER, PASSING, compare_with_baseline
+    from openbench.gate import (
+        BETTER,
+        PASSING,
+        ask_both_ways,
+        compare_with_baseline,
+        speaks_of_luck,
+    )
     from openbench.gate import WORSE as CANDIDATE_WORSE
     from openbench.missing_marks import resume_command
-    from openbench.verdict import NO_RESULT, outcomes_from_arms
+    from openbench.verdict import NO_RESULT, decide, outcomes_from_arms
 
     baseline = test.suite.baseline
     if baseline is None:
@@ -1125,6 +1141,12 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     # Every model of the suite is in the family, also one without answers.
     outcomes = {m.id: by_arm.get(runs.arms.get(m.id, ""), {}) for m in test.models}
     rows = compare_with_baseline(outcomes, baseline=baseline, gap=test.suite.gap, alpha=alpha)
+    pairs: list[dict[str, Any]] = []
+    if any(speaks_of_luck(row, alpha) for row in rows):  # what `suite report` finds for the same pairs
+        models = {arm_id: model_id for model_id, arm_id in runs.arms.items()}
+        verdict = decide(by_arm, gap=test.suite.gap, alpha=alpha, resamples=1, details=details)
+        pairs = [{**pair, "a": models[pair["a"]], "b": models[pair["b"]]} for pair in verdict["pairs"]]
+    ask_both_ways(rows, pairs, baseline=baseline, alpha=alpha)
     if any(row["tasks"] and not row["baseline_solved"] and row["result"] != BETTER for row in rows):
         problems.append(f"the baseline {baseline} solved no task, so nothing could be worse")
     if any(row["result"] == CANDIDATE_WORSE for row in rows):
