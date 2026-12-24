@@ -339,6 +339,22 @@ def test_a_dry_run_shows_what_would_stop_a_real_one(capsys):
     assert nothing_happened()
 
 
+def test_a_limit_that_the_judge_takes_most_of_says_what_brings_it_down(capsys):
+    folder(checklists=TASKS)
+    Path("prices.json").write_text(json.dumps({
+        name: {"prompt_cost_per_1k_tokens": 0, "completion_cost_per_1k_tokens": cost}
+        for name, cost in (("good", 0.001), ("bad", 0.001), ("cheap", 0.0001), ("dear", 1))
+    }), encoding="utf-8")
+    advice = "Most of that is the judge, with each reply counted at its longest. In a test file, a lower max_tokens under judge"
+    for judge, shown in (("dear", True), ("cheap", False)):
+        assert pick("--judge-model", f"fake={judge}", "--max-cost", "0.0001",
+                    "--pricing-file", "prices.json") == 2
+        err = capsys.readouterr().err
+        assert "more than the limit of 0.0001 USD." in err and "a lower --max-tokens" in err
+        assert (advice in err) == shown
+    assert nothing_happened()
+
+
 def test_a_limit_needs_every_price_in_one_currency(capsys):
     folder()
     assert pick("--max-cost", "5") == 2

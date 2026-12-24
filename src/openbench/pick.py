@@ -239,9 +239,14 @@ class PickPlan:
             )
         # Written so that a total that isn't a number is never within a limit.
         elif not total <= self.max_cost:
+            judges = sum(judge_cost(plan) for m in self.models for plan in m.ceiling.judges if plan.calls)
+            mostly_the_judge = (
+                "Most of that is the judge, with each reply counted at its longest. In a test file, a lower max_tokens "
+                "under judge brings it down. "
+            ) if judges > total / 2 else ""
             found.append(
                 f"this could cost up to {self._money(total)}, which is more than the limit of "
-                f"{self._money(self.max_cost)}. Use fewer tasks, repetitions or models, a lower --max-tokens, "
+                f"{self._money(self.max_cost)}. {mostly_the_judge}Use fewer tasks, repetitions or models, a lower --max-tokens, "
                 "or a higher limit."
             )
         return found
