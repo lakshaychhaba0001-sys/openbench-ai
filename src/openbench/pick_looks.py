@@ -19,18 +19,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import re
 import secrets
 import shutil
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.cache import ResponseCache
 from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.filewrite import is_link, write_text
 from openbench.interrupt import stop_requested
 from openbench.judging import comparable_options
 from openbench.lineage import RunLineage, new_repeat_group_id, record_content_hashes
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
 
 #: Folder in the experiments root with one small file for every test with looks.
 _TESTS = "look_tests"
+_TEST_ID = re.compile(r"looks_[0-9a-f]{12}")
 #: ``open`` is a test that didn't say how it ended: it is still going, or the computer went off.
 OPEN, STOPPED, FINISHED = "open", "stopped", "finished"
 
@@ -94,7 +96,7 @@ class LookRun:
     after: tuple[str, str] | None = None
 
     def store(self, manager: ExperimentManager) -> LookRun:
-        folder = manager.root / _TESTS
+        folder = _tests_folder(manager)
         path = folder / f"{self.test.test_id}.json"
         data = {
             "schema_version": SCHEMA_VERSION,
@@ -103,20 +105,32 @@ class LookRun:
         }
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            part = path.with_suffix(".json.tmp")
-            part.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-            os.replace(part, path)
+            write_text(path, json.dumps(data, indent=2) + "\n")
         except OSError as exc:
             raise ConfigurationError(f"cannot write to {folder}: {exc}") from None
         return replace(self, stored=True)
 
 
-def _answers_folder(run: LookRun, manager: ExperimentManager) -> Path:
+def _tests_folder(manager: ExperimentManager) -> Path:
+    return _not_a_link(manager.root / _TESTS)
+
+
+def _not_a_link(folder: Path) -> Path:
+    """The folder, or an error. Through a link, a folder that somebody sent could have files elsewhere changed."""
+    if is_link(folder):
+        raise ConfigurationError(
+            f"{folder} is a link to another place, so nothing is read from it or written there. Remove the link and try again."
+        )
+    return folder
+
+
+def _answers_folder(run: LookRun, manager: ExperimentManager, model: int | None = None) -> Path:
     """Where a test keeps the answers of the part it is asking, until they are in its runs.
 
     A cache for this test alone. Without it, a computer that goes off would lose answers that are paid for.
     """
-    return manager.root / _TESTS / f"{run.test.test_id}-answers"
+    folder = _not_a_link(_tests_folder(manager) / f"{run.test.test_id}-answers")
+    return folder if model is None else _not_a_link(folder / str(model))
 
 
 def _has_answers(run: LookRun, manager: ExperimentManager) -> bool:
@@ -129,17 +143,26 @@ def _has_answers(run: LookRun, manager: ExperimentManager) -> bool:
     return any(path.is_file() for path in _answers_folder(run, manager).rglob("*"))
 
 
+def _utc(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
 def _stored_tests(manager: ExperimentManager) -> list[LookRun]:
     """Every stored test that can be read, oldest first."""
     found = []
-    for path in (manager.root / _TESTS).glob("*.json"):
+    for path in _tests_folder(manager).glob("*.json"):
+        # The name is part of paths that are written to and deleted, so it has to be one that was made here.
+        if not _TEST_ID.fullmatch(path.stem) or is_link(path):
+            continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             first, second = data["runs"]
+            if data["test"]["test_id"] != path.stem or not all(isinstance(i, str | None) for i in (first, second)):
+                continue
             found.append(LookRun(
                 LookTest.from_dict(data["test"]), str(data["fingerprint"]), str(data["models"]),
                 tuple(data["questions"]), str(data["state"]), int(data["looks_taken"]), (first, second), float(data["spent"]), float(data["assumed"]),
-                data["currency"], data["budget_id"], str(data["started_at"]), stored=True,
+                data["currency"], data["budget_id"], _utc(datetime.fromisoformat(data["started_at"])), stored=True,
             ))
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ConfigurationError):
             continue
@@ -245,9 +268,11 @@ def plan_with_looks(
         seed=secrets.randbits(63) if order_seed is None else order_seed, earlier_tests=len(seen),
     )
     warnings = (tested_before(len(seen)),) if seen else ()
-    started = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    now = datetime.now(timezone.utc)
+    if before:  # the newest one counts, also if the clock is coarse or was set back
+        now = max(now, datetime.fromisoformat(before[-1].started_at) + timedelta(microseconds=1))
     after = (last.test.test_id, last.state) if last is not None else None
-    return _with(plan, LookRun(test, fingerprint, pair, questions, started_at=started, after=after), warnings)
+    return _with(plan, LookRun(test, fingerprint, pair, questions, started_at=_utc(now), after=after), warnings)
 
 
 def _with(plan: PickPlan, run: LookRun, warnings: tuple[str, ...] = ()) -> PickPlan:
@@ -365,6 +390,8 @@ def run_with_looks(
         ]
         return _with_report(PickResult(test.test_id, tuple(done), None), plan, manager)
     _still_the_same(run, manager)
+    for number in range(2):  # a link is refused before anything is sent
+        _answers_folder(run, manager, number)
 
     known = bool(plan.currencies) and run.currency == plan.currencies[0]
     spent, assumed = _used(run, manager) if known else (0.0, 0.0)
@@ -543,7 +570,7 @@ def _ask_part(
             new, evaluation, _ = manager.execute_and_record(
                 part, step.model.provider, plan.evaluation,
                 replace(plan.execution, pricing=step.model.pricing, max_cost=plan.max_cost),
-                cache=ResponseCache(cache_dir=_answers_folder(run, manager) / str(number)),
+                cache=ResponseCache(cache_dir=_answers_folder(run, manager, number)),
                 run_id=record.run_id if record is not None else None, existing_responses=answers, lineage=lineage,
                 spend_guard=guard, stored_metric_configuration=dict(record.metric_configuration) if record else None,
             )

@@ -249,7 +249,7 @@ def test_a_deleted_repetition_doesnt_get_new_answers_either(capsys, monkeypatch)
     assert _pick("--yes", "--repetitions", "3", models=("strong", "twin")) == 130
     manager = ExperimentManager("experiments")
     member = manager.list_runs(repeat_group_id=_runs()[1])[0]
-    shutil.rmtree(member.run_dir)
+    shutil.rmtree(Path("experiments", member.run_id))
     asked = len(Fake.asked)
     assert _pick("--yes", "--repetitions", "3", models=("strong", "twin")) == 2
     assert "Runs of this test are gone" in capsys.readouterr().err and len(Fake.asked) == asked
@@ -449,6 +449,55 @@ t._pick("--yes", models=("strong", "twin"))
     # The request that was on its way has no answer, so it is the only one that is sent again.
     assert sorted(before[:-1] + Fake.asked) == sorted(set(before + Fake.asked)) and len(Fake.asked) == 31
     assert not list(Path("experiments", "look_tests").glob("*-answers"))
+
+
+# ---------------------------------------------------------------------------
+# Folders from other people
+# ---------------------------------------------------------------------------
+
+
+def _link(path: Path, target: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.symlink_to(target.absolute(), target_is_directory=True)
+    except OSError:
+        pytest.skip("this system doesn't let us make links")
+
+
+def test_a_folder_of_tests_that_is_a_link_is_refused(capsys):
+    elsewhere = Path("elsewhere")
+    elsewhere.mkdir()
+    _link(Path("experiments", "look_tests"), elsewhere)
+    assert _pick("--yes") == 2
+    assert "is a link to another place" in capsys.readouterr().err
+    assert Fake.asked == [] and list(elsewhere.iterdir()) == []
+
+
+def test_the_folder_for_answers_is_not_followed_out_either(capsys, monkeypatch):
+    monkeypatch.setattr(Fake, "on_ask", staticmethod(_stop_after(5)))
+    assert _pick("--yes") == 130
+    folder = next(Path("experiments", "look_tests").glob("*-answers"))
+    elsewhere = Path("elsewhere")
+    shutil.move(str(folder), str(elsewhere))
+    before = sorted(path.name for path in elsewhere.rglob("*"))
+    _link(folder, elsewhere)
+    asked = len(Fake.asked)
+    assert _pick("--yes") == 2
+    assert "is a link to another place" in capsys.readouterr().err
+    assert len(Fake.asked) == asked and sorted(path.name for path in elsewhere.rglob("*")) == before
+
+
+def test_a_test_with_a_path_as_its_name_is_not_read(capsys):
+    """Its name is part of what is written, and of the folder that is deleted at the end."""
+    assert _pick("--yes") == 0
+    (path,) = Path("experiments", "look_tests").glob("*.json")
+    keep = Path("experiments", "keep-answers")
+    keep.mkdir()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["state"], data["test"]["test_id"] = STOPPED, "../keep"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert _pick("--yes") == 0
+    assert keep.is_dir() and not Path("experiments", "keep.json").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -678,6 +727,24 @@ def test_two_orders_of_the_models_are_the_same_pair_but_not_the_same_test():
     run_pick(_plan(manager), manager)
     other = _plan(manager, models=MODELS[::-1])
     assert not other.looks.stored and other.looks.test.earlier_tests == 1
+
+
+def test_the_newest_test_is_the_newest_also_if_the_clock_is_set_back(monkeypatch):
+    from datetime import datetime, timezone
+
+    import openbench.pick_looks as module
+
+    class Back(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2020, 1, 1, tzinfo=timezone.utc)
+
+    manager = ExperimentManager("experiments")
+    run_pick(_plan(manager), manager)
+    monkeypatch.setattr(module, "datetime", Back)
+    plan = _plan(manager, fresh=True)
+    run_pick(plan, manager)
+    assert _stored_tests(manager)[-1].test == plan.looks.test == _plan(manager).looks.test
 
 
 def test_a_fixed_seed_fixes_the_order():
