@@ -20,7 +20,7 @@ import pytest
 from openbench.cost_difference import MIN_TASKS, cost_difference
 from openbench.spend import TaskCost
 
-SIZES = (50, 100, 200)
+SIZES = (80, 100, 200)
 TESTS = 2_000
 DOCS = Path(__file__).resolve().parents[2] / "docs" / "statistical_methodology.md"
 
@@ -35,12 +35,12 @@ CASES = {
 }
 #: Share of 2,000 invented tests whose range held the true difference, by number of tasks.
 RECORDED = {
-    "short answers": (0.9525, 0.9565, 0.959),
-    "short and long answers": (0.9525, 0.9525, 0.95),
-    "short and long answers, same cost": (0.979, 0.97, 0.9555),
-    "a few very long answers": (0.8835, 0.906, 0.9175),
-    "1 answer in 20 is 20 times longer": (0.8665, 0.9045, 0.945),
-    "1 answer in 50 is 30 times longer": (0.793, 0.842, 0.8845),
+    "short answers": (0.9645, 0.9565, 0.959),
+    "short and long answers": (0.9515, 0.9525, 0.95),
+    "short and long answers, same cost": (0.9665, 0.97, 0.9555),
+    "a few very long answers": (0.9145, 0.906, 0.9175),
+    "1 answer in 20 is 20 times longer": (0.8885, 0.9045, 0.945),
+    "1 answer in 50 is 30 times longer": (0.827, 0.842, 0.8845),
 }
 
 
@@ -82,9 +82,9 @@ def test_the_table_in_the_docs_is_the_recorded_one() -> None:
 
 
 def test_the_fewest_tasks_keep_the_range_near_what_it_says() -> None:
-    """The rule behind MIN_TASKS: right about 9 times in 10 or more, unless rare answers cost very much more."""
+    """The rule behind MIN_TASKS: right 9 times in 10 or more, unless rare answers cost very much more."""
     assert SIZES[0] == MIN_TASKS
-    assert all(share >= 0.88 for case, shares in RECORDED.items() if "times longer" not in case for share in shares)
+    assert all(share >= 0.9 for case, shares in RECORDED.items() if "times longer" not in case for share in shares)
 
 
 def test_the_range_is_the_one_that_numpy_gets() -> None:

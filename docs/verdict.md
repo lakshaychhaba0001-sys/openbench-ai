@@ -42,7 +42,7 @@ formats hold the same content, from top to bottom:
 2. **The models:** tasks solved, marks, cost per task, cost per solved task and typical time.
    Costs and times cover the compared tasks only, so every model is priced for the same work.
    Below it stands the [difference in cost per task](performance_monitoring.md#7-the-difference-in-cost-between-two-models),
-   from 50 tasks up with a 95% range. It never decides the result.
+   from 80 tasks up with a 95% range if no answer is missing. It never decides the result.
 3. **What more tasks would settle**, if the result is open.
 4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed. If one
    point is behind most of the tasks that a model didn't solve, it is named above the table.

@@ -191,6 +191,7 @@
       "covers": "answers",
       "tasks": 20,
       "tasks_left_out": 0,
+      "answers_missing": [],
       "estimated_tokens_for": [],
       "most_spread_from": null,
       "method": null,

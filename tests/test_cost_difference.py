@@ -17,9 +17,11 @@ from openbench.cost_difference import (
     COVERS,
     CURRENCIES,
     EXPLORATORY,
+    FAILED,
     FEW_TASKS,
     GROUPED,
     MIN_TASKS,
+    MISSING,
     SAME_ON_EVERY_TASK,
     TOO_FEW_DIFFER,
     UNKNOWN,
@@ -46,7 +48,7 @@ def known(amounts, currency="USD", estimated=False):
     return {f"t{i:03d}": TaskCost(value, frozenset({currency}), estimated) for i, value in enumerate(amounts)}
 
 
-def skewed(seed, tasks=60, scale=0.001):
+def skewed(seed, tasks=100, scale=0.001):
     rng = random.Random(seed)
     return known([scale * rng.lognormvariate(0, 1) for _ in range(tasks)])
 
@@ -64,14 +66,14 @@ def said(row):
 
 
 def test_a_task_counts_only_if_both_costs_are_known() -> None:
-    a = {**known([1.0, 2.0, 3.0]), "t003": TaskCost(None, frozenset(), False)}
+    a = {**known([1.0, 2.0, 3.0]), "t003": TaskCost(None, frozenset(), False, unpriced=1)}
     b = {**known([2.0, 5.0, 4.0]), "t003": TaskCost(9.0, frozenset({"USD"}), False)}
     row = compare(a, b, task_ids=[*a, "never_asked"])
     assert (row["cost_a"], row["cost_b"]) == (2.0, pytest.approx(11 / 3))
     assert row["difference"] == pytest.approx(5 / 3)  # (1 + 3 + 1) / 3, not a price of 0 for the fourth
     assert (row["tasks"], row["tasks_left_out"], row["currency"]) == (3, 2, "USD")
-    assert (row["interval"], row["unavailable_reason"]) == (None, FEW_TASKS)
-    assert "This counts 3 of 5 tasks. The cost of the other 2 isn't known for both models." in said(row)
+    assert (row["interval"], row["unavailable_reason"]) == (None, MISSING)
+    assert "on 3 of 5 tasks. No range is given, because 1 answer of model-a" in said(row)
 
 
 def test_no_shared_cost_means_no_difference_and_no_words() -> None:
@@ -82,7 +84,7 @@ def test_no_shared_cost_means_no_difference_and_no_words() -> None:
 
 
 def test_different_currencies_are_never_compared() -> None:
-    row = compare(skewed(1), known([0.5] * 60, "EUR"))
+    row = compare(skewed(1), known([0.5] * 100, "EUR"))
     assert row["unavailable_reason"] == CURRENCIES
     assert row["difference"] is row["cost_a"] is row["cost_b"] is row["currency"] is None
     assert "can't be compared" in said(row)
@@ -116,7 +118,7 @@ def test_a_wider_level_gives_a_wider_range() -> None:
 
 
 def test_the_same_difference_on_every_task_has_no_range() -> None:
-    row = compare(known([0.1 * i for i in range(60)]), known([0.1 * i + 0.2 for i in range(60)]))
+    row = compare(known([0.1 * i for i in range(100)]), known([0.1 * i + 0.2 for i in range(100)]))
     assert (row["difference"], row["unavailable_reason"]) == (0.2, SAME_ON_EVERY_TASK)
     assert said(row) == "model-b costs 0.2 USD more per task than model-a, on every task."
     free = compare(known([0.0] * 3), known([0.0] * 3))
@@ -124,7 +126,7 @@ def test_the_same_difference_on_every_task_has_no_range() -> None:
 
 
 def test_one_task_that_makes_the_difference() -> None:
-    row = compare(known([1.0] * 60), known([1.0] * 59 + [50.0]))
+    row = compare(known([1.0] * 100), known([1.0] * 99 + [50.0]))
     assert (row["interval"], row["unavailable_reason"]) == (None, TOO_FEW_DIFFER)
     assert "very few tasks" in said(row)
     a, b = skewed(1), skewed(2)
@@ -135,7 +137,7 @@ def test_one_task_that_makes_the_difference() -> None:
 
 
 def test_more_tasks_get_fewer_draws(monkeypatch) -> None:
-    monkeypatch.setattr("openbench.cost_difference._MOST_DRAWS", 60 * 1_500)
+    monkeypatch.setattr("openbench.cost_difference._MOST_DRAWS", 100 * 1_500)
     a, b = skewed(1), skewed(2)
     assert compare(a, b, resamples=10_000)["resamples"] == 1_500
     assert compare(a, b, resamples=200)["resamples"] == 200
@@ -157,7 +159,9 @@ def test_the_sentences_say_which_model_costs_more() -> None:
     assert low > 0
     assert said(dear) == (
         f"model-b costs {money(dear['difference'], 'USD')} more per task than model-a. "
-        f"The 95% range is {money(low, None)} to {money(high, 'USD')} more."
+        f"The 95% range is {money(low, None)} to {money(high, 'USD')} more. "
+        "The range can't know about very long answers that didn't come up in these 100 tasks. "
+        "If there are such answers, it is right less often than 95% of the time."
     )
     close = compare(skewed(1), skewed(2))
     assert close["interval"][0] < 0 < close["interval"][1]
@@ -168,14 +172,18 @@ def test_the_sentences_say_which_model_costs_more() -> None:
 
 def test_several_pairs_stand_in_a_table() -> None:
     a, b, c = skewed(1), skewed(2, scale=0.01), skewed(3, scale=0.0001)
-    del a["t000"]
+    short = {**a}
+    del short["t000"]
     rows = [
-        compare(a, b), compare(a, c, arm_b="c"),
-        compare(b, known([1.0] * 60, "EUR"), arm_a="b", arm_b="c"),
+        compare(short, b), compare(a, c, arm_b="c"),
+        compare(b, known([1.0] * 100, "EUR"), arm_a="b", arm_b="c"),
     ]
     lines, (headers, table) = cost_block(rows, NAMES)
     assert headers == ["Model", "Compared with", "Cost per task", "95% range", "Tasks"]
-    assert table[0][:2] == ["model-b", "model-a"] and table[0][2].endswith("USD more") and table[0][4] == "59 of 60"
+    assert table[0][:2] == ["model-b", "model-a"] and table[0][2].endswith("USD more") and table[0][3:] == ["none: answers missing", "99 of 100"]
+    assert "1 answer of model-a is missing. If that was a long one, model-a costs more than this shows. " \
+           "So its pairs have no range." in lines
+    assert FAILED in lines and any("answers that didn't come up in these tasks" in line for line in lines)
     assert table[1][2].endswith("USD less") and table[1][3].endswith("USD less")
     ends = [float(part.split()[0]) for part in table[1][3].split(" to ")]
     assert ends == sorted(ends)
@@ -188,7 +196,7 @@ def test_several_pairs_stand_in_a_table() -> None:
 
 
 def test_estimated_token_counts_are_named() -> None:
-    row = compare(skewed(1), known([0.001 * i for i in range(60)], estimated=True))
+    row = compare(skewed(1), known([0.001 * i for i in range(100)], estimated=True))
     assert row["estimated_tokens_for"] == ["b"]
     lines, _ = cost_block([row], NAMES)
     assert any(line.startswith("The token counts of model-b were estimated") for line in lines)
@@ -207,9 +215,9 @@ class Lengths(ex.Invented):
 
     asked: Counter[str] = Counter()  # over all copies, so that a repetition has another length
 
-    def __init__(self, name, replies, *, longer=1.0, unknown=(), fails=(), **kwargs):
+    def __init__(self, name, replies, *, longer=1.0, unknown=(), fails=(), limit=math.inf, **kwargs):
         super().__init__(name, replies, **kwargs)
-        self.longer, self.unknown, self.fails = longer, unknown, fails
+        self.longer, self.unknown, self.fails, self.limit = longer, unknown, fails, limit
 
     def generate_one(self, record):
         self.asked[record.id] += 1
@@ -217,6 +225,8 @@ class Lengths(ex.Invented):
         if record.id in self.fails:
             return ResponseItem(record.id, "", 1000.0, None, error="no answer")
         tokens = int(200 * self.longer * random.Random(f"{self.model_name}{record.id}{self.asked[record.id]}").lognormvariate(0, 0.8))
+        if tokens > self.limit:  # tried three times, each with a new length
+            return ResponseItem(record.id, "", 1000.0, None, error="timed out")
         usage = {"prompt_tokens": 500, "completion_tokens": tokens, "total_tokens": 500 + tokens}
         return ResponseItem(record.id, reply, 1000.0, None if record.id in self.unknown else usage)
 
@@ -226,7 +236,7 @@ def store(tmp_path):
     manager = ExperimentManager(tmp_path / "exp")
     Lengths.asked.clear()
 
-    def add(run, model, tasks=60, *, store_options=None, **options):
+    def add(run, model, tasks=100, *, store_options=None, **options):
         path = ex.write_tasks(tmp_path / f"tasks{tasks}.jsonl", tasks)
         provider = Lengths(model, ex.replies(tasks, {1, 5}), **options)
         return ex.store_run(manager, path, run, provider, **(store_options or {}))
@@ -289,32 +299,93 @@ def test_new_prices_take_the_place_of_stored_ones(store) -> None:
     assert all(cost.amount is None for cost in task_costs(arm, manager).values())
     costs = task_costs(arm, manager, pricing=PricingConfig(1.0, 0.0, "EUR"))
     assert {(cost.amount, cost.currencies) for cost in costs.values()} == {(0.5, frozenset({"EUR"}))}
-    assert task_costs(arm, None) == {}
+    assert {(cost.amount, cost.failed, cost.unpriced) for cost in task_costs(arm, None).values()} == {(None, 0, 1)}
 
 
 def test_verdict_and_analyze_show_the_same_difference(store, tmp_path) -> None:
     manager, add = store
     add("run_a1", "model-a")
-    add("run_b1", "model-b", longer=4, unknown={"support_002"})
+    add("run_b1", "model-b", longer=4)
     report = verdict(manager, ["run_b1", "run_a1"])
     [row] = report["cost_differences"]
-    assert (row["a"], row["b"], row["tasks"], row["tasks_left_out"]) == ("run_a1", "run_b1", 59, 1)
-    assert row["interval"][0] > 0
+    assert (row["a"], row["b"], row["tasks"], row["tasks_left_out"]) == ("run_a1", "run_b1", 100, 0)
+    assert row["interval"][0] > 0 and row["answers_missing"] == []
     analysis = analyze(manager, ["run_a1", "run_b1"], tmp_path)
     assert analysis["cost_differences"] == [row]
     for fmt in ("markdown", "html"):
         page = render_verdict(report, fmt)
         assert f"model-b costs {money(row['difference'], 'USD')} more per task than model-a." in page
-        assert HEADING in page and COVERS in page and "This counts 59 of 60 tasks." in page
+        assert HEADING in page and COVERS in page and "missing" not in page
         other = analyze(manager, ["run_a1", "run_b1"], tmp_path, fmt=fmt)
         assert HEADING in other and COVERS in other and money(row["difference"], "USD") in other
+
+
+@pytest.mark.parametrize("repetitions", [1, 3])
+def test_no_range_when_long_answers_of_one_model_never_came(store, tmp_path, monkeypatch, repetitions) -> None:
+    """Two models that cost the same. The one whose long answers time out must not look cheaper for sure."""
+    monkeypatch.setattr("time.sleep", lambda _: None)  # no wait before a second try
+    manager, add = store
+    a, b = ("run_a1", "run_b1") if repetitions == 1 else ("grp_a1", "grp_b1")
+    options = {"store_options": {"repetitions": repetitions}}
+    runs = [add(a, "model-a", limit=200, **options), add(b, "model-b", **options)]
+    [arm] = ex.load(manager, runs[:1])
+    failed = sum(item.model_response is None for ev in arm.evaluations for item in ev.individual_results)
+    assert failed >= 5
+    report = verdict(manager, runs)
+    [row] = report["cost_differences"]
+    assert (row["interval"], row["unavailable_reason"]) == (None, MISSING)
+    assert row["answers_missing"] == [{"arm_id": a, "failed": failed, "cost_unknown": 0}]
+    assert row["tasks"] + row["tasks_left_out"] == 100
+    assert analyze(manager, runs, tmp_path)["cost_differences"] == [row]
+    missing = f"{failed} answers of model-a are missing. If those were long ones, model-a costs more than this shows."
+    page = render_verdict(report, "markdown")
+    assert f"No range is given, because {missing}" in page and FAILED in page
+    assert f"- {missing}" in page  # beside the plain cost, which leaves them out too
+    assert "95% range is" not in page and "of model-b are" not in page
+    assert f"{failed} answers of {a} are missing" in analyze(manager, runs, tmp_path, fmt="markdown")
+    if repetitions == 3:  # every task still has an answer, or nearly every one does
+        assert row["tasks"] > 100 - failed
+
+
+def test_the_range_comes_back_once_the_missing_answers_are_there(store, monkeypatch) -> None:
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    manager, add = store
+    runs = [add("run_a1", "model-a", fails={"support_003"}), add("run_b1", "model-b")]
+    assert verdict(manager, runs)["cost_differences"][0]["unavailable_reason"] == MISSING
+    manager.resume_run("run_a1", Lengths("model-a", ex.replies(100, {1, 5})))
+    [row] = verdict(manager, runs)["cost_differences"]
+    assert (row["tasks"], row["answers_missing"]) == (100, []) and row["interval"]
+
+
+def test_an_answer_without_a_mark_still_has_a_cost(store, tmp_path) -> None:
+    manager, _ = store
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 100)
+    unmarked = {f"support_{i:03d}": ex.UNMARKABLE for i in range(20)}
+    for run, model, replies in (("run_a1", "model-a", {**ex.replies(100, {30}), **unmarked}), ("run_b1", "model-b", ex.replies(100, {31}))):
+        ex.store_run(manager, tasks, run, Lengths(model, replies))
+    report = verdict(manager, ["run_a1", "run_b1"])
+    [row] = report["cost_differences"]
+    assert (report["tasks_compared"], row["tasks"], row["tasks_left_out"]) == (80, 100, 0)
+    assert row["interval"] is not None
+    assert "counts the 80 compared tasks only" in render_verdict(report, "markdown")
+
+
+def test_the_words_for_missing_answers() -> None:
+    a, b = known([1.0, 2.0, 4.0]), known([2.0, 5.0, 3.0])
+    a["t000"] = TaskCost(1.0, frozenset({"USD"}), False, failed=2, unpriced=1)
+    assert "2 answers of model-a are missing and 1 is without a known cost. If those were" in said(compare(a, b))
+    b["t001"] = TaskCost(None, frozenset(), False, unpriced=1)
+    row = compare(a, b)
+    assert "and 1 answer of model-b is without a known cost. If those were long ones, these models cost more" in said(row)
+    assert FAILED in said(row)
+    assert FAILED not in said(compare(known([1.0, 2.0, 4.0]), b))
 
 
 def test_the_result_never_depends_on_the_cost_difference(store, monkeypatch) -> None:
     manager, add = store
     runs = [add("run_a1", "model-a"), add("run_b1", "model-b", longer=4)]
     report = verdict(manager, runs)
-    monkeypatch.setattr("openbench.report_verdict._cost_differences", lambda *_: [])
+    monkeypatch.setattr("openbench.report_verdict.cost_differences", lambda *_, **__: [])
     without = verdict(manager, runs)
     assert HEADING not in render_verdict(without, "markdown")
     for key in ("outcome", "recommended", "recommended_because", "sentences", "warnings", "spend", "models"):
@@ -373,7 +444,7 @@ def test_pick_and_suite_reports_show_it(monkeypatch, tmp_path, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "tasks.jsonl").write_text("".join(
         json.dumps({"id": f"q{i:02d}", "category": "c", "prompt": "Say it.", "expected_answer": "blue " * (1 + i * i % 37)}) + "\n"
-        for i in range(60)
+        for i in range(100)
     ), encoding="utf-8")
     prices = {
         name: {"prompt_cost_per_1k_tokens": 0.1, "completion_cost_per_1k_tokens": price}

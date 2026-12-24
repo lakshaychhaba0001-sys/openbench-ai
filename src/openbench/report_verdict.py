@@ -23,7 +23,13 @@ from itertools import combinations, zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from openbench.cost_difference import cost_block, cost_difference, money
+from openbench.cost_difference import (
+    cost_block,
+    cost_differences,
+    missing_answers,
+    missing_sentence,
+    money,
+)
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.jsonread import read_json
@@ -46,7 +52,7 @@ from openbench.people_verdict import (
 )
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reuse import AnswerDays, answer_days
-from openbench.spend import NOT_MEASURED, arm_spend, stored_rates, task_costs
+from openbench.spend import NOT_MEASURED, arm_spend, stored_rates
 from openbench.stats import BINARY_EXACT_MAX_N
 from openbench.verdict import (
     BETTER,
@@ -215,7 +221,11 @@ def verdict_report(
             for a in order
         ],
         "spend": [spend[a] for a in order],
-        "cost_differences": _cost_differences(arms, manager, tasks, prices, resamples, analysis_seed),
+        # People's marks can be for some of the tasks only. The costs are known for all of them.
+        "cost_differences": cost_differences(
+            runs if by_hand else arms, manager, combinations(sorted(by_id), 2), prices=prices,
+            resamples=resamples, analysis_seed=analysis_seed,
+        ),
         "differences": _differences([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None),
         "task_by_task": (
             _task_by_task([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None)
@@ -225,20 +235,6 @@ def verdict_report(
         "review": checked,
         "provenance": provenance_block(parameters=parameters, inputs=_inputs(arms), analysis_seed=analysis_seed),
     }
-
-
-def _cost_differences(
-    arms: Sequence[ComparisonArm], manager: ExperimentManager | None, tasks: Collection[str],
-    prices: Mapping[str, PricingConfig], resamples: int, analysis_seed: int,
-) -> list[dict[str, Any]]:
-    """For every pair of models, how much more ``b`` costs per task than ``a``, on the compared tasks."""
-    costs = {a.arm_id: task_costs(a, manager, pricing=prices.get(a.arm_id)) for a in arms} if tasks else {}
-    return [
-        cost_difference(
-            costs[a], costs[b], arm_a=a, arm_b=b, task_ids=tasks, resamples=resamples, analysis_seed=analysis_seed,
-        )
-        for a, b in combinations(sorted(costs), 2)
-    ]
 
 
 def _splits_lean_to(
@@ -812,6 +808,7 @@ def _left_out_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Blo
 def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     """What someone would get wrong when reading the cost and time columns alone."""
     notes = []
+    missing = {row["arm_id"]: row for row in missing_answers(p.get("cost_differences", []))}
     if any(r["repetitions"] > 1 for r in p["runs"]):
         notes.append("Tasks were run more than once. Cost and time count every repetition as one answer.")
     for s in p["spend"]:
@@ -823,6 +820,8 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
             notes.append(f"Cost of {name}: {_NO_COST.get(s['cost_note'], s['cost_note'])}.")
         elif "estimated" in s["token_source"]:
             notes.append(f"Cost of {name}: rough, because its token counts were estimated, not reported.")
+        if s["cost_per_task"] is not None and s["arm_id"] in missing:
+            notes.append(missing_sentence([missing[s["arm_id"]]], names))
         if s["cached_answers"] and not s["timed_answers"]:
             notes.append(f"Time of {name}: not known, because every answer came from the cache.")
         if s["arm_id"] in p.get("user_notes", {}):
@@ -854,9 +853,13 @@ def _cost_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     """The difference in cost per task. One task has none: its costs already stand side by side."""
     if p["tasks_compared"] < 2:
         return []
-    lines, table = cost_block(p.get("cost_differences", []), names)
+    rows = p.get("cost_differences", [])
+    lines, table = cost_block(rows, names)
     if not lines:
         return []
+    if any(row["tasks"] != p["tasks_compared"] for row in rows if row["difference"] is not None):
+        lines.append("This counts every task with a known cost for both models. The table of the models counts the "
+                     f"{p['tasks_compared']:,} compared tasks only.")
     out: list[Block] = [("subheading", "Difference in cost per task")]
     return [*out, *([("table", *table, {2, 3, 4})] if table else []), ("list", lines)]
 

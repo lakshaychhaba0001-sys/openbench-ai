@@ -16,6 +16,7 @@ Assumptions:
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -108,6 +109,10 @@ class TaskCost:
     currencies: frozenset[str]
     #: Whether the token counts of some answer were estimated, not reported by the provider.
     estimated: bool
+    #: Answers that never came, because their request failed. They are in no cost.
+    failed: int = 0
+    #: Answers without a price or token counts.
+    unpriced: int = 0
 
 
 def task_costs(
@@ -116,16 +121,27 @@ def task_costs(
     """Return the cost of each task that this arm was asked, by task ID.
 
     ``pricing`` is as for :func:`arm_spend`. A failed request has no answer and no cost, so a task
-    has the average of its other repetitions. Only the answers are in it, never a judge's calls.
+    has the average of its other repetitions. It is counted, because long answers fail more often
+    than short ones, and then what is left looks too cheap. Only the answers are in a cost, never a
+    judge's calls.
     """
+    failed: Counter[str] = Counter()
     amounts: dict[str, list[float | None]] = {}
     currencies: dict[str, set[str]] = {}
     estimated: set[str] = set()
-    for _, _, rows, rates in _stored_answers(arm, manager, pricing):
+    for evaluation, _, rows, rates in _stored_answers(arm, manager, pricing):
+        asked = {item.id: item.status for item in evaluation.individual_results}
+        for task in asked:
+            amounts.setdefault(task, [])
+        told = set()
         for row in rows:
             task = str(row.get("record_id"))
-            found = amounts.setdefault(task, [])
+            if task not in asked:
+                continue
+            told.add(task)
+            found = amounts[task]
             if row.get("status") not in {"completed", "cached"}:
+                failed[task] += 1
                 continue
             row_in, row_out = _amount(row.get("prompt_tokens")), _amount(row.get("completion_tokens"))
             if rates is None or row_in is None or row_out is None:
@@ -135,6 +151,11 @@ def task_costs(
             currencies.setdefault(task, set()).add(rates[2])
             if row.get("token_source") == "locally_estimated":
                 estimated.add(task)
+        for task in asked.keys() - told:  # imported answers, or a stored run without this file
+            if asked[task] == "evaluated":
+                amounts[task].append(None)
+            else:
+                failed[task] += 1
     out = {}
     for task, found in amounts.items():
         known = [amount for amount in found if amount is not None]
@@ -142,6 +163,8 @@ def task_costs(
             math.fsum(known) / len(known) if known and len(known) == len(found) else None,
             frozenset(currencies.get(task, ())),
             task in estimated,
+            failed[task],
+            len(found) - len(known),
         )
     return out
 

@@ -3710,8 +3710,7 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         payload["arm"] = arm.summary()
         payload["provider_calls"] = 0
     else:
-        from openbench.cost_difference import EXPLORATORY, GROUPED, cost_difference
-        from openbench.spend import task_costs
+        from openbench.cost_difference import EXPLORATORY, GROUPED, cost_differences
 
         policy = ComparisonPolicy(
             missing_policy=args.missing_policy,
@@ -3739,18 +3738,12 @@ def _handle_analyze(args: argparse.Namespace) -> int:
             for summary in payload["arms"]:
                 records = (manager.load_performance(run_id) for run_id in summary["run_ids"])
                 summary.update(summarize_arm_performance(records))
-            costs = {arm.arm_id: task_costs(arm, manager) for arm in arms}
-            asked = {arm.arm_id: {i.id for ev in arm.evaluations for i in ev.individual_results} for arm in arms}
-            pairs = [(pair["baseline"], pair["challenger"]) for pair in payload["pairs"]]
-            payload["cost_differences"] = [
-                cost_difference(
-                    costs[a], costs[b], arm_a=a, arm_b=b,
-                    task_ids=(asked[a] & asked[b]) if selected is None else asked[a] & asked[b] & set(selected),
-                    confidence_level=args.confidence_level, resamples=args.resamples, analysis_seed=args.seed,
-                    no_range_because=EXPLORATORY if args.exploratory else GROUPED if args.cluster_by else None,
-                )
-                for a, b in pairs
-            ]
+            payload["cost_differences"] = cost_differences(
+                arms, manager, [(pair["baseline"], pair["challenger"]) for pair in payload["pairs"]],
+                selected=selected, confidence_level=args.confidence_level, resamples=args.resamples,
+                analysis_seed=args.seed,
+                no_range_because=EXPLORATORY if args.exploratory else GROUPED if args.cluster_by else None,
+            )
         payload["variability"] = {
             arm.arm_id: decompose_variability(
                 arm.evaluations,

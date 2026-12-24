@@ -307,11 +307,14 @@ The range shows how much the difference could move with other tasks of the same 
 - **It says nothing about quality.** It never decides which model did better, and there is no "quality per dollar". Two models can also be called tied, with the cheaper one recommended, while the range still goes both ways: that advice is about the tasks you tested.
 - **Only the answers are in it.** A judge's cost isn't, because it is stored for a whole run and not for a task. The verdict page gives it on a line of its own.
 - **Both costs must be known.** A task counts only if every answer to it has a price and token counts, for both models. The report says how many tasks were left out. An unknown cost is never counted as 0.
+- **No range while an answer is missing.** Long answers fail more often than short ones, for example because they time out. The model that lost them then looks too cheap, and more tasks only make that look surer. So the report gives the difference without a range, and says how many answers of which model are missing. Get them with [`openbench runs resume`](reliability.md#3-interrupted-run-recovery-openbench-runs-resume), then make the report again. The cost per task in the table of the models leaves them out too, and the page says so there. An answer without a price or token counts counts as missing here.
+- **Failed requests** aren't in any cost, though a provider may charge for them.
+- **An answer without a mark** has a cost, so it counts here. That is why the difference can cover more tasks than the verdict.
 - **Different currencies are never compared.**
 - **Repetitions:** a task has the average cost of its answers. The range comes from the number of tasks, so asking the same tasks more often doesn't replace more tasks.
 - **Estimated token counts** are named in the report, because the range doesn't cover that error.
-- **No range below 50 tasks.** Most answers are short and a few are long, and with few tasks the long ones may be missing. The report then gives the difference alone.
-- **Rare, very long answers** stay a risk with more tasks too. If 1 answer in 50 is 30 times as long, a range from 50 tasks misses the real difference 2 times in 10. See [how often the range is right](statistical_methodology.md#26-the-difference-in-cost-per-task-openbenchcost_difference-v060).
+- **No range below 80 tasks.** Most answers are short and a few are long, and with few tasks the long ones may be missing. The report then gives the difference alone.
+- **Rare, very long answers** stay a risk with more tasks too. If 1 answer in 50 is 30 times as long, a range from 80 tasks misses the real difference about 2 times in 10. The report says so under every range. See [how often the range is right](statistical_methodology.md#26-the-difference-in-cost-per-task-openbenchcost_difference-v060).
 
 The same files and the same `--seed` give the same range. With `--exploratory` or `--cluster-by`, `analyze` shows the difference without a range. Its CSV format doesn't have the costs.
 
@@ -322,10 +325,11 @@ In JSON, `cost_differences` has one entry for each pair of models:
 | `a`, `b` | The two runs or repeat groups. In `analyze`, `a` is the baseline |
 | `difference` | Average cost per task of `b` minus that of `a`, or `null` if it isn't known |
 | `interval`, `confidence_level` | The range of `difference`, or `null`, and its level |
-| `unavailable_reason` | Why `difference` or `interval` is `null`: `cost_unknown`, `different_currencies`, `few_tasks`, `same_on_every_task`, `costs_differ_on_too_few_tasks`, `exploratory_report` or `tasks_in_groups` |
+| `unavailable_reason` | Why `difference` or `interval` is `null`: `cost_unknown`, `different_currencies`, `answers_missing`, `few_tasks`, `same_on_every_task`, `costs_differ_on_too_few_tasks`, `exploratory_report` or `tasks_in_groups` |
 | `cost_a`, `cost_b`, `currency` | Average cost per task of each model, on the tasks that count |
 | `covers` | `answers`: the judge isn't in it |
 | `tasks`, `tasks_left_out` | Tasks that count, and tasks without a known cost for both |
+| `answers_missing` | For each model with missing answers: `arm_id`, how many requests `failed`, and for how many answers the cost is unknown (`cost_unknown`), over all repetitions |
 | `estimated_tokens_for` | The runs whose token counts were estimated, at least in part |
 | `most_spread_from` | A task that makes up more than half of the spread, if there is one |
 | `method`, `resamples`, `analysis_seed` | How the range was made |

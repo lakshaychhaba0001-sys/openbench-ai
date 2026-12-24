@@ -173,7 +173,28 @@
       "judge_currency": "USD"
     }
   ],
-  "cost_differences": [],
+  "cost_differences": [
+    {
+      "a": "run_a1",
+      "b": "run_b1",
+      "difference": null,
+      "interval": null,
+      "confidence_level": 0.95,
+      "unavailable_reason": "cost_unknown",
+      "currency": null,
+      "cost_a": null,
+      "cost_b": null,
+      "covers": "answers",
+      "tasks": 0,
+      "tasks_left_out": 0,
+      "answers_missing": [],
+      "estimated_tokens_for": [],
+      "most_spread_from": null,
+      "method": null,
+      "resamples": null,
+      "analysis_seed": 0
+    }
+  ],
   "differences": {
     "tasks": 0,
     "kinds": [],

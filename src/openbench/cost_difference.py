@@ -6,6 +6,8 @@ the difference could move with other tasks of the same kind.
 
 * **Only the answers are in it.** A judge's calls are stored for a run as a whole, not for a task.
 * A task counts only if its cost is known for both models. The others are counted, never priced at 0.
+* While an answer of either model is missing, there is no range. Long answers fail more often, so
+  the model that lost them looks too cheap, and more tasks only make the range narrower around that.
 * With repetitions, a task has the average cost of its answers, and tasks are drawn, not answers.
 * It says nothing about quality, and nothing here decides which model did better.
 
@@ -15,21 +17,27 @@ How the range is made, and how often it is right, is in ``docs/statistical_metho
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping, Sequence
-from typing import Any
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 from openbench.performance import compute_percentile, format_cost_amount
-from openbench.spend import TaskCost
+from openbench.spend import TaskCost, task_costs
 from openbench.stats.rng import derive_stream
 
+if TYPE_CHECKING:
+    from openbench.experiments import ExperimentManager
+    from openbench.paired import ComparisonArm
+    from openbench.performance import PricingConfig
+
 #: Below this many tasks there is no range. With skewed costs it would hold the true difference
-#: clearly less often than it says, because a few long answers can be missing from the test.
-MIN_TASKS = 50
+#: clearly less often than it says, because the test may hold none of the few very long answers.
+MIN_TASKS = 80
 METHOD = "paired_bootstrap_t_wider_of_two_sided_and_symmetric"
 
 FEW_TASKS = "few_tasks"
 SAME_ON_EVERY_TASK = "same_on_every_task"
 TOO_FEW_DIFFER = "costs_differ_on_too_few_tasks"
+MISSING = "answers_missing"
 EXPLORATORY = "exploratory_report"
 GROUPED = "tasks_in_groups"
 UNKNOWN = "cost_unknown"
@@ -38,10 +46,37 @@ CURRENCIES = "different_currencies"
 #: What the costs are made of, said once wherever differences are shown.
 COVERS = "This is the cost of the answers alone, without any judge."
 
+#: Said once wherever answers are missing.
+FAILED = "A failed request isn't in any cost here, though a provider may charge for it."
+
 #: With very many tasks, fewer draws are needed and each takes longer.
 _MOST_DRAWS = 10_000_000
 _FEWEST_RESAMPLES = 1_000
 _DECIMALS = 12
+
+
+def cost_differences(
+    arms: Sequence[ComparisonArm],
+    manager: ExperimentManager | None,
+    pairs: Iterable[tuple[str, str]],
+    *,
+    selected: Collection[str] | None = None,
+    prices: Mapping[str, PricingConfig] | None = None,
+    **options: Any,
+) -> list[dict[str, Any]]:
+    """:func:`cost_difference` for ``pairs`` of arm IDs, on every task that both models were asked.
+
+    That includes tasks without a mark, because their answers have a cost too. ``selected`` limits
+    the tasks. ``prices``, by arm ID, take the place of the stored ones.
+    """
+    costs = {arm.arm_id: task_costs(arm, manager, pricing=(prices or {}).get(arm.arm_id)) for arm in arms}
+    out = []
+    for a, b in pairs:
+        tasks = costs[a].keys() & costs[b].keys()
+        if selected is not None:
+            tasks &= set(selected)
+        out.append(cost_difference(costs[a], costs[b], arm_a=a, arm_b=b, task_ids=tasks, **options))
+    return out
 
 
 def cost_difference(
@@ -64,7 +99,7 @@ def cost_difference(
     ``unavailable_reason`` says why ``difference`` or ``interval`` is ``None``. Swapping the two
     models gives the same numbers with the opposite sign.
     """
-    none = TaskCost(None, frozenset(), False)
+    none = TaskCost(None, frozenset(), False, failed=1)
     pairs = [(task, a.get(task, none), b.get(task, none)) for task in sorted(set(task_ids))]
     known = [(task, x, y) for task, x, y in pairs if x.amount is not None and y.amount is not None]
     currencies = sorted({name for _, x, y in known for name in x.currencies | y.currencies})
@@ -72,8 +107,14 @@ def cost_difference(
         "a": arm_a, "b": arm_b, "difference": None, "interval": None, "confidence_level": confidence_level,
         "unavailable_reason": None, "currency": None, "cost_a": None, "cost_b": None,
         "covers": "answers", "tasks": len(known), "tasks_left_out": len(pairs) - len(known),
+        "answers_missing": [
+            {"arm_id": arm, "failed": sum(c.failed for c in costs), "cost_unknown": sum(c.unpriced for c in costs)}
+            for arm, costs in ((arm_a, [x for _, x, _ in pairs]), (arm_b, [y for _, _, y in pairs]))
+            if any(c.failed or c.unpriced for c in costs)
+        ],
         "estimated_tokens_for": [
-            arm for arm, side in ((arm_a, 1), (arm_b, 2)) if any(pair[side].estimated for pair in known)
+            arm for arm, costs in ((arm_a, [x for _, x, _ in known]), (arm_b, [y for _, _, y in known]))
+            if any(c.estimated for c in costs)
         ],
         "most_spread_from": None, "method": None, "resamples": None, "analysis_seed": analysis_seed,
     }
@@ -90,6 +131,8 @@ def cost_difference(
         difference=_rounded(mean), currency=currencies[0],
         cost_a=_rounded(math.fsum(costs_a) / len(known)), cost_b=_rounded(math.fsum(costs_b) / len(known)),
     )
+    if row["answers_missing"]:
+        return {**row, "unavailable_reason": MISSING}
     largest = max(*costs_a, *costs_b)
     if len(known) > 1 and max(differences) - min(differences) <= 1e-9 * largest:
         return {**row, "unavailable_reason": SAME_ON_EVERY_TASK}
@@ -99,7 +142,7 @@ def cost_difference(
     spread = [value - mean for value in differences]
     count = min(resamples, max(_FEWEST_RESAMPLES, _MOST_DRAWS // len(known)))
     # Both directions use the same draws, so that the order of the models changes only the sign.
-    ends = _range(mean, spread, (*sorted((arm_a, arm_b)), analysis_seed), confidence_level, count)
+    ends = _range(mean, spread, (min(arm_a, arm_b), max(arm_a, arm_b), analysis_seed), confidence_level, count)
     row.update(method=METHOD, resamples=count)
     if ends is None:
         return {**row, "unavailable_reason": TOO_FEW_DIFFER}
@@ -149,6 +192,7 @@ def _range(
 # -- words -------------------------------------------------------------------------------------
 
 _NO_RANGE = {
+    MISSING: ("", "none: answers missing"),
     FEW_TASKS: (f"below {MIN_TASKS} tasks, because a few long answers more or fewer could change it a lot",
                 f"none below {MIN_TASKS} tasks"),
     TOO_FEW_DIFFER: ("because nearly all of the difference comes from very few tasks", "none: rests on very few tasks"),
@@ -176,6 +220,27 @@ def _span(low: float, high: float, currency: str | None) -> str:
     return f"{_more_or_less(low, currency)} to {_more_or_less(high, currency)}"
 
 
+def _answers(row: Mapping[str, Any], name: str) -> str:
+    """``10 answers of model-a are missing``, or why their cost isn't known."""
+    parts: list[str] = []
+    for key, what in (("failed", "missing"), ("cost_unknown", "without a known cost")):
+        if number := row[key]:
+            whose = f"answer{'' if number == 1 else 's'} of {name} " if not parts else ""
+            parts.append(f"{number:,} {whose}{'is' if number == 1 else 'are'} {what}")
+    return " and ".join(parts)
+
+
+def missing_sentence(rows: Sequence[Mapping[str, Any]], names: Mapping[str, str]) -> str:
+    """Whose answers are missing, and what that does to the cost. ``rows`` are of ``answers_missing``."""
+    if len(rows) == 1:
+        few = rows[0]["failed"] + rows[0]["cost_unknown"] == 1
+        then = f"{names[rows[0]['arm_id']]} costs more than this shows"
+    else:
+        few, then = False, "these models cost more than this shows"
+    said = ", and ".join(_answers(row, names[row["arm_id"]]) for row in rows)
+    return f"{said}. If {'that was a long one' if few else 'those were long ones'}, {then}."
+
+
 def cost_sentences(row: Mapping[str, Any], names: Mapping[str, str]) -> list[str]:
     """Say one difference in words, with what someone needs to read it right. Empty if it isn't known."""
     a, b, reason = names[row["a"]], names[row["b"]], row["unavailable_reason"]
@@ -183,7 +248,10 @@ def cost_sentences(row: Mapping[str, Any], names: Mapping[str, str]) -> list[str
         return []
     if reason == CURRENCIES:
         return [f"The costs of {a} and {b} are in different currencies, so they can't be compared."]
-    tasks = "this task" if row["tasks"] == 1 else f"these {row['tasks']:,} tasks"
+    asked = row["tasks"] + row["tasks_left_out"]
+    tasks = "this task" if asked == 1 else f"these {row['tasks']:,} tasks"
+    if row["tasks_left_out"]:
+        tasks = f"{row['tasks']:,} of {asked:,} tasks"
     dearer, other, sign = (b, a, 1) if row["difference"] >= 0 else (a, b, -1)
     more = f"{dearer} costs {money(abs(row['difference']), row['currency'])} more per task than {other}"
     if not row["difference"]:
@@ -201,17 +269,23 @@ def cost_sentences(row: Mapping[str, Any], names: Mapping[str, str]) -> list[str
             ]
         if row["most_spread_from"] is not None:
             out.append(f"More than half of the spread comes from one task: {row['most_spread_from']}.")
+        out.append(_unseen(f"these {row['tasks']:,} tasks", row["confidence_level"]))
+    elif reason == MISSING:
+        out = [f"{more} on {tasks}. No range is given, because {missing_sentence(row['answers_missing'], names)}"]
+        if any(arm["failed"] for arm in row["answers_missing"]):
+            out.append(FAILED)
     elif reason == SAME_ON_EVERY_TASK:
         out = [f"{more}, on every task."]
     else:
         out = [f"{more} on {tasks}. No range is given {_NO_RANGE[reason][0]}."]
-    if row["tasks_left_out"]:
-        left = row["tasks_left_out"]
-        out.append(
-            f"This counts {row['tasks']:,} of {row['tasks'] + left:,} tasks. The cost of the other "
-            f"{'one' if left == 1 else f'{left:,}'} isn't known for both models."
-        )
     return out
+
+
+def _unseen(tasks: str, confidence_level: float) -> str:
+    return (
+        f"The range can't know about very long answers that didn't come up in {tasks}. If there are such "
+        f"answers, it is right less often than {100 * confidence_level:g}% of the time."
+    )
 
 
 def cost_block(
@@ -233,10 +307,15 @@ def cost_block(
         lines = []
         if any(row["interval"] for row in rows):
             lines.append("Each range is for its pair alone. With many pairs, one of them can miss by chance.")
+            lines.append(_unseen("these tasks", rows[0]["confidence_level"]))
         lines += [
             f"{names[row['b']]} and {names[row['a']]}: more than half of the spread comes from one task: "
             f"{row['most_spread_from']}." for row in rows if row["most_spread_from"] is not None
         ]
+        missing = missing_answers([row for row in rows if row["unavailable_reason"] == MISSING])
+        lines += [f"{missing_sentence([row], names)} So its pairs have no range." for row in missing]
+        if any(row["failed"] for row in missing):
+            lines.append(FAILED)
         if any(row["tasks_left_out"] for row in rows):
             lines.append("A task is left out of a pair if its cost isn't known for both models.")
     rough = [names[arm] for arm in dict.fromkeys(arm for row in rows for arm in row["estimated_tokens_for"])]
@@ -246,6 +325,16 @@ def cost_block(
             "another one, and a range doesn't cover that."
         )
     return [*lines, COVERS], table
+
+
+def missing_answers(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """``answers_missing`` for each model once. Pairs can share more or fewer tasks: the most count."""
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        for arm in row["answers_missing"]:
+            old = out.get(arm["arm_id"], arm)
+            out[arm["arm_id"]] = {**arm, **{key: max(arm[key], old[key]) for key in ("failed", "cost_unknown")}}
+    return list(out.values())
 
 
 def _cells(row: Mapping[str, Any]) -> list[str]:

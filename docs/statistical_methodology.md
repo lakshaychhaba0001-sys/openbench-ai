@@ -1025,15 +1025,21 @@ have to be planned from the start: a test that was already looked at can't be tu
 
 - **Input.** For each task, the cost of model `b` minus the cost of model `a`. With repetitions, the
   cost of a task is the average over its answers. Tasks without a known cost for both models are left out.
-- **Assumption.** The tasks are independent draws from a larger set of similar tasks. If the cost is
-  unknown more often for long answers, leaving those tasks out shifts the difference.
+- **Assumption.** The tasks are independent draws from a larger set of similar tasks, and no answer is
+  missing.
+- **Missing answers.** If any answer of either model failed or has no known cost, in any repetition,
+  there is no range. What is missing is seldom missing by chance: long answers time out more often.
+  With two models that cost the same, if every answer of one model above its 95% point fails, a
+  range calls that model cheaper 15% of the time with 100 tasks and 57% with 300 (1,200 invented
+  tests each). About 2% would be right.
 - **Range.** *Approximate.* Whole tasks are drawn with replacement, 10,000 times by default. Above
-  1,000 tasks there are fewer draws, but never fewer than 1,000 unless you ask for fewer. Each draw gives `t = (its mean - the mean) / its standard error`. The range is the wider end, on
-  each side, of two bootstrap-t intervals from the same draws: one with the 2.5% and 97.5% points of
-  `t`, and one with the 95% point of its absolute value. A few long answers skew the costs, and a
-  plain percentile interval is then too narrow: with a few very long answers and 50 tasks it holds
-  the true difference 84% of the time.
-- **No range** below 50 tasks, if the difference is the same on every task, or if so few tasks differ
+  1,000 tasks there are fewer draws, but never fewer than 1,000 unless you ask for fewer. Each draw
+  gives `t = (its mean - the mean) / its standard error`. The range is the wider end, on each
+  side, of two bootstrap-t intervals from the same draws: one with the 2.5% and 97.5% points of `t`,
+  and one with the 95% point of its absolute value. A few long answers skew the costs, and a
+  plain percentile interval is then too narrow: with a few very long answers and 100 tasks it holds
+  the true difference 87% of the time.
+- **No range** below 80 tasks, if the difference is the same on every task, or if so few tasks differ
   that a draw often misses all of them.
 - **Seed.** The draws come from the stream `bootstrap`, `cost_per_task` and the two run IDs in
   alphabetical order. So swapping the models only changes the sign.
@@ -1042,18 +1048,20 @@ have to be planned from the start: a test that was already looked at can't be tu
 - **How often a 95% range holds the true difference.** 2,000 invented tests for each number, with
   1,000 draws. In all rows but the third, model `b` costs three times as much per token.
 
-| Length of the answers | 50 tasks | 100 tasks | 200 tasks |
+| Length of the answers | 80 tasks | 100 tasks | 200 tasks |
 | --- | --- | --- | --- |
-| Short answers | 95% | 96% | 96% |
+| Short answers | 96% | 96% | 96% |
 | Short and long answers | 95% | 95% | 95% |
-| Short and long answers, same cost | 98% | 97% | 96% |
-| A few very long answers | 88% | 91% | 92% |
-| 1 answer in 20 is 20 times longer | 87% | 90% | 94% |
-| 1 answer in 50 is 30 times longer | 79% | 84% | 88% |
+| Short and long answers, same cost | 97% | 97% | 96% |
+| A few very long answers | 91% | 91% | 92% |
+| 1 answer in 20 is 20 times longer | 89% | 90% | 94% |
+| 1 answer in 50 is 30 times longer | 83% | 84% | 88% |
 
-- **Why 50.** From there on the range is right about 9 times in 10 or more, as long as no rare answer
-  is very much longer than the others. The last two rows show what such answers do. A range can't
-  know about a long answer that the test never saw, and that takes several hundred tasks.
+- **Why 80.** From there on the range is right 9 times in 10 or more, as long as no rare answer is
+  very much longer than the others. With 50 tasks and a few very long answers it was right 88 to 90%
+  of the time. The last two rows show what rare, very long answers do. A range can't know about a
+  long answer that the test never saw, and that takes several hundred tasks. The report says so
+  under every range.
 - **After planned early looks** (section 24) the range is computed as if the number of tasks had been
   fixed. It can then be slightly off if cost and quality go together.
 - **Check.** `tests/reference/test_cost_difference_calibration.py` repeats the table with
