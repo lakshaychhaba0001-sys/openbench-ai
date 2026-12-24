@@ -207,7 +207,10 @@ def _talk(command, talk, cwd, *, edits=False):
 
     With ``edits``, the first answer also waits until the command edits the line itself.
     """
-    pty = pytest.importorskip("pty", reason="needs a pseudo-terminal", exc_type=ImportError)
+    try:
+        import pty
+    except ImportError:  # Windows
+        pytest.skip("needs a pseudo-terminal")
     parent, child = pty.openpty()
     process = subprocess.Popen(
         [sys.executable, "-m", "openbench.cli", *command], stdin=child, stdout=child, stderr=child, cwd=cwd,
@@ -246,7 +249,7 @@ def one_task(tmp_path):
 
 
 def test_paste_still_reads_a_long_line_and_edits_it(one_task):
-    pytest.importorskip("readline", exc_type=ImportError)
+    pytest.importorskip("readline")
     long = "x" * 6000
     shown = _talk(
         ["paste", "--tasks", "d.jsonl", "--model-name", "M", "--answers", "a.json", "--metrics", "accuracy", "--note", "n"],
