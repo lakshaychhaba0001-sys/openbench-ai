@@ -173,7 +173,7 @@ def _read_yaml(text: str, target: Path) -> Any:
         import yaml  # type: ignore[import-untyped]
     except ImportError:
         raise SuiteError(
-            f"reading {target} needs the optional YAML support: pip install 'openbench-ai[config]'. "
+            f'reading {target} needs the optional YAML support: pip install "openbench-ai[config]". '
             "A test file in JSON needs nothing extra."
         ) from None
     try:

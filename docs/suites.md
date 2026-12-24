@@ -70,7 +70,7 @@ Each model has an `id` (your short name for it), a `provider` and a `model`. It 
   Otherwise the models would not take the same test.
 
 The file is JSON. A `.yaml` file with the same fields works with
-`pip install 'openbench-ai[config]'`.
+`pip install "openbench-ai[config]"`.
 
 ## Run it
 
