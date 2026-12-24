@@ -186,6 +186,53 @@ def test_a_suite_with_repetitions_stops_after_the_first_one(service) -> None:
     assert service.count() == {"alpha": 2 * TASKS, "beta": 3 * TASKS, "judge": 6 * TASKS}
 
 
+def commands_in(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip().startswith("openbench runs resume")]
+
+
+def test_a_suite_prints_the_commands_for_a_few_missing_marks(service, capsys) -> None:
+    write_suite(service, baseline="alpha")
+    service.judge = lambda number: UNREADABLE if number < 8 else GOOD
+    place = ["--experiments-dir", "my runs"]
+    # Still 0: in a build, `suite check` comes next and decides whether these marks matter.
+    assert main(["suite", "run", "suite.json", "--yes", *place]) == 0
+    err = capsys.readouterr().err
+    assert "To ask the judge again, only for the missing marks (16):" in err
+    commands = commands_in(err)
+    assert len(commands) == 2 and all("--missing-marks" in line for line in commands)
+    assert main(["suite", "check", "suite.json", *place]) == 2
+    capsys.readouterr()
+    main(["suite", "report", "suite.json", *place])
+    assert commands_in(capsys.readouterr().out) == commands  # as on the page
+
+    service.count()
+    service.judge = GOOD
+    assert [main(shlex.split(line)[1:]) for line in commands] == [0, 0]
+    assert service.count() == {"judge": 16}
+    capsys.readouterr()
+    assert main(["suite", "report", "suite.json", *place]) == 0
+    assert not commands_in(capsys.readouterr().out)
+
+
+def test_a_suite_with_every_mark_says_nothing_about_them(service, capsys) -> None:
+    write_suite(service)
+    service.judge = GOOD
+    assert main(["suite", "run", "suite.json", "--yes"]) == 0
+    assert "ask the judge again" not in capsys.readouterr().err
+
+
+def test_a_suite_that_goes_on_still_names_marks_from_before_the_stop(service, capsys) -> None:
+    write_suite(service)
+    replies = iter([*[GOOD] * (TASKS - 1), UNREADABLE])  # one of alpha's, and then none of beta's
+    service.judge = lambda number: next(replies, UNREADABLE)
+    assert main(["suite", "run", "suite.json", "--yes"]) == 1
+    [command] = commands_in(capsys.readouterr().err)  # beta's marks come with the same `suite run`
+    service.judge = GOOD
+    assert main(["suite", "run", "suite.json", "--yes"]) == 0
+    err = capsys.readouterr().err
+    assert "only for the missing mark (1):" in err and commands_in(err) == [command]
+
+
 # --- pick --------------------------------------------------------------------------------------
 
 

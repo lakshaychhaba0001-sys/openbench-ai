@@ -15,7 +15,7 @@ from openbench.commands.verdict import _WHAT_A_GAP_IS, _gap
 if TYPE_CHECKING:
     from openbench.cache import ResponseCache
     from openbench.experiments import ExperimentManager
-    from openbench.pick import ModelRun, PickModel, PickPlan, PickResult
+    from openbench.pick import PickModel, PickPlan, PickResult
 
 NAME = "pick"
 _MADE_BY = "openbench pick"
@@ -351,15 +351,18 @@ def _tell(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-def _missing_marks_command(args: argparse.Namespace, manager: ExperimentManager, run: ModelRun) -> str | None:
-    """The command that asks the judge again for the marks that a stored run lacks, and for answers if some are missing."""
+def missing_marks_command(
+    manager: ExperimentManager, identifier: str, *, marks: bool = True, api_key_env: str | None = None,
+    judge_api_key_env: str | None = None, experiments_dir: str | None = None,
+) -> str | None:
+    """The ``runs resume`` command for a stored run, with the names that the caller knows filled in."""
     from openbench.missing_marks import resume_command
     from openbench.shell import command_line
 
-    command = resume_command(manager, str(run.identifier), marks=run.answered == run.expected)
+    command = resume_command(manager, identifier, marks=marks)
     for option, value, unknown in (
-        ("--api-key-env", args.api_key_env, "NAME"),
-        ("--judge-api-key-env", _judge_key_variable(args), "NAME"), ("--experiments-dir", args.experiments_dir, "FOLDER"),
+        ("--api-key-env", api_key_env, "NAME"),
+        ("--judge-api-key-env", judge_api_key_env, "NAME"), ("--experiments-dir", experiments_dir, "FOLDER"),
     ):
         if command is not None and value is not None:
             command = command.replace(f"{option} {unknown}", command_line([option, str(value)]))
@@ -419,7 +422,10 @@ def _summary(
         (run, command) for run in result.runs
         if run.unmarked and run.identifier is not None and run is not cut
         and (run.is_complete or args.fresh or plan.repetitions > 1 or run.label in secret)
-        and (command := _missing_marks_command(args, manager, run)) is not None
+        and (command := missing_marks_command(
+            manager, run.identifier, marks=run.answered == run.expected, api_key_env=args.api_key_env,
+            judge_api_key_env=_judge_key_variable(args), experiments_dir=args.experiments_dir,
+        )) is not None
     ]
     if lacking:
         failed = any(run.judge_failed for run, _ in lacking)

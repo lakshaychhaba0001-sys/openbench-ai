@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from openbench.shell import command_line
 
 if TYPE_CHECKING:
+    from openbench.experiments import ExperimentManager
+    from openbench.pick import PickResult
     from openbench.suite import SuiteTest
 
 NAME = "suite"
@@ -145,6 +147,38 @@ def _tell(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
+def _missing_marks(
+    args: argparse.Namespace, test: SuiteTest, manager: ExperimentManager, result: PickResult, report: dict[str, Any]
+) -> list[str]:
+    """How many answers of this run have no mark, and the commands that ask the judge only for these.
+
+    The report counts them, because a run that was finished may have some from before the stop. A
+    model that was cut short, or whose judge failed, is left out: ``suite run`` goes on with it itself.
+    """
+    from openbench.commands.pick import missing_marks_command
+    from openbench.missing_marks import what_to_fill_in
+
+    going_on = {run.identifier for run in result.runs if run.cut_short or run.judge_failed}
+    count = 0
+    commands = []
+    for arm_id, missing in ((report.get("missing") or {}).get("by_model") or {}).items():
+        if not missing.get("no_mark") or arm_id in going_on:
+            continue
+        command = missing_marks_command(
+            manager, arm_id, judge_api_key_env=test.suite.judge.get("api_key_env"), experiments_dir=args.experiments_dir
+        )
+        if command is not None:
+            count += missing["no_mark"]
+            commands.append(command)
+    if not commands:
+        return []
+    # The words of `pick`.
+    return [
+        f"To ask the judge again, only for the missing mark{'s' if count > 1 else ''} ({count}):",
+        *(f"  {line}" for line in (*commands, *what_to_fill_in(commands))),
+    ]
+
+
 def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.cache import ResponseCache
     from openbench.commands.pick import _check_can_write
@@ -254,6 +288,8 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     except ConfigurationError as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 1
+    for line in _missing_marks(args, test, manager, result, payload):
+        _tell(line)
     print(result_in_short(payload))
     for warning in payload["warnings"]:
         if warning["code"] == RUN_BEFORE:

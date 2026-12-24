@@ -141,6 +141,10 @@ report says how many were used. To have every answer marked again, name an empty
 | 2 | Something is wrong with the file, the tasks, a key or the limit, you said no, or the last run may still be going. No task was sent |
 | 130 | You stopped it with Ctrl+C |
 
+**When the judge couldn't mark some answers,** `suite run` prints the command that asks the judge only for
+these, and still ends with 0. Whether they matter is for [`suite check`](#fail-when-a-model-got-worse) to
+decide: it gives 2 if they could change the result.
+
 ## Read the report
 
 ```bash
