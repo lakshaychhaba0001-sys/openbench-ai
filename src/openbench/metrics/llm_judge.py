@@ -80,6 +80,35 @@ def error_to_store(outcome: Any) -> dict[str, str]:
     return {"judge_first_error": errors[0]} if errors else {}
 
 
+#: A judge isn't asked any more if none of its first replies, this many, can be used (v0.6.0).
+GIVE_UP_AFTER = 8
+
+
+def judge_problem(outcome: Any, calls: int, usable: int, unusable: str) -> str | None:
+    """Why the judge as a whole failed, as a sentence without its full stop. ``None`` if it didn't.
+
+    ``calls`` were planned and ``usable`` have a reply that can be read. ``unusable`` names the
+    other replies.
+    """
+    logs = outcome.execution_logs
+    if outcome.gave_up:
+        rest = calls - len(logs)
+        text = f"the judge wasn't asked any further, because {outcome.gave_up}"
+        return text + (f". {rest} of {calls} calls weren't made" if rest else "") + first_error(outcome)
+    if usable and key_refused(outcome):
+        return f"the judge stopped accepting the API key, so {calls - usable} of {calls} calls have no reply{first_error(outcome)}"
+    if usable or outcome.was_cancelled or not logs:
+        return None
+    if outcome.stopped_by_limit is not None:
+        return f"the judge failed on all {len(logs)} call(s) that were made before the cost limit{first_error(outcome)}"
+    return f"the judge failed on all {calls} call(s) (failed requests or {unusable}){first_error(outcome)}"
+
+
+def key_refused(outcome: Any) -> bool:
+    """Whether the judge's provider didn't accept the API key."""
+    return any(log.get("key_refused") for log in outcome.execution_logs)
+
+
 class LLMJudgeMetric(BaseMetric):
     """Scores each response 1..N with a judge model and a rubric (normalised to 0..1)."""
 
@@ -319,13 +348,17 @@ class LLMJudgeMetric(BaseMetric):
             pricing=self.pricing,
         )
 
-        def helps(record_id: str, reply: str) -> bool:
-            """Whether a cached reply can be read. An unclear one is asked for again."""
+        def usable(record_id: str, reply: str) -> bool:
+            """Whether a reply can be read. Any other isn't kept, and is asked for again."""
             return parse_score(reply, self.scale_min, self.scale_max) is not None
 
-        cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True, accept=helps if earlier is not None else None)
+        cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True, accept=usable)
+        marked_before = any(score is not None for score in self._scores.values())
         guard = self.spend_guard if self.spend_guard is not None and self.spend_guard.covers(self.pricing) else None
-        outcome = ExecutionEngine(self.judge, config, cache, spend_guard=guard).execute_dataset(dataset)
+        outcome = ExecutionEngine(
+            self.judge, config, cache, spend_guard=guard, is_usable=usable, give_up_after=GIVE_UP_AFTER,
+            known_usable=marked_before,
+        ).execute_dataset(dataset)
 
         raw = {item.id: item for item in outcome.response_set.responses}
         parsed = 0
@@ -340,24 +373,24 @@ class LLMJudgeMetric(BaseMetric):
             usage = item.token_usage if item is not None and item.token_usage else {}
             prompt_tokens_total += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens_total += int(usage.get("completion_tokens", 0) or 0)
-        # A run that was stopped, by its cost limit or with Ctrl+C, keeps its answers. They can be
-        # judged after a resume.
-        if parsed == 0 and outcome.stopped_by_limit is None and not outcome.was_cancelled:
-            message = (
-                f"llm_judge: the judge failed on all {planned} response(s) sent (failed requests or "
-                "replies that were not a single integer within the scale)"
-            )
-            if earlier is None:
-                raise ConfigurationError(f"{message}; no scores to report")
-            print(message + first_error(outcome), file=sys.stderr)
+        # A run that was stopped, by its cost limit or with Ctrl+C, keeps its answers. So does one that
+        # is stored in any case. They can be judged after a resume.
+        problem = judge_problem(outcome, planned, parsed, "replies that were not a single integer within the scale")
+        if problem and not parsed and outcome.stopped_by_limit is None and earlier is None and not self.keeps_answers:
+            raise ConfigurationError(f"llm_judge: {problem}. No scores to report")
+        if problem:
+            print(f"llm_judge: {problem}", file=sys.stderr)
+        if marked_before and not key_refused(outcome):
+            problem = None  # a few answers it can't mark don't make a judge that fails
         self._judge_stats = {
-            # Asked again, only what was really asked is added to the calls before.
-            "judge_calls": planned if earlier is None else len(outcome.execution_logs),
+            # Only what was really asked: a judge that is stopped or given up isn't asked for the rest.
+            "judge_calls": len(outcome.execution_logs),
             "cached_judge_calls": sum(1 for log in outcome.execution_logs if log.get("event") == "cache_hit"),
             "judge_failed_items": planned - parsed,
             "judge_prompt_tokens": prompt_tokens_total,
             "judge_completion_tokens": completion_tokens_total,
             **error_to_store(outcome),
+            **({"judge_problem": problem} if problem else {}),
         }
         if self.pricing is not None:
             self._judge_stats["judge_estimated_cost"] = self.pricing.estimate_cost(

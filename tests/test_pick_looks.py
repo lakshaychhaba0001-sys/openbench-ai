@@ -543,7 +543,9 @@ def test_a_judge_marks_every_answer_once_also_when_its_replies_are_deleted(capsy
 def test_a_judge_that_never_answers_stops_the_test_and_the_answers_are_kept(capsys):
     Fake.fails = {("judge", f"t{i}") for i in range(TASKS)}
     assert _judged("--yes") == 1
-    assert "the judge marked none of the new answers of" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Stopped at fake/strong: the judge wasn't asked any further, because its first 8 requests failed." in err
+    assert "First error: not reachable." in err
     assert len([a for a in Fake.asked if a[0] == "strong"]) == 20 and "weak" not in dict(Fake.asked)
     Fake.fails = set()
     assert _judged("--yes") == 0

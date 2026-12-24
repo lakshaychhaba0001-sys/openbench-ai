@@ -2955,7 +2955,8 @@ def _handle_run(args: argparse.Namespace) -> int:
             (o["api_key_env"] for o in (eval_cfg.metric_options or {}).values() if o.get("api_key_env")), None
         )
         _print_ask_judge_again(
-            group.repeat_group_id or run_records[-1].run_id, group.performance_reports, judge_key, exp_dir
+            group.repeat_group_id or run_records[-1].run_id, group.performance_reports, judge_key, exp_dir,
+            rest=len(run_records) < repeat_count,
         )
         return 1
     return 0 if all(r.status == "completed" for r in run_records) else 1
@@ -2992,14 +2993,17 @@ def _print_unmarked(manager: ExperimentManager, record: Any) -> bool:
 
 
 def _print_ask_judge_again(
-    run_or_group_id: str, reports: Sequence[Any], judge_key: str | None, experiments_dir: str | None
+    run_or_group_id: str, reports: Sequence[Any], judge_key: str | None, experiments_dir: str | None,
+    *, rest: bool = False,
 ) -> None:
+    """``rest``: the judge failed before the last repetition, so the whole group has to go on."""
     if reports and (reports[-1].cost_limit or {}).get("stopped"):
         return  # _print_cost_limit said how to go on
-    command = ["openbench", "runs", "resume", run_or_group_id, "--missing-marks"]
+    command = ["openbench", "runs", "resume", run_or_group_id, *([] if rest else ["--missing-marks"])]
     command += ["--judge-api-key-env", str(judge_key)] if judge_key else []
     command += ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
-    print(f"To ask the judge for the missing marks: {command_line(command)}", file=sys.stderr)
+    what = "To go on once the judge works" if rest else "To ask the judge for the missing marks"
+    print(f"{what}: {command_line(command)}", file=sys.stderr)
 
 
 def _print_interrupted(
@@ -3695,7 +3699,10 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         return EXIT_CODE
     _print_cost_limit(result.records, result.performance_reports, group_id)
     if any(unmarked):
-        _print_ask_judge_again(group_id, result.performance_reports, args.judge_api_key_env, args.experiments_dir)
+        _print_ask_judge_again(
+            group_id, result.performance_reports, args.judge_api_key_env, args.experiments_dir,
+            rest=len(result.records) < result.planned_repetitions,
+        )
         return 1
     return 0 if result.is_complete else 1
 

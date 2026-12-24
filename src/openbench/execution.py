@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import threading
 import time
 from collections.abc import Callable
@@ -186,6 +187,8 @@ class ExecutionOutcome:
     #: v0.6.0: why the cost limit stopped the run, or ``None``. Records that weren't sent are in
     #: ``failed_record_ids`` and have no telemetry.
     stopped_by_limit: str | None = None
+    #: v0.6.0: why no more was sent, if the engine was told to give up when nothing works.
+    gave_up: str | None = None
 
 
 class ExecutionEngine:
@@ -207,8 +210,23 @@ class ExecutionEngine:
         sleep_fn: Callable[[float], None] | None = None,
         clock_fn: Callable[[], float] | None = None,
         spend_guard: SpendGuard | None = None,
+        *,
+        is_usable: Callable[[str, str], bool] | None = None,
+        give_up_after: int | None = None,
+        known_usable: bool = False,
     ) -> None:
+        """``is_usable(record_id, response)`` (v0.6.0) says whether a reply is worth keeping: any other
+        isn't put into the cache, so it is asked for again the next time.
+
+        ``give_up_after`` (v0.6.0) sends nothing more if none of the first requests, that many, got a
+        usable reply. It is for a judge: the requests that are left would most likely be paid for and
+        fail in the same way. Those first ones are drawn from all over the dataset. Once a usable reply is
+        there, or with ``known_usable``, nothing is given up any more, and neither is a small dataset.
+        """
         self.provider = provider
+        self.is_usable = is_usable
+        self.give_up_after = give_up_after
+        self.known_usable = known_usable
         # Resolved at call time so tests can patch ``time.sleep`` / ``time.monotonic``.
         self._sleep: Callable[[float], None] = sleep_fn or (lambda seconds: time.sleep(seconds))
         self._clock: Callable[[], float] = clock_fn or (lambda: time.monotonic())
@@ -301,6 +319,39 @@ class ExecutionEngine:
         guard = self.spend_guard
         #: v0.6.0: the error of the first request whose API key wasn't accepted. No more are sent.
         key_error: list[BaseException] = []
+        gave_up: list[str] = []
+        # With only a few requests, giving up would save next to nothing.
+        may_give_up = (
+            self.give_up_after is not None and not self.known_usable and len(pending_records) > 2 * self.give_up_after
+        )
+        ended = {"failed": 0, "unusable": 0}
+        any_usable = False
+        # Requests that are on their way together fail together, so they count as one.
+        enough = (self.give_up_after or 0) + self.config.concurrency - 1
+        if may_give_up and self.give_up_after is not None:
+            # The first ones are drawn from the whole dataset, the same each time. Hard tasks that stand
+            # side by side, or in every second place, then don't look like a provider that fails on all.
+            drawn = random.Random(1).sample(range(len(pending_records)), self.give_up_after)
+            first = [pending_records[i] for i in drawn]
+            pending_records = first + [rec for i, rec in enumerate(pending_records) if i not in drawn]
+
+        def _count_for_giving_up(how: str | None) -> None:
+            """Note how a request ended: ``"failed"``, ``"unusable"``, or ``None`` for a usable reply."""
+            nonlocal any_usable
+            if not may_give_up or key_error:
+                return
+            with lock:
+                any_usable = any_usable or how is None
+                if how is not None:
+                    ended[how] += 1
+                count = sum(ended.values())
+                if any_usable or gave_up or count < enough:
+                    return
+                gave_up.append(
+                    f"its first {count} requests failed" if not ended["unusable"]
+                    else f"none of its first {count} replies could be read" if not ended["failed"]
+                    else f"its first {count} requests failed or got a reply that can't be read"
+                )
 
         def _process_one(
             record: DatasetRecord,
@@ -361,6 +412,7 @@ class ExecutionEngine:
                         "cached_at": cached_rec.cached_at,
                         "prompt": redact_prompt_if_private(record.prompt, self.config.privacy_mode),
                     }
+                    _count_for_giving_up(None)  # the cache gives out no other
                     return item, telem, log_entry
 
                 # 2. Execute with retry policy
@@ -371,7 +423,7 @@ class ExecutionEngine:
                 sent = 0
 
                 for attempt in range(1, max_attempts + 1):
-                    if _cancelled():
+                    if _cancelled() or gave_up:
                         break
                     if key_error:
                         last_error = key_error[0]
@@ -384,7 +436,7 @@ class ExecutionEngine:
                             break
                     if limiter is not None:
                         limiter.acquire()
-                        if _cancelled() or (guard is not None and guard.stopped):
+                        if _cancelled() or gave_up or (guard is not None and guard.stopped):
                             if ticket is not None:
                                 ticket.not_sent()  # stopped while this one waited
                             break
@@ -433,18 +485,21 @@ class ExecutionEngine:
                         )
 
                         # Store in cache
-                        self.cache.put(
-                            provider_name=self.provider.provider_name,
-                            model_name=self.provider.model_name,
-                            model_version=self.provider.model_version,
-                            dataset_name=dataset.name,
-                            dataset_version=dataset.version,
-                            record_id=record.id,
-                            prompt=record.prompt,
-                            response_item=final_item,
-                            generation_config=self.provider.inference_config,
-                            repetition_context=self.repetition_context,
-                        )
+                        usable = self.is_usable is None or self.is_usable(record.id, final_item.response)
+                        if usable:
+                            self.cache.put(
+                                provider_name=self.provider.provider_name,
+                                model_name=self.provider.model_name,
+                                model_version=self.provider.model_version,
+                                dataset_name=dataset.name,
+                                dataset_version=dataset.version,
+                                record_id=record.id,
+                                prompt=record.prompt,
+                                response_item=final_item,
+                                generation_config=self.provider.inference_config,
+                                repetition_context=self.repetition_context,
+                            )
+                        _count_for_giving_up(None if usable else "unusable")
 
                         telem = RequestTelemetry(
                             record_id=record.id,
@@ -504,11 +559,12 @@ class ExecutionEngine:
                             if delay > 0:
                                 self._sleep(delay)
 
-                if not sent and not key_error and (guard is not None or _cancelled()):
+                if not sent and not key_error and (guard is not None or gave_up or _cancelled()):
                     return None
+                _count_for_giving_up("failed")
                 clean_err_msg = sanitize_error_message(str(last_error)) if last_error else "Unknown error"
                 attempts = max_attempts if last_error_type != "validation_error" else 1
-                if guard is not None or key_error or _cancelled():
+                if guard is not None or key_error or gave_up or _cancelled():
                     attempts = sent
                 telem = RequestTelemetry(
                     record_id=record.id,
@@ -637,4 +693,5 @@ class ExecutionEngine:
             rate_limited_retries=rate_limited_retries[0],
             rate_limit_wait_seconds=round(limiter.total_wait_seconds, 6) if limiter else 0.0,
             stopped_by_limit=guard.reason if guard is not None else None,
+            gave_up=gave_up[0] if gave_up else None,
         )

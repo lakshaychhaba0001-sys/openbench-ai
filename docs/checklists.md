@@ -300,8 +300,12 @@ Each result in `evaluation.json` lists every point with its decision, quote and 
 An answer with no result has no entry of its own. Its points are in `unscored_results`, in the
 details of the metric under `aggregate_results`, and a warning says how many there are. The number
 of judge calls, their tokens and their estimated cost are there too, under the metric that is
-listed first. If the judge fails on every call, the run stops with an error. An empty answer
-scores 0 and isn't sent.
+listed first. An empty answer scores 0 and isn't sent.
+
+A reply without a readable line isn't kept, so the judge is asked again the next time. If none of
+its first 8 replies can be used, the judge isn't asked for the rest, and you see the first error
+(with 16 calls or fewer, all are made). The run is then stored as `partial`, with its answers and
+without marks, so you don't pay for the answers twice.
 
 To ask the judge again for only the missing decisions, use
 `openbench runs resume run_<id> --missing-marks`. A decision that is there is never replaced.

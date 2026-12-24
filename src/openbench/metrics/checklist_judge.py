@@ -38,7 +38,13 @@ from openbench.metrics.base import (
     JudgeCallPlan,
     MetricResult,
 )
-from openbench.metrics.llm_judge import JUDGE_CACHE_DIR, error_to_store, first_error
+from openbench.metrics.llm_judge import (
+    GIVE_UP_AFTER,
+    JUDGE_CACHE_DIR,
+    error_to_store,
+    judge_problem,
+    key_refused,
+)
 
 if TYPE_CHECKING:
     from openbench.performance import PricingConfig
@@ -524,6 +530,7 @@ class ChecklistJudge:
         reader: Any,
         spend_guard: SpendGuard | None = None,
         earlier: EarlierMarks | None = None,
+        keeps_answers: bool = False,
     ) -> None:
         """Judge ``items``, unless this was just done for another ``reader`` of the same judge.
 
@@ -532,6 +539,9 @@ class ChecklistJudge:
 
         With ``earlier`` (v0.6.0), only calls about points without a decision are made, and a
         decision that is there is never replaced.
+
+        A reply without a readable line isn't kept (v0.6.0), so the next run asks again. A judge that
+        fails on every call is an error, unless ``keeps_answers`` or ``earlier`` is given.
         """
         from openbench.cache import ResponseCache
         from openbench.dataset import Dataset
@@ -582,17 +592,29 @@ class ChecklistJudge:
             self._announce(requests)
             wanted = {request.id: call for request, call in zip(requests, calls, strict=True)}
 
+            def readable(call_id: str, reply: str) -> bool:
+                """Whether a reply has a line that can be read. Any other isn't kept."""
+                _, points, answer = wanted[call_id]
+                return any(decision.reason != UNREADABLE for decision in read_reply(reply, points, answer).values())
+
             def helps(call_id: str, reply: str) -> bool:
                 """Whether a cached reply decides what is open. An unclear one is asked for again."""
                 record_id, points, answer = wanted[call_id]
                 found = read_reply(reply, points, answer)
                 return all(found[p.id].found is not None or known[record_id][p.id].found is not None for p in points)
 
+            marked_before = any(decision.found is not None for points in known.values() for decision in points.values())
             outcome = ExecutionEngine(
                 self.model,
                 self._execution_config,
-                ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True, accept=helps if earlier is not None else None),
+                ResponseCache(
+                    cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True,
+                    accept=helps if earlier is not None else readable,
+                ),
                 spend_guard=spend_guard if spend_guard is not None and spend_guard.covers(self.pricing) else None,
+                is_usable=readable,
+                give_up_after=GIVE_UP_AFTER,
+                known_usable=marked_before,
             ).execute_dataset(
                 Dataset(
                     name=f"openbench-checklist-judge/{self.model.model_name}",
@@ -601,7 +623,9 @@ class ChecklistJudge:
                     source_path="checklist_judge",
                 )
             )
-            self._read(calls, requests, outcome, again=earlier is not None)
+            self._read(
+                calls, requests, outcome, keeps_answers=keeps_answers or earlier is not None, marked_before=marked_before
+            )
         if earlier is not None:
             asked = self.decisions or {}
             self.decisions = {
@@ -636,7 +660,8 @@ class ChecklistJudge:
         calls: Sequence[tuple[str, tuple[ChecklistPoint, ...], str]],
         requests: Sequence[DatasetRecord],
         outcome: Any,
-        again: bool = False,
+        keeps_answers: bool = False,
+        marked_before: bool = False,
     ) -> None:
         replies = {item.id: item for item in outcome.response_set.responses}
         decided: dict[str, dict[str, PointDecision]] = {}
@@ -652,25 +677,26 @@ class ChecklistJudge:
             usage = (item.token_usage if item is not None else None) or {}
             prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
             completion_tokens += int(usage.get("completion_tokens", 0) or 0)
-        # A run that was stopped, by its cost limit or with Ctrl+C, keeps its answers. They can be
-        # judged after a resume.
-        if failed_calls == len(calls) and outcome.stopped_by_limit is None and not outcome.was_cancelled:
-            message = (
-                f"checklist: the judge failed on all {len(calls)} call(s) (failed requests or replies "
-                "with no readable line)"
-            )
-            if not again:
-                raise ConfigurationError(f"{message}; no marks to report{first_error(outcome)}")
-            print(message + first_error(outcome), file=sys.stderr)
+        # A run that was stopped, by its cost limit or with Ctrl+C, keeps its answers. So does one that
+        # is stored in any case. They can be judged after a resume.
+        usable = len(calls) - failed_calls
+        problem = judge_problem(outcome, len(calls), usable, "replies with no readable line")
+        if problem and not usable and outcome.stopped_by_limit is None and not keeps_answers:
+            raise ConfigurationError(f"checklist: {problem}. No marks to report")
+        if problem:
+            print(f"checklist: {problem}", file=sys.stderr)
+        if marked_before and not key_refused(outcome):
+            problem = None  # a few answers it can't mark don't make a judge that fails
         self.decisions = decided
         self.stats = {
-            # Asked again, only what was really asked is added to the calls before.
-            "judge_calls": len(outcome.execution_logs) if again else len(calls),
+            # Only what was really asked: a judge that is stopped or given up isn't asked for the rest.
+            "judge_calls": len(outcome.execution_logs),
             "cached_judge_calls": sum(1 for log in outcome.execution_logs if log.get("event") == "cache_hit"),
             "judge_failed_calls": failed_calls,
             "judge_prompt_tokens": prompt_tokens,
             "judge_completion_tokens": completion_tokens,
             **error_to_store(outcome),
+            **({"judge_problem": problem} if problem else {}),
         }
         self._count_reasons()
         if self.pricing is not None:
@@ -801,7 +827,7 @@ class ChecklistMetric(BaseMetric):
 
     def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
         self._unscored = {}
-        self.checklist_judge.prepare(items, self, self.spend_guard, self.earlier_marks)
+        self.checklist_judge.prepare(items, self, self.spend_guard, self.earlier_marks, self.keeps_answers)
 
     def _score(self, marks: dict[str, Any]) -> float | None:
         return marks["marks_share"]

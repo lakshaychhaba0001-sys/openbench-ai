@@ -474,11 +474,12 @@ def test_a_missing_mark_that_cant_change_the_majority_is_accepted(judge, tmp_pat
 def test_an_older_run_never_stands_in_for_one_that_stopped(judge, tmp_path, capsys):
     suite = judged_suite(tmp_path, "good", "same")
     assert check(suite) == 0
-    judge["fails"] = lambda number, wrong: True  # the judge is away, so nothing can be stored
+    judge["fails"] = lambda number, wrong: True  # the judge is away, so no answer has a mark
     assert main(["suite", "run", suite]) == 1
     capsys.readouterr()
     assert check(suite, "--not-settled", "ok") == 2
-    assert "the last run stopped before it stored any answers" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "now has a run that didn't finish" in out and "the last run was stopped. Finish it with" in out
     judge["fails"] = lambda number, wrong: False
     assert main(["suite", "run", suite]) == 0 and check(suite) == 0
 

@@ -15,7 +15,7 @@ from openbench.commands.verdict import _WHAT_A_GAP_IS, _gap
 if TYPE_CHECKING:
     from openbench.cache import ResponseCache
     from openbench.experiments import ExperimentManager
-    from openbench.pick import PickModel, PickPlan, PickResult
+    from openbench.pick import ModelRun, PickModel, PickPlan, PickResult
 
 NAME = "pick"
 _MADE_BY = "openbench pick"
@@ -351,9 +351,27 @@ def _tell(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
+def _missing_marks_command(args: argparse.Namespace, manager: ExperimentManager, run: ModelRun) -> str | None:
+    """The command that asks the judge again for the marks that a stored run lacks, and for answers if some are missing."""
+    from openbench.missing_marks import resume_command
+    from openbench.shell import command_line
+
+    command = resume_command(manager, str(run.identifier), marks=run.answered == run.expected)
+    for option, value, unknown in (
+        ("--api-key-env", args.api_key_env, "NAME"),
+        ("--judge-api-key-env", _judge_key_variable(args), "NAME"), ("--experiments-dir", args.experiments_dir, "FOLDER"),
+    ):
+        if command is not None and value is not None:
+            command = command.replace(f"{option} {unknown}", command_line([option, str(value)]))
+    return command
+
+
+def _summary(
+    args: argparse.Namespace, plan: PickPlan, result: PickResult, manager: ExperimentManager | None = None
+) -> list[str]:
     """What is worth knowing beside the verdict itself."""
     from openbench.cache import ResponseCache
+    from openbench.missing_marks import what_to_fill_in
     from openbench.shell import command_line
 
     lines = list(result.problems)
@@ -380,6 +398,8 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
             "Answers are kept in the cache, so the same command asks only for those that are missing."
             if plan.repetitions == 1 else "The same command asks only the models that aren't complete."
         )
+        if any(run.judge_failed for run in result.runs):
+            again += " It asks the judge again too."
         lines.append(again + (" Its limit then counts from 0 again." if cut else ""))
     # A setting that may hold a secret isn't stored in full: no cache for that model, and no resume.
     secret = {
@@ -394,6 +414,22 @@ def _summary(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> li
         lines.append(f"To finish {cut.label} without asking for its answers again, with a limit that includes what was used:")
         resume = ["openbench", "runs", "resume", str(cut.identifier), *folder, "--max-cost", "LIMIT"]
         lines.append(f"  {command_line(resume)}")
+    # The same command asks a failed judge again by itself, unless the answers aren't in the cache.
+    lacking = [] if manager is None else [
+        (run, command) for run in result.runs
+        if run.unmarked and run.identifier is not None and run is not cut
+        and (run.is_complete or args.fresh or plan.repetitions > 1 or run.label in secret)
+        and (command := _missing_marks_command(args, manager, run)) is not None
+    ]
+    if lacking:
+        failed = any(run.judge_failed for run, _ in lacking)
+        count = sum(run.unmarked for run, _ in lacking)
+        lines.append("To go on without paying for these answers again, use this once the judge works:" if failed else
+                     f"To ask the judge again, only for the missing mark{'s' if count > 1 else ''} ({count}):")
+        lines += [f"  {command}" for _, command in lacking]
+        lines += [f"  {text}" for text in what_to_fill_in([command for _, command in lacking])]
+        if failed:
+            lines.append(f"Then use the same command{' without --fresh' if args.fresh else ''}.")
     if len(result.compared) >= 2:
         lines.append("The whole report, without asking a model again:" if not args.output and not args.format else
                      "To make this verdict again without asking a model:")
@@ -501,7 +537,7 @@ def handle(args: argparse.Namespace) -> int:
         for line in _how_to_go_on(args, plan, result):
             _tell(line)
         return EXIT_CODE
-    for line in _summary(args, plan, result):
+    for line in _summary(args, plan, result, manager):
         _tell(line)
     if result.report is not None:
         if args.output or args.format:

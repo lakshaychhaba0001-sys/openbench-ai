@@ -109,7 +109,8 @@ To go on without paying for them again: openbench suite run support/support.json
 ```
 
 The same command then asks only for what is missing. It says so first, with the time of the stopped
-run. A run that reached `max_cost`, or whose judge or key failed, is finished the same way. For a
+run. A run that reached `max_cost`, or whose judge or key failed, is finished the same way. A judge that
+failed is asked again, and the models only for answers that they haven't given yet. For a
 higher `max_cost`, change it in the file. What was used before still counts.
 
 - `--restart` asks everything again instead. **Use it in scheduled jobs that keep their

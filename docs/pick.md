@@ -185,7 +185,12 @@ than about 200 tasks.
   the first error. A model with no answers at all isn't in the verdict. One that misses some tasks is,
   and then only the tasks that every model answered count. If that leaves too few, the command prints
   a second line that compares only the complete models.
-- **A judge that fails on every call stops the comparison**, before the next model is paid for.
+- **A judge that fails stops the comparison**, before the next model is paid for. If none of its first
+  8 replies can be used, it isn't asked for the rest, and you see the first error. The answers are kept,
+  so the same command goes on without paying for them again, and asks the judge again. With
+  `--repetitions` or `--fresh`, use the `openbench runs resume` line that the command prints first.
+- **A judge that leaves out some answers doesn't stop it.** The command that asks only for these marks
+  is printed at the end.
 - **A wrong API key stops it too.** Before the first task is sent, each provider is asked for its list of
   models with your key, which costs nothing. If a provider shows its list to anyone, the first task tells,
   and nothing more is sent.

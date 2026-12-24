@@ -397,7 +397,8 @@ def _stored_in_words(stored: StoredAnswers) -> str:
     if stored.cost is not None:
         then.append(f"{format_cost_amount(stored.cost)} {stored.currency}")
     if stored.judge_cost is not None:
-        then.append(f"{format_cost_amount(stored.judge_cost)} {stored.judge_currency} for the judge")
+        most = "up to " if stored.judge_part_cached else ""
+        then.append(f"{most}{format_cost_amount(stored.judge_cost)} {stored.judge_currency} for the judge")
     return f"{text}, paid then: {' and '.join(then)}" if then else text
 
 
@@ -764,6 +765,8 @@ class ModelRun:
     unmarked: int = 0
     #: The provider didn't accept the API key.
     key_refused: bool = False
+    #: The judge as a whole failed, so answers have no mark. The same command asks it again.
+    judge_failed: bool = False
 
     @property
     def how_far(self) -> str:
@@ -773,7 +776,7 @@ class ModelRun:
 
     @property
     def is_complete(self) -> bool:
-        return self.identifier is not None and self.answered == self.expected and not self.cut_short
+        return self.identifier is not None and self.answered == self.expected and not (self.cut_short or self.judge_failed)
 
 
 @dataclass(frozen=True)
@@ -800,11 +803,12 @@ class PickResult:
     def compared(self) -> list[str]:
         """The stored runs that the verdict is about: every model that answered something.
 
-        A model that the cost limit cut short is left out when at least two others remain. Only
-        tasks that every model answered count, so it would take tasks away from the finished ones.
+        A model that the cost limit cut short, or whose judge failed, is left out when at least two
+        others remain. Only tasks that every model answered count, so it would take tasks away from
+        the finished ones. One without a single mark is always left out.
         """
-        useful = [run for run in self.runs if run.identifier is not None and run.answered]
-        whole = [run for run in useful if not run.cut_short]
+        useful = [run for run in self.runs if run.identifier is not None and run.answered > run.unmarked]
+        whole = [run for run in useful if not (run.cut_short or run.judge_failed)]
         return [str(run.identifier) for run in (whole if len(whole) >= 2 else useful)]
 
 
@@ -821,9 +825,8 @@ def run_pick(
 
     Raises :class:`ConfigurationError` before the first request if :meth:`PickPlan.blockers` has
     something to say, or if the plan has no gap. A model that fails on some or all tasks doesn't
-    stop the others. An error outside the requests does, such as a judge that fails on every call:
-    the next model would be paid for and then meet the same error. All runs share one
-    ``experiment_id``.
+    stop the others. A judge that fails does: the next model would be paid for and then meet the
+    same error. So does an error outside the requests. All runs share one ``experiment_id``.
 
     ``plan.max_cost`` is one limit for all models and the judge. It is checked again before every
     request (:mod:`openbench.spend_guard`). When it is reached, nothing more is sent, and the
@@ -869,6 +872,8 @@ def run_pick(
         runs.append(run)
         if guard is not None and guard.stopped:
             problems.append(guard.message())
+            if failure is not None:  # a higher limit alone wouldn't help
+                problems.append(f"{run.label}: {failure}")
         elif run.key_refused:
             no_key = _no_key_sent(run.label, step.model.provider)
             problems.append(
@@ -973,11 +978,13 @@ def _ask(
     tell: Callable[[str], None],
 ) -> tuple[ModelRun, str | None]:
     """Run one model. The second value is an error that would hit the next model too."""
-    from openbench.experiments import first_run_error
+    from openbench.experiments import first_run_error, judge_failure
 
     stored: list[ExperimentRecord] = []
     failure: str | None = None
     unmarked = 0
+    judge_failed = False
+    judge_error: str | None = None
     try:
         if step.started:
             stored, evaluations = _finish(step.started, step, plan, manager, cache, guard)
@@ -999,28 +1006,38 @@ def _ask(
             item.status == "evaluated" and item.is_valid_response and plan.metric not in item.metrics
             for evaluation in evaluations for item in evaluation.individual_results
         )
+        found = next((text for text in map(judge_failure, evaluations) if text), None)
+        if found is not None:
+            judge_failed, failure = True, found.rstrip(".") + "."
+        judge_error = next((
+            str(aggregate.details["judge_first_error"]) for evaluation in evaluations
+            for aggregate in evaluation.aggregate_results.values() if aggregate.details.get("judge_first_error")
+        ), None)
     except (OpenBenchError, OSError) as exc:
         failure = sanitize_error_message(str(exc)).rstrip(".") + "."
     answered = sum(record.completed_items for record in stored)
-    error = failure or next((e for e in map(first_run_error, stored) if e), None)
+    error = (None if judge_failed else failure) or next((e for e in map(first_run_error, stored) if e), None)
     identifier = (stored[0].repeat_group_id or stored[0].run_id) if stored else None
     cut_short = (stop_requested() or (guard is not None and guard.stopped)) and (answered < step.answers or unmarked > 0)
     if failure is not None and not stored and cache is not None and plan.repetitions == 1:
-        # A judge that fails on every call leaves no stored run. The answers are in the cache.
+        # An error like a full disk leaves no stored run. The answers are in the cache.
         records = Evaluator(config=plan.evaluation)._apply_configured_filters(plan.dataset)
         answered = unmarked = len(_in_cache(records, step.model.provider, cache, plan.generation_base_seed))
     run = ModelRun(
         step.model.label, identifier, answered, step.answers, error, cut_short, unmarked,
-        key_refused=any(map(_key_was_refused, stored)),
+        key_refused=any(map(_key_was_refused, stored)), judge_failed=judge_failed,
     )
-    if failure is None and not stop_requested():
+    if (failure is None or judge_failed) and not stop_requested():
         tell(f"  {answered} of {step.answers} answered -> {identifier}")
         if error and not run.is_complete:
             tell(f"  {step.answers - answered} not answered. First error: {error}")
-        if unmarked and cut_short:
-            tell(f"  {unmarked} answered but not scored: the cost limit stopped the judge.")
+        why = f" First error of the judge: {judge_error}" if judge_error else ""
+        if judge_failed:
+            pass  # the caller says how
+        elif unmarked and cut_short:
+            tell(f"  {unmarked} answered but not scored: the cost limit stopped the judge.{why}")
         elif unmarked:
-            tell(f"  {unmarked} answered but not scored: the judge gave no clear result.")
+            tell(f"  {unmarked} answered but not scored: the judge gave no clear result.{why}")
     return run, failure
 
 

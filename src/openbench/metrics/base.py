@@ -147,6 +147,9 @@ class BaseMetric(ABC):
     #: Set to ask a judge only about answers without a mark (v0.6.0). Marks that are there stay, an
     #: unclear reply isn't taken from the cache again, and a judge that fails on every answer is no error.
     earlier_marks: EarlierMarks | None = None
+    #: Set where the answers are stored, whatever the judge does (v0.6.0). A judge that fails on every
+    #: answer is then no error: the details of the result say it, under ``judge_problem``.
+    keeps_answers: bool = False
 
     @classmethod
     def get_metadata(cls) -> MetricMetadata:

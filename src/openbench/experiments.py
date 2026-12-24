@@ -285,7 +285,8 @@ class ExperimentManager:
         v0.6.0: ``spend_guard`` holds a cost limit for the model and its judges, and can be shared
         by several runs. Without one, ``execution_config.max_cost`` makes one for this run. A run
         that is stopped, by the limit or with Ctrl+C (:mod:`openbench.interrupt`), keeps its answers
-        and is stored as ``partial``. A resumed run is
+        and is stored as ``partial``. So is one whose judge failed as a whole (:func:`judge_failure`), and
+        resuming it asks the judge again. A resumed run is
         stored with ``stored_metric_configuration``, the one it began with, so that the members of
         a repeat group still agree on it. The items that ran are in its lineage.
         """
@@ -306,6 +307,8 @@ class ExperimentManager:
         spent_before = spend_guard.spent if spend_guard is not None else 0.0
         evaluator = Evaluator(config=eval_cfg, spend_guard=spend_guard)
         active_dataset = evaluator._apply_configured_filters(dataset)
+        for metric in evaluator.metrics:
+            metric.keeps_answers = True  # they are paid for, so a judge that fails doesn't lose them
         # Before the run folder and the first request: nothing is stored or paid for if refused.
         evaluator.check_dataset(dataset)
 
@@ -361,6 +364,8 @@ class ExperimentManager:
             item.status == "evaluated" and item.is_valid_response and len(item.metrics) < len(evaluator.metrics)
             for item in eval_result.individual_results
         ):
+            status = "partial"
+        if status == "completed" and judge_failure(eval_result):
             status = "partial"
         if spend_guard is not None and spend_guard.limit is not None:
             if spend_guard.stopped and status == "completed":
@@ -1092,7 +1097,7 @@ class ExperimentManager:
             perfs.append(perf)
             if on_repetition is not None:
                 on_repetition(rec)
-            if stop_requested() or (spend_guard is not None and spend_guard.stopped):
+            if stop_requested() or (spend_guard is not None and spend_guard.stopped) or judge_failure(ev):
                 break
         index_path = self._group_index_path(group_id)
         return RepeatGroupResult(group_id, repetitions, records, evaluations, perfs, str(index_path))
@@ -1390,7 +1395,7 @@ class ExperimentManager:
             records.append(rec)
             evaluations.append(ev)
             perfs.append(perf)
-            if stop_requested() or (spend_guard is not None and spend_guard.stopped):
+            if stop_requested() or (spend_guard is not None and spend_guard.stopped) or judge_failure(ev):
                 break
         final_index = self.rebuild_group_index(repeat_group_id)
         return RepeatGroupResult(
@@ -1841,6 +1846,15 @@ def execution_config_from_record(
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise ConfigurationError(f"Stored execution configuration is invalid: {exc}") from exc
+
+
+def judge_failure(evaluation: EvaluationResult) -> str | None:
+    """Why the judge as a whole failed, as a sentence without its full stop, or ``None`` (v0.6.0).
+
+    A judge that only left out some answers didn't fail.
+    """
+    details = (aggregate.details for aggregate in evaluation.aggregate_results.values())
+    return next((str(found["judge_problem"]) for found in details if found.get("judge_problem")), None)
 
 
 def first_run_error(record: ExperimentRecord) -> str | None:

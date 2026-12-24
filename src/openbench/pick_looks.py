@@ -478,7 +478,7 @@ def run_with_looks(
 def _problem(result: ModelRun, failure: str | None, guard: SpendGuard | None, nothing_new: bool) -> str | None:
     """Why the test can't go on after this part, or ``None``."""
     if guard is not None and guard.stopped:
-        return guard.message()
+        return guard.message() + (f" {result.label}: {failure}" if failure else "")
     if result.key_refused:
         return f"Stopped, because the API key for {result.label} wasn't accepted."
     if failure is not None:
@@ -525,7 +525,7 @@ def _ask_part(
     the tasks that are new in this part: the model answered none, or the judge marked none.
     """
     from openbench.evaluator import ResponseLoader
-    from openbench.experiments import _is_finished, first_run_error
+    from openbench.experiments import _is_finished, first_run_error, judge_failure
     from openbench.pick import ModelRun, _key_was_refused
 
     part = plan.dataset.filter(ids=list(tasks))
@@ -540,7 +540,7 @@ def _ask_part(
         group = run.runs[number] or new_repeat_group_id()
     stored: list[ExperimentRecord] = []
     evaluations: list[EvaluationResult] = []
-    failure = None
+    failure = judged = None
     for index in range(plan.repetitions):
         record = before.get(index)
         if record is not None and record.total_items >= len(tasks) and _is_finished(record):
@@ -581,7 +581,10 @@ def _ask_part(
             break
         stored.append(new)
         evaluations.append(evaluation)
-        if stop_requested() or (guard is not None and guard.stopped):
+        judged = judge_failure(evaluation)
+        if judged is not None:
+            failure = judged.rstrip(".") + "."
+        if stop_requested() or judged is not None or (guard is not None and guard.stopped):
             break
     answered = sum(record.completed_items for record in stored)
     expected = len(tasks) * plan.repetitions
@@ -592,8 +595,8 @@ def _ask_part(
     cut = (stop_requested() or (guard is not None and guard.stopped)) and (answered < expected or unmarked > 0)
     return ModelRun(
         step.model.label, (group or stored[0].run_id) if stored else None, answered, expected,
-        failure or next((e for e in map(first_run_error, stored) if e), None), cut, unmarked,
-        key_refused=any(map(_key_was_refused, stored)),
+        (None if judged else failure) or next((e for e in map(first_run_error, stored) if e), None), cut, unmarked,
+        key_refused=any(map(_key_was_refused, stored)), judge_failed=judged is not None,
     ), failure, (larger or not marked_before) and answered - unmarked <= marked_before
 
 
