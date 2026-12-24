@@ -217,6 +217,8 @@ def _talk(command, talk, cwd, *, edits=False):
         env={**os.environ, "TERM": "xterm", "COLUMNS": "200"}, close_fds=True,
     )
     os.close(child)
+    # On a Mac a write waits when the terminal has no room for all of it, while the command waits for its output to be read.
+    os.set_blocking(parent, False)
     talk, seen, typing, until = list(talk), b"", b"", time.monotonic() + 60
     try:
         while time.monotonic() < until:
@@ -225,10 +227,15 @@ def _talk(command, talk, cwd, *, edits=False):
             # Both ways at once: a terminal takes no more input while its output waits to be read.
             can_read, can_write, _ = select.select([parent], [parent] if typing else [], [], 0.1)
             if can_write:
-                typing = typing[os.write(parent, typing[:512]):]
+                try:
+                    typing = typing[os.write(parent, typing[:512]):]
+                except BlockingIOError:  # full: read first, then go on typing
+                    pass
             if can_read:
                 try:
                     more = os.read(parent, 65536)
+                except BlockingIOError:
+                    continue
                 except OSError:  # Linux says it like this when the command has ended
                     more = b""
                 if not more:
