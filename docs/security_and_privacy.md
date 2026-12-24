@@ -75,7 +75,7 @@ openbench suite run their_test.json --dry-run
 
 A profile for `openbench run --config` can name an address, a key's variable and a cache folder too. Look
 for `endpoint`, `api_key_env` and `cache_dir` in it, and add `--dry-run` first. If the profile sends a key to an
-address that isn't the provider's own, `run` asks at a terminal. A script isn't asked.
+address that isn't the provider's own, `run` and `evaluate` ask at a terminal. A script isn't asked.
 
 ### Before you use a task folder
 
