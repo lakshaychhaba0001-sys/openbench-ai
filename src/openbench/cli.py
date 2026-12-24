@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 import threading
@@ -12,6 +13,7 @@ import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from openbench import __version__
 from openbench.adapters import (
@@ -35,7 +37,7 @@ from openbench.evaluator import (
     Evaluator,
     ResponseLoader,
 )
-from openbench.exceptions import OpenBenchError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
 from openbench.experiments import ExperimentManager
 from openbench.history import ResultHistoryStore
@@ -499,6 +501,14 @@ def build_parser() -> argparse.ArgumentParser:
     runs_resume_p.add_argument("run_id", type=str)
     runs_resume_p.add_argument("--experiments-dir", type=str, default=None)
     runs_resume_p.add_argument("--cache-dir", type=str, default=None)
+    runs_resume_p.add_argument(
+        "--api-key-env",
+        type=str,
+        default=None,
+        help="v0.5.2: environment variable holding the API key for an openai_compatible run. The name is not "
+        "stored with a run. OPENAI_API_KEY is used only at api.openai.com and on this computer; at any other "
+        "address, name the variable here.",
+    )
 
     runs_compare_p = runs_subparsers.add_parser(
         "compare",
@@ -1534,6 +1544,15 @@ def _handle_run(args: argparse.Namespace) -> int:
         or prov_cfg.get("revision")
         or "1.0"
     )
+    if not args.endpoint and _is_openai_compatible(provider_name) and not _profile_keys_are_settled(prov_cfg):
+        prov_cfg["api_key_env"] = None
+        if os.environ.get(DEFAULT_API_KEY_ENV):
+            print(
+                f"Note: the server at {sanitize_error_message(str(prov_cfg['endpoint']))} comes from the profile and "
+                "gets no API key. If it needs one and you trust it, name the key's variable with --api-key-env, or "
+                f"with provider.api_key_env in the profile ({DEFAULT_API_KEY_ENV}, if you used that one).",
+                file=sys.stderr,
+            )
     gen_cfg = profile.generation_config if profile else GenerationConfig()
 
     base_exec = profile.execution_config if profile else ExecutionConfig()
@@ -1846,7 +1865,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
-        provider = _provider_from_stored_run(info)
+        try:
+            provider = _provider_from_stored_run(info, args.api_key_env)
+        except _ResumeKeyVariableError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
         rec, _, _ = manager.resume_run(args.run_id, provider=provider, cache=cache)
         print(
@@ -1901,8 +1924,62 @@ def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
     )
 
 
-def _provider_from_stored_run(info: dict[str, Any]):
-    gen = info.get("generation_configuration") or {}
+class _ResumeKeyVariableError(ConfigurationError):
+    """`runs resume` cannot tell which environment variable holds the run's API key."""
+
+
+# -- v0.5.2: which server gets OPENAI_API_KEY when nobody named a variable ------------------------
+
+
+def _takes_default_key(endpoint: str) -> bool:
+    """Whether OPENAI_API_KEY may go to ``endpoint`` unasked: to OpenAI itself and to this computer."""
+    try:
+        parts = urlparse(endpoint.strip())
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return False
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        return True
+    return parts.scheme == "https" and host == "api.openai.com" and port in (None, 443)
+
+
+def _is_openai_compatible(provider_name: Any) -> bool:
+    return str(provider_name).strip().lower() in {"openai_compatible", "openai", "openai-compatible"}
+
+
+def _profile_keys_are_settled(provider_config: dict[str, Any]) -> bool:
+    """Whether a profile's settings can stay as they are: no address of its own, a key variable, or a safe address.
+
+    A profile may come from someone else, so an address in it doesn't get OPENAI_API_KEY by itself (v0.5.2).
+    """
+    endpoint = provider_config.get("endpoint")
+    named = provider_config.get("api_key_env", "[REDACTED]") != "[REDACTED]"
+    return not endpoint or named or _takes_default_key(str(endpoint))
+
+
+def _resume_key_variable(info: dict[str, Any], given: str | None) -> str:
+    """Return the environment variable whose API key a resumed ``openai_compatible`` run sends (v0.5.2).
+
+    A run doesn't store the name of its key variable, so the default one is used only where it belongs.
+    """
+    if given is not None:
+        if not given.strip():
+            raise _ResumeKeyVariableError("--api-key-env must name an environment variable.")
+        return given.strip()
+    endpoint = str((info.get("generation_configuration") or {}).get("endpoint") or DEFAULT_OPENAI_COMPATIBLE_ENDPOINT)
+    if os.environ.get(DEFAULT_API_KEY_ENV) and not _takes_default_key(endpoint):
+        raise _ResumeKeyVariableError(
+            f"this run used the server at {sanitize_error_message(endpoint)}, and the name of its API key variable "
+            "is not stored with a run. If you trust that server, pass --api-key-env NAME with the variable that "
+            f"holds its key ({DEFAULT_API_KEY_ENV}, if you used that one)."
+        )
+    return DEFAULT_API_KEY_ENV
+
+
+def _provider_from_stored_run(info: dict[str, Any], key_variable: str | None = None):
+    gen = dict(info.get("generation_configuration") or {})
+    if _is_openai_compatible(info["model_provider"]):
+        gen["api_key_env"] = _resume_key_variable(info, key_variable)
     return _instantiate_provider_from_args_or_profile(
         provider_name=info["model_provider"],
         model_name=info["model_name"],
@@ -1984,7 +2061,11 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         print(f"Error: repeat group '{group_id}' has no member runs to resume from.", file=sys.stderr)
         return 1
     info = group["members"][0].to_dict()
-    provider = _provider_from_stored_run(info)
+    try:
+        provider = _provider_from_stored_run(info, args.api_key_env)
+    except _ResumeKeyVariableError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
     result = manager.resume_group(group_id, provider=provider, cache=cache)
     for rec in result.records:

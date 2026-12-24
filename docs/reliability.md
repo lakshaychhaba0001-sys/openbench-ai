@@ -36,6 +36,7 @@ Every failed request is classified into one of five diagnostic categories in `pe
 If an execution run is interrupted or experiences partial provider failures (`status = "partial"`):
 - Completed responses are saved in `experiments/run_<id>/responses.json`.
 - Running `openbench runs resume run_<id>` reloads all previously completed items and dispatches only the remaining failed/missing dataset records.
+- For an `openai_compatible` run at another address than `api.openai.com` or your own computer, add `--api-key-env NAME`: the name of the key variable is not stored with a run (see [providers.md](providers.md)).
 
 ---
 

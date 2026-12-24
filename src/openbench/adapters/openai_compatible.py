@@ -9,6 +9,7 @@ Security:
   adapter, in ``inference_config``, in caches, logs, run directories or reports.
 - Endpoints are validated with :func:`openbench.security.validate_endpoint_url`; plain HTTP is
   only allowed for loopback hosts unless ``allow_remote_http=True``.
+- The API key goes to the configured server only. It does not follow a redirect to another address.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from datetime import timezone
@@ -63,6 +65,21 @@ def parse_retry_after(value: str | None, now: float | None = None) -> float | No
     if seconds != seconds or seconds < 0:  # NaN or in the past
         return 0.0
     return seconds
+
+
+def _open(method: str, url: str, headers: dict[str, str], data: bytes | None, timeout_seconds: float) -> Any:
+    """``urlopen``, without passing the API key on when the server redirects to another address."""
+    req = urllib.request.Request(
+        url, data=data, headers={k: v for k, v in headers.items() if k != "Authorization"}, method=method
+    )
+    if "Authorization" in headers:
+        req.add_unredirected_header("Authorization", headers["Authorization"])
+    return urllib.request.urlopen(req, timeout=timeout_seconds)
+
+
+def _same_server(first: str, second: str) -> bool:
+    one, other = (urllib.parse.urlparse(url) for url in (first, second))
+    return (one.scheme, one.netloc.lower()) == (other.scheme, other.netloc.lower())
 
 
 class OpenAICompatibleAdapter(BaseModelAdapter):
@@ -123,9 +140,17 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             status, resp_headers, body = self._transport_fn(method, url, payload, headers, self.timeout_seconds)
             return self._handle_response(url, status, resp_headers or {}, body)
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+            try:
+                response = _open(method, url, headers, data, self.timeout_seconds)
+            except urllib.error.HTTPError as exc:
+                # Moved within the same server, which may have the key there too.
+                moved = exc.geturl()
+                if method != "GET" or exc.code not in (401, 403) or moved == url or not _same_server(moved, url):
+                    raise
+                exc.close()
+                response = _open(method, moved, headers, data, self.timeout_seconds)
+            with response as resp:
                 body = resp.read().decode("utf-8")
                 return self._handle_response(url, resp.status, dict(resp.headers.items()), body)
         except urllib.error.HTTPError as exc:

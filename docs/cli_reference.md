@@ -202,6 +202,7 @@ Resume an interrupted or partial provider-executed experiment run.
 | `run_id` | yes |  |  |  |
 | `--experiments-dir` |  |  |  |  |
 | `--cache-dir` |  |  |  |  |
+| `--api-key-env` |  |  |  | v0.5.2: environment variable holding the API key for an openai_compatible run. The name is not stored with a run. OPENAI_API_KEY is used only at api.openai.com and on this computer; at any other address, name the variable here. |
 
 ## `openbench runs compare`
 

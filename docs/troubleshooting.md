@@ -46,6 +46,8 @@ OpenBench reads the key from an environment variable for each request; it never 
 The error names the variable it read.
 
 **Fix:** set it (`export OPENAI_API_KEY=...`) or name another one with `--api-key-env MY_VAR`.
+If the server's address comes from a profile, name the variable there with `api_key_env` or with
+`--api-key-env`, also if it is `OPENAI_API_KEY`. Since v0.5.2 no key is sent without that.
 
 ## A dataset does not load
 

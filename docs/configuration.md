@@ -103,4 +103,6 @@ execution:
   max_retry_after_seconds: 30       # longest Retry-After wait honoured after HTTP 429
 ```
 
+Since v0.5.2, name the variable whenever the profile has an `endpoint` on another computer than your own, also if it is `OPENAI_API_KEY`. Only `https://api.openai.com` gets that key without it.
+
 See [providers.md](providers.md) and [reliability.md](reliability.md).

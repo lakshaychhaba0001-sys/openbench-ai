@@ -27,6 +27,11 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
 - **API keys for hosted models.** The `openai_compatible` adapter reads the key from an
   environment variable (`--api-key-env`, default `OPENAI_API_KEY`) for each request. The key and
   the variable's name are never written to configs, caches, run directories, logs or reports.
+  Since v0.5.2 the key does not follow a redirect to another address, and `openbench runs resume`
+  uses `OPENAI_API_KEY` only at `api.openai.com` and on your own computer. For a run at any other
+  address, name the variable with `--api-key-env`, and only if you trust that server. The same goes
+  for an `endpoint` in a profile, where `api_key_env` can name it too. Read a profile from someone
+  else before you use it: it decides who gets your tasks and which key goes along.
 - **Plugins are trusted code.** Installing an OpenBench plugin runs its code with your
   permissions. Set `OPENBENCH_DISABLE_PLUGINS=1` to turn plugin discovery off. See
   [plugins.md](plugins.md).

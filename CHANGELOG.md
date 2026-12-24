@@ -4,6 +4,15 @@ All notable changes to **OpenBench AI** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-25
+
+A security release for everyone who uses an API key with `--provider openai_compatible`, in `run`, `judge` or `runs resume`: it fixes three cases in which a key could go to the wrong server. Please update from v0.5.1 or v0.5.0. Two of the fixes can ask you to name your key's variable, as described below. Scores, reports, datasets and stored runs stay the same, and the core install still has no runtime dependencies.
+
+### Security
+- **An API key stays with its server.** It is no longer passed on when that server sends a request to another address.
+- **`openbench runs resume` uses `OPENAI_API_KEY` only at `api.openai.com` and on your own computer.** For a run at any other address it now asks you to name the key's variable with the new option `--api-key-env NAME`. If that run used `OPENAI_API_KEY`, pass `--api-key-env OPENAI_API_KEY`. Without an `OPENAI_API_KEY` in your environment, nothing changes.
+- **An address in a profile (`run --config`) doesn't get `OPENAI_API_KEY` by itself,** unless it is `api.openai.com` or on your own computer. **If you use a gateway or a hosted server of your own this way,** add the name of the key's variable to the `provider:` section, for example `api_key_env: OPENAI_API_KEY`, or pass `--api-key-env OPENAI_API_KEY`. Until then no key is sent, and a note says so. An address that you type with `--endpoint` works as before.
+
 ## [0.5.1] - 2026-11-30
 
 Fixes, smaller commands and documentation from contributors since v0.5.0. The larger v0.6.0 themes are still planned in the [roadmap](ROADMAP.md). No breaking changes to commands, public Python names, run directories, datasets or scores; the core install still has no runtime dependencies. One behaviour change: several commands now choose their output format from the `--output` file name when `--format` isn't given (see **Changed**).
