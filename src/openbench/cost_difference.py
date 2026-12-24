@@ -153,6 +153,14 @@ def cost_difference(
     return row
 
 
+def cheaper(row: Mapping[str, Any]) -> str | None:
+    """The model that costs less, if that isn't chance and no answer is missing."""
+    low, high = row["interval"] or [row["difference"]] * 2
+    if row["interval"] is None and row["unavailable_reason"] != SAME_ON_EVERY_TASK:
+        return None
+    return str(row["a"]) if low > 0 else str(row["b"]) if high < 0 else None
+
+
 def _rounded(value: float) -> float:
     return round(value, _DECIMALS) + 0.0  # never -0.0
 
@@ -220,7 +228,7 @@ def _span(low: float, high: float, currency: str | None) -> str:
     return f"{_more_or_less(low, currency)} to {_more_or_less(high, currency)}"
 
 
-def _answers(row: Mapping[str, Any], name: str) -> str:
+def answers_text(row: Mapping[str, Any], name: str) -> str:
     """``10 answers of model-a are missing``, or why their cost isn't known."""
     parts: list[str] = []
     for key, what in (("failed", "missing"), ("cost_unknown", "without a known cost")):
@@ -237,7 +245,7 @@ def missing_sentence(rows: Sequence[Mapping[str, Any]], names: Mapping[str, str]
         then = f"{names[rows[0]['arm_id']]} costs more than this shows"
     else:
         few, then = False, "these models cost more than this shows"
-    said = ", and ".join(_answers(row, names[row["arm_id"]]) for row in rows)
+    said = ", and ".join(answers_text(row, names[row["arm_id"]]) for row in rows)
     return f"{said}. If {'that was a long one' if few else 'those were long ones'}, {then}."
 
 

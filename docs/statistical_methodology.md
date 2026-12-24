@@ -1044,7 +1044,10 @@ have to be planned from the start: a test that was already looked at can't be tu
 - **Seed.** The draws come from the stream `bootstrap`, `cost_per_task` and the two run IDs in
   alphabetical order. So swapping the models only changes the sign.
 - **Several pairs.** Each range is for its pair alone, without an adjustment.
-- **Not a test.** Nothing is decided from it, so it has no p-value and no effect on sections 23 to 25.
+- **Not a test.** It has no p-value and no effect on who is better or tied (sections 23 to 25). Of tied
+  models, the report names the cheaper one only if every range between it and another tied model is
+  wholly on one side of zero. With two models of equal cost, it then names one by chance in at most
+  about 1 tie out of 20.
 - **How often a 95% range holds the true difference.** 2,000 invented tests for each number, with
   1,000 draws. In all rows but the third, model `b` costs three times as much per token.
 

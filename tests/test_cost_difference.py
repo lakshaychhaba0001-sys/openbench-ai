@@ -385,11 +385,26 @@ def test_the_result_never_depends_on_the_cost_difference(store, monkeypatch) -> 
     manager, add = store
     runs = [add("run_a1", "model-a"), add("run_b1", "model-b", longer=4)]
     report = verdict(manager, runs)
-    monkeypatch.setattr("openbench.report_verdict.cost_differences", lambda *_, **__: [])
+    assert (report["outcome"], report["recommended"]) == ("tied", "run_a1")
+    assert "model-a costs less, so it is the sensible choice." in report["sentences"]
+    unknown = [{**row, "interval": None, "difference": None, "unavailable_reason": UNKNOWN} for row in report["cost_differences"]]
+    monkeypatch.setattr("openbench.report_verdict.cost_differences", lambda *_, **__: unknown)
     without = verdict(manager, runs)
     assert HEADING not in render_verdict(without, "markdown")
-    for key in ("outcome", "recommended", "recommended_because", "sentences", "warnings", "spend", "models"):
+    for key in ("outcome", "warnings", "spend", "models", "pairs"):
         assert report[key] == without[key]
+    assert without["recommended"] is None  # the cheaper of two tied models needs the range
+
+
+def test_a_tie_with_missing_answers_names_no_cheaper_model(store, monkeypatch) -> None:
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    manager, add = store
+    runs = [add("run_a1", "model-a", fails={"support_003", "support_009"}), add("run_b1", "model-b", longer=4)]
+    report = verdict(manager, runs)
+    assert (report["outcome"], report["recommended"], report["recommended_because"]) == ("tied", None, None)
+    page = render_verdict(report, "markdown")
+    assert "But 2 answers of model-a are missing, and these costs leave them out, so cost doesn't decide it." in page
+    assert "sensible choice" not in page
 
 
 def test_three_models_and_more(store) -> None:
@@ -460,10 +475,32 @@ def test_pick_and_suite_reports_show_it(monkeypatch, tmp_path, capsys) -> None:
                  "--pricing-file", "prices.json", "--yes", "--resamples", "300", "--output", "pick.md"]) == 0
     assert main(["suite", "run", "suite.json", "--yes", "--experiments-dir", "suite"]) == 0
     assert main(["suite", "report", "suite.json", "--experiments-dir", "suite", "--output", "suite.md"]) == 0
+    # The last line of each command says the same as the page.
+    printed = capsys.readouterr().out
+    assert "first costs less, so it is the sensible choice." in printed
+    assert "now (first) costs less, so it is the sensible choice." in printed
     for file, dear, cheap in (("pick.md", "second", "first"), ("suite.md", "next (second)", "now (first)")):
         page = (tmp_path / file).read_text(encoding="utf-8")
+        assert f"{cheap} costs less, so it is the sensible choice." in page
         assert re.search(rf"- {re.escape(dear)} \(mock\) costs 0\.\d+ USD more per task than {re.escape(cheap)} \(mock\)\. "
                          r"The 95% range is 0\.\d+ to 0\.\d+ USD more\.", page), page
+
+
+def test_a_short_pick_names_no_cheaper_model(monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "tasks.jsonl").write_text("".join(
+        json.dumps({"id": f"q{i:02d}", "category": "c", "prompt": "Say it.", "expected_answer": "blue " * (1 + i * i % 37)}) + "\n"
+        for i in range(60)
+    ), encoding="utf-8")
+    prices = {name: {"prompt_cost_per_1k_tokens": 0.1, "completion_cost_per_1k_tokens": p} for name, p in (("first", 0.2), ("second", 0.6))}
+    (tmp_path / "prices.json").write_text(json.dumps(prices), encoding="utf-8")
+    assert main(["pick", "--tasks", "tasks.jsonl", "--models", "mock=first", "mock=second", "--gap", "0.1",
+                 "--pricing-file", "prices.json", "--yes", "--resamples", "300", "--output", "pick.json"]) == 0
+    stored = json.loads((tmp_path / "pick.json").read_text(encoding="utf-8"))
+    assert (stored["outcome"], stored["recommended"], stored["recommended_because"]) == ("tied", None, None)
+    printed = capsys.readouterr().out
+    assert "With fewer than 80 tasks, that difference could be chance, so cost doesn't decide it." in printed
+    assert "sensible choice" not in printed + json.dumps(stored)
 
 
 def test_one_task_has_no_section_of_its_own(store) -> None:

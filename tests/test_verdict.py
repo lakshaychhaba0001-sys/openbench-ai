@@ -18,7 +18,14 @@ from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
 from openbench.metrics import METRIC_REGISTRY
 from openbench.metrics.exact_match import ExactMatchMetric
 from openbench.paired import ComparisonArm
-from openbench.verdict import CLOSING_SENTENCE, OutcomeDetails, decide, describe, outcomes_from_arms
+from openbench.verdict import (
+    CLOSING_SENTENCE,
+    OutcomeDetails,
+    decide,
+    describe,
+    outcomes_from_arms,
+    use_costs,
+)
 
 FAST = {"resamples": 200}
 #: The tie test and the planner are the slow parts, and many tests ask them the same question.
@@ -136,7 +143,10 @@ def test_wording_better():
 @pytest.mark.parametrize(
     ("costs", "recommended", "ending"),
     [
-        ({"a": (0.001, "USD"), "b": (0.002, "USD")}, "a", "A costs less, so it is the sensible choice."),
+        (
+            {"a": (0.001, "USD"), "b": (0.002, "USD")}, None,
+            "Average cost per task: A 0.001 USD and B 0.002 USD. That difference could be chance, so cost doesn't decide it.",
+        ),
         (None, None, "Add prices to see which one costs less."),
         ({"a": (0.001, "USD")}, None, "Add prices to see which one costs less."),
         (
@@ -151,6 +161,7 @@ def test_wording_better():
     ],
 )
 def test_wording_tied_and_costs(costs, recommended, ending):
+    """From averages alone. Only a model that costs nothing is surely the cheaper one."""
     payload = decide(
         pair(200, 14, 14, both=90), gap=0.1, costs=costs,
         details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
@@ -163,6 +174,79 @@ def test_wording_tied_and_costs(costs, recommended, ending):
     assert payload["recommended_because"] == ("costs_less" if recommended else None)
 
 
+def cost_row(a, b, interval=None, reason=None, tasks=200, missing=()):
+    """What use_costs reads of a cost difference, ``b`` minus ``a``."""
+    return {
+        "a": a, "b": b, "interval": interval, "difference": sum(interval) / 2 if interval else 1.0, "tasks": tasks,
+        "unavailable_reason": reason,
+        "answers_missing": [{"arm_id": arm, "failed": n, "cost_unknown": 0} for arm, n in missing],
+    }
+
+
+SURE = "A costs less, so it is the sensible choice."
+AVERAGES = "Average cost per task: A 1.00 USD and B 2.00 USD."
+
+
+@pytest.mark.parametrize(
+    ("row", "recommended", "ending"),
+    [
+        pytest.param(cost_row("a", "b", [0.5, 1.5]), "a", SURE, id="range-on-one-side"),
+        pytest.param(cost_row("a", "b", reason="same_on_every_task"), "a", SURE, id="same-on-every-task"),
+        pytest.param(
+            cost_row("a", "b", [-0.1, 2.1]), None,
+            f"{AVERAGES} That difference could be chance, so cost doesn't decide it.", id="range-over-zero",
+        ),
+        pytest.param(
+            cost_row("a", "b", [-1.5, -0.5]), None,  # the averages of the compared tasks say the opposite
+            f"{AVERAGES} That difference could be chance, so cost doesn't decide it.", id="two-ways",
+        ),
+        pytest.param(
+            cost_row("a", "b", reason="few_tasks", tasks=60), None,
+            f"{AVERAGES} With fewer than 80 tasks, that difference could be chance, so cost doesn't decide it.", id="few-tasks",
+        ),
+        pytest.param(
+            cost_row("a", "b", reason="answers_missing", missing=[("a", 10)]), None,
+            f"{AVERAGES} But 10 answers of A are missing, and these costs leave them out, so cost doesn't decide it.",
+            id="missing",
+        ),
+        pytest.param(
+            cost_row("a", "b", reason="answers_missing", missing=[("a", 1), ("b", 3)]), None,
+            f"{AVERAGES} But 1 answer of A is missing and 3 answers of B are missing, and these costs leave them out, "
+            "so cost doesn't decide it.", id="missing-in-both",
+        ),
+    ],
+)
+def test_a_tie_names_the_cheaper_model_only_if_that_isnt_chance(row, recommended, ending):
+    payload = decide(
+        pair(200, 14, 14, both=90), gap=0.1, costs={"a": (1.0, "USD"), "b": (2.0, "USD")},
+        details=OutcomeDetails(labels={"a": "A", "b": "B"}), **FAST,
+    )
+    before = json.loads(json.dumps(payload))
+    use_costs(payload, [row])
+    assert payload["sentences"][1:-1] == ending.replace(". ", ".|").split("|")
+    assert (payload["recommended"], payload["recommended_because"]) == (recommended, "costs_less" if recommended else None)
+    changed = {"recommended", "recommended_because", "sentences", "cost_differences"}
+    assert {k: v for k, v in payload.items() if k not in changed} == {k: v for k, v in before.items() if k not in changed}
+    assert describe(payload) == payload["sentences"]
+
+
+def test_a_free_model_is_named_unless_its_answers_are_missing():
+    payload = decide(pair(60, 1, 1, both=50), gap=0.1, costs={"a": (0.0, "USD"), "b": (2.0, "USD")}, **FAST)
+    use_costs(payload, [cost_row("a", "b", reason="few_tasks", tasks=60)])
+    assert payload["recommended"] == "a"
+    use_costs(payload, [cost_row("a", "b", reason="answers_missing", missing=[("a", 2)])])
+    assert payload["recommended"] is None
+
+
+def test_costs_never_touch_another_result():
+    for outcomes in (A_IS_BETTER, pair(20, 4, 1)):
+        payload = decide(outcomes, gap=0.1, costs={"a": (1.0, "USD"), "b": (2.0, "USD")}, **FAST)
+        before = json.loads(json.dumps(payload))
+        use_costs(payload, [cost_row("a", "b", [-1.5, -0.5])])
+        del payload["cost_differences"]
+        assert payload == before
+
+
 def test_a_real_gap_inside_the_chosen_one_is_a_tie_that_names_who_is_ahead():
     payload = decide(
         pair(300, 16, 3), gap=0.1, costs={"a": (1.0, "USD"), "b": (2.0, "USD")},
@@ -173,6 +257,7 @@ def test_a_real_gap_inside_the_chosen_one_is_a_tie_that_names_who_is_ahead():
         "B is slightly ahead of A: it solved 13 more of 300 tasks, which is more than "
         "luck would explain." in payload["sentences"]
     )
+    use_costs(payload, [cost_row("a", "b", [0.5, 1.5])])
     assert payload["recommended"] == "a"
 
 
@@ -274,6 +359,12 @@ def test_two_tied_leaders_and_a_third_that_is_out():
     costs = {"a": (2.0, "USD"), "b": (1.0, "USD"), "c": (0.1, "USD")}
     payload = decide(outcomes, gap=0.1, costs=costs, **FAST)
     assert payload["outcome"] == "tied"
+    # Only the two tied ones count, whatever is missing for the third.
+    rows = [
+        cost_row("a", "b", [-1.5, -0.5]), cost_row("a", "c", reason="answers_missing", missing=[("c", 5)]),
+        cost_row("b", "c", reason="answers_missing", missing=[("c", 5)]),
+    ]
+    use_costs(payload, rows)
     # The cheapest model of all is out, so it isn't the one named.
     assert payload["recommended"] == "b"
     assert (
@@ -282,7 +373,9 @@ def test_two_tied_leaders_and_a_third_that_is_out():
     )
     # A missing price of a model that is out doesn't matter.
     del costs["c"]
-    assert decide(outcomes, gap=0.1, costs=costs, **FAST)["recommended"] == "b"
+    payload = decide(outcomes, gap=0.1, costs=costs, **FAST)
+    use_costs(payload, rows)
+    assert payload["recommended"] == "b"
 
 
 def test_three_tied_models_use_costs_least():
@@ -296,6 +389,11 @@ def test_three_tied_models_use_costs_least():
     assert payload["recommended"] is None
     costs["c"] = (0.5, "USD")
     payload = decide(columns(200, solved, solved, solved), gap=0.1, costs=costs, **FAST)
+    use_costs(payload, [cost_row("a", "b", [-2, -1]), cost_row("a", "c", [-2, -1]), cost_row("b", "c", [-1, 0.1])])
+    assert payload["recommended"] is None
+    assert "Which one costs least could be chance, so cost doesn't decide it." in payload["sentences"]
+    use_costs(payload, [cost_row("a", "b", [-1, 1]), cost_row("a", "c", [-2, -1]), cost_row("b", "c", [-1, -0.1])])
+    assert payload["recommended"] == "c"
     assert "c costs least, so it is the sensible choice." in payload["sentences"]
 
 
@@ -878,12 +976,19 @@ def test_docs_page_quotes_what_the_code_says():
     costs = {"a": (0.0021, "USD"), "b": (0.0040, "USD")}
     for outcomes, prices in [
         (pair(60, 19, 4, both=29), None),
-        (pair(200, 17, 14), costs),
         (pair(20, 4, 1), None),
         ({"a": {}, "b": {}}, None),
         ({"a": {"t": 0.0}, "b": {"t": 1.0}}, None),
     ]:
         assert text(decide(outcomes, gap=0.1, details=names, costs=prices, **FAST)) in quotes
+    tied = decide(pair(200, 17, 14), gap=0.1, details=names, costs=costs, **FAST)
+    for row in (
+        cost_row("a", "b", [0.001, 0.003]), cost_row("a", "b", [-0.001, 0.003]),
+        cost_row("a", "b", reason="few_tasks", tasks=60), cost_row("a", "b", reason="answers_missing", missing=[("a", 10)]),
+    ):
+        use_costs(tied, [row])
+        assert " ".join(tied["sentences"][-2 if tied["recommended"] else -3:-1]) in quotes
+        assert not tied["recommended"] or text(tied) in quotes
     unmarked = decide(with_gaps(A_IS_BETTER, "b", range(8, 28)), gap=0.1, details=names, **FAST)
     assert text(unmarked) in quotes
     ahead = decide(pair(300, 16, 3), gap=0.1, details=names, **FAST)["sentences"][1]

@@ -34,6 +34,7 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import Any
 
+from openbench.cost_difference import MIN_TASKS, answers_text, cheaper, missing_answers, money
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
 from openbench.itemscores import (
     ABSENT,
@@ -380,10 +381,11 @@ def decide(
     """Decide between models from ``{arm_id: {task_id: 1.0 | 0.0 | None}}``.
 
     ``gap`` is the smallest difference in the solved rate that matters to the user (0.1 is 10
-    percentage points). It has no default: it has to be chosen before looking at the results. ``costs``
-    only ever decides between tied models. ``p_difference`` and ``p_tie`` in the result are
-    Holm-adjusted, so they are the numbers the decision used; ``interval`` is an unadjusted
-    95% percentile bootstrap interval (approximate) and decides nothing.
+    percentage points). It has no default: it has to be chosen before looking at the results.
+    ``costs`` are averages, so they can't tell a cheaper model from chance. :func:`use_costs` can.
+    ``p_difference`` and ``p_tie`` in the result are Holm-adjusted, so they are the numbers the
+    decision used; ``interval`` is an unadjusted 95% percentile bootstrap interval (approximate) and
+    decides nothing.
 
     ``None`` is a gap: the model was asked, and there is no result. The counts and p-values cover
     the tasks that every model has a result for, but a pair is only ``better`` or ``tied`` if it stays
@@ -417,14 +419,11 @@ def decide(
         _hold_against_gaps(pairs, outcomes, asked, gap, alpha)
     outcome, candidates, open_pairs = _conclude(arm_ids, pairs)
     recommended: str | None = None
-    because: str | None = None
+    because: str | None = None  # between tied models, use_costs says
     more_tasks: dict[str, Any] | None = None
     tie_out_of_reach = False
     if outcome == BETTER:
         recommended, because = candidates[0], SOLVED_MORE
-    elif outcome == TIED:
-        recommended = _cheapest(candidates, costs)
-        because = COSTS_LESS if recommended else None
     # A result that was said holds however the gaps are filled. Without one, they may bring it.
     could_change = (
         outcome in (NOT_SETTLED, NO_COMPARISON) and len(asked) > n and _gaps_can_settle(outcomes, arm_ids, asked, gap, alpha)
@@ -474,8 +473,37 @@ def decide(
         + _warnings(outcomes, arm_ids, every_task, n, pairs, tie_out_of_reach, alpha),
     }
     payload["headline"] = _headline(payload)
-    payload["sentences"] = describe(payload)
+    use_costs(payload, [])
     return payload
+
+
+def use_costs(payload: dict[str, Any], cost_differences: Sequence[Mapping[str, Any]]) -> None:
+    """Name the cheaper of tied models in ``payload``, but only if that isn't chance (v0.6.0).
+
+    ``cost_differences`` has a row of :func:`openbench.cost_difference.cost_difference` for each pair.
+    A model is named if it is clearly cheaper than every other tied one: its range is wholly on one
+    side of zero, or the difference is the same on every task, and no answer is missing. A model
+    that costs nothing needs no range. Who is better or tied never changes.
+    """
+    if cost_differences:
+        payload["cost_differences"] = list(cost_differences)
+    if payload["outcome"] == TIED:
+        tied = _candidates(payload)
+        costs = {m["arm_id"]: (m["cost_per_task"], m["currency"]) for m in tied if m["cost_per_task"] is not None}
+        cheapest = _cheapest([m["arm_id"] for m in tied], costs)
+        rows = _rows_of(payload, tied)
+        named = {cheaper(row) for row in rows if cheapest in (row["a"], row["b"])}
+        free = cheapest is not None and costs[cheapest][0] == 0 and not missing_answers(rows)
+        sure = free or (named == {cheapest} and len(rows) == len(tied) * (len(tied) - 1) // 2)
+        payload["recommended"] = cheapest if sure else None
+        payload["recommended_because"] = COSTS_LESS if payload["recommended"] else None
+    payload["sentences"] = describe(payload)
+
+
+def _rows_of(payload: Mapping[str, Any], tied: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The cost differences between tied models."""
+    ids = {m["arm_id"] for m in tied}
+    return [row for row in payload.get("cost_differences", []) if {row["a"], row["b"]} <= ids]
 
 
 def _asked(outcomes: Mapping[str, Mapping[str, float | None]], details: OutcomeDetails) -> list[str]:
@@ -1074,8 +1102,28 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
         sentences.append(f"Their prices are in different currencies, so this can't say which one costs {least}.")
     else:
         cheap = [names[m["arm_id"]] for m in tied if _as_cheap(m["cost_per_task"], min(costs))]
-        sentences.append(f"{_join(cheap)} cost as much as each other, so cost doesn't decide it.")
+        if len(cheap) > 1:
+            sentences.append(f"{_join(cheap)} cost as much as each other, so cost doesn't decide it.")
+        else:
+            sentences += _describe_unsure_costs(payload, tied, names)
     return sentences
+
+
+def _describe_unsure_costs(
+    payload: Mapping[str, Any], tied: Sequence[Mapping[str, Any]], names: Mapping[str, str]
+) -> list[str]:
+    """What each tied model cost, and why that doesn't say which one is cheaper."""
+    each = _join([f"{names[m['arm_id']]} {money(m['cost_per_task'], m['currency'])}" for m in tied])
+    rows = _rows_of(payload, tied)
+    if missing := missing_answers(rows):
+        lacks = _join([answers_text(row, names[row["arm_id"]]) for row in missing])
+        why = f"But {lacks}, and these costs leave them out"
+    else:
+        what = "that difference" if len(tied) == 2 else "which one costs least"
+        few = f"with fewer than {MIN_TASKS} tasks, " if any(row["tasks"] < MIN_TASKS for row in rows) else ""
+        why = f"{few}{what} could be chance"
+        why = why[0].upper() + why[1:]
+    return [f"Average cost per task: {each}.", f"{why}, so cost doesn't decide it."]
 
 
 def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:

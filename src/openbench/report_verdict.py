@@ -66,6 +66,7 @@ from openbench.verdict import (
     missing_results_help,
     outcomes_from_arms,
     result_holds,
+    use_costs,
 )
 
 if TYPE_CHECKING:
@@ -191,11 +192,17 @@ def verdict_report(
             by_hand, tied=payload["outcome"] == "tied"
         )
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
-    payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
+    # Also writes the sentences: a warning can say why no cost decides a tie.
+    use_costs(payload, cost_differences(
+        # People's marks can be for some of the tasks only. The costs are known for all of them.
+        runs if by_hand else arms, manager, combinations([a.arm_id for a in arms], 2), prices=prices,
+        resamples=resamples, analysis_seed=analysis_seed,
+    ))
     notes = _user_notes(arms)
     commands = _commands_for_gaps(payload, arms, manager) if manager is not None else []
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
+    differences_in_cost = payload.pop("cost_differences")  # stands below, with the costs
     added: dict[str, Any] = {}
     # Answers that someone pasted in or imported have no price and no day.
     asked = [a for a in order if manager is not None and requested_by_openbench(by_id[a])]
@@ -221,11 +228,7 @@ def verdict_report(
             for a in order
         ],
         "spend": [spend[a] for a in order],
-        # People's marks can be for some of the tasks only. The costs are known for all of them.
-        "cost_differences": cost_differences(
-            runs if by_hand else arms, manager, combinations(sorted(by_id), 2), prices=prices,
-            resamples=resamples, analysis_seed=analysis_seed,
-        ),
+        "cost_differences": differences_in_cost,
         "differences": _differences([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None),
         "task_by_task": (
             _task_by_task([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None)

@@ -57,9 +57,12 @@ or not solved for each task (`score_kind = "binary"`, such as `exact_match` or `
 metric that gives part marks, you get an error that names a metric to use. If nobody has marked the
 answers yet, the error gives the command to mark them yourself.
 
-A price only decides between tied models, and only if the whole cost of each is known. If some
-answers have no price or no token counts, the table shows what is known and no model is called
-cheaper.
+Cost never decides who is better or tied. Between tied models, the report names the cheaper one as the
+sensible choice, but only if that isn't chance: the range of the
+[difference in cost](performance_monitoring.md#7-the-difference-in-cost-between-two-models) has to be
+wholly on one side of zero, so it takes at least 80 tasks, and no answer may be missing. A difference
+that is the same on every task, or a model that costs nothing, needs no range. Otherwise the report
+says what each model cost and why that doesn't decide it.
 
 If the runs were stored without prices, or with old ones, add `--pricing-file prices.json`. The report
 then uses these prices for every model and says so. If the answers are from different days, a warning
@@ -174,6 +177,10 @@ verdict = decide(
 print(" ".join(verdict["sentences"]))
 ```
 
+These costs are averages, so of two tied models `decide` names none as the cheaper one, unless it costs
+nothing. For that, call `openbench.verdict.use_costs(verdict, rows)` with rows from
+`openbench.cost_difference.cost_differences`.
+
 `openbench.report_verdict.verdict_report` returns the data of the whole report. If you already know
 which tasks each model solved, skip the runs and pass `{"model-a": {"task-1": 1, "task-2": 0}, ...}`
 to `decide`.
@@ -193,11 +200,21 @@ points.
 > would explain. This is about these tasks. Other tasks can come out differently.
 
 **Tied.** 200 tasks. Only `model-b` solved 17, only `model-a` solved 14. `model-a` costs less per
-task.
+task, and the range of that difference is wholly on one side of zero.
 
 > model-b and model-a are tied on these tasks: the difference is smaller than the 10 percentage
 > points you chose. model-a costs less, so it is the sensible choice. This is about these tasks.
 > Other tasks can come out differently.
+
+If the cheaper model could be the cheaper one by chance, the report doesn't name a choice. In place of
+"model-a costs less, so it is the sensible choice." it then says one of these:
+
+- **The range goes both ways:** "Average cost per task: model-b 0.004 USD and model-a 0.0021 USD. That
+  difference could be chance, so cost doesn't decide it."
+- **Too few tasks for a range:** "Average cost per task: model-b 0.004 USD and model-a 0.0021 USD. With
+  fewer than 80 tasks, that difference could be chance, so cost doesn't decide it."
+- **Missing answers:** "Average cost per task: model-b 0.004 USD and model-a 0.0021 USD. But 10 answers of
+  model-a are missing, and these costs leave them out, so cost doesn't decide it."
 
 Two models can also differ for real by less than your gap. With 300 tasks, 16 solved only by
 `model-b` and 3 only by `model-a`, the result is still a tie, with one more sentence: "model-b is
@@ -373,7 +390,7 @@ fields:
 | `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
 | `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. With `--people` it also has `left_open`, the tasks for which people left the model's answer open, `split`, those on which they were split evenly if that counts as open, and `not_marked`, those for which the model had no answer when the review was made. There, `request_failed` counts tasks too. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
 | `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
-| `recommended_because` | `solved_more`, `costs_less` or `null` |
+| `recommended`, `recommended_because` | The better model (`solved_more`), or of tied models the one that is surely cheaper (`costs_less`), or `null` |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
 | `looks` | Only for a test with [planned early looks](pick.md#stop-as-soon-as-it-is-settled): how many tasks were planned (`planned_tasks`), asked (`tasks_asked`) and left out (`tasks_not_asked`), after how many tasks each look was planned (`points`), how many were taken (`looks_taken`), whether it `stopped_early`, how many tests of these models came before it (`earlier_tests`), and what each look saw (`steps`). `interval`, `p_difference`, `p_tie`, `p_difference_worst` and `more_tasks` are then `null`, because the usual ones are for a test that looks once |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |
