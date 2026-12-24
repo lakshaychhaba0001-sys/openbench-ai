@@ -7,6 +7,8 @@ import contextlib
 import io
 import json
 import sys
+from collections.abc import Sequence
+from os.path import commonprefix
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -103,15 +105,31 @@ def handle(args: argparse.Namespace) -> int:
     return 0
 
 
+def _same_start(texts: Sequence[str]) -> int:
+    """How many characters to leave out, because every text begins with them. They would hide what differs."""
+    if len(set(texts)) < 2:
+        return 0
+    same = commonprefix(texts)
+    start = same.rfind("\n") + 1
+    in_the_line = same[start:]
+    return start + (in_the_line.rfind(" ") + 1 if len(in_the_line) >= 40 else 0)
+
+
 def _show(questions: Questions, file: str) -> None:
     """Show what was read, so that a wrong guess is seen before anything is written."""
     from openbench.starter import question_ids
 
     count = len(questions.texts)
     print(f"{count} question{'' if count == 1 else 's'} read from {file}, {questions.how}:")
+    texts = [text.strip() for text in questions.texts]
+    start = _same_start(texts)
+    if start:
+        same = " ".join(texts[0][:start].split())
+        print(f"They all begin with: {same if len(same) <= 80 else same[:77] + '...'}")
+        print("What comes after that:")
     rows = []
-    for name, text in zip(question_ids(count), questions.texts, strict=True):
-        first, *more = text.strip().split("\n")
+    for name, text in zip(question_ids(count), texts, strict=True):
+        first, *more = text[start:].strip().split("\n")
         first = first if len(first) <= 80 else first[:77] + "..."
         rows.append(f"  {name}  {first}" + (f"  (and {len(more)} more line{'' if len(more) == 1 else 's'})" if more else ""))
     if count > 30:

@@ -168,6 +168,28 @@ def test_a_long_list_and_long_questions_are_shown_short(capsys) -> None:
     assert max(map(len, shown.splitlines())) < 120 and len(shown.splitlines()) < 32
 
 
+RULES = "Turn my notes into a short update for my client, in at most 60 words. Friendly, no jargon."
+
+
+@pytest.mark.parametrize(("texts", "same", "shown"), [
+    pytest.param([f"{RULES}\n\nMy notes:\n{x} done\nno extra cost" for x in ("fence", "gate")],
+                 f"{RULES[:77]}...", ["fence done  (and 1 more line)", "gate done  (and 1 more line)"], id="own-lines"),
+    pytest.param([f"Make this friendlier, and don't change the facts: {x} is late" for x in ("order", "oven")],
+                 "Make this friendlier, and don't change the facts:", ["order is late", "oven is late"], id="one-line"),
+    pytest.param(["Sum up:\nfence done", "Sum up:\nfence gone"], "Sum up:", ["fence done", "fence gone"], id="short"),
+    pytest.param([RULES, f"{RULES} Fence done."], f"{RULES[:77]}...", ["jargon.", "jargon. Fence done."], id="one-has-no-more"),
+    pytest.param(["How do I reset it?", "How do I pay?"], None, ["How do I reset it?", "How do I pay?"], id="questions"),
+    pytest.param([RULES, RULES], None, [f"{RULES[:77]}..."] * 2, id="all-the-same"),
+    pytest.param([RULES], None, [f"{RULES[:77]}..."], id="only-one"),
+])
+def test_examples_that_begin_the_same_show_what_differs(capsys, texts, same, shown) -> None:
+    assert main(["init", "--from", _file("q.txt", "---\n" + "\n---\n".join(texts) + "\n---\n")]) == 0
+    out = capsys.readouterr().out.partition("Written:")[0]
+    assert re.findall(r"^  q0\d  (.*)$", out, re.M) == shown
+    assert re.findall("^They all begin with: (.*)$", out, re.M) == ([same] if same else [])
+    assert [record.prompt for record in DatasetLoader.load("my_tasks")] == texts  # nothing is left out of the tasks
+
+
 def test_nothing_is_replaced(tmp_path, capsys) -> None:
     name = _file("q.txt", "\n".join(THREE))
     assert main(["init", "--from", name]) == 0
