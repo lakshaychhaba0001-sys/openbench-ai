@@ -212,6 +212,23 @@ def test_no_tokens_at_all_is_told_apart_from_no_prices(manager, data):
     assert spend["median_seconds"] == 2.5
 
 
+def test_a_stored_0_for_an_answer_with_text_is_unknown_and_not_free(manager, data):
+    """Runs from before v0.6.0 can hold the 0 of a server that doesn't count. An empty answer really has 0."""
+    empty = {data.records[0].id: ""}
+    run = _run(manager, data, HandWorked("m", response_map=empty))
+
+    def zeros(payload):
+        for row in payload["per_request_telemetry"]:
+            row["completion_tokens"] = 0
+
+    _edit_performance(manager, run, zeros)
+    spend = _spend(manager, run)
+    assert spend["answers"] == 4
+    assert spend["cost_per_task"] == 0.5  # the empty answer: 1,000 tokens in, 0 out
+    assert spend["cost_total"] is None
+    assert spend["cost_note"] == "some answers have no price or no token counts"
+
+
 def test_estimated_tokens_are_labelled(manager, data):
     ids = [r.id for r in data.records]
     estimated = _run(manager, data, _provider(no_tokens=ids), estimate_missing_tokens=True)

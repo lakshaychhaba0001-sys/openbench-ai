@@ -341,6 +341,7 @@ def _spend_warnings(
     names = _names(payload)
     partly = [names[a] for a in names if spend[a]["cost_note"] and spend[a]["cost_per_task"] is not None]
     never = [names[a] for a in names if spend[a]["cost_note"] == NOT_MEASURED]
+    uncounted = [names[a] for a in names if spend[a]["cost_note"] == "no token counts"]
     if payload["outcome"] != "tied":
         return []
     out = []
@@ -349,6 +350,12 @@ def _spend_warnings(
             "cost_partly_known",
             f"The cost of {', '.join(partly)} is only partly known, because some answers have no price or no "
             "token counts. So it isn't used to say which model costs less.",
+        ))
+    if uncounted:
+        out.append(_warning(
+            "cost_not_measured",
+            f"The cost of {', '.join(uncounted)} isn't known, because the answers came without token counts. So "
+            "cost can't decide between the tied models.",
         ))
     if never:
         out.append(_warning(

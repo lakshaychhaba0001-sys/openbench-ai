@@ -238,6 +238,23 @@ def test_a_partly_known_cost_never_picks_a_model(tmp_path):
     assert "The cost of model-a is only partly known" in render_verdict(payload, "markdown")
 
 
+def test_a_tie_doesnt_ask_for_prices_when_the_token_counts_are_missing(tmp_path):
+    """A server can send 0 tokens for every answer. Prices are given then, and don't help."""
+    class Zeros(ex.Invented):
+        def generate_one(self, record):
+            item = super().generate_one(record)
+            item.token_usage.update(prompt_tokens=0, completion_tokens=0, total_tokens=0)
+            return item
+
+    providers = [cls(name, ex.replies(60, {1, 2, 3})) for cls, name in ((Zeros, "model-a"), (ex.Invented, "model-b"))]
+    payload = report(*two_runs(tmp_path, 60, *providers))
+    assert payload["outcome"] == "tied" and payload["recommended"] is None
+    page = render_verdict(payload, "markdown")
+    assert "Not every cost is known, so this can't say which one costs less." in page
+    assert "The cost of model-a isn't known, because the answers came without token counts." in page
+    assert "Add prices" not in page
+
+
 def test_nothing_solved_and_everything_from_the_cache(tmp_path):
     cache = ResponseCache(tmp_path / "cache")
     provider = ex.Invented("model-a", ex.replies(20, range(20)))

@@ -95,6 +95,12 @@ def _stored_answers(
             config = record.get("execution_configuration")
         rows = performance.get("per_request_telemetry")
         rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        # Runs and cached answers from before v0.6.0 can hold a 0 that the server sent without counting.
+        said = {item.id for item in evaluation.individual_results if item.is_valid_response}
+        rows = [
+            {**row, "completion_tokens": None} if row.get("completion_tokens") == 0 and row.get("record_id") in said else row
+            for row in rows
+        ]
         # A run without any token counts stores no cost block, so its prices are read from its
         # configuration. That keeps "no prices" and "no token counts" apart.
         yield evaluation, performance, rows, given or stored_rates(performance, config)

@@ -131,7 +131,7 @@ The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a
 - Ranking and Monte Carlo sign-flip tests are about 4.8 times faster on large comparisons, with bit-for-bit identical results for every seed (#73, #240).
 
 ### Fixed
-- **A server that reports 0 tokens doesn't make a model look free:** an answer with text and 0 output tokens now counts as one without token counts, so its cost is estimated or unknown (#534).
+- **A server that reports 0 tokens doesn't make a model look free:** an answer with text and 0 output tokens now counts as one without token counts, so its cost is estimated or unknown. Reports treat answers stored earlier the same way, and when two models tie they say that the cost isn't known instead of asking for prices (#534).
 - `--output /dev/stdout > report.md` no longer writes the last message over the start of the report (#527).
 - **The cache never gives one setting the answers of another:** two system prompts, options or endpoints that differed only in text that looks like a secret shared their cached answers, so the second run silently got the answers of the first. 0.5.1 has this fault too. Such settings are no longer cached, and the run says so. If you compared settings like that, run them again. A custom adapter that puts its API key in `inference_config` is no longer cached either; leave the key out of there (#498).
 - **A resumed run keeps all its model settings:** `runs resume` left out the profile's `generation.extra_options`. A run with a setting that could be a secret isn't continued: the command names the setting and stops before any request. From Python, `resume_run` and `resume_group` refuse a provider with other options than the stored run (#494).
