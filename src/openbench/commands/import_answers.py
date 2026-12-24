@@ -278,5 +278,7 @@ def handle(args: argparse.Namespace) -> int:
         run_ids.append(record.run_id)
         scores = ", ".join(f"{name} {score:.3f}" for name, score in record.aggregate_scores.items())
         print(f"Stored {record.model_name} as {record.run_id}" + (f": {scores}" if scores else ""))
+    if config is not None and any(result.missing_response_ids for result in results):
+        print("These scores count a missing answer as 0. A verdict leaves that task out for every model.")
     print("\n".join(_next_steps(run_ids, config, dataset, args.experiments_dir)))
     return 0
