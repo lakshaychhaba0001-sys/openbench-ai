@@ -159,6 +159,7 @@ def test_wording_better():
         ),
         ({"a": (0.0, "USD"), "b": (0.002, "USD")}, "a", "A costs less, so it is the sensible choice."),
     ],
+    ids=["averages-only", "no-prices", "one-price", "two-currencies", "same-cost", "free-model"],
 )
 def test_wording_tied_and_costs(costs, recommended, ending):
     """From averages alone. Only a model that costs nothing is surely the cheaper one."""

@@ -68,7 +68,7 @@ def share_held(job: tuple[str, int, int]) -> float:
     return held / tests
 
 
-@pytest.mark.parametrize("case", ["short answers", "1 answer in 50 is 30 times longer"])
+@pytest.mark.parametrize("case", ["short answers", "1 answer in 50 is 30 times longer"], ids=["short", "rare-long"])
 def test_a_short_run_agrees_with_the_recorded_table(case) -> None:
     recorded = RECORDED[case][0]
     assert share_held((case, SIZES[0], 200)) == pytest.approx(recorded, abs=4 * math.sqrt(recorded * (1 - recorded) / 200))
