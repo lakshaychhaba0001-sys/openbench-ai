@@ -48,6 +48,7 @@ from openbench.html_report import (
     render_html,
 )
 from openbench.jsonread import read_json
+from openbench.looks import planned_tasks
 from openbench.performance import (
     extract_run_latency_and_cost_per_item,
     format_cost_amount,
@@ -261,6 +262,8 @@ class Dashboard:
                 name += f'<span class="rep">{t("rep_number", number=r.repetition_index + 1)}</span>'
             if r.variant:
                 name += f'<span class="rep">{esc(r.variant)}</span>'
+            if planned_tasks(r):
+                name += f'<span class="rep">{esc(v.items(r))}</span>'
             cells = [_created(r), name]
             for metric in metrics:
                 score = score_number((r.aggregate_scores or {}).get(metric))

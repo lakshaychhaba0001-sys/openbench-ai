@@ -177,8 +177,8 @@ change can come from the settings and not from the model. The provider is shown 
 there is more than one, and so is a [variant name](model_comparison.md) if the run has one.
 
 A dash in place of a change means that the two runs can't be compared: they answered other tasks,
-or the metric's version, its options or the text normalization changed. A new price for a judge
-model doesn't matter. A change can also be luck: `openbench analyze` tells you how sure it is.
+one belongs to a test that stopped early, or the metric's version, its options or the text
+normalization changed. A new price for a judge model doesn't matter. A change can also be luck: `openbench analyze` tells you how sure it is.
 
 ### Safety
 

@@ -114,6 +114,24 @@ def test_runs_on_other_tasks_show_a_dash_in_place_of_a_change(runs, tmp_path) ->
     assert [row[2] for row in _rows(_trend(runs))] == ["0.5000", *["0.5000 —"] * 5]
 
 
+def test_a_test_that_stopped_early_is_marked_and_shows_no_change(runs) -> None:
+    def planned(name: str, tasks: int) -> None:
+        path = runs.root / name / "config.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        config["lineage"]["looks"] = {"looks": 3, "tasks": tasks}
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+    names = [runs() for _ in range(4)][::-1]  # oldest first
+    planned(names[1], 60)  # it asked 20
+    planned(names[3], 20)
+    assert [row[1:3] for row in _rows(_trend(runs))] == [
+        [names[0], "0.5000"],
+        [f"{names[1]}20/20 of 60 planned", "0.5000 —"],
+        [names[2], "0.5000 —"],
+        [f"{names[3]}20/20 of 20 planned", "0.5000 0.0000"],
+    ]
+
+
 def test_other_scoring_shows_a_dash_and_another_judge_price_does_not(runs) -> None:
     def scored(**options: object) -> dict:
         return {

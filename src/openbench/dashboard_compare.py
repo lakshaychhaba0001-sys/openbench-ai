@@ -12,6 +12,7 @@ from openbench.experiments import ExperimentManager, ExperimentRecord
 from openbench.html_report import esc
 from openbench.itemscores import metric_version_of
 from openbench.judging import comparable_options
+from openbench.looks import planned_tasks
 from openbench.metrics import METRIC_REGISTRY
 from openbench.reporting_v040 import fmt
 
@@ -49,6 +50,9 @@ def _same_dataset(a: ExperimentRecord, b: ExperimentRecord) -> bool:
 
 def same_tasks(a: ExperimentRecord, b: ExperimentRecord) -> bool:
     """Whether two runs took the same tasks from the same dataset, so that a change means something."""
+    # A test that stopped early did so because of its scores, so they can't be read like others.
+    if any((planned_tasks(run) or 0) > run.total_items for run in (a, b)):
+        return False
     chosen_a = (a.lineage or {}).get("selected_record_ids_sha256")
     chosen_b = (b.lineage or {}).get("selected_record_ids_sha256")
     if chosen_a and chosen_b and chosen_a != chosen_b:
