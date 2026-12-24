@@ -481,6 +481,15 @@ def _add_up(metric: BaseMetric, old: dict[str, Any], new: dict[str, Any], unscor
     for key in _SUMS:
         if key in old or key in new:
             new[key] = int(old.get(key) or 0) + int(new.get(key) or 0)
+    # Calls from before they were counted one by one: then neither sum holds, and both are left out.
+    counted = "judge_used" in old or not old.get("judge_calls")
+    for key in ("judge_used", "judge_used_at_most"):
+        if key in new and counted:
+            new[key] = round(float(old.get(key) or 0.0) + float(new[key]), 9)
+        elif key in old and "judge_calls" in new:
+            new[key] = old[key]
+        else:
+            new.pop(key, None)
     if "judge_failed_items" in old or "judge_failed_items" in new:
         new["judge_failed_items"] = unscored
     prices = _prices_of(metric)

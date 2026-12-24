@@ -68,13 +68,14 @@ from openbench.performance import (
     PerformanceReport,
     PricingConfig,
     RequestTelemetry,
+    ceiling_tokens,
     stored_price_source,
     token_source_of,
 )
 from openbench.places import file_name, from_stored, map_settings, to_stored
 from openbench.reporting import ReportGenerator
 from openbench.security import hidden_setting_names, redact_sensitive_data
-from openbench.spend_guard import SpendGuard
+from openbench.spend_guard import SpendGuard, SpendLimitError
 
 
 @dataclass
@@ -325,6 +326,10 @@ class ExperimentManager:
             resolved_run_id = f"run_{resolved_run_id}"
         run_dir = self._run_dir(resolved_run_id)
         is_new = not run_dir.exists()
+        judges_before: dict[str, tuple[float, float]] = {}
+        if not is_new:
+            with suppress(KeyError, OpenBenchError):
+                judges_before = self._used_by_judges(self.load_run_record(resolved_run_id))
         run_dir.mkdir(parents=True, exist_ok=True)
 
         created_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -346,6 +351,14 @@ class ExperimentManager:
             eval_result = evaluator.evaluate(active_dataset, outcome.response_set)
             if run_lineage.looks is not None:
                 add_up_judge_calls(evaluator, judged_before, eval_result)
+                judges_before = {}  # added up with the calls
+            for name, before in judges_before.items():
+                if not before[0] or name not in eval_result.aggregate_results:
+                    continue
+                # Asked again, the marks from before come from the judge's cache, but they were paid for.
+                details = eval_result.aggregate_results[name].details
+                for key, amount in zip(("judge_used", "judge_used_at_most"), before, strict=True):
+                    details[key] = round(float(details.get(key) or 0.0) + amount, 9)
         except BaseException:
             if is_new:  # nothing was stored, and an empty folder looks like a broken run
                 with suppress(OSError):
@@ -457,14 +470,16 @@ class ExperimentManager:
         return record, eval_result, perf_report
 
     @staticmethod
-    def _logs_of_answers(run_dir: Path, answers: dict[str, ResponseItem]) -> list[dict[str, Any]]:
-        """The log entries of a stored run that say when these answers were given."""
+    def _log_entries(run_dir: Path) -> list[dict[str, Any]]:
         try:
             lines = (run_dir / "logs.jsonl").read_text(encoding="utf-8").split("\n")
-            entries = [json.loads(line) for line in lines if line.strip()]
+            return [json.loads(line) for line in lines if line.strip()]
         except (OSError, ValueError):
             return []
-        return [e for e in entries if e.get("event") in ("completed", "cache_hit") and e.get("record_id") in answers]
+
+    def _logs_of_answers(self, run_dir: Path, answers: dict[str, ResponseItem]) -> list[dict[str, Any]]:
+        """The log entries of a stored run that say when these answers were given."""
+        return [e for e in self._log_entries(run_dir) if e.get("event") in ("completed", "cache_hit") and e.get("record_id") in answers]
 
     def _new_run_id(self) -> str:
         while True:
@@ -899,7 +914,8 @@ class ExperimentManager:
         if not isinstance(stored, dict):
             stored = self._limit_of_group(self.load_run_record(run_id))
         if not isinstance(stored, dict):
-            return _guard_from_config(config, already_spent=self._reported_cost(run_id))
+            used, assumed = self._used_without_limit(run_id)
+            return _guard_from_config(config, already_spent=used, already_assumed=assumed)
         newest = stored
         for record in self.list_runs():
             if record.execution_configuration.get("max_cost") is None:
@@ -932,19 +948,82 @@ class ExperimentManager:
                     newest, found = age, limit
         return found
 
-    def _reported_cost(self, run_id: str) -> float:
-        """What a run without a limit cost by its reported tokens, with the rest of its group."""
+    def _used_without_limit(self, run_id: str) -> tuple[float, float]:
+        """What a run without a limit used so far, with the rest of its group, and how much of it is assumed.
+
+        Every stored answer counts as a :class:`SpendGuard` counts a new one: without token counts, at
+        the most it can have cost. Answers and marks from a cache cost nothing. A failed request isn't
+        in it, because a run without a limit doesn't store whether the provider refused it.
+        """
         record = self.load_run_record(run_id)
         group_id = record.lineage.get("repeat_group_id")
-        total = 0.0
+        used = assumed = 0.0
         for member in self.list_runs(repeat_group_id=group_id) if group_id else [record]:
-            details = [self.load_performance(member.run_id).get("estimated_cost")]
-            details += [
-                result.details.get("judge_estimated_cost")
-                for result in self.load_evaluation(member.run_id).aggregate_results.values()
-            ]
-            total += sum(float(cost.get("estimated_total_cost") or 0.0) for cost in details if isinstance(cost, dict))
-        return total
+            for spent, at_most in (self._used_by_model(member), *self._used_by_judges(member).values()):
+                used += spent
+                assumed += at_most
+        return used, assumed
+
+    def _used_by_model(self, record: ExperimentRecord) -> tuple[float, float]:
+        performance = self.load_performance(record.run_id)
+        prices = _stored_prices(record)
+        if prices is None:
+            return 0.0, 0.0
+        rows = [r for r in performance.get("per_request_telemetry") or [] if r.get("status") in ("completed", "cached")]
+        sent = {entry.get("record_id") for entry in self._log_entries(Path(record.run_dir)) if entry.get("event") == "completed"}
+        # A resumed run no longer says that an older answer came from the cache. It keeps its 0 ms.
+        rows = [r for r in rows if not r.get("cache_hit") and (r.get("latency_ms") != 0 or r.get("record_id") in sent)]
+        counts = [None if r.get("token_source") == "locally_estimated" else r for r in rows]
+        prompts: dict[str, int] = {}
+        config = record.generation_configuration or {}
+        if not all(SpendGuard.is_counted(usage) for usage in counts):
+            system = ceiling_tokens(str(config["system_prompt"])) if config.get("system_prompt") else 0
+            prompts = {task.id: ceiling_tokens(task.prompt) + system for task in DatasetLoader.load(str(record.dataset_path))}
+        try:
+            guard = SpendGuard.for_stored_answers(
+                [(usage, prompts.get(str(row.get("record_id")))) for usage, row in zip(counts, rows, strict=True)],
+                prices, config.get("max_tokens"),
+            )
+        except SpendLimitError as exc:
+            raise CostNotKnownError(
+                f"Run '{record.run_id}' has answers without token counts, and the most that they can have cost isn't "
+                f"known: {exc}. So a cost limit can't count them, and nothing was sent. Resume the run without "
+                "--max-cost, or start a new one."
+            ) from exc
+        return guard.spent, guard.assumed
+
+    def _used_by_judges(self, record: ExperimentRecord) -> dict[str, tuple[float, float]]:
+        """The same for the judges of a run, by the metric that holds their numbers."""
+        used = {}
+        for name, result in self.load_evaluation(record.run_id).aggregate_results.items():
+            found = result.details
+            paid = int(found.get("judge_calls") or 0) - int(found.get("cached_judge_calls") or 0)
+            if "judge_used" in found:
+                used[name] = (float(found["judge_used"]), float(found.get("judge_used_at_most") or 0.0))
+            elif paid > 0 and found.get("judge_prompt_tokens") and found.get("judge_completion_tokens"):
+                used[name] = (float((found.get("judge_estimated_cost") or {}).get("estimated_total_cost") or 0.0), 0.0)
+            elif paid > 0:
+                # Stored before a judge's calls were counted one by one, by a server that counts no tokens.
+                at_most = self._most_of_judge(record, name, paid)
+                used[name] = (at_most, at_most)
+        return used
+
+    @staticmethod
+    def _most_of_judge(record: ExperimentRecord, metric: str, calls: int) -> float:
+        """The most that this many calls of a run's judge can have cost: those about its longest tasks."""
+        evaluator = Evaluator(config=evaluation_config_from_record(record, check_judge_key=False))
+        tasks = evaluator._apply_configured_filters(DatasetLoader.load(str(record.dataset_path))).records
+        longest = int((record.generation_configuration or {}).get("max_tokens") or 0)
+        costs: list[float] = []
+        for task in tasks:
+            for plan in judge_plans([m for m in evaluator.metrics if m.name == metric], [task], max_response_tokens=longest):
+                if plan.calls and plan.pricing is not None:
+                    tokens = plan.prompt_tokens / 1000, plan.completion_tokens / 1000
+                    cost = tokens[0] * plan.pricing.prompt_cost_per_1k_tokens
+                    cost += tokens[1] * plan.pricing.completion_cost_per_1k_tokens
+                    costs += [cost / plan.calls] * plan.calls
+        costs.sort(reverse=True)
+        return sum(costs[:calls]) + (costs[0] * max(calls - len(costs), 0) if costs else 0.0)
 
     def compare_runs(self, run_ids: list[str]) -> ComparisonResult:
         """Compare two or more stored experiment runs using `ModelComparator`."""
@@ -1601,6 +1680,10 @@ class ResumeSettingsError(ConfigurationError):
     """A stored run can't be continued with the model settings it was started with (v0.6.0)."""
 
 
+class CostNotKnownError(ResumeSettingsError):
+    """A first cost limit can't count what a stored run used so far (v0.6.0)."""
+
+
 def _check_resume_settings(records: list[ExperimentRecord], provider: BaseModelAdapter) -> None:
     """Refuse to continue runs with other ``extra_options`` or another reasoning effort than theirs.
 
@@ -1797,6 +1880,20 @@ def evaluation_config_from_record(
     return _with_judge_key_variable(config, judge_api_key_env) if check_judge_key else config
 
 
+def _stored_prices(rec: ExperimentRecord) -> PricingConfig | None:
+    raw = rec.execution_configuration or {}
+    if not isinstance(raw.get("pricing"), dict):
+        return None
+    source, source_file = stored_price_source(raw)
+    return PricingConfig(
+        prompt_cost_per_1k_tokens=float(raw["pricing"]["prompt_cost_per_1k_tokens"]),
+        completion_cost_per_1k_tokens=float(raw["pricing"]["completion_cost_per_1k_tokens"]),
+        currency=str(raw["pricing"].get("currency") or "USD"),
+        source=source,
+        source_file=source_file,
+    )
+
+
 def execution_config_from_record(
     rec: ExperimentRecord, provider: BaseModelAdapter
 ) -> ExecutionConfig:
@@ -1810,21 +1907,8 @@ def execution_config_from_record(
 
     raw = rec.execution_configuration or {}
     retry_raw = raw.get("retry_policy") or {}
-    pricing_raw = raw.get("pricing")
-    price_source, price_source_file = stored_price_source(raw)
     rate_raw = raw.get("max_requests_per_minute")
     try:
-        pricing = (
-            PricingConfig(
-                prompt_cost_per_1k_tokens=float(pricing_raw["prompt_cost_per_1k_tokens"]),
-                completion_cost_per_1k_tokens=float(pricing_raw["completion_cost_per_1k_tokens"]),
-                currency=str(pricing_raw.get("currency") or "USD"),
-                source=price_source,
-                source_file=price_source_file,
-            )
-            if isinstance(pricing_raw, dict)
-            else None
-        )
         retry = RetryPolicy(
             max_attempts=int(retry_raw.get("max_attempts", 3)),
             initial_backoff_seconds=float(retry_raw.get("initial_backoff_seconds", 0.05)),
@@ -1839,7 +1923,7 @@ def execution_config_from_record(
             use_cache=bool(raw.get("use_cache", True)),
             estimate_missing_tokens=bool(raw.get("estimate_missing_tokens", False)),
             privacy_mode=bool(raw.get("privacy_mode", False)),
-            pricing=pricing,
+            pricing=_stored_prices(rec),
             max_requests_per_minute=float(rate_raw) if rate_raw is not None else None,
             max_retry_after_seconds=float(raw.get("max_retry_after_seconds", 60.0)),
             max_cost=float(raw["max_cost"]) if raw.get("max_cost") is not None else None,

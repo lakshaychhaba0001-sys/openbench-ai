@@ -41,6 +41,7 @@ from openbench.metrics.base import (
 from openbench.metrics.llm_judge import (
     GIVE_UP_AFTER,
     JUDGE_CACHE_DIR,
+    JudgeCosts,
     error_to_store,
     judge_problem,
     key_refused,
@@ -605,6 +606,7 @@ class ChecklistJudge:
                 return all(found[p.id].found is not None or known[record_id][p.id].found is not None for p in points)
 
             marked_before = any(decision.found is not None for points in known.values() for decision in points.values())
+            costs = JudgeCosts(spend_guard, self.pricing)
             outcome = ExecutionEngine(
                 self.model,
                 self._execution_config,
@@ -612,7 +614,7 @@ class ChecklistJudge:
                     cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True,
                     accept=helps if earlier is not None else readable,
                 ),
-                spend_guard=spend_guard if spend_guard is not None and spend_guard.covers(self.pricing) else None,
+                spend_guard=costs.guard,
                 is_usable=readable,
                 give_up_after=GIVE_UP_AFTER,
                 known_usable=marked_before,
@@ -627,6 +629,7 @@ class ChecklistJudge:
             self._read(
                 calls, requests, outcome, keeps_answers=keeps_answers or earlier is not None, marked_before=marked_before
             )
+            self.stats.update(costs.details())
         if earlier is not None:
             asked = self.decisions or {}
             self.decisions = {

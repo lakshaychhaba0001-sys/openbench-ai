@@ -18,12 +18,16 @@ import string
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
 from openbench.interrupt import stop_requested
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
+
+if TYPE_CHECKING:
+    from openbench.performance import PricingConfig
+    from openbench.spend_guard import SpendGuard
 
 JUDGE_PROMPT_VERSION = "rubric-v1"
 
@@ -107,6 +111,28 @@ def judge_problem(outcome: Any, calls: int, usable: int, unusable: str) -> str |
 def key_refused(outcome: Any) -> bool:
     """Whether the judge's provider didn't accept the API key."""
     return any(log.get("key_refused") for log in outcome.execution_logs)
+
+
+class JudgeCosts:
+    """What asking a judge uses, counted for the details of its metric (v0.6.0).
+
+    With a cost limit, ``guard`` is the run's own. Without one, it is a guard that only counts, so a
+    limit that is first given on resume knows what the judge used before. ``None`` without prices.
+    """
+
+    def __init__(self, run_guard: SpendGuard | None, pricing: PricingConfig | None) -> None:
+        from openbench.spend_guard import SpendGuard
+
+        covered = run_guard is not None and run_guard.covers(pricing)
+        self.guard = run_guard if covered else SpendGuard(None, pricing.currency) if pricing is not None else None
+        self._before = (self.guard.spent, self.guard.assumed) if self.guard is not None else (0.0, 0.0)
+
+    def details(self) -> dict[str, float]:
+        """``judge_used``, and the part of it that is counted at the most, for calls without token counts."""
+        if self.guard is None:
+            return {}
+        used, at_most = self.guard.spent - self._before[0], self.guard.assumed - self._before[1]
+        return {"judge_used": round(used, 9), "judge_used_at_most": round(at_most, 9)}
 
 
 class LLMJudgeMetric(BaseMetric):
@@ -355,9 +381,9 @@ class LLMJudgeMetric(BaseMetric):
 
         cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True, accept=usable)
         marked_before = any(score is not None for score in self._scores.values())
-        guard = self.spend_guard if self.spend_guard is not None and self.spend_guard.covers(self.pricing) else None
+        costs = JudgeCosts(self.spend_guard, self.pricing)
         outcome = ExecutionEngine(
-            self.judge, config, cache, spend_guard=guard, is_usable=usable, give_up_after=GIVE_UP_AFTER,
+            self.judge, config, cache, spend_guard=costs.guard, is_usable=usable, give_up_after=GIVE_UP_AFTER,
             known_usable=marked_before,
         ).execute_dataset(dataset)
 
@@ -390,6 +416,7 @@ class LLMJudgeMetric(BaseMetric):
             "judge_failed_items": planned - parsed,
             "judge_prompt_tokens": prompt_tokens_total,
             "judge_completion_tokens": completion_tokens_total,
+            **costs.details(),
             **error_to_store(outcome),
             **({"judge_problem": problem} if problem else {}),
         }

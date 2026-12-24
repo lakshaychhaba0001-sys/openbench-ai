@@ -29,7 +29,7 @@ from __future__ import annotations
 import math
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -268,6 +268,36 @@ class SpendGuard:
             self._reserved += amount
             self._in_flight += 1
         return ticket
+
+    @staticmethod
+    def is_counted(usage: Mapping[str, Any] | None) -> bool:
+        """Whether an answer has token counts of its prompt and of itself. A 0 is none."""
+        return all(_count((usage or {}).get(key)) is not None for key in ("prompt_tokens", "completion_tokens"))
+
+    @classmethod
+    def for_stored_answers(
+        cls,
+        answers: Sequence[tuple[Mapping[str, Any] | None, int | None]],
+        pricing: PricingConfig,
+        max_tokens: int | None,
+    ) -> SpendGuard:
+        """Count answers that came without a guard as one would have counted them.
+
+        Each answer is its reported token counts, or ``None``, and the most tokens that its prompt can
+        have. That may be ``None`` for an answer with counts. Raises :class:`SpendLimitError` if the
+        most that an answer without counts can have cost isn't known.
+        """
+        guard = cls(None, pricing.currency)
+        # Those with counts come first: they show how far this model goes past what is expected of it.
+        for usage, prompt_tokens in sorted(answers, key=lambda answer: not cls.is_counted(answer[0])):
+            if not cls.is_counted(usage):
+                if prompt_tokens is None or not max_tokens:
+                    raise SpendLimitError("the longest prompt or answer isn't known")
+                if any(output > _EXTRA_OUTPUT_TOKENS for _, output in guard._beyond.values()):
+                    raise SpendLimitError(PAST_MAX_TOKENS)
+            most = prompt_tokens if prompt_tokens is not None else _count((usage or {}).get("prompt_tokens")) or 0
+            guard.reserve(pricing, prompt_tokens=most, max_tokens=max_tokens or 0).answered(dict(usage or {}))
+        return guard
 
     def _stop(self, reason: str) -> None:
         if self.reason is None:

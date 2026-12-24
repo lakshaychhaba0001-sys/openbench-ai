@@ -559,6 +559,173 @@ def test_a_limit_that_is_given_first_on_resume_counts_the_reported_cost(world, c
     assert main(["runs", "resume", record.run_id, "--max-cost", str(used + ONE)]) == 0
 
 
+NO_COUNTS = [
+    pytest.param(lambda output: None, id="none"),
+    pytest.param(lambda output: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, id="zeros"),
+    pytest.param(lambda output: {"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1}, id="only-the-question"),
+]
+
+
+def _half_done(world, usage, *extra: str) -> str:
+    """A run without a limit that answered 5 of 10 tasks, each as long as allowed. ``usage`` is what its server reports."""
+    def answer(record, output):
+        return ResponseItem(id=record.id, response="yes", latency_ms=1.0, token_usage=usage(output))
+
+    world.model.output = 100
+    world.model.act = lambda record, output: answer(record, output) if record.id < "r5" else 1 / 0
+    assert main([*RUN, "--max-attempts", "1", *extra]) == 1
+    world.model.act = answer
+    world.model.sent.clear()
+    return _only_run()[0].run_id
+
+
+@pytest.mark.parametrize("usage", NO_COUNTS)
+def test_a_first_limit_counts_answers_without_token_counts_at_the_most(world, capsys, usage) -> None:
+    run = _half_done(world, usage)
+    world.model.bill = 5 * 0.101  # the failed requests weren't answered
+    assert main(["runs", "resume", run, "--max-cost", str(5 * ONE + ONE / 2)]) == 1
+    assert not world.model.sent  # no room for one more
+    err = capsys.readouterr().err
+    assert "Stopped by --max-cost: the next request to fake_model/m can cost up to" in err
+    used = round(5 * ONE, 6)
+    assert f"Used: {used} of" in err and f"Of that, {used} is counted at the most it can be" in err
+    assert _only_run()[0].completed_items == 5
+
+    limit = 8 * ONE + ONE / 2
+    assert main(["runs", "resume", run, "--max-cost", str(limit)]) == 1
+    assert len(world.model.sent) == 3 and world.model.bill <= limit
+    assert main(["runs", "resume", run, "--max-cost", str(10 * ONE + 0.001)]) == 0
+
+
+def test_a_first_limit_counts_estimated_tokens_at_the_most_too(world, capsys) -> None:
+    Path("c.json").write_text(json.dumps({"name": "p", "performance": {"estimate_missing_tokens": True}}), encoding="utf-8")
+    run = _half_done(world, lambda output: None, "--config", "c.json")
+    assert _only_run()[1]["estimated_cost"]["estimated_total_cost"] < 5 * ONE
+    assert main(["runs", "resume", run, "--max-cost", str(5 * ONE + ONE / 2)]) == 1
+    assert not world.model.sent
+
+
+def test_a_first_limit_leaves_out_answers_from_the_cache(world, capsys) -> None:
+    world.model.act = lambda record, output: ResponseItem(record.id, "yes", 1.0) if record.id < "r5" else 1 / 0
+    assert main([*RUN, "--max-attempts", "1"]) == 1  # fills the cache with 5 answers
+    shutil.rmtree("experiments")
+    assert main([*RUN, "--max-attempts", "1"]) == 1
+    run = _only_run()[0].run_id
+    manager = ExperimentManager("experiments")
+    assert manager._used_without_limit(run) == (0.0, 0.0)
+    # One more answer, which is paid for. After that, the run no longer says which came from the cache.
+    world.model.act = lambda record, output: ResponseItem(record.id, "yes", 1.0) if record.id < "r6" else 1 / 0
+    assert main(["runs", "resume", run]) == 1
+    assert manager._used_without_limit(run) == pytest.approx((ONE, ONE))
+
+
+def test_a_first_limit_counts_a_new_answer_that_took_no_time(world) -> None:
+    """A provider of one's own may write 0 ms. That alone doesn't make it an answer from the cache."""
+    world.model.act = lambda record, output: ResponseItem(record.id, "yes", 0.0) if record.id < "r5" else 1 / 0
+    assert main([*RUN, "--max-attempts", "1"]) == 1
+    assert ExperimentManager("experiments")._used_without_limit(_only_run()[0].run_id)[0] == pytest.approx(5 * ONE)
+
+
+def test_a_first_limit_counts_every_run_of_a_group(world, capsys) -> None:
+    world.model.act = lambda record, output: ResponseItem(record.id, "yes", 1.0) if record.id != "r9" else 1 / 0
+    assert main([*RUN, "--max-attempts", "1", "--repetitions", "2"]) == 1
+    group = ExperimentManager("experiments").list_runs()[0].repeat_group_id
+    world.model.sent.clear()
+    assert main(["runs", "resume", group, "--max-cost", str(18 * ONE + ONE / 2)]) == 1
+    assert not world.model.sent
+
+
+def test_a_first_limit_is_refused_when_the_most_is_not_known(world, capsys) -> None:
+    run = _half_done(world, lambda output: None)
+    tasks = Path("d.jsonl").read_text(encoding="utf-8")
+    # An answer that is far longer than max_tokens shows that the others can be too.
+    path = Path("experiments") / run / "performance.json"
+    whole = path.read_text(encoding="utf-8")
+    performance = json.loads(whole)
+    performance["per_request_telemetry"][4].update(prompt_tokens=1, completion_tokens=500, total_tokens=501)
+    path.write_text(json.dumps(performance), encoding="utf-8")
+    assert main(["runs", "resume", run, "--max-cost", "50"]) == 2
+    err = capsys.readouterr().err
+    assert "the most that they can have cost isn't known: This provider doesn't keep to max_tokens." in err
+    assert "nothing was sent. Resume the run without --max-cost, or start a new one." in err
+    path.write_text(whole, encoding="utf-8")
+    # The task of an answer is gone, so nobody knows how long its prompt was.
+    Path("d.jsonl").write_text("".join(tasks.splitlines(keepends=True)[1:]), encoding="utf-8")
+    assert main(["runs", "resume", run, "--max-cost", "50"]) == 2
+    assert "isn't known" in capsys.readouterr().err
+    assert not world.model.sent
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["now", "stored-before-the-count"])
+@pytest.mark.parametrize("usage", NO_COUNTS)
+def test_a_first_limit_counts_a_judge_without_token_counts(world, capsys, usage, older) -> None:
+    world.judge.output = 60
+    world.judge.act = lambda record, output: ResponseItem(record.id, "4", 1.0, token_usage=usage(output))
+    world.model.act = lambda record, output: Provider.reply(record, output) if record.id != "r9" else 1 / 0
+    options = {"provider": "fake_judge", "model": "j", "max_tokens": 60, "rubric": "Score it.",
+               "prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}
+    Path("c.json").write_text(
+        json.dumps({"name": "p", "metrics": ["llm_judge"], "metric_options": {"llm_judge": options}}), encoding="utf-8"
+    )
+    assert main([*RUN[:-2], "--config", "c.json", "--max-attempts", "1"]) == 1
+    run = _only_run()[0].run_id
+    manager = ExperimentManager("experiments")
+    details = manager.load_evaluation(run).aggregate_results["llm_judge"].details
+    exact = details["judge_used"]
+    assert exact == details["judge_used_at_most"] > 9 * 0.061 >= world.judge.bill
+    if older:
+        path = Path("experiments") / run / "evaluation.json"
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        for key in ("judge_used", "judge_used_at_most"):
+            del stored["aggregate_results"]["llm_judge"]["details"][key]
+        path.write_text(json.dumps(stored), encoding="utf-8")
+    used, at_most = manager._used_without_limit(run)
+    model = 9 * 0.051
+    assert at_most == pytest.approx(used - model) and at_most >= exact - 1e-9
+    assert at_most == pytest.approx(exact) or older  # worked out from the longest answers that were allowed
+
+
+def test_a_first_limit_counts_a_checklist_judge_without_token_counts(world, capsys) -> None:
+    command = _with_a_checklist_judge(world, "USD")
+    world.judge.act = lambda record, output: ResponseItem(id=record.id, response="1 | YES | yes", latency_ms=1.0)
+    assert main(command) == 1
+    results = ExperimentManager("experiments").load_evaluation(_only_run()[0].run_id).aggregate_results
+    (used,) = [r.details["judge_used"] for r in results.values() if "judge_used" in r.details]  # shared calls count once
+    spent, at_most = ExperimentManager("experiments")._used_without_limit(_only_run()[0].run_id)
+    assert at_most == pytest.approx(used) == pytest.approx(spent - 9 * 0.051) and used > 9 * 0.051
+
+
+def test_a_first_limit_counts_the_system_prompt(world, monkeypatch) -> None:
+    run = _half_done(world, lambda output: None)
+    path = Path("experiments") / run / "config.json"
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    stored["generation_configuration"]["system_prompt"] = "x" * 1000
+    path.write_text(json.dumps(stored), encoding="utf-8")
+    used, _ = ExperimentManager("experiments")._used_without_limit(run)
+    assert used == pytest.approx(5 * (ONE + ceiling_tokens("x" * 1000) / 1000))
+
+
+def test_a_first_limit_counts_marks_that_were_paid_before_the_last_resume(world, capsys) -> None:
+    """After a resume, those marks come from the judge's cache."""
+    assert main(_with_a_checklist_judge(world, "USD")) == 1
+    run = _only_run()[0].run_id
+    manager = ExperimentManager("experiments")
+    used = manager._used_without_limit(run)
+    assert used == pytest.approx((9 * 0.051 * 2, 0.0))
+    assert main(["runs", "resume", run]) == 1  # r9 fails again
+    assert len(world.judge.sent) == 9 and manager._used_without_limit(run) == pytest.approx(used)
+
+
+def test_a_first_limit_leaves_out_marks_from_the_judges_cache(world, capsys) -> None:
+    fails = [*_with_a_checklist_judge(world, "USD"), "--no-cache"]
+    assert main(fails) == 1
+    shutil.rmtree("experiments")
+    assert main(fails) == 1  # the same answers, so every mark is in the cache
+    assert len(world.judge.sent) == 9
+    run = _only_run()[0].run_id
+    assert ExperimentManager("experiments")._used_without_limit(run) == pytest.approx((9 * 0.051, 0.0))
+
+
 def _with_a_checklist_judge(world, currency: str) -> list[str]:
     """Give the tasks a checklist and the judge prices in ``currency``. One answer in ten fails."""
     rows = [json.loads(row) for row in Path("d.jsonl").read_text(encoding="utf-8").splitlines()]

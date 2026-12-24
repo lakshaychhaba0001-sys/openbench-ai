@@ -184,6 +184,7 @@ Stopped by --max-cost: the next request to openai_compatible/m can cost up to 0.
 - **A provider that writes more than `max_tokens`** stops the run at once, and the message says so. The most that a request can cost isn't known any more. A higher limit won't help then. Start a new run with a higher `--max-tokens`, which models that think before they answer often need, or without `--max-cost`.
 - **A stopped run** keeps its answers, is stored as `partial`, and the command ends with exit code 1.
 - **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, failed tries included, so a limit of 3 means 3 for the whole run. Without the option, the run keeps its old limit. A run that had no limit can get one here, unless its judge has no prices in the run's currency. Then the limit is refused with exit code 2, as it would be for a new run.
+- **A first limit on a run that had none** counts the answers that are stored, and those without token counts at the most they can have cost. If that most isn't known, for example because the task is gone, the limit is refused and nothing is sent. The model's failed tries from before aren't in it, because such a run doesn't store whether they were billed.
 
 `openbench runs show` prints the amount used as `Cost limit`, and `performance.json` has it under `cost_limit`. A run without `--max-cost` has neither.
 
@@ -194,7 +195,7 @@ What the limit can't promise:
 - **The first requests of a model that counts far more prompt tokens than expected** can go over by the difference. Later ones allow for it.
 - **The prices are yours.** If one is too low, the limit is too high by as much.
 - **A judge without prices** in the run's currency [isn't limited](#the-judge-is-part-of-the-ceiling).
-- **A run that ends before it is stored** leaves no record of what it used. That happens with a crash, or a judge that fails on every answer. The same command starts counting at 0 again. After Ctrl+C a run is stored, with what it used.
+- **A run that ends before it is stored** leaves no record of what it used. That happens with a crash. The same command starts counting at 0 again. After Ctrl+C a run is stored, with what it used.
 - **After a second Ctrl+C with parallel requests,** those on their way aren't counted.
 
 ### 3. Read the cost after the run

@@ -192,7 +192,7 @@ def test_the_run_ends_as_if_the_judge_had_worked_at_once(fakes, metrics, judge, 
         for name in metrics:
             details = result["aggregate_results"][name]["details"]
             for key in ("judge_calls", "judge_prompt_tokens", "judge_completion_tokens", "judge_estimated_cost",
-                        "judge_failed_calls", "cached_judge_calls"):
+                        "judge_failed_calls", "cached_judge_calls", "judge_used", "judge_used_at_most"):
                 details.pop(key, None)
         for key in ("evaluation_id", "evaluation_timestamp", "configuration"):  # with the name of the cache folder
             result.pop(key, None)
@@ -201,6 +201,11 @@ def test_the_run_ends_as_if_the_judge_had_worked_at_once(fakes, metrics, judge, 
     failed = sum(isinstance(t, Exception) for t in trouble.values())
     assert stored["judge_calls"] == calls_in_all + len(trouble)
     assert stored["judge_prompt_tokens"] == 100 * (stored["judge_calls"] - failed)
+    # What a first limit counts later: every call by its tokens, and a failed one at the most.
+    if "judge_estimated_cost" in stored:
+        by_tokens = stored["judge_estimated_cost"]["estimated_total_cost"]
+        assert stored["judge_used"] == pytest.approx(by_tokens + stored["judge_used_at_most"])
+        assert bool(stored["judge_used_at_most"]) == bool(failed)
     assert main(["runs", "verify", run]) == 0
 
 
@@ -310,7 +315,7 @@ def test_the_cost_limit_holds_over_a_group(fakes, capsys) -> None:
     group = _run("strong", "--repetitions", "2", *prices, judge=PRICES)
     manager = ExperimentManager("experiments")
     runs = [r.run_id for r in manager.list_runs()]
-    used = manager._reported_cost(runs[0])
+    used = manager._used_without_limit(runs[0])[0]
     assert used == pytest.approx(1.1)  # 10 calls, both repetitions
     fakes.trouble, fakes.judged = {}, []
     limit = used + 1.2  # a call takes 0.11, and up to about 0.6 is set aside for it
@@ -518,7 +523,7 @@ def test_a_stop_keeps_what_was_paid_for(fakes, capsys, concurrency) -> None:
     fakes.trouble = dict(GAPS)
     run = _run("strong", judge={**PRICES, "concurrency": concurrency})
     manager = ExperimentManager("experiments")
-    used = manager._reported_cost(run)
+    used = manager._used_without_limit(run)[0]
     fakes.trouble = {}
     _press(fakes, 4)
     capsys.readouterr()
@@ -548,7 +553,7 @@ def test_pressing_twice_counts_the_open_requests_at_the_most_they_can_cost(fakes
     fakes.trouble = dict(GAPS)
     run = _run("strong", judge={**PRICES, "concurrency": concurrency})
     manager = ExperimentManager("experiments")
-    used = manager._reported_cost(run)
+    used = manager._used_without_limit(run)[0]
     fakes.trouble = {}
     _press(fakes, 6, times=2)
     assert _again(run, "--max-cost", "9") == 130
@@ -586,7 +591,7 @@ def test_a_failure_halfway_keeps_what_was_paid_for(fakes, capsys, monkeypatch) -
     options = {"provider": "fake_judge", "model": "judge-x", "cache_dir": "cache", **PRICES}
     run = _run("strong", metrics=("llm_judge", "checklist_solved"), judge=options)
     manager = ExperimentManager("experiments")
-    used = manager._reported_cost(run)
+    used = manager._used_without_limit(run)[0]
     fakes.trouble, fakes.judged = {}, []
     prepare = ChecklistMetric.prepare_items
     monkeypatch.setattr(ChecklistMetric, "prepare_items", lambda *a: (_ for _ in ()).throw(OSError("disk")))

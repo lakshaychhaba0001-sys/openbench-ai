@@ -104,7 +104,7 @@ The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a
 
 ### Changed
 - **API keys stay with their address:** a judge gets `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` by itself only at that provider's own address or on this computer. For any other address, name the variable with `--judge-api-key-env` or `api_key_env`. A note says when a judge gets no key. The model that `run` tests gets its key as before when its address is typed or is the default. An address in a profile follows the rule (#502, #525).
-- **`--max-cost` holds during the run:** before every request, the most it can cost is set aside, for the model and its judges and for all repetitions together. A stopped run keeps its answers and ends with exit code 1. `runs resume --max-cost LIMIT` goes on and counts what was already used (#491).
+- **`--max-cost` holds during the run:** before every request, the most it can cost is set aside, for the model and its judges and for all repetitions together. A stopped run keeps its answers and ends with exit code 1. `runs resume --max-cost LIMIT` goes on and counts what was already used (#491). If the run had no limit before, answers without token counts count at the most they can have cost, for the judge too.
 - **Cost ceilings count from above:** a whole Chinese paragraph counted as one token, and Hindi, Tamil, code and numbers too low. The ceiling is now higher for the same run, and it is printed before the first request (#423, #480).
 - **`openbench --help` is in groups,** with the commands for a first try on top. No command, option or exit code changed (#488).
 - **A refused API key is tried once:** after an HTTP 401, no more requests are sent with that key. Before, every task was tried three times (#511).
