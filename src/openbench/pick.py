@@ -365,7 +365,7 @@ class PickPlan:
         lines += [str(marks) for marks in self.stored_marks]
         if self.destinations:
             lines.append("What is sent:")
-            lines.append(f"  the tasks in {self.dataset.source_path}")
+            lines.append(f"  the tasks in {tasks_as_shown(self.dataset.source_path)}")
             lines += [f"  the system prompt in {file} ({length} characters)" for file, length in self.prompt_files]
         lines.append("Who gets your tasks:" if self.destinations else "Nobody gets your tasks: everything is stored.")
         lines += [f"  {service}" for service in self.destinations]
@@ -632,6 +632,11 @@ def place_of(provider: str, endpoint: str | None) -> str:
         return "this computer" if provider.strip().lower() in LOCAL_PROVIDERS else "a place its plugin decides"
     local = urlparse(str(endpoint)).hostname in _LOCAL_HOSTS
     return f"{endpoint} (this computer)" if local else str(endpoint)
+
+
+def tasks_as_shown(source: str) -> str:
+    """Where the tasks are, written the way this computer writes paths. A plugin's name stays as it is."""
+    return source if source.startswith("plugin:") else str(Path(source))
 
 
 def destination(who: str, provider: BaseModelAdapter, gets: str) -> Destination:

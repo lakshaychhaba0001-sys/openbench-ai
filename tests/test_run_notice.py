@@ -225,3 +225,10 @@ def test_evaluate_without_a_judge_or_with_one_on_this_computer_says_nothing_new(
     assert main(evaluate(endpoint="http://localhost:9/v1", api_key_env="MY_KEY")) == 0
     assert main(evaluate("--metrics", "exact_match")) == 0
     assert "Who gets" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("source", "shown"), [("a/b", str(Path("a/b"))), ("plugin:shop/tasks", "plugin:shop/tasks")])
+def test_the_tasks_are_written_as_this_computer_writes_paths(source, shown):
+    from openbench.pick import tasks_as_shown
+
+    assert tasks_as_shown(source) == shown

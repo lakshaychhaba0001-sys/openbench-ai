@@ -24,7 +24,13 @@ from openbench.judging import (
     usual_address,
 )
 from openbench.metrics.llm_judge import JUDGE_CACHE_DIR
-from openbench.pick import Destination, StoredMarks, count_stored_replies, place_of
+from openbench.pick import (
+    Destination,
+    StoredMarks,
+    count_stored_replies,
+    place_of,
+    tasks_as_shown,
+)
 from openbench.security import sanitize_error_message
 
 
@@ -46,7 +52,7 @@ class RunNotice:
         return any("this computer" not in service.where for service in self.destinations)
 
     def lines(self) -> list[str]:
-        found = [*self.stored, "What is sent:", f"  the tasks in {self.tasks}"]
+        found = [*self.stored, "What is sent:", f"  the tasks in {tasks_as_shown(self.tasks)}"]
         if self.prompt:
             found.append(f"  the system prompt {self.prompt}")
         if self.answers:

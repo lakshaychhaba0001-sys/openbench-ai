@@ -156,7 +156,7 @@ def test_printed_commands_keep_the_option(sent, capsys):
     assert suite("report", "--allow-outside") == 0
     write(tasks="../private/notes", name="never run")
     assert suite("report", "--allow-outside") != 0
-    assert "openbench suite run test/test.json --allow-outside" in capsys.readouterr().err
+    assert f"openbench suite run {Path('test/test.json')} --allow-outside" in capsys.readouterr().err
 
 
 # --- what the plan says ---------------------------------------------------------------------------
