@@ -1,6 +1,6 @@
 # OpenBench AI roadmap: v0.6.0
 
-> **Status: in progress.** v0.5.1 is the current release. Most v0.6.0 pieces are on `main` and listed under "Unreleased" in the [changelog](CHANGELOG.md); the progress table below shows what has landed. This page describes what v0.6.0 will do at least; more can still be added as the work goes on. There are no dates: work lands when it meets its gate. Tell us what you would use in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
+> **Status: in progress.** v0.5.2 is the current release. Most v0.6.0 pieces are on `main` and listed under "Unreleased" in the [changelog](CHANGELOG.md); the progress table below shows what has landed. This page describes what v0.6.0 will do at least; more can still be added as the work goes on. There are no dates: work lands when it meets its gate. Tell us what you would use in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
 
 **Goal:** OpenBench AI should tell you which model gets your real task done, at what cost and in how much time. You bring examples of your own work and say what a good answer must do. OpenBench runs the models, marks the answers, checks the marks against people, and tells you when it doesn't know yet.
 

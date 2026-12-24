@@ -1,6 +1,6 @@
 <div align="center">
 
-# OpenBench AI (v0.5.1)
+# OpenBench AI (v0.5.2)
 
 **Is the difference between two LLMs real, or noise?**
 
@@ -75,6 +75,8 @@ The [roadmap](ROADMAP.md) lists what v0.6.0 will do at least; more can still be 
 
 ## What's new in v0.5.0
 
+> **v0.5.2** is a security release: it fixes three cases in which an API key could go to the wrong server. Please update. See the [changelog](CHANGELOG.md).
+>
 > **v0.5.1** adds smaller commands, fixes and documentation from contributors: `history compare`, cache maintenance, run filters, a Docker image, and output formats chosen from the `--output` file name. See the [changelog](CHANGELOG.md).
 
 - **Any model.** `--provider openai_compatible` runs any server with a `/v1/chat/completions` endpoint: vLLM, LM Studio, llama.cpp server or a hosted API. The API key is read from an environment variable and never stored. `--max-requests-per-minute` and `Retry-After` handling keep hosted runs under rate limits. ([providers](docs/providers.md))
@@ -325,7 +327,7 @@ If you use OpenBench AI in your research, please cite it using the following Bib
 @software{chhaba2026openbench,
   author  = {Chhaba, Lakshay},
   title   = {OpenBench AI},
-  version = {0.5.1},
+  version = {0.5.2},
   date    = {2026-11-30},
   url     = {https://github.com/lakshaychhaba0001-sys/openbench-ai},
   license = {MIT}

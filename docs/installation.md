@@ -30,10 +30,10 @@ Wheel installs (`pip install openbench-ai`) also bundle the built-in `datasets/`
 ```bash
 openbench --version
 # Expected output (Python version and platform will differ):
-# openbench 0.5.1 (Python 3.12.4, Linux-6.8.0-x86_64-with-glibc2.39)
+# openbench 0.5.2 (Python 3.12.4, Linux-6.8.0-x86_64-with-glibc2.39)
 
 python -c "import openbench; print(openbench.__version__)"
-# Expected output: 0.5.1
+# Expected output: 0.5.2
 ```
 
 ### Your first test

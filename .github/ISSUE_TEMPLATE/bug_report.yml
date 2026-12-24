@@ -42,7 +42,7 @@ body:
     attributes:
       label: Output of `openbench --version`
       description: Run `openbench --version` in the same environment and paste the output.
-      placeholder: openbench 0.5.1
+      placeholder: openbench 0.5.2
     validations:
       required: true
   - type: dropdown

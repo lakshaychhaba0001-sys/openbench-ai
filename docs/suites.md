@@ -236,7 +236,7 @@ Adding tasks until the result pleases you gives luck new chances too: see
 
 [`examples/github_actions/`](https://github.com/lakshaychhaba0001-sys/openbench-ai/tree/main/examples/github_actions)
 has a workflow to copy. It runs a test, keeps the report and fails when the candidate is worse. It
-needs no secret as it is, because it uses mock models. It does need the first release after 0.5.1:
+needs no secret as it is, because it uses mock models. It does need the first release after 0.5.2:
 older versions have no `openbench suite`.
 
 ## Compare with last month
