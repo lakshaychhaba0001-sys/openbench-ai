@@ -468,6 +468,8 @@ def test_a_dry_run_is_refused_where_the_run_would_be(tmp_path, capsys, calls) ->
 @pytest.mark.parametrize(("flags", "message"), [
     (("--judge-model", "j"), "need a metric that uses a judge model"),
     (("--pass-mark", "0.5"), "need a metric that uses a judge model"),
+    (("--metrics", "checklist_solved,checklist", "--judge-model", "j"),
+     "No metric is called 'checklist_solved,checklist'. Write a space between two names, not a comma."),
     (("--metrics", "llm_judge", "--judge-model", "=j"), "NAME or PROVIDER=NAME"),
     (("--metrics", "llm_judge", "--judge-model", "fake_judge="), "NAME or PROVIDER=NAME"),
     (("--metrics", "llm_judge", "--judge-model", "j", "--pass-mark", "0.5"), "pass_threshold"),

@@ -30,7 +30,7 @@ from openbench.adapters.openai_compatible import (
 )
 from openbench.evaluator import EvaluationConfig
 from openbench.exceptions import ConfigurationError
-from openbench.metrics import METRIC_REGISTRY, BaseMetric
+from openbench.metrics import METRIC_REGISTRY, BaseMetric, comma_message
 from openbench.metrics.base import JudgeCallPlan
 from openbench.performance import (
     PricingConfig,
@@ -278,6 +278,9 @@ def with_judge(
         return config
     names = judge_metrics(config.metric_names)
     if given and not names:
+        for name in config.metric_names:
+            if "," in name and _key(name) not in METRIC_REGISTRY:
+                raise JudgeOptionError(comma_message(name))
         raise JudgeOptionError(
             "--judge-model, --judge-endpoint, --judge-api-key-env and --pass-mark need a metric that "
             f"uses a judge model. Add --metrics with {' or '.join(JUDGE_METRICS)}. The checklist "
