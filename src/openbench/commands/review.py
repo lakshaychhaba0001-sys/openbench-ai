@@ -488,7 +488,7 @@ def _report(args: argparse.Namespace) -> int:
             f"People left an answer open or unsure on {len(left_open)} task(s), and that {harm}. "
             + settle_sentence(
                 sorted(number for row in left_open for number in row["answers"]),
-                sum(1 for row in report["reviewers"].values() if row["answers_marked"]),
+                sum(1 for row in report["reviewers"].values() if row["answers_started"]),
                 folder=_shell(args.folder),
             )
             + "\nDo that before you look at the report or the verdict."
@@ -501,7 +501,7 @@ def _report(args: argparse.Namespace) -> int:
                 f"People were split evenly on {len(split)} task(s), so those can't show which model is better. "
                 + settle_sentence(
                     sorted(number for row in split for number in row["answers"]),
-                    sum(1 for row in report["reviewers"].values() if row["answers_marked"]),
+                    sum(1 for row in report["reviewers"].values() if row["answers_started"]),
                     folder=_shell(args.folder),
                 )
                 + "\nDo that before you look at the report or the verdict."

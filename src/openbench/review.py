@@ -867,13 +867,15 @@ class MarksReport:
         return not self.errors
 
     def reviewers(self) -> dict[str, dict[str, int]]:
-        """Return how far each person got."""
+        """Return how far each person got. An answer is marked once every point of it has a mark."""
         out: dict[str, dict[str, int]] = {}
         for mark in self.marks:
             row = out.setdefault(
-                mark.reviewer_id, {"answers_marked": 0, "yes": 0, "no": 0, "unsure": 0, "points_left_empty": 0}
+                mark.reviewer_id,
+                {"answers_started": 0, "answers_marked": 0, "yes": 0, "no": 0, "unsure": 0, "points_left_empty": 0},
             )
-            row["answers_marked"] += 1
+            row["answers_started"] += 1
+            row["answers_marked"] += not mark.unmarked
             row["points_left_empty"] += len(mark.unmarked)
             for value in mark.points.values():
                 row["unsure" if value is None else "yes" if value else "no"] += 1

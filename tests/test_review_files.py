@@ -594,7 +594,7 @@ def test_empty_marks_are_counted_not_refused(tmp_path: Path) -> None:
     assert report.valid and len(report.marks) == 1
     assert report.marks[0].unmarked == ("time",)
     assert [(w["code"], w["line"]) for w in report.warnings] == [("points_left_empty", 1), ("not_marked_yet", 2)]
-    assert report.reviewers()["lc"] == {"answers_marked": 1, "yes": 1, "no": 0, "unsure": 0, "points_left_empty": 1}
+    assert report.reviewers()["lc"] == {"answers_started": 1, "answers_marked": 0, "yes": 1, "no": 0, "unsure": 0, "points_left_empty": 1}
 
 
 def test_copied_sheet_and_two_spellings_get_a_warning(tmp_path: Path) -> None:

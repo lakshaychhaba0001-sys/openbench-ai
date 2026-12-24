@@ -107,7 +107,7 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
         return {
             "path": str(target),
             "sha256": hashlib.sha256(raw).hexdigest(),
-            "people": sum(1 for row in data["reviewers"].values() if row["answers_marked"]),
+            "people": sum(1 for row in data["reviewers"].values() if row.get("answers_started", row["answers_marked"])),
             "answers_marked": sum(row["answers_marked"] for row in data["reviewers"].values()),
             "answers_to_mark": int(data["answers_to_mark"]),
             "tasks_available": int(sampling["tasks_available"]),
