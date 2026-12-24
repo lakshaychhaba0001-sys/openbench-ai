@@ -25,6 +25,8 @@ _SETTINGS_WITH_A_PATH = ("ids_file", "cache_dir")
 
 def file_name(path: Any) -> Any:
     """Return only the last part of a full path. Anything else comes back unchanged."""
+    if isinstance(path, PurePath):  # as a dataset made in Python can have it
+        path = str(path)
     if not isinstance(path, str):
         return path
     for kind in (PurePosixPath, PureWindowsPath):

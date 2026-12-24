@@ -635,9 +635,15 @@ def place_of(provider: str, endpoint: str | None) -> str:
     return f"{endpoint} (this computer)" if local else str(endpoint)
 
 
-def tasks_as_shown(source: str) -> str:
-    """Where the tasks are, written the way this computer writes paths. A plugin's name stays as it is."""
-    return source if source.startswith("plugin:") else str(Path(source))
+def tasks_as_shown(source: str | Path | None) -> str:
+    """Where the tasks are, written the way this computer writes paths. A plugin's name stays as it is.
+
+    A dataset made in Python can have a ``Path`` there, or nothing.
+    """
+    text = str(source or "")
+    if not text:
+        return "the dataset"
+    return text if text.startswith("plugin:") else str(Path(text))
 
 
 def destination(who: str, provider: BaseModelAdapter, gets: str) -> Destination:

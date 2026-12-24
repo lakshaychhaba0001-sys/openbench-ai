@@ -61,6 +61,7 @@ def test_file_name_cuts_only_full_paths():
     assert file_name("/home/jane/tasks.jsonl") == "tasks.jsonl"
     assert file_name("C:\\Users\\jane\\tasks.jsonl") == "tasks.jsonl"
     assert file_name("C:/Users/jane/tasks.jsonl") == "tasks.jsonl"
+    assert file_name(Path("/home/jane/tasks.jsonl")) == "tasks.jsonl"
     for same in ("tests/tasks.jsonl", "memory://ds", "plugin:numbers", "tasks.jsonl", "/", None, 3):
         assert file_name(same) == same
 

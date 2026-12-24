@@ -227,7 +227,10 @@ def test_evaluate_without_a_judge_or_with_one_on_this_computer_says_nothing_new(
     assert "Who gets" not in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(("source", "shown"), [("a/b", str(Path("a/b"))), ("plugin:shop/tasks", "plugin:shop/tasks")])
+@pytest.mark.parametrize(("source", "shown"), [
+    ("a/b", str(Path("a/b"))), ("plugin:shop/tasks", "plugin:shop/tasks"),
+    (Path("a/b"), str(Path("a/b"))), ("", "the dataset"), (None, "the dataset"),
+])
 def test_the_tasks_are_written_as_this_computer_writes_paths(source, shown):
     from openbench.pick import tasks_as_shown
 
