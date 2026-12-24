@@ -52,9 +52,18 @@ Calculates the proportion of evaluation items answered correctly according to a 
    - If `record.metadata.get("disallow_substring")` is not `True`, checks whether the normalized expected answer appears inside the normalized response respecting word boundaries (`\b`) on alphanumeric edges.
    - Word boundaries prevent false positive substring matches (for example, expected answer `"18"` will match `"The answer is 18."` but will **not** match `"The answer is 180."`).
 2. **`"exact_only"`**:
-   - Identical to `exact_match`.
+   - Requires the entire normalized response to match an answer.
 3. **`"word_boundary"`**:
    - Checks word-bounded containment directly.
+
+Accuracy checks `expected_answer` first. If it doesn't match, accuracy tries
+`metadata.accepted_answers` in order, using the same normalization and rule for each answer.
+For the record above, `It's CO2.` passes under the default rule, but `CO20` fails.
+With `exact_only` or `disallow_substring: true`, only a full match such as `CO2` passes.
+
+For records with alternatives, `details["matched_answer"]` gives the first matching answer
+as written in the record, or `null` if none matched. Records without alternatives keep
+their existing details. Accuracy still requires an `expected_answer`.
 
 ### Limitations
 - Does not parse semantic negation (e.g., `"The answer is definitely not 180"` still contains the bounded token `"180"`).

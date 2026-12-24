@@ -181,6 +181,97 @@ def test_accuracy_metric_bounded_substring_and_false_prefix_prevention() -> None
     assert res_bad.score == 0.0
 
 
+def test_accuracy_accepts_an_alternative_in_a_sentence() -> None:
+    record = DatasetRecord(
+        id="sci_001",
+        category="science",
+        prompt="Which gas do plants take in for photosynthesis?",
+        expected_answer="carbon dioxide",
+        metadata={"accepted_answers": ["CO2"]},
+    )
+
+    result = AccuracyMetric().compute_item(record, "It's CO2.")
+
+    assert result.score == 1.0
+    assert result.passed is True
+    assert result.details == {
+        "rule": "exact_or_substring",
+        "match_mode": "bounded_substring",
+        "normalized_expected": "carbon dioxide",
+        "normalized_response": "it's co2.",
+        "matched_answer": "CO2",
+    }
+
+
+@pytest.mark.parametrize(
+    ("rule", "disallow_substring", "response", "mode"),
+    [
+        ("exact_or_substring", False, "CO20", "none"),
+        ("exact_or_substring", True, "It's CO2.", "none"),
+        ("exact_or_substring", True, " co2 ", "exact"),
+        ("exact_only", False, "It's CO2.", "none"),
+        ("exact_only", False, " co2 ", "exact"),
+        ("word_boundary", False, "It's CO2.", "word_boundary"),
+        ("word_boundary", False, "CO20", "none"),
+        ("word_boundary", True, "It's CO2.", "none"),
+    ],
+)
+def test_accuracy_alternatives_follow_the_record_rule(
+    rule: str, disallow_substring: bool, response: str, mode: str
+) -> None:
+    record = _make_record(expected="carbon dioxide", disallow_substring=disallow_substring)
+    record.metadata["accepted_answers"] = ["CO2"]
+
+    result = AccuracyMetric(rule=rule).compute_item(record, response)
+
+    assert result.passed is (mode != "none")
+    assert result.score == float(result.passed)
+    assert result.details["match_mode"] == mode
+    assert result.details["matched_answer"] == ("CO2" if result.passed else None)
+
+
+def test_accuracy_checks_primary_first_then_alternatives_in_list_order() -> None:
+    record = _make_record(expected="carbon dioxide")
+    record.metadata["accepted_answers"] = ["other", "CO2", "gas"]
+    metric = AccuracyMetric()
+
+    primary = metric.compute_item(record, "CO2 is carbon dioxide.")
+    assert primary.details["matched_answer"] == "carbon dioxide"
+    alternative = metric.compute_item(record, "The gas is co2.")
+    assert alternative.details["matched_answer"] == "CO2"
+
+
+def test_accuracy_normalizes_alternatives_with_the_configured_options() -> None:
+    record = _make_record(expected="carbon dioxide")
+    record.metadata["accepted_answers"] = ["...", "C.O.2"]
+    metric = AccuracyMetric(
+        normalization=NormalizationConfig(case_sensitive=True, strip_punctuation=True)
+    )
+
+    assert metric.compute_item(record, "CO2").details["matched_answer"] == "C.O.2"
+    assert not metric.compute_item(record, "co2").passed
+    assert not metric.compute_item(record, "...").passed
+
+
+def test_accuracy_without_alternatives_preserves_details() -> None:
+    record = _make_record(expected="18")
+    metric = AccuracyMetric()
+    result = metric.compute_item(record, "There are 18.")
+    assert result.passed and result.score == 1.0
+    assert result.details == {
+        "rule": "exact_or_substring",
+        "match_mode": "bounded_substring",
+        "normalized_expected": "18",
+        "normalized_response": "there are 18.",
+    }
+
+    # Direct Python input bypasses the dataset loader. A string is not a list.
+    record.metadata["accepted_answers"] = "CO2"
+    miss = metric.compute_item(record, "C")
+    assert not miss.passed
+    assert "matched_answer" not in miss.details
+
+
 def test_accuracy_metric_respects_disallow_substring_metadata() -> None:
     """When record metadata sets disallow_substring=True, AccuracyMetric requires exact match."""
     record = _make_record(expected="ACKNOWLEDGED", disallow_substring=True)

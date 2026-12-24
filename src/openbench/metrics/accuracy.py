@@ -16,6 +16,9 @@ ALLOWED_CORRECTNESS_RULES = {"exact_or_substring", "exact_only", "word_boundary"
 class AccuracyMetric(BaseMetric):
     """Calculates proportion of correctly answered items under a deterministic rule.
 
+    Try the expected answer first, then each accepted alternative in order,
+    using the same normalization and rule for every answer.
+
     Supported deterministic correctness rules (`rule` parameter):
     - `"exact_or_substring"` (default): An item is marked correct (1.0) if:
       1. The normalized response equals the normalized expected answer, OR
@@ -61,36 +64,45 @@ class AccuracyMetric(BaseMetric):
         if not norm_expected:
             raise MetricError(f"Expected answer for record '{record.id}' normalized to empty string")
 
-        exact_matched = norm_expected == norm_response
         disallow_substring = bool(record.metadata.get("disallow_substring", False))
 
-        if self.rule == "exact_only" or disallow_substring:
-            is_correct = exact_matched
-            match_mode = "exact" if is_correct else "none"
-        elif self.rule == "word_boundary":
-            is_correct = self._bounded_contains(norm_expected, norm_response)
-            match_mode = "word_boundary" if is_correct else "none"
-        else:  # exact_or_substring
-            if exact_matched:
-                is_correct = True
-                match_mode = "exact"
-            elif self._bounded_contains(norm_expected, norm_response):
-                is_correct = True
-                match_mode = "bounded_substring"
-            else:
-                is_correct = False
-                match_mode = "none"
+        def match_mode(answer: str) -> str | None:
+            if self.rule == "exact_only" or disallow_substring:
+                return "exact" if answer == norm_response else None
+            if self.rule == "word_boundary":
+                return "word_boundary" if self._bounded_contains(answer, norm_response) else None
+            if answer == norm_response:
+                return "exact"
+            return "bounded_substring" if self._bounded_contains(answer, norm_response) else None
 
+        mode = match_mode(norm_expected)
+        accepted = record.accepted_answers
+        matched_answer = record.expected_answer if mode else None
+        if mode is None:
+            for candidate in accepted:
+                normalized = normalize_text(candidate, self.normalization)
+                if not normalized:
+                    continue
+                mode = match_mode(normalized)
+                if mode is not None:
+                    matched_answer = candidate
+                    break
+
+        details: dict[str, Any] = {
+            "rule": self.rule,
+            "match_mode": mode or "none",
+            "normalized_expected": norm_expected,
+            "normalized_response": norm_response,
+        }
+        if accepted:
+            details["matched_answer"] = matched_answer
+
+        is_correct = mode is not None
         return MetricResult(
             metric_name=self.name,
             score=1.0 if is_correct else 0.0,
             passed=is_correct,
-            details={
-                "rule": self.rule,
-                "match_mode": match_mode,
-                "normalized_expected": norm_expected,
-                "normalized_response": norm_response,
-            },
+            details=details,
         )
 
     @staticmethod
