@@ -497,7 +497,15 @@ def use_costs(payload: dict[str, Any], cost_differences: Sequence[Mapping[str, A
         sure = free or (named == {cheapest} and len(rows) == len(tied) * (len(tied) - 1) // 2)
         payload["recommended"] = cheapest if sure else None
         payload["recommended_because"] = COSTS_LESS if payload["recommended"] else None
+    if in_doubt(payload):
+        payload["recommended"] = payload["recommended_because"] = None
     payload["sentences"] = describe(payload)
+
+
+def in_doubt(payload: Mapping[str, Any]) -> bool:
+    """Whether people who checked the judge speak against the result. Then no model is recommended."""
+    review = payload.get("review")
+    return bool(review and review["in_doubt"])
 
 
 def _rows_of(payload: Mapping[str, Any], tied: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -1088,7 +1096,9 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
     sentences += _describe_out(payload, names)
     costs = [m["cost_per_task"] for m in tied]
     least = "less" if two else "least"
-    if payload["recommended"] is not None:
+    if in_doubt(payload):
+        sentences.append("People's marks put this in doubt, so cost doesn't decide it.")
+    elif payload["recommended"] is not None:
         sentences.append(
             f"{names[payload['recommended']]} costs {least}, so it is the sensible choice."
         )

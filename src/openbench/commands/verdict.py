@@ -80,6 +80,7 @@ def handle(args: argparse.Namespace) -> int:
         FORMATS,
         render_verdict,
         requested_by_openbench,
+        result_in_short,
         verdict_report,
     )
 
@@ -128,5 +129,5 @@ def handle(args: argparse.Namespace) -> int:
     report_format = args.format or _format_from_output_extension(args.output, FORMATS)
     write_or_print(render_verdict(report, report_format), args.output, MADE_BY, label=f"Verdict ({report_format})", **saving)
     if args.output:
-        print(" ".join(report["sentences"]))
+        print(result_in_short(report))
     return 0

@@ -706,6 +706,23 @@ they include cases that fall short:
 In every row the average corrected difference is within 0.2 percentage points of the true one. The judge's own
 difference is off by 14 percentage points in the first setting.
 
+**When people's marks put a verdict in doubt (v0.6.0).** The report of `openbench verdict --review` says so at the top.
+For a "better", that is when the corrected 95% range holds zero, or the correction puts another model ahead. Two models
+that aren't told apart are nearly level, and there almost any correction puts another one ahead. So for them it takes a
+corrected range that leaves out both zero and the judge's own difference, or, for a tie, a corrected difference as large
+as the gap. 250 to 1,450 invented tests per row, 5% of the judge's marks wrong for both models unless said:
+
+| Test | Judge | Of the ties, in doubt | Of the open results, in doubt |
+| --- | --- | --- | --- |
+| Both solve 80%, 200 tasks, 50 marked, gap 10 points | Treats both alike | 2% | 0% |
+| The same | The same, but 10% wrong | 10% | 1% |
+| Both solve 80%, 100 tasks, 50 marked, gap 20 points | Treats both alike | 0% | |
+| 80% and 60%, 200 tasks, 50 marked, gap 10 points | Takes half of the second model's wrong answers for right | 95% | 83% |
+| 80% and 65%, 200 tasks, 100 marked, gap 10 points | Takes 6 in 10 of them for right | 95% | 92% |
+| 85% and 55%, 100 tasks, 50 marked, gap 20 points | Takes 6 in 10 of them for right | 99% | |
+
+In the last three rows, the judge's other marks are wrong in 3% of cases.
+
 ## 22. Bounded equivalence test for continuous metrics (v0.5.0, opt-in)
 
 - **When.** `openbench analyze --equivalence-margin M --continuous-equivalence

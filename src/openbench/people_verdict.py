@@ -306,11 +306,14 @@ def unfinished_sentence(people: Mapping[str, Any]) -> str | None:
     """What to say first while some tasks still wait for a person, or ``None``."""
     if not people["not_marked"]:
         return None
+    wait = (
+        " Finish before you decide. Stopping as soon as a result shows finds a better model by luck too often."
+    )
     if people["people"] > 1:
         return (f"Marking isn't finished: on {people['not_marked']:,} of the {people['tasks_picked']:,} tasks, nobody "
-                "has marked every model's answer. This result is about the others only.")
+                f"has marked every model's answer. This result is about the others only.{wait}")
     return (f"Marking isn't finished: {people['answers_marked']:,} of {people['answers_to_mark']:,} answers are "
-            f"marked. This result is about {people['tasks_counted']:,} of the {people['tasks_picked']:,} tasks.")
+            f"marked. This result is about {people['tasks_counted']:,} of the {people['tasks_picked']:,} tasks.{wait}")
 
 
 def open_sentence(people: Mapping[str, Any]) -> str | None:
@@ -351,9 +354,9 @@ def lean_sentence(people: Mapping[str, Any], names: Mapping[str, str], *, tied: 
     arm, splits = people["splits_lean_to"], people["split_answers"]
     fewest = min((other for other in splits if other != arm), key=splits.__getitem__)
     return (
-        f"This rests on leaving out {people['tasks_split_evenly']:,} tasks on which people were split, and more of those "
+        f"This result rests on leaving out {people['tasks_split_evenly']:,} tasks on which people were split, and more of those "
         f"splits are about {names[arm]}{'' if tied else ', which is ahead,'} than about {names[fewest]}. "
-        f"If they were settled against {names[arm]}, this result wouldn't hold. "
+        f"If they were settled against {names[arm]}, the result wouldn't hold. "
         f"Let {'a third' if people['people'] == 2 else 'one more'} person settle them before you rely on it."
     )
 

@@ -473,7 +473,7 @@ def handle(args: argparse.Namespace) -> int:
     from openbench.output_file import check_output, write_or_print
     from openbench.pick import refused_keys, run_pick
     from openbench.pick_looks import LookTestStillOpenError
-    from openbench.report_verdict import FORMATS, render_verdict
+    from openbench.report_verdict import FORMATS, render_verdict, result_in_short
     from openbench.security import sanitize_error_message
 
     if args.gap is None and not args.dry_run:
@@ -547,7 +547,7 @@ def handle(args: argparse.Namespace) -> int:
                 overwrite=args.overwrite, protected=reads,
             )
         if args.output or not args.format:
-            print(" ".join(result.report["sentences"]))
+            print(result_in_short(result.report))
             if any(run["is_mock_provider"] for run in result.report["runs"]):
                 print("This is test data: the mock provider isn't a real model, so the result means nothing.")
     return 0 if result.is_complete else 1

@@ -153,6 +153,7 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.experiments import ExperimentManager
     from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
     from openbench.pick import refused_keys
+    from openbench.report_verdict import result_in_short
     from openbench.security import sanitize_error_message
     from openbench.suite import (
         SuiteStillOpenError,
@@ -248,11 +249,11 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
         raised = f"raise max_cost in {args.suite_file}, which counts what was used, and use " if cut else ""
         _tell(f"To go on without paying for these answers again: {raised}{again}")
     try:
-        sentences = suite_report(test, manager)["sentences"]
+        payload = suite_report(test, manager)
     except ConfigurationError as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 1
-    print(" ".join(sentences))
+    print(result_in_short(payload))
     page = ["openbench", "suite", "report", args.suite_file, *place, "--output", "report.html"]
     print(f"Full report: {command_line(page)}")
     return 0 if result.is_complete else 1
@@ -262,7 +263,7 @@ def _report(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.cli import _format_from_output_extension
     from openbench.experiments import ExperimentManager
     from openbench.output_file import check_output, write_or_print
-    from openbench.report_verdict import FORMATS, render_verdict
+    from openbench.report_verdict import FORMATS, render_verdict, result_in_short
     from openbench.suite import suite_report
 
     suite = test.suite
@@ -275,7 +276,7 @@ def _report(args: argparse.Namespace, test: SuiteTest) -> int:
         overwrite=args.overwrite, protected=protected,
     )
     if args.output:
-        print(" ".join(payload["sentences"]))
+        print(result_in_short(payload))
     return 0
 
 

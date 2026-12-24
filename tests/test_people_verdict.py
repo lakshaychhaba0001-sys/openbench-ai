@@ -16,7 +16,7 @@ from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.metrics import METRIC_REGISTRY
 from openbench.people_verdict import METRIC, _result, _uneven, leans_to, not_asked, settled_against
-from openbench.report_verdict import render_verdict, verdict_report
+from openbench.report_verdict import render_verdict, result_in_short, verdict_report
 from openbench.review import _people_results
 from openbench.stats import mcnemar_exact
 from openbench.verdict import LEFT_OPEN, SPLIT
@@ -765,8 +765,8 @@ def test_a_person_who_takes_wrong_answers_for_right_cant_crown_the_weaker_model(
 
 
 LEAN = (
-    "This rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, which is "
-    "ahead, than about model-a. If they were settled against model-b, this result wouldn't hold. Let a third person settle "
+    "This result rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, which is "
+    "ahead, than about model-a. If they were settled against model-b, the result wouldn't hold. Let a third person settle "
     "them before you rely on it."
 )
 
@@ -783,6 +783,8 @@ def test_a_winner_that_rests_on_the_splits_is_said_right_under_the_verdict(tmp_p
     for style in ("markdown", "html"):
         page = render_verdict(payload, style).replace("&#x27;", "'")
         assert page.index("That is more than luck would explain") < page.index(LEAN) < page.index("80 tasks compared")
+    # In the terminal it comes before the result, like every other notice.
+    assert payload["notices"] == [LEAN] and result_in_short(payload).startswith(f"{LEAN}\nmodel-b solved more")
 
 
 @pytest.mark.parametrize(("fails_a", "splits"), [
@@ -797,12 +799,12 @@ def test_a_winner_that_does_not_rest_on_its_splits_gets_no_such_sentence(tmp_pat
     payload = by_people(manager, split_report(report, splits))
     assert payload["outcome"] == "better" and payload["recommended"] == "run_b1"
     assert payload["people"]["rests_on_splits"] is False
-    assert "This rests on leaving out" not in render_verdict(payload, "markdown")
+    assert "This result rests on leaving out" not in render_verdict(payload, "markdown")
 
 
 TIED_LEAN = (
-    "This rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b than about "
-    "model-a. If they were settled against model-b, this result wouldn't hold. Let a third person settle them before you "
+    "This result rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b than about "
+    "model-a. If they were settled against model-b, the result wouldn't hold. Let a third person settle them before you "
     "rely on it."
 )
 
@@ -842,8 +844,8 @@ def test_with_three_models_the_sentence_compares_with_the_fewest_splits(tmp_path
     assert payload["outcome"] == outcome and payload["people"]["split_answers"] == {"run_a1": 8, "run_b1": 13, "run_c1": 15}
     assert payload["people"]["splits_lean_to"] == "run_b1"
     assert (
-        f"This rests on leaving out 36 tasks on which people were split, and more of those splits are about model-b{ahead} than "
-        "about model-a. If they were settled against model-b, this result wouldn't hold."
+        f"This result rests on leaving out 36 tasks on which people were split, and more of those splits are about model-b{ahead} than "
+        "about model-a. If they were settled against model-b, the result wouldn't hold."
     ) in render_verdict(payload, "markdown")
 
 
@@ -1108,7 +1110,9 @@ def test_marking_that_is_not_finished_is_said_first(tmp_path):
     payload = by_people(manager, mark(manager, tmp_path, {"ana": person}))
     page = render_verdict(payload, "markdown")
     compared = payload["tasks_compared"]
-    said = f"Marking isn't finished: 20 of 30 answers are marked. This result is about {compared} of the 15 tasks."
+    said = f"Marking isn't finished: 20 of 30 answers are marked. This result is about {compared} of the 15 tasks. Finish " \
+        "before you decide. Stopping as soon as a result shows finds a better model by luck too often."
+    assert payload["notices"] == [said] and result_in_short(payload) == f"{said}\n{' '.join(payload['sentences'])}"
     assert 0 < compared < 15 and page.index(said) < page.index("Not settled yet")
     assert "without a result" not in page
     # The sheet is in random order, so the end that nobody got to says nothing about a model.
@@ -1123,7 +1127,8 @@ def test_two_people_who_have_not_finished(tmp_path):
         return "" if first in prompt else honest(answer, point)
 
     page = render_verdict(by_people(manager, mark(manager, tmp_path, {"ana": person, "bo": person})), "markdown")
-    assert "Marking isn't finished: on 3 of the 10 tasks, nobody has marked every model's answer." in page
+    assert "Marking isn't finished: on 3 of the 10 tasks, nobody has marked every model's answer. This result is about the others " \
+        "only. Finish before you decide." in page
 
 
 def test_no_folder_is_shown_and_the_marks_are_never_replaced(tmp_path, capsys):
