@@ -25,7 +25,7 @@ from openbench.report_verdict import (
 )
 from openbench.shell import command_line
 from openbench.spend import arm_spend
-from openbench.verdict import describe
+from openbench.verdict import describe, use_costs
 
 STORED = Path(__file__).parent / "data" / "verdict"
 SUFFIX = {"markdown": "md", "json": "json", "html": "html"}
@@ -540,6 +540,49 @@ def test_a_tie_in_doubt_names_no_cheaper_model_on_the_page_in_the_json_and_in_th
     for text in (page, printed):
         assert text.index(notice) < text.index("are tied on these tasks") and "sensible choice" not in text
     assert printed.splitlines()[-2:] == [notice, " ".join(payload["sentences"])]
+
+
+def test_an_open_result_in_doubt_says_what_helps_and_asks_for_no_more_tasks(few, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(METRIC_REGISTRY, "checklist_solved", ex.SolvedStandIn)
+    monkeypatch.setitem(METRIC_REGISTRY, "checklist", ex.MarksStandIn)
+    manager, runs = few
+    review = ex.reviewed(manager, runs, tmp_path / "review")
+    helps = "What helps is people marking more answers, or another judge."
+
+    def told(**change):
+        path = _changed(review, tmp_path, lambda d: d["corrected_rates"]["pairs"][0].update(change))
+        assert run_cli(manager, runs, "--gap", "0.1", "--review", str(path), "--output", str(tmp_path / "v.json")) == 0
+        payload = json.loads((tmp_path / "v.json").read_text(encoding="utf-8"))
+        assert payload["outcome"] == "not_settled" and payload["sentences"] == describe(payload)
+        return payload, render_verdict(payload, "markdown"), capsys.readouterr().out
+
+    # The judge's own difference is inside the range, so people's marks don't speak against it.
+    payload, page, printed = told(interval=[-0.9, 0.9])
+    assert payload["review"]["in_doubt"] is False and payload["more_tasks"]["about"] > 1
+    assert "more tasks would be needed" in page and "more tasks would be needed" in printed
+    assert "What more tasks would settle" in page and helps not in page + printed
+
+    payload, page, printed = told(corrected_difference=-0.5, interval=[-0.8, -0.3])
+    assert payload["review"]["in_doubt"] is True and payload["more_tasks"] is None
+    for text in (page, printed):
+        assert text.index(IN_DOUBT) < text.index("Not settled yet") < text.index(helps)
+        assert "would be needed" not in text and "What more tasks would settle" not in text
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param({"more_tasks": {"about": 1, "for": "tie", "assumes_disagreement": 0.2}}, id="a-close-one"),
+    pytest.param({"tasks_compared": 600, "more_tasks": {"about": 90, "for": "difference", "assumes_disagreement": 0.2}},
+                 id="too-many-tasks-for-a-tie"),
+])
+def test_every_wording_of_more_tasks_goes_while_a_result_is_in_doubt(change):
+    stored = {**json.loads((STORED / "not_settled.json").read_text(encoding="utf-8")), **change}
+    assert "ore tasks" in " ".join(describe(stored)) or "90 more" in " ".join(describe(stored))
+    doubted = {**stored, "review": {"in_doubt": True}}
+    use_costs(doubted, [])
+    text = " ".join(doubted["sentences"])
+    assert doubted["more_tasks"] is None and "another judge" in text
+    assert "More tasks may still settle it" not in text and "would take roughly" not in text
+    assert ("A tie can't be confirmed" in text) is (doubted["tasks_compared"] > 500)
 
 
 def test_the_terminal_says_that_a_winner_is_in_doubt_first(sixty, tmp_path, capsys):

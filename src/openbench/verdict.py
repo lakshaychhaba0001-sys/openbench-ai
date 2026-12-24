@@ -498,12 +498,15 @@ def use_costs(payload: dict[str, Any], cost_differences: Sequence[Mapping[str, A
         payload["recommended"] = cheapest if sure else None
         payload["recommended_because"] = COSTS_LESS if payload["recommended"] else None
     if in_doubt(payload):
-        payload["recommended"] = payload["recommended_because"] = None
+        payload["recommended"] = payload["recommended_because"] = payload["more_tasks"] = None
     payload["sentences"] = describe(payload)
 
 
 def in_doubt(payload: Mapping[str, Any]) -> bool:
-    """Whether people who checked the judge speak against the result. Then no model is recommended."""
+    """Whether people who checked the judge speak against the result.
+
+    Then no model is recommended, and no number of tasks: the judge would repeat its mistakes on new ones.
+    """
     review = payload.get("review")
     return bool(review and review["in_doubt"])
 
@@ -1171,7 +1174,8 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
     more = payload["more_tasks"]
     points = _points(payload["gap"])
     above = n > BINARY_EXACT_MAX_N
-    if above or any(w["code"] == "tie_out_of_reach" for w in payload["warnings"]):
+    no_tie = above or any(w["code"] == "tie_out_of_reach" for w in payload["warnings"])
+    if no_tie:
         if more is not None:
             sentences.append(
                 f"Finding a gap of {points} would take roughly {more['about']:,} more "
@@ -1181,9 +1185,14 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
             f"A tie {'' if above else 'that close '}can't be confirmed, because the tie test covers "
             f"up to {BINARY_EXACT_MAX_N} tasks."
         )
-    elif more is not None and more["about"] > 1:
+    if in_doubt(payload):
+        sentences.append(
+            "More tasks with this judge won't settle it, because it would make the same mistakes again. "
+            "What helps is people marking more answers, or another judge."
+        )
+    elif more is not None and not no_tie and more["about"] > 1:
         sentences.append(f"Roughly {more['about']:,} more tasks would be needed to settle a gap of {points}.")
-    elif more is not None:
+    elif more is not None and not no_tie:
         # The plan is already met: "roughly 1 more" would promise too much.
         sentences.append(
             f"This many tasks usually settles a gap of {points}, so this is a close one. "

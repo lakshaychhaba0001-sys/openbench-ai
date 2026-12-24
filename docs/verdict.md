@@ -43,7 +43,7 @@ formats hold the same content, from top to bottom:
    Costs and times cover the compared tasks only, so every model is priced for the same work.
    Below it stands the [difference in cost per task](performance_monitoring.md#7-the-difference-in-cost-between-two-models),
    from 80 tasks up with a 95% range if no answer is missing. It never decides the result.
-3. **What more tasks would settle**, if the result is open.
+3. **What more tasks would settle**, if the result is open and people's marks don't put it in doubt.
 4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed. If one
    point is behind most of the tasks that a model didn't solve, it is named above the table.
 5. **How the judge was checked**, or "This judge hasn't been checked against people", with the
@@ -97,8 +97,10 @@ the result in doubt (`review.in_doubt` in the JSON). That is so if
 - two tied models are as far apart as the gap after the correction.
 
 Two tied models are nearly level, so a small correction can swap them. That alone is no reason for doubt. While a result
-is in doubt, no model is recommended and no cheaper one is called the sensible choice. A second run wouldn't help either,
-because the judge would make the same mistakes again.
+is in doubt, no model is recommended and no cheaper one is called the sensible choice. A second run or more tasks
+wouldn't help either, because the judge would make the same mistakes again. What helps is people marking more answers, or
+[another judge](checking_the_judge.md#what-to-do-when-the-judge-is-off). For an open result, the verdict says so in place
+of a number of tasks.
 
 If a lead is only vague because people left answers open, and the tasks that they settled support the verdict, the notice
 says that instead: "People left 8 answers open, so their marks can't confirm this result yet. Mark those answers first."
@@ -403,7 +405,7 @@ fields:
 | `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
 | `recommended`, `recommended_because` | The better model (`solved_more`), or of tied models the one that is surely cheaper (`costs_less`), or `null`. Always `null` while people's marks put the result in doubt |
 | `notices` | What the report says about how far to trust the result, before anything else: that people's marks put it in doubt or can't confirm it yet, that marking isn't finished, or that it rests on leaving out split tasks. Empty if there is nothing of that kind |
-| `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
+| `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes. `null` if the result isn't open, and while people's marks put it in doubt |
 | `looks` | Only for a test with [planned early looks](pick.md#stop-as-soon-as-it-is-settled): how many tasks were planned (`planned_tasks`), asked (`tasks_asked`) and left out (`tasks_not_asked`), after how many tasks each look was planned (`points`), how many were taken (`looks_taken`), whether it `stopped_early`, how many tests of these models came before it (`earlier_tests`), and what each look saw (`steps`). `interval`, `p_difference`, `p_tie`, `p_difference_worst` and `more_tasks` are then `null`, because the usual ones are for a test that looks once |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |
 
