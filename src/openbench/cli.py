@@ -4633,6 +4633,7 @@ def _handle_judge(args: argparse.Namespace) -> int:
         endpoint=args.judge_endpoint, gen_cfg=GenerationConfig(temperature=0.0, max_tokens=8),
         timeout_seconds=args.timeout, extra_prov_cfg=extra,
     )
+    judge_adapter.endpoint_option = "--judge-endpoint"
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
     if args.criteria_preset:
         criteria = CRITERIA_PRESETS[args.criteria_preset]

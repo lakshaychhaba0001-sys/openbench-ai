@@ -200,6 +200,7 @@ class LLMJudgeMetric(BaseMetric):
             self.judge = judge
         else:
             self.judge = self._build_judge(provider, model, model_version, endpoint, api_key_env, max_tokens)
+            self.judge.endpoint_option = "--judge-endpoint"  # what a message tells people to use
 
         self._scores: dict[str, int | None] | None = None
         self._judge_stats: dict[str, Any] = {}

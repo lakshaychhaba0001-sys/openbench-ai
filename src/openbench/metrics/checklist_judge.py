@@ -416,6 +416,7 @@ class ChecklistJudge:
             self.model = self._build_model(
                 label, provider, model, model_version, endpoint, api_key_env, float(timeout_seconds), int(max_tokens)
             )
+            self.model.endpoint_option = "--judge-endpoint"  # what a message tells people to use
             identity = (provider, model, model_version, endpoint, api_key_env, int(max_tokens))
         self._options = (
             identity, per_point, cache_dir, int(concurrency), float(timeout_seconds), max_requests_per_minute,

@@ -96,6 +96,8 @@ class BaseModelAdapter(ABC):
     #: True only for adapters that send ``GenerationConfig.reasoning_effort`` (v0.6.0). Any other
     #: adapter refuses it, so a setting is never dropped without a word.
     supports_reasoning_effort: bool = False
+    #: The option that gives this server's address, for messages (v0.6.0). A judge has one of its own.
+    endpoint_option: str = "--endpoint"
 
     def __init__(
         self,
