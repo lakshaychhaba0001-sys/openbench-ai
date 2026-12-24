@@ -90,7 +90,7 @@ class HuggingFaceAdapter(BaseModelAdapter):
                 available=False,
                 message=(
                     "Optional dependency 'transformers' is not installed. "
-                    "Install it with `pip install -e '.[huggingface]'`."
+                    'Install it with `pip install "openbench-ai[huggingface]"`.'
                 ),
                 details={"model_id": self.model_id, "device": self.device},
             )
@@ -109,7 +109,7 @@ class HuggingFaceAdapter(BaseModelAdapter):
         except ImportError as exc:
             raise ConfigurationError(
                 "Optional dependency 'transformers' is not installed. "
-                "Install it with `pip install -e '.[huggingface]'` to use HuggingFaceAdapter."
+                'Install it with `pip install "openbench-ai[huggingface]"` to use HuggingFaceAdapter.'
             ) from exc
 
         try:

@@ -1822,7 +1822,7 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
         except Exception as exc:  # missing optional dependency or model
             print(
                 f"Error: semantic near-duplicate detection needs the 'semantic' extra "
-                f"(pip install 'openbench-ai[semantic]') and a local model: {sanitize_error_message(str(exc))}",
+                f'(pip install "openbench-ai[semantic]") and a local model: {sanitize_error_message(str(exc))}',
                 file=sys.stderr,
             )
             return 2
