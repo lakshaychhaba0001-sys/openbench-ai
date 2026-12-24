@@ -708,6 +708,10 @@ def test_a_review_with_the_judge_check_alone(sixty, tmp_path):
         (lambda d: d["corrected_rates"].update(sentences=None), "damaged review report"),
         (lambda d: d["corrected_rates"]["models"][0].update(interval="x"), "damaged review report"),
         (lambda d: d["corrected_rates"].update(pairs=[]), "damaged review report"),
+        (lambda d: d["corrected_rates"]["pairs"][0].pop("order_changed") and None, "damaged review report"),
+        (lambda d: d["corrected_rates"]["pairs"][0].update(interval=[-0.1, 0.3], without_open_tasks={}),
+         "damaged review report"),
+        (lambda d: d["corrected_rates"].pop("unavailable_reason"), "damaged review report"),
         (lambda d: d.update(warnings=[1]), "damaged review report"),
     ],
 )

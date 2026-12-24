@@ -19,7 +19,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
-from itertools import combinations, zip_longest
+from itertools import combinations, product, zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -571,13 +571,16 @@ def _load_review(
             "judge_check": check, "corrected_rates": corrected, "warnings": warnings,
         }
         # Everything the report prints is read once here, so that a damaged file fails now.
-        trial = {"judges": judges, "metric": metric, "review": {**review, "in_doubt": True, "not_confirmed_yet": False}}
         names = {arm_id: arm_id for arm_id in arm_ids}
-        _judge_blocks(trial, names)
-        _judge_details(trial, names)
+        for doubt in (True, False):
+            shown = {"judges": judges, "metric": metric, "review": {**review, "in_doubt": doubt}}
+            _judge_blocks(shown, names)
+            _judge_details(shown, names)
         if corrected is not None:
-            for a, b in combinations(sorted(here), 2):
-                _doubt(corrected, {"gap": 0.1, "pairs": [{"a": a, "b": b, "result": TIED}]})
+            for (a, b), result in product(combinations(sorted(here), 2), (TIED, BETTER)):
+                trial = {"gap": 0.1, "pairs": [{"a": a, "b": b, "result": result}]}
+                if _doubt(corrected, trial)["not_confirmed_yet"]:
+                    _not_confirmed_sentence(corrected)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ConfigurationError(f"{target} is a damaged review report ({type(exc).__name__}: {exc}).") from exc
     return review
