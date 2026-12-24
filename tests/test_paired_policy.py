@@ -86,6 +86,35 @@ def test_hard_metric_version_differs(tmp_path):
     assert "metric_version_differs" in _hard_codes(_pair(tmp_path, edit))
 
 
+@pytest.mark.parametrize("metric", ["exact_match", "accuracy"])
+def test_accepted_answers_give_the_metric_another_version(tmp_path, metric):
+    """An answer that failed before v0.6.0 can pass now, but only if a task lists accepted answers."""
+    def version(path):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        (used,) = [m["version"] for m in payload["metrics_used"]]
+        assert used == payload["aggregate_results"][metric]["metric_version"]
+        return used
+
+    tasks = write_dataset(tmp_path / "ds.jsonl", 8)
+    older = evaluate(tasks, correct_answers(8), "m-a", tmp_path / "older.json", (metric,))
+    assert version(older) == "0.1.0"  # as in v0.5.1
+    lines = [json.loads(line) for line in tasks.read_text(encoding="utf-8").splitlines()]
+    lines[2]["metadata"]["accepted_answers"] = ["three"]
+    tasks.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    new = evaluate(tasks, correct_answers(8), "m-b", tmp_path / "new.json", (metric,))
+    # It goes by the tasks and not by the answers, so two models in one test never differ.
+    silent = evaluate(tasks, correct_answers(8, missing=(3,)), "m-c", tmp_path / "silent.json", (metric,))
+    assert version(new) == version(silent) == "0.2.0"
+
+    before = json.loads(new.read_text(encoding="utf-8"))
+    before["metrics_used"][0]["version"] = before["aggregate_results"][metric]["metric_version"] = "0.1.0"
+    older.write_text(json.dumps(before), encoding="utf-8")  # the same tasks, scored by v0.5.1
+    arms = [ComparisonArm.from_evaluation_file(path) for path in (older, silent, new)]
+    with pytest.raises(IncompatibleComparisonError, match=r"0\.1\.0 vs 0\.2\.0"):
+        PairedComparisonEngine().compare(arms[:2], [metric], ComparisonPolicy(**FAST))
+    PairedComparisonEngine().compare(arms[1:], [metric], ComparisonPolicy(**FAST))
+
+
 def test_hard_metric_options_differ(tmp_path):
     def edit(p):
         p["configuration"]["metric_options"] = {"keyword_coverage": {"threshold": 0.5}}

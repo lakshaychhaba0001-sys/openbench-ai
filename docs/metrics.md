@@ -65,6 +65,10 @@ For records with alternatives, `details["matched_answer"]` gives the first match
 as written in the record, or `null` if none matched. Records without alternatives keep
 their existing details. Accuracy still requires an `expected_answer`.
 
+Accepted answers are new in v0.6.0. When a task lists any, `accuracy` and `exact_match` store
+version 0.2.0 with their results, so OpenBench doesn't compare them with older ones as if nothing
+had changed. On other tasks both score as before, and the version stays 0.1.0.
+
 ### Limitations
 - Does not parse semantic negation (e.g., `"The answer is definitely not 180"` still contains the bounded token `"180"`).
 

@@ -92,6 +92,17 @@ def test_the_same_command_again_asks_nothing(capsys):
     assert "answers_from_different_days" not in out
 
 
+def test_tasks_with_accepted_answers_are_not_asked_twice():
+    Path("tasks.jsonl").write_text("".join(json.dumps({
+        "id": f"t{i}", "category": "general", "prompt": f"What is the capital of France? Version {i}",
+        "expected_answer": "Paris", "metadata": {"accepted_answers": ["Lutetia"]},
+    }) + "\n" for i in range(3)), encoding="utf-8")
+    assert pick(*FAST, tasks="tasks.jsonl") == 0
+    Fake.asked.clear()
+    assert pick(*FAST, tasks="tasks.jsonl") == 0
+    assert not Fake.asked and len(stored()) == 2
+
+
 def test_fresh_asks_every_model_again():
     folder(3)
     assert pick(*FAST) == 0

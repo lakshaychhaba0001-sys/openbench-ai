@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from openbench.dataset import DatasetRecord
@@ -29,6 +30,12 @@ class ExactMatchMetric(BaseMetric):
 
     def has_own_reference(self, record: DatasetRecord) -> bool:
         return bool(record.accepted_answers)
+
+    def check_records(self, records: Sequence[DatasetRecord]) -> None:
+        super().check_records(records)
+        # v0.6.0 added accepted answers. Tasks without any are scored as before and keep the version,
+        # so a run on them can still be compared with an older one.
+        self.version = "0.2.0" if any(r.accepted_answers for r in records) else type(self).version
 
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         """Compare normalized expected answer (and any accepted alternatives) with response text."""
