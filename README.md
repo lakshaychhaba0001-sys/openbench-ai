@@ -70,6 +70,7 @@ Planned:
 
 Already on `main` (see "Unreleased" in the [changelog](CHANGELOG.md)):
 
+- `openbench pick`, `openbench verdict`, `openbench suite` and `openbench init`, with checklists for partial marks and your own tasks as text files, as described at the top of this page.
 - Token prices from the command line or a `--pricing-file`, a dated example pricing file, `run --dry-run` with an estimated cost ceiling, `run --max-cost` to stop a run whose ceiling is above a limit, `judge --dry-run` and `--limit`, estimated cost in `plan --pilot-runs`, reasoning tokens, tokens and cost in `runs show`, `runs compare` and the dashboard, and latency and cost in `runs compare` and `analyze`.
 - The rubric judge metric `llm_judge`, judge criteria presets, the `regex_match` metric, and accepted answers for `exact_match`.
 - Native `anthropic` and `gemini` providers, clustered intervals, `rank --baseline`, and Bradley–Terry ratings for blind preferences.
