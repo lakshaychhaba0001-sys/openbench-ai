@@ -57,7 +57,8 @@ def test_one_percent_sign_is_only_a_sign():
 @pytest.mark.parametrize("windows", [False, True])
 def test_a_path_that_starts_with_a_dash_is_not_read_as_an_option(windows):
     assert command_line(["x", "--from", Path("-q.txt")], windows=windows) == "x --from ./-q.txt"
-    assert command_line(["x", Path("a/-q.txt")], windows=windows).endswith("-q.txt")
+    # In a folder it can't be taken for one. Windows writes a backslash there, and a shell gets quotes for it.
+    assert "./" not in command_line(["x", Path("a/-q.txt")], windows=windows)
     assert command_line(["x", "--flag"], windows=windows) == "x --flag"
 
 
