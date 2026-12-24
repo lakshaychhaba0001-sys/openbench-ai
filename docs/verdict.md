@@ -96,6 +96,9 @@ the result in doubt (`review.in_doubt` in the JSON). That is so if
   don't show, or
 - two tied models are as far apart as the gap after the correction.
 
+With three models or more, only the pairs that the result rests on count. If one model is clearly ahead of two others,
+it doesn't matter which of those two is better. And a model stays out as long as one better model is left.
+
 Two tied models are nearly level, so a small correction can swap them. That alone is no reason for doubt. While a result
 is in doubt, no model is recommended and no cheaper one is called the sensible choice. A second run or more tasks
 wouldn't help either, because the judge would make the same mistakes again. What helps is people marking more answers, or

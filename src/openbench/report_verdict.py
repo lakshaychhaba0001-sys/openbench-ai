@@ -58,6 +58,7 @@ from openbench.verdict import (
     BETTER,
     TIED,
     CostView,
+    _loser,
     _names,
     _points,
     decide,
@@ -578,7 +579,7 @@ def _load_review(
             _judge_details(shown, names)
         if corrected is not None:
             for (a, b), result in product(combinations(sorted(here), 2), (TIED, BETTER)):
-                trial = {"gap": 0.1, "pairs": [{"a": a, "b": b, "result": result}]}
+                trial = {"gap": 0.1, "pairs": [{"a": a, "b": b, "result": result, "only_a": 1, "only_b": 0}]}
                 if _doubt(corrected, trial)["not_confirmed_yet"]:
                     _not_confirmed_sentence(corrected)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
@@ -595,6 +596,8 @@ def _doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> d
     zero and the judge's own difference, or if a tied pair is as far apart as the gap after the correction.
     With very few marked tasks nobody can say, and the judge section warns about that instead.
 
+    With three models or more, only the pairs that the result rests on count (:func:`_rests_on`).
+
     Answers that people left open make the correction vague. If a "better" could be chance only for that
     reason, and not on the tasks that people settled, it is ``not_confirmed_yet`` and not ``in_doubt``.
     """
@@ -602,19 +605,44 @@ def _doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> d
     if not corrected or corrected["tasks_marked"] < FEW_TASKS:
         return found
     after = {(q["a"], q["b"]): q for q in corrected["pairs"]}
+    against = {  # what speaks against each pair, taken alone
+        (p["a"], p["b"]): _against(after[p["a"], p["b"]], p["result"], payload["gap"])
+        for p in payload["pairs"] if not p.get("gaps_decide")  # held back for marks that the correction lacks too
+    }
     for pair in payload["pairs"]:
-        if pair.get("gaps_decide"):
-            continue  # held back for missing marks, which the correction doesn't have either
-        row = after[pair["a"], pair["b"]]
-        if pair["result"] != BETTER:
-            found["in_doubt"] |= _tells_apart(row, payload["gap"] if pair["result"] == TIED else None)
-            continue
-        if not _takes_lead_away(row):
-            continue
-        settled = row.get("without_open_tasks")
-        vague = settled is not None and not row["order_changed"] and not _takes_lead_away(settled)
-        found["not_confirmed_yet" if vague else "in_doubt"] = True
+        what = against.get((pair["a"], pair["b"]))
+        if what and _rests_on(pair, payload["pairs"], against, after[pair["a"], pair["b"]]):
+            found[what] = True
     return {**found, "not_confirmed_yet": found["not_confirmed_yet"] and not found["in_doubt"]}
+
+
+def _against(row: Mapping[str, Any], result: str, gap: float) -> str | None:
+    if result != BETTER:
+        return "in_doubt" if _tells_apart(row, gap if result == TIED else None) else None
+    if not _takes_lead_away(row):
+        return None
+    settled = row.get("without_open_tasks")
+    vague = settled is not None and not row["order_changed"] and not _takes_lead_away(settled)
+    return "not_confirmed_yet" if vague else "in_doubt"
+
+
+def _rests_on(
+    pair: Mapping[str, Any], pairs: Sequence[Mapping[str, Any]],
+    against: Mapping[tuple[str, str], str | None], row: Mapping[str, Any],
+) -> bool:
+    """Whether the result would be another one without what the verdict says about this pair."""
+    beaten = [p for p in pairs if p["result"] == BETTER]
+    out = {_loser(p) for p in beaten}
+    leading = {a for p in pairs for a in (p["a"], p["b"])} - out
+    inside = leading & {pair["a"], pair["b"]}
+    if pair["result"] == BETTER:
+        # A winner has to be better than each of the others. Else one better model is enough to be out.
+        return leading == inside or not any(
+            _loser(p) == _loser(pair) and not against[p["a"], p["b"]] for p in beaten
+        )
+    if len(inside) == 1:  # it would matter only if the model that is out were ahead
+        return (sum(row["interval"]) > 0) == (pair["b"] in out)
+    return bool(inside)
 
 
 def _takes_lead_away(row: Mapping[str, Any]) -> bool:

@@ -729,6 +729,21 @@ as the gap. 250 to 1,450 invented tests per row, 5% of the judge's marks wrong f
 
 In the last three rows, the judge's other marks are wrong in 3% of cases.
 
+With three models or more, a pair counts only if the result rests on it. Every pair of the winner does. A "better"
+between two other models, or against a model that is out of a tie, counts only if no other "better" that people's marks
+leave alone keeps the same model out. A pair that isn't "better" counts if both models are still in, or if the
+correction puts a model that is out ahead of one that is in. 220 invented tests per row, 200 tasks, 50 marked, gap 10 points:
+
+| Solved | Judge | Result | In doubt if every pair counts | In doubt |
+| --- | --- | --- | --- | --- |
+| 95%, 70%, 55% | Treats all alike, 5% wrong | Right winner | 11% | 0% |
+| 90%, 70%, 70%, 50% | The same | Right winner | 10% | 3% |
+| 85%, 85%, 70% | The same | Right tie | 26% | 12% |
+| 85%, 85%, 70%, 55% | The same | Right tie (75 tests) | 33% | 9% |
+| 80%, 65%, 55% | Takes 6 in 10 wrong answers of the second model for right | Wrong winner or tie | 98% | 98% |
+| 80%, 65%, 60%, 50% | Takes 7 in 10 of them for right | Wrong winner or tie | 100% | 100% |
+| 80%, 65%, 60%, 50% | The same | Open, with a wrong model in or out | 95% | 79% |
+
 ## 22. Bounded equivalence test for continuous metrics (v0.5.0, opt-in)
 
 - **When.** `openbench analyze --equivalence-margin M --continuous-equivalence
