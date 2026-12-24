@@ -273,7 +273,7 @@ def test_the_page_names_what_to_fill_in_and_sends_failed_requests_again(fakes, c
     monkeypatch.setattr(model, "generate_one", answer)
     fakes.trouble = {}
     codes = [main(shlex.split(command.replace("NAME", "JUDGE_KEY"))[1:]) for command in commands]
-    assert codes == [0, 0]
+    assert codes == [1, 0]  # after the first one, the marks are still missing
     capsys.readouterr()
     full = str(Path("my runs").absolute())
     assert main(["verdict", "--runs", strong, weak, "--gap", "0.1", "--experiments-dir", full]) == 0

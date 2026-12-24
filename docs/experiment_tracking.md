@@ -44,6 +44,24 @@ openbench runs resume run_a1b2c3d4e5f6
 openbench runs compare run_a1b2c3d4e5f6 run_998877665544 --output results/run_comparison.md
 ```
 
+`runs list` shows the date of each run, and `runs show` its date and time (UTC).
+
+**A score says how many answers it rests on** if some have none. A judge can fail, and then the score is
+the mean over the answers it did mark. `run`, `runs resume`, `runs list` and `runs show` write that beside the
+score, and "no marks" if there are none:
+
+```text
+scores={'checklist_solved': 1.0 (5 of 60 marked), 'checklist': no marks}
+```
+
+- `run` and `runs resume` also say why marks are missing, with the first error, print the command that asks
+  the judge only for those, and end with exit code 1.
+- Metrics without a judge that leave out tasks, such as `number_match`, show "5 of 60 scored". That is no
+  fault, so the exit code stays 0.
+- With `--format json`, a run whose metrics can leave answers out has a field `scored_answers`, such as
+  `{"checklist": {"scored": 5, "answered": 60}}`. The other fields are as before. In
+  `runs list --wide --format csv`, a score without any mark is empty.
+
 Terminal output from `openbench runs compare` (`--format text` and `--format markdown`) also prints a **Tokens and estimated cost** section per run ID after the comparison (`json`, `csv`, and `--output` files are unchanged).
 
 ## v0.4.0: lineage and repeat groups

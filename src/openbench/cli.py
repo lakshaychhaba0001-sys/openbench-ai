@@ -67,7 +67,7 @@ from openbench.experiments import (
 )
 from openbench.filewrite import write_text
 from openbench.history import ResultHistoryStore
-from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c
+from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c, stop_requested
 from openbench.jsonread import read_json
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
@@ -101,6 +101,13 @@ from openbench.performance import (
 )
 from openbench.places import file_name
 from openbench.reporting import ReportGenerator, escape_markdown_cell
+from openbench.run_marks import (
+    answers_without_marks,
+    run_time,
+    scored_answers,
+    scores_text,
+    with_counts,
+)
 from openbench.run_notice import RunNotice, judges_of, notice_of
 from openbench.security import sanitize_error_message
 from openbench.shell import command_line
@@ -2881,6 +2888,7 @@ def _handle_run(args: argparse.Namespace) -> int:
     manager = ExperimentManager(experiments_root=exp_dir)
 
     base_seed = args.seed if getattr(args, "seed", None) is not None else gen_cfg.seed
+    unmarked: list[bool] = []
 
     def _report(rec) -> None:
         group_note = (
@@ -2890,14 +2898,10 @@ def _handle_run(args: argparse.Namespace) -> int:
         )
         print(
             f"Run '{rec.run_id}' [{rec.status}]{group_note}: {rec.completed_items}/{rec.total_items} completed "
-            f"(provider={rec.model_provider}, model={rec.model_label}, scores={rec.aggregate_scores}) -> {rec.run_dir}"
+            f"(provider={rec.model_provider}, model={rec.model_label}, scores={scores_text(rec)}) -> {rec.run_dir}"
         )
-        if rec.failed_items:
-            from openbench.experiments import first_run_error
-
-            reason = first_run_error(rec)
-            if reason:
-                print(f"  {rec.failed_items} item(s) failed. First error: {reason}", file=sys.stderr)
+        _print_first_error(rec)
+        unmarked.append(_print_unmarked(manager, rec))
 
     guard = SpendGuard(max_cost, exec_cfg.pricing.currency) if exec_cfg.pricing is not None else None
     with finish_on_ctrl_c() as stop:
@@ -2946,7 +2950,56 @@ def _handle_run(args: argparse.Namespace) -> int:
     if stop.requested and _print_interrupted(run_records, repeat_count, group.repeat_group_id, exp_dir):
         return EXIT_CODE
     _print_cost_limit(run_records, group.performance_reports, group.repeat_group_id)
+    if any(unmarked):
+        judge_key = args.judge_api_key_env or next(
+            (o["api_key_env"] for o in (eval_cfg.metric_options or {}).values() if o.get("api_key_env")), None
+        )
+        _print_ask_judge_again(
+            group.repeat_group_id or run_records[-1].run_id, group.performance_reports, judge_key, exp_dir
+        )
+        return 1
     return 0 if all(r.status == "completed" for r in run_records) else 1
+
+
+def _print_first_error(record: Any) -> None:
+    """Say on standard error why answers of a run are missing."""
+    if not record.failed_items:
+        return
+    from openbench.experiments import first_run_error
+
+    reason = first_run_error(record)
+    if reason:
+        print(f"  {record.failed_items} item(s) failed. First error: {reason}", file=sys.stderr)
+
+
+def _print_unmarked(manager: ExperimentManager, record: Any) -> bool:
+    """Say on standard error how many answers have no mark, and why. ``False`` if a mark isn't missing.
+
+    After Ctrl+C the message about the stop says it, and what is missing isn't a fault.
+    """
+    missing = answers_without_marks(scored_answers(record))
+    if missing is None or stop_requested():
+        return False
+    limit = manager.load_performance(record.run_id).get("cost_limit")
+    if isinstance(limit, dict) and limit.get("stopped"):
+        why = ": the cost limit stopped the judge."
+    elif missing.first_error:
+        why = f". First error: {missing.first_error}"
+    else:
+        why = ": the judge gave no clear result."
+    print(f"  {missing.left_out} answered but not scored{why}", file=sys.stderr)
+    return True
+
+
+def _print_ask_judge_again(
+    run_or_group_id: str, reports: Sequence[Any], judge_key: str | None, experiments_dir: str | None
+) -> None:
+    if reports and (reports[-1].cost_limit or {}).get("stopped"):
+        return  # _print_cost_limit said how to go on
+    command = ["openbench", "runs", "resume", run_or_group_id, "--missing-marks"]
+    command += ["--judge-api-key-env", str(judge_key)] if judge_key else []
+    command += ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
+    print(f"To ask the judge for the missing marks: {command_line(command)}", file=sys.stderr)
 
 
 def _print_interrupted(
@@ -3015,7 +3068,7 @@ def _run_list_row(run: Any, *, wide: bool = False) -> tuple[str, ...]:
             model += " [MOCK]"
         return (
             run.run_id, str(run.status), str(run.execution_origin), model,
-            str(run.dataset_identifier), items, str(run.aggregate_scores), group,
+            str(run.dataset_identifier), items, scores_text(run), group,
         )
 
     if run.is_mock_provider:
@@ -3024,17 +3077,24 @@ def _run_list_row(run: Any, *, wide: bool = False) -> tuple[str, ...]:
     if run.aggregate_scores:
         first = min(run.aggregate_scores)
         value = run.aggregate_scores[first]
-        score = f"{first}={value:.3f}" if isinstance(value, (int, float)) else f"{first}={value}"
+        value = f"{value:.3f}" if isinstance(value, (int, float)) else value
+        counts = scored_answers(run)
+        if first in counts:
+            value = counts[first].text(value)
+        score = f"{first}={value}"
     return run.run_id, str(run.status), model, items, score, group
 
 
 def _compact_runs_table(runs: list[Any]) -> list[str]:
     """Aligned table for `openbench runs list` that fits in about 120 columns (v0.5.0)."""
-    header = _RUNS_COMPACT_HEADER
-    rows = [
-        (run_id, status, _truncate(model, 34), items, _truncate(score, 24), group)
-        for run_id, status, model, items, score, group in map(_run_list_row, runs)
-    ]
+    header = (_RUNS_COMPACT_HEADER[0], "DATE", *_RUNS_COMPACT_HEADER[1:])
+    rows = []
+    for run in runs:
+        run_id, status, model, items, score, group = _run_list_row(run)
+        name, sign, count = score.partition(" (")  # how many answers a score rests on is never cut off
+        rows.append(
+            (run_id, run_time(run)[:10], status, _truncate(model, 34), items, _truncate(name, 26) + sign + count, group)
+        )
     widths = [max(len(h), *(len(row[i]) for row in rows)) for i, h in enumerate(header)]
     fmt = "  ".join(f"{{:<{w}}}" for w in widths)
     lines = ["  " + fmt.format(*header).rstrip()]
@@ -3047,7 +3107,10 @@ def _compact_runs_table(runs: list[Any]) -> list[str]:
 
 def _wide_run_export_row(run: Any, metrics: Sequence[str]) -> tuple[str | float, ...]:
     *fields, _, group = _run_list_row(run, wide=True)
-    scores = run.aggregate_scores or {}
+    scores = dict(run.aggregate_scores or {})
+    for metric, count in scored_answers(run).items():
+        if not count.scored:
+            scores[metric] = ""  # a number would read as a score of 0
     return (*fields, *(scores.get(metric, "") for metric in metrics), group)
 
 
@@ -3174,7 +3237,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             repeat_group_id=getattr(args, "group", None), dataset=getattr(args, "dataset", None),
         )
         if args.format == "json":
-            print(json.dumps([r.to_dict() for r in runs], indent=2))
+            print(json.dumps([with_counts(r) for r in runs], indent=2))
             return 0
         wide = getattr(args, "wide", False)
         if args.format in {"csv", "markdown"}:
@@ -3192,7 +3255,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
                     group_tag += f" | variant={r.variant}"
                 print(
                     f"  - {run_id} | {status} | origin={origin} | "
-                    f"{model} | dataset={dataset} ({items}) | scores={scores}{group_tag}"
+                    f"{model} | dataset={dataset} ({items}) | scores={scores} | date={run_time(r)}{group_tag}"
                 )
             return 0
         for line in _compact_runs_table(runs):
@@ -3205,12 +3268,14 @@ def _handle_runs(args: argparse.Namespace) -> int:
         except KeyError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
+        record = manager.load_run_record(args.run_id)
         if args.format == "json":
-            print(json.dumps(details, indent=2))
+            print(json.dumps({**details, "experiment": with_counts(record)}, indent=2))
             return 0
         exp = details["experiment"]
         integ = details["integrity"]
         print(f"Experiment Run: {exp['run_id']} ({exp['status']})")
+        print(f"  Date          : {run_time(record)}")
         print(f"  Origin        : {exp['execution_origin']}")
         print(f"  Provider      : {exp['model_provider']} (is_mock={exp['is_mock_provider']})")
         print(f"  Model         : {exp['model_name']} (v{exp['model_version']})")
@@ -3235,7 +3300,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             used = format_cost_amount(round(float(spend.get("used_in_all") or 0.0), 6))
             print(f"  Cost limit    : {used} of {format_cost_amount(spend.get('limit'))} {spend.get('currency')} used{stopped}")
         print(f"  Latency       : {_latency_line(details.get('performance'))}")
-        print(f"  Scores        : {exp['aggregate_scores']}")
+        print(f"  Scores        : {scores_text(record)}")
         print(f"  Integrity     : {'VALID' if integ['valid'] else 'INVALID'}")
         print(f"  Run Directory : {exp['run_dir']}")
         return 0
@@ -3296,11 +3361,16 @@ def _handle_runs(args: argparse.Namespace) -> int:
             return 2
         print(
             f"Resumed run '{rec.run_id}' -> status={rec.status} "
-            f"({rec.completed_items}/{rec.total_items} completed, scores={rec.aggregate_scores})"
+            f"({rec.completed_items}/{rec.total_items} completed, scores={scores_text(rec)})"
         )
+        _print_first_error(rec)
+        unmarked = _print_unmarked(manager, rec)
         if stop.requested and _print_interrupted([rec], 1, None, args.experiments_dir):
             return EXIT_CODE
         _print_cost_limit([rec], [perf], None)
+        if unmarked:
+            _print_ask_judge_again(rec.run_id, [perf], args.judge_api_key_env, args.experiments_dir)
+            return 1
         return 0 if rec.status == "completed" else 1
 
     if args.runs_action == "compare":
@@ -3534,7 +3604,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
             return 1
         payload = {
             "index": group["index"],
-            "members": [m.to_dict() for m in group["members"]],
+            "members": [with_counts(m) for m in group["members"]],
         }
         if args.format == "json":
             print(json.dumps(payload, indent=2))
@@ -3542,6 +3612,8 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         idx = group["index"]
         print(f"Repeat Group: {group_id} ({idx['status']})")
         print(f"  Repetitions   : {idx['completed_repetitions']} completed / {idx['planned_repetitions']} planned")
+        if group["members"]:
+            print(f"  Date          : {run_time(group['members'][0])}")
         print(f"  Experiment ID : {idx.get('experiment_id')}")
         if group["members"] and group["members"][0].variant:
             print(f"  Variant       : {group['members'][0].variant}")
@@ -3554,7 +3626,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         for m in group["members"]:
             print(
                 f"  - #{m.repetition_index} {m.run_id} [{m.status}] seed={m.lineage.get('repetition_seed')} "
-                f"seed_status={m.lineage.get('seed_status')} scores={m.aggregate_scores}"
+                f"seed_status={m.lineage.get('seed_status')} scores={scores_text(m)}"
             )
         if idx.get("missing_repetition_indices"):
             print(f"  Missing repetitions: {idx['missing_repetition_indices']}")
@@ -3608,8 +3680,11 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    unmarked = []
     for rec in result.records:
-        print(f"  - #{rec.repetition_index} {rec.run_id} [{rec.status}] scores={rec.aggregate_scores}")
+        print(f"  - #{rec.repetition_index} {rec.run_id} [{rec.status}] scores={scores_text(rec)}")
+        _print_first_error(rec)
+        unmarked.append(_print_unmarked(manager, rec))
     print(
         f"Resumed repeat group '{group_id}': {result.completed_repetitions}/{result.planned_repetitions} "
         "repetitions completed"
@@ -3619,6 +3694,9 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     ):
         return EXIT_CODE
     _print_cost_limit(result.records, result.performance_reports, group_id)
+    if any(unmarked):
+        _print_ask_judge_again(group_id, result.performance_reports, args.judge_api_key_env, args.experiments_dir)
+        return 1
     return 0 if result.is_complete else 1
 
 

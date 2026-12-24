@@ -228,6 +228,26 @@ has a workflow to copy. It runs a test, keeps the report and fails when the cand
 needs no secret as it is, because it uses mock models. It does need the first release after 0.5.1:
 older versions have no `openbench suite`.
 
+## Compare with last month
+
+The report compares the models with each other. It doesn't say when the model you use has changed
+since the last time. For that, compare two runs of the same model:
+
+```bash
+openbench runs list --model MODEL-A
+openbench verdict --runs OLD NEW --gap 0.1
+```
+
+1. `runs list` shows the date of each run. Take the ID of last month's run for `OLD`, and that of the
+   newest one for `NEW`. For a test with repetitions, take the group IDs (`grp_...`, in the last column
+   without the `#` and the number after it).
+2. `verdict` says which of the two runs solved more of these tasks, or that it isn't settled. Use the
+   gap from your test file. A test without checklists also needs its metric, such as `--metric accuracy`.
+
+This is a fair comparison only if both runs had the same tasks, settings and judge. Then a real difference
+means that the provider has changed something behind the same name. `runs show RUN` gives the time of a
+run and how many answers its scores rest on.
+
 ## Which runs belong to the test
 
 Each run stores a link to its test: the name, a **fingerprint** of the test and the time. The

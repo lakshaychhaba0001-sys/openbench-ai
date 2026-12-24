@@ -71,8 +71,13 @@ def parse_score(text: str, scale_min: int, scale_max: int) -> int | None:
 
 def first_error(outcome: Any) -> str:
     """The first error of a judge's requests as a sentence, or nothing."""
-    errors = [log["error_message"] for log in outcome.execution_logs if log.get("error_message")]
-    return f". First error: {errors[0]}" if errors else ""
+    return "".join(f". First error: {error}" for error in error_to_store(outcome).values())
+
+
+def error_to_store(outcome: Any) -> dict[str, str]:
+    """The first error of a judge's requests, for the details of its metric. Empty if none failed."""
+    errors = [str(log["error_message"]) for log in outcome.execution_logs if log.get("error_message")]
+    return {"judge_first_error": errors[0]} if errors else {}
 
 
 class LLMJudgeMetric(BaseMetric):
@@ -352,6 +357,7 @@ class LLMJudgeMetric(BaseMetric):
             "judge_failed_items": planned - parsed,
             "judge_prompt_tokens": prompt_tokens_total,
             "judge_completion_tokens": completion_tokens_total,
+            **error_to_store(outcome),
         }
         if self.pricing is not None:
             self._judge_stats["judge_estimated_cost"] = self.pricing.estimate_cost(

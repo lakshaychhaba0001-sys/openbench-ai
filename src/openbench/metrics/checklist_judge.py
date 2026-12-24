@@ -38,7 +38,7 @@ from openbench.metrics.base import (
     JudgeCallPlan,
     MetricResult,
 )
-from openbench.metrics.llm_judge import JUDGE_CACHE_DIR, first_error
+from openbench.metrics.llm_judge import JUDGE_CACHE_DIR, error_to_store, first_error
 
 if TYPE_CHECKING:
     from openbench.performance import PricingConfig
@@ -670,6 +670,7 @@ class ChecklistJudge:
             "judge_failed_calls": failed_calls,
             "judge_prompt_tokens": prompt_tokens,
             "judge_completion_tokens": completion_tokens,
+            **error_to_store(outcome),
         }
         self._count_reasons()
         if self.pricing is not None:
