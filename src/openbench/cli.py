@@ -507,9 +507,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     hist_compare_parser.add_argument(
         "--format",
-        choices=["text", "json", "markdown"],
-        default="text",
-        help="Output format (default: text).",
+        choices=["text", "json", "markdown", "html"],
+        default=None,
+        help="Output format (v0.6.0: inferred from --output if omitted; default: text).",
+    )
+    hist_compare_parser.add_argument(
+        "--output", type=str, default=None,
+        help="v0.6.0: Write the comparison to this file instead of stdout.",
     )
 
     # 8. export (v0.2.0 preserved)
@@ -2205,7 +2209,7 @@ _HISTORY_COMPARE_NOTE = (
 )
 
 
-def _print_history_compare(baseline: Any, latest: Any, *, output_format: str) -> None:
+def _render_history_compare(baseline: Any, latest: Any, *, output_format: str) -> str:
     shared = [m for m in baseline.result_summary if m in latest.result_summary]
     rows = [
         (
@@ -2219,7 +2223,7 @@ def _print_history_compare(baseline: Any, latest: Any, *, output_format: str) ->
     only_baseline = {m: v for m, v in baseline.result_summary.items() if m not in latest.result_summary}
     only_latest = {m: v for m, v in latest.result_summary.items() if m not in baseline.result_summary}
 
-    if output_format == "json":
+    if output_format in ("json", "html"):
         payload = {
             "baseline": baseline.to_dict(),
             "latest": latest.to_dict(),
@@ -2230,48 +2234,55 @@ def _print_history_compare(baseline: Any, latest: Any, *, output_format: str) ->
             "only_in_latest": only_latest,
             "note": _HISTORY_COMPARE_NOTE,
         }
-        print(json.dumps(payload, indent=2))
-        return
+        if output_format == "html":
+            from openbench.html_report import render_history_compare_html
+
+            return render_history_compare_html(payload)
+        return json.dumps(payload, indent=2) + "\n"
 
     if output_format == "markdown":
-        print(f"# History comparison: {escape_markdown_cell(baseline.evaluation_id)} to "
-              f"{escape_markdown_cell(latest.evaluation_id)}")
-        print()
-        print(f"- Baseline: {escape_markdown_cell(baseline.evaluation_id)} "
-              f"({escape_markdown_cell(baseline.model_name)}, dataset {escape_markdown_cell(baseline.dataset_name)})")
-        print(f"- Latest: {escape_markdown_cell(latest.evaluation_id)} "
-              f"({escape_markdown_cell(latest.model_name)}, dataset {escape_markdown_cell(latest.dataset_name)})")
-        print()
-        print("| Metric | Baseline | Latest | Change |")
-        print("| --- | --- | --- | --- |")
+        lines = [
+            f"# History comparison: {escape_markdown_cell(baseline.evaluation_id)} to "
+            f"{escape_markdown_cell(latest.evaluation_id)}",
+            "",
+            f"- Baseline: {escape_markdown_cell(baseline.evaluation_id)} "
+            f"({escape_markdown_cell(baseline.model_name)}, dataset {escape_markdown_cell(baseline.dataset_name)})",
+            f"- Latest: {escape_markdown_cell(latest.evaluation_id)} "
+            f"({escape_markdown_cell(latest.model_name)}, dataset {escape_markdown_cell(latest.dataset_name)})",
+            "",
+            "| Metric | Baseline | Latest | Change |",
+            "| --- | --- | --- | --- |",
+        ]
         for m, b, n, c in rows:
-            print(f"| {escape_markdown_cell(m)} | {b:.4f} | {n:.4f} | {c:+.4f} |")
+            lines.append(f"| {escape_markdown_cell(m)} | {b:.4f} | {n:.4f} | {c:+.4f} |")
         if only_baseline:
-            print()
-            print("Only in the baseline (no change shown): "
-                  + ", ".join(f"{escape_markdown_cell(m)} = {v:.4f}" for m, v in only_baseline.items()))
+            lines.append("")
+            lines.append("Only in the baseline (no change shown): "
+                         + ", ".join(f"{escape_markdown_cell(m)} = {v:.4f}" for m, v in only_baseline.items()))
         if only_latest:
-            print()
-            print("Only in the latest (no change shown): "
-                  + ", ".join(f"{escape_markdown_cell(m)} = {v:.4f}" for m, v in only_latest.items()))
-        print()
-        print(f"_{_HISTORY_COMPARE_NOTE}_")
-        return
+            lines.append("")
+            lines.append("Only in the latest (no change shown): "
+                         + ", ".join(f"{escape_markdown_cell(m)} = {v:.4f}" for m, v in only_latest.items()))
+        lines.extend(["", f"_{_HISTORY_COMPARE_NOTE}_"])
+        return "\n".join(lines) + "\n"
 
-    print(f"History comparison: {baseline.evaluation_id} -> {latest.evaluation_id}")
-    print(f"  Baseline : {baseline.evaluation_id} | {baseline.model_name} | dataset={baseline.dataset_name}")
-    print(f"  Latest   : {latest.evaluation_id} | {latest.model_name} | dataset={latest.dataset_name}")
+    lines = [
+        f"History comparison: {baseline.evaluation_id} -> {latest.evaluation_id}",
+        f"  Baseline : {baseline.evaluation_id} | {baseline.model_name} | dataset={baseline.dataset_name}",
+        f"  Latest   : {latest.evaluation_id} | {latest.model_name} | dataset={latest.dataset_name}",
+    ]
     if rows:
-        print("  Metrics  :")
+        lines.append("  Metrics  :")
         for m, b, n, c in rows:
-            print(f"    {m}: baseline={b:.4f} latest={n:.4f} change={c:+.4f}")
+            lines.append(f"    {m}: baseline={b:.4f} latest={n:.4f} change={c:+.4f}")
     else:
-        print("  Metrics  : none in common")
+        lines.append("  Metrics  : none in common")
     if only_baseline:
-        print("  Only in baseline: " + ", ".join(f"{m}={v:.4f}" for m, v in only_baseline.items()))
+        lines.append("  Only in baseline: " + ", ".join(f"{m}={v:.4f}" for m, v in only_baseline.items()))
     if only_latest:
-        print("  Only in latest  : " + ", ".join(f"{m}={v:.4f}" for m, v in only_latest.items()))
-    print(f"  Note: {_HISTORY_COMPARE_NOTE}")
+        lines.append("  Only in latest  : " + ", ".join(f"{m}={v:.4f}" for m, v in only_latest.items()))
+    lines.append(f"  Note: {_HISTORY_COMPARE_NOTE}")
+    return "\n".join(lines) + "\n"
 
 
 def _handle_history(args: argparse.Namespace) -> int:
@@ -2327,7 +2338,11 @@ def _handle_history(args: argparse.Namespace) -> int:
         except KeyError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
-        _print_history_compare(baseline, latest, output_format=args.format)
+        output_format = args.format or _format_from_output_extension(
+            args.output, ("text", "json", "markdown", "html"), default="text",
+        )
+        report = _render_history_compare(baseline, latest, output_format=output_format)
+        _write_or_print(report, args.output, f"History comparison ({output_format})")
         return 0
 
     return 2

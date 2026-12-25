@@ -217,7 +217,8 @@ Show score changes between two recorded evaluations.
 | `baseline_id` | yes |  |  | Baseline evaluation ID (from 'openbench history list'). |
 | `latest_id` | yes |  |  | Latest evaluation ID (from 'openbench history list'). |
 | `--store` |  |  |  | Path to the history JSONL store (default: results/history.jsonl). |
-| `--format` |  | `text` | `text`, `json`, `markdown` | Output format (default: text). |
+| `--format` |  |  | `text`, `json`, `markdown`, `html` | Output format (v0.6.0: inferred from --output if omitted; default: text). |
+| `--output` |  |  |  | v0.6.0: Write the comparison to this file instead of stdout. |
 
 ## `openbench import-answers`
 

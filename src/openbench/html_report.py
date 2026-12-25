@@ -785,6 +785,36 @@ def render_preferences_html(p: dict[str, Any]) -> str:
     return _page(title, "".join(body))
 
 
+def render_history_compare_html(p: dict[str, Any]) -> str:
+    """Render the same descriptive history comparison as the JSON and Markdown reports."""
+    title = "OpenBench AI history comparison"
+    runs = [
+        [label, entry["evaluation_id"], entry["model_name"], entry["dataset_name"]]
+        for label, entry in (("Baseline", p["baseline"]), ("Latest", p["latest"]))
+    ]
+    rows = [
+        [r["metric"], f"{r['baseline']:.4f}", f"{r['latest']:.4f}", f"{r['change']:+.4f}"]
+        for r in p["metrics"]
+    ]
+    body = [
+        f"<h1>{esc(title)}</h1>",
+        _table(["Run", "Evaluation ID", "Model", "Dataset"], runs),
+        "<h2>Metrics</h2>",
+        _table(["Metric", "Baseline", "Latest", "Change"], rows, numeric={1, 2, 3}),
+    ]
+    if not rows:
+        body.append("<p>Metrics: none in common.</p>")
+    for key, label in (("only_in_baseline", "baseline"), ("only_in_latest", "latest")):
+        scores = p[key]
+        if scores:
+            body.extend([
+                f"<h2>Only in the {esc(label)} (no change shown)</h2>",
+                _table(["Metric", "Score"], [[m, f"{v:.4f}"] for m, v in scores.items()], numeric={1}),
+            ])
+    body.append(f"<p>{_with_code(p['note'])}</p>")
+    return _page(title, "".join(body))
+
+
 def render_audit_html(p: dict[str, Any]) -> str:
     """Render a read-only dataset or experiment audit, escaping all displayed values."""
     title = f"OpenBench AI quality audit ({p['kind']})"

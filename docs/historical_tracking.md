@@ -32,7 +32,7 @@ openbench history list --store results/history.jsonl
 openbench history show eval_a1b2c3d4e5f6 --store results/history.jsonl
 
 # Show how every shared metric changed between two recorded evaluations
-# (--format text, json or markdown)
+# (--format text, json, markdown or html)
 openbench history compare eval_a1b2c3d4e5f6 eval_f6e5d4c3b2a1 --store results/history.jsonl
 ```
 
@@ -41,6 +41,9 @@ openbench history compare eval_a1b2c3d4e5f6 eval_f6e5d4c3b2a1 --store results/hi
 listed separately, without a change. An unknown ID is an error (exit code 1). The change is a
 descriptive difference between two recorded results, not a significance test; use
 `openbench analyze` for a paired comparison.
+To write a self-contained HTML page, use `--output comparison.html` (or `.htm`); `.json` and
+`.md` select JSON and Markdown respectively, and an explicit `--format` overrides the suffix.
+Without a format or a recognized output suffix, the default is still text.
 
 ---
 
