@@ -25,7 +25,7 @@ import hashlib
 import math
 import re
 import string
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -155,6 +155,31 @@ def eligible_record_ids(source_a: PreferenceSource, source_b: PreferenceSource) 
     ]
 
 
+def judge_records(
+    source_a: PreferenceSource,
+    source_b: PreferenceSource,
+    record_ids: Sequence[str],
+    *,
+    criteria: str,
+    show_reference: bool,
+) -> Iterator[DatasetRecord]:
+    """Build the same two requests per selected pair for pricing and judging."""
+    for rid in record_ids:
+        a, b = source_a.items[rid], source_b.items[rid]
+        reference = a["reference"] if show_reference else None
+        for order, first, second in (("AB", a, b), ("BA", b, a)):
+            yield DatasetRecord(
+                id=f"{rid}|{order}",
+                category=a["category"],
+                prompt=build_prompt(
+                    a["prompt"], first["response"], second["response"],
+                    criteria=criteria, reference=reference,
+                ),
+                expected_answer="",
+                metadata={"difficulty": a.get("difficulty") or "unspecified"},
+            )
+
+
 class PairwiseJudge:
     """Judge two preference sources with a judge model, in both orders."""
 
@@ -198,20 +223,10 @@ class PairwiseJudge:
             eligible = [r for r in eligible if r in wanted]
         if not eligible:
             raise ConfigurationError("No record has a valid response from both models; nothing to judge")
-        records: list[DatasetRecord] = []
-        for rid in eligible:
-            ia, ib = source_a.items[rid], source_b.items[rid]
-            ref = ia["reference"] if self.show_reference else None
-            for order, (first, second) in (("AB", (ia, ib)), ("BA", (ib, ia))):
-                records.append(
-                    DatasetRecord(
-                        id=f"{rid}|{order}",
-                        category=ia["category"],
-                        prompt=build_prompt(ia["prompt"], first["response"], second["response"], criteria=self.criteria, reference=ref),
-                        expected_answer="",
-                        metadata={"difficulty": ia.get("difficulty") or "unspecified"},
-                    )
-                )
+        records = list(judge_records(
+            source_a, source_b, eligible,
+            criteria=self.criteria, show_reference=self.show_reference,
+        ))
         dataset = Dataset(
             name=f"openbench-judge/{source_a.source_id}-vs-{source_b.source_id}",
             version=f"{JUDGE_PROMPT_VERSION}+{self.prompt_sha256()[:12]}",

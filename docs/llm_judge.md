@@ -22,6 +22,9 @@ a missing confidence interval appears as `n/a`.
 Use `--dry-run` to count eligible pairs and judge requests without contacting the provider or
 writing a report. Add `--limit N` to judge only the first N eligible pairs in record ID order;
 the report records how many pairs were selected out of the total. The options can be combined.
+Add `--pricing-file prices.json` to `--dry-run` to estimate a cost ceiling using the judge
+model's prices, local token counts for both display orders of each selected pair and the
+maximum completion length per request.
 
 ## What it does
 

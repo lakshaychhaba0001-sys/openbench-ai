@@ -878,7 +878,7 @@ def test_cli_judge_dry_run_and_limit(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("openbench.cli.create_provider", fail_provider)
     assert main([*args, "--dry-run", "--limit", "2", "--output", str(output)]) == 0
     text = capsys.readouterr().out
-    assert "2 of 4 matched pairs" in text and "Judge requests: 4" in text
+    assert text == "Pairs to judge: 2 of 4 matched pairs\nJudge requests: 4 (two per pair)\n"
     assert not output.exists()
 
     calls = []
@@ -901,6 +901,72 @@ def test_cli_judge_dry_run_and_limit(tmp_path, capsys, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         main([*args, "--limit", "0"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("show_reference", [True, False])
+def test_cli_judge_dry_run_pricing(tmp_path, capsys, monkeypatch, show_reference):
+    from openbench.performance import ceiling_tokens
+
+    dataset = write_dataset(tmp_path / "dataset.jsonl", 2)
+    a = evaluate(dataset, correct_answers(2), "a", tmp_path / "a.json")
+    b = evaluate(dataset, correct_answers(2, wrong=(1, 2)), "b", tmp_path / "b.json", shuffle=True)
+    prices = tmp_path / "prices.json"
+    prices.write_text(json.dumps({"offline": {
+        "prompt_cost_per_1k_tokens": 2, "completion_cost_per_1k_tokens": 5, "currency": "EUR",
+    }}))
+    criteria = tmp_path / "criteria.txt"
+    criteria.write_text("Prefer a correct answer.")
+    args = [
+        "judge", "--results", str(a), str(b), "--judge-provider", "local_callable",
+        "--judge-model", "offline", "--dry-run", "--pricing-file", str(prices),
+        "--criteria", str(criteria),
+    ]
+    if show_reference:
+        args.append("--show-reference")
+    counted = []
+
+    def count(prompt):
+        counted.append(prompt)
+        return ceiling_tokens(prompt)
+
+    def fail_provider(*args, **kwargs):
+        pytest.fail("a priced dry run must not create a provider")
+
+    monkeypatch.setattr("openbench.cli.create_provider", fail_provider)
+    monkeypatch.setattr("openbench.cli.ceiling_tokens", count)
+    assert main([*args, "--limit", "1"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == ["Pairs to judge: 1 of 2 matched pairs", "Judge requests: 2 (two per pair)"]
+    # The two orders cost the same, so the total alone would miss a repeated AB prompt.
+    assert counted == [
+        build_prompt(
+            "Question number 1?", first, second,
+            criteria="Prefer a correct answer.", reference="ans1" if show_reference else None,
+        )
+        for first, second in [("ans1", "wrong"), ("wrong", "ans1")]
+    ]
+    # Each request allows eight completion tokens. Both pairs have equal-length prompts.
+    cost = (sum(map(ceiling_tokens, counted)) * 2 + 2 * 8 * 5) / 1000
+    assert f"Estimated cost ceiling: {cost} EUR" in lines[2]
+    assert "local token counts" in lines[2] and "user-supplied prices" in lines[2]
+    assert main(args) == 0
+    assert f"Estimated cost ceiling: {2 * cost} EUR" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("contents", ["{}", "not JSON"])
+def test_cli_judge_pricing_error_precedes_loading_results(tmp_path, capsys, contents):
+    prices = tmp_path / "prices.json"
+    prices.write_text(contents)
+    args = ["--pricing-file", str(prices), "--dry-run"]
+    dataset = write_dataset(tmp_path / "dataset.jsonl", 1)
+    assert main(["run", "--dataset", str(dataset), "--model", "offline",
+                 "--provider", "mock", *args]) == 2
+    error = capsys.readouterr().err
+    assert str(prices) in error
+    assert main(["judge", "--results", "missing-a.json", "missing-b.json",
+                 "--judge-provider", "mock", "--judge-model", "offline", *args]) == 2
+    captured = capsys.readouterr()
+    assert captured.err == error and captured.out == ""
 
 
 def test_judge_criteria_presets_change_the_prompt_hash():

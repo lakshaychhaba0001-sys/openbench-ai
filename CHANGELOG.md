@@ -16,6 +16,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
 ### Added
+- `openbench judge --dry-run --pricing-file prices.json` estimates a cost ceiling for the selected pairs in both display orders (#462).
 - **Share a history comparison:** `openbench history compare --output compare.html` writes a self-contained page with scores, changes and metrics in only one run; JSON, Markdown and text remain available. (#416, #539)
 - **Hugging Face Hub imports:** `openbench import-dataset --hub-dataset NAME --split SPLIT` uses the optional `hub` extra to read a pinned dataset revision and record its commit, configuration, split and available licence in JSONL (#410, #543).
 - **Trend on the dashboard:** filter `openbench serve` to one model and one dataset, and a table above the runs shows how each score moved from run to run, with the estimated cost. A change is shown only between runs with the same tasks and the same scoring (#362, #537).

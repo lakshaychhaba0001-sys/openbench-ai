@@ -1072,6 +1072,11 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser.add_argument("--show-reference", action="store_true", help="Show the reference answer to the judge.")
     judge_parser.add_argument("--dry-run", action="store_true",
                               help="v0.6.0: show pair and request counts without calling the judge or writing a report.")
+    judge_parser.add_argument(
+        "--pricing-file", metavar="FILE",
+        help="v0.6.0: use the judge model's prices from this JSON file to estimate a cost "
+        "ceiling with --dry-run.",
+    )
     judge_parser.add_argument("--limit", type=_positive_int, default=None, metavar="N",
                               help="v0.6.0: judge at most N matched pairs in record ID order.")
     judge_parser.add_argument(
@@ -4608,13 +4613,29 @@ def _handle_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _judge_criteria(args: argparse.Namespace) -> str:
+    from openbench.judge import DEFAULT_CRITERIA
+
+    if args.criteria_preset:
+        return CRITERIA_PRESETS[args.criteria_preset]
+    return Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
+
+
 def _handle_judge(args: argparse.Namespace) -> int:
     """`openbench judge` (v0.5.0): pairwise LLM-as-judge with bias controls."""
     from openbench import preferences as prefs
     from openbench.agreement import agreement_report
-    from openbench.judge import DEFAULT_CRITERIA, PairwiseJudge, eligible_record_ids
+    from openbench.judge import PairwiseJudge, eligible_record_ids, judge_records
     from openbench.reporting_v050 import render_judge
     from openbench.security import redact_sensitive_data
+
+    pricing = None
+    if args.pricing_file is not None:
+        try:
+            pricing = load_pricing_file(args.pricing_file, args.judge_model)
+        except ConfigurationError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
 
     sources = []
     with_looks: list[str] = []
@@ -4643,9 +4664,22 @@ def _handle_judge(args: argparse.Namespace) -> int:
             sources[1].source_id += "#2"
     eligible = eligible_record_ids(sources[0], sources[1])
     selected = eligible[:args.limit] if args.limit is not None else eligible
+    generation = GenerationConfig(temperature=0.0, max_tokens=8)
     if args.dry_run:
+        requests = 2 * len(selected)
         print(f"Pairs to judge: {len(selected)} of {len(eligible)} matched pairs")
-        print(f"Judge requests: {2 * len(selected)} (two per pair)")
+        print(f"Judge requests: {requests} (two per pair)")
+        if pricing is not None:
+            records = judge_records(
+                sources[0], sources[1], selected,
+                criteria=_judge_criteria(args), show_reference=args.show_reference,
+            )
+            prompt_tokens = sum(ceiling_tokens(record.prompt) for record in records)
+            cost = pricing.estimate_cost(prompt_tokens, requests * generation.max_tokens)
+            print(
+                f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
+                f"{cost['currency']} (local token counts and user-supplied prices)"
+            )
         return 0
     if not eligible:
         print("Error: No record has a valid response from both models; nothing to judge", file=sys.stderr)
@@ -4658,13 +4692,11 @@ def _handle_judge(args: argparse.Namespace) -> int:
         print(f"Note: {note}", file=sys.stderr)
     judge_adapter = _instantiate_provider_from_args_or_profile(
         provider_name=args.judge_provider, model_name=args.judge_model, model_version="latest",
-        endpoint=args.judge_endpoint, gen_cfg=GenerationConfig(temperature=0.0, max_tokens=8),
+        endpoint=args.judge_endpoint, gen_cfg=generation,
         timeout_seconds=args.timeout, extra_prov_cfg=extra,
     )
     judge_adapter.endpoint_option = "--judge-endpoint"
-    criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
-    if args.criteria_preset:
-        criteria = CRITERIA_PRESETS[args.criteria_preset]
+    criteria = _judge_criteria(args)
     exec_cfg = ExecutionConfig(timeout_seconds=args.timeout, concurrency=args.concurrency, use_cache=not args.no_cache,
                                max_requests_per_minute=args.max_requests_per_minute)
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.no_cache)
