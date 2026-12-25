@@ -76,6 +76,7 @@ the key. `init` sends nothing, and it never replaces a file that exists.
 | `metrics` | jsonschema | `structured_output` JSON Schema validation |
 | `semantic` | sentence-transformers | Neural `semantic_similarity` |
 | `huggingface` | transformers, torch | The experimental Hugging Face adapter |
+| `hub` | datasets, huggingface_hub | [Import a dataset from the Hugging Face Hub](benchmark_tools.md#import-from-the-hugging-face-hub) |
 | `stats-ref` | numpy, scipy, statsmodels | **Tests only**: the statistical reference cross-checks in `tests/reference`. The library never imports them. |
 | `docs` | mkdocs, mkdocs-material | Building the documentation site |
 | `all` | All runtime integrations above | |

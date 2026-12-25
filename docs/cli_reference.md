@@ -246,11 +246,15 @@ v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and
 
 ## `openbench import-dataset`
 
-v0.5.0: convert a local benchmark file (QA or multiple choice) into an OpenBench JSONL dataset.
+v0.5.0: convert a local file or a Hugging Face Hub split to OpenBench JSONL.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `input` | yes |  |  | Benchmark file to convert (a local JSONL, CSV or JSON file). |
+| `input` |  |  |  | Local JSONL, CSV or JSON file. Give either this file or --hub-dataset. |
+| `--hub-dataset` |  |  |  | v0.6.0: Hugging Face dataset ID. Requires --split and openbench-ai[hub]. |
+| `--split` |  |  |  | v0.6.0: Split to read from --hub-dataset, for example test. |
+| `--config` |  |  |  | v0.6.0: Named configuration if the Hub dataset has several. |
+| `--revision` |  |  |  | v0.6.0: Branch, tag or commit of --hub-dataset (default: main). |
 | `--format` | yes |  | `qa-jsonl`, `qa-csv`, `qa-json`, `mcq-jsonl`, `mcq-csv`, `mcq-json` | Layout of the input: question/answer pairs (qa-*) or multiple choice (mcq-*), as JSON lines, CSV with a header row, or one JSON file. |
 | `--category` | yes |  |  | Category written on every record; also the ID prefix unless --id-prefix is set. |
 | `--output` | yes |  |  | Path of the JSONL dataset to write (an existing file needs --overwrite). |

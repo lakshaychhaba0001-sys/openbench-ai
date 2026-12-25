@@ -1110,17 +1110,30 @@ def build_parser() -> argparse.ArgumentParser:
     # v0.5.0: benchmarks and reports
     imp_parser = subparsers.add_parser(
         "import-dataset",
-        help="v0.5.0: convert a local benchmark file (QA or multiple choice) into an OpenBench JSONL dataset.",
+        help="v0.5.0: convert a local file or a Hugging Face Hub split to OpenBench JSONL.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_examples(
             "openbench import-dataset mmlu_math.csv --format mcq-csv --category math --license MIT --output datasets/mmlu_math.jsonl",
             "openbench import-dataset qa.jsonl --format qa-jsonl --category trivia --question-field q --answer-field a --output trivia.jsonl",
         ),
     )
+    import_source = imp_parser.add_mutually_exclusive_group(required=True)
+    import_source.add_argument(
+        "input", nargs="?",
+        help="Local JSONL, CSV or JSON file. Give either this file or --hub-dataset.",
+    )
+    import_source.add_argument(
+        "--hub-dataset", metavar="NAME",
+        help="v0.6.0: Hugging Face dataset ID. Requires --split and openbench-ai[hub].",
+    )
     imp_parser.add_argument(
-        "input",
-        type=str,
-        help="Benchmark file to convert (a local JSONL, CSV or JSON file).",
+        "--split", help="v0.6.0: Split to read from --hub-dataset, for example test.",
+    )
+    imp_parser.add_argument(
+        "--config", help="v0.6.0: Named configuration if the Hub dataset has several.",
+    )
+    imp_parser.add_argument(
+        "--revision", help="v0.6.0: Branch, tag or commit of --hub-dataset (default: main).",
     )
     imp_parser.add_argument(
         "--format",
@@ -4684,20 +4697,38 @@ def _handle_judge(args: argparse.Namespace) -> int:
 
 
 def _handle_import_dataset(args: argparse.Namespace) -> int:
-    """`openbench import-dataset` (v0.5.0): convert a local benchmark file."""
-    from openbench.importers import import_benchmark
+    """Convert a local file or one Hub split into an OpenBench dataset."""
+    from openbench.importers import HubSource, import_benchmark
     from openbench.security import validate_safe_output_path
+
+    input_source = args.input
+    if args.hub_dataset is not None:
+        if not args.split or not args.split.strip():
+            print("Error: --hub-dataset requires --split.", file=sys.stderr)
+            return 2
+        input_source = HubSource(args.hub_dataset, args.split, args.config, args.revision)
+    elif any(value is not None for value in (args.split, args.config, args.revision)):
+        print("Error: --split, --config and --revision require --hub-dataset.", file=sys.stderr)
+        return 2
 
     out = validate_safe_output_path(args.output)
     if out.exists() and not args.overwrite:
         print(f"Error: {out} exists; use --overwrite to replace it.", file=sys.stderr)
         return 2
     result = import_benchmark(
-        args.input, args.import_format, category=args.category, id_prefix=args.id_prefix, source=args.source,
-        license_name=args.license_name, difficulty=args.difficulty, question_field=args.question_field,
-        answer_field=args.answer_field, id_field=args.id_field,
+        input_source,
+        args.import_format,
+        category=args.category,
+        id_prefix=args.id_prefix,
+        source=args.source,
+        license_name=args.license_name,
+        difficulty=args.difficulty,
+        question_field=args.question_field,
+        answer_field=args.answer_field,
+        id_field=args.id_field,
     )
-    unit = "item" if args.import_format.endswith("-json") else "line"
+    use_items = args.hub_dataset is not None or args.import_format.endswith("-json")
+    unit = "item" if use_items else "line"
     if not result.records:
         print(f"Error: no records could be converted ({len(result.skipped)} skipped).", file=sys.stderr)
         for s in result.skipped[:20]:

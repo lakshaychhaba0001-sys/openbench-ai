@@ -22,7 +22,7 @@ GROUPS: tuple[tuple[str, dict[str, str]], ...] = (
         "list-datasets": "List the built-in datasets, or those in a folder",
         "inspect-dataset": "Show what a dataset holds, with a few examples",
         "dataset-stats": "Count what is in a dataset and how long it is",
-        "import-dataset": "Turn a file of questions and answers into a dataset",
+        "import-dataset": "Import a local file or a Hugging Face Hub split",
         "dataset-card": "Write a page that describes a dataset",
         "audit-contamination": "Look for text that a dataset shares with another",
     }),

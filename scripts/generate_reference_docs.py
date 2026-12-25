@@ -62,7 +62,7 @@ def cli_reference() -> str:
             help_text = (a.help or "").replace("|", "\\|").replace("\n", " ")
             if help_text.startswith("v0.4.0: "):
                 help_text = "*(v0.4.0)* " + help_text[len("v0.4.0: "):]
-            req = "yes" if (a.required or not a.option_strings) else ""
+            req = "yes" if a.required else ""
             lines.append(f"| `{name}` | {req} | {default} | {choices} | {help_text} |")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"

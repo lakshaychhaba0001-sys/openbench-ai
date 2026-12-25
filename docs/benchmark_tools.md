@@ -5,7 +5,8 @@ score. None of them calls a model or changes your dataset.
 
 ## Import a benchmark: `openbench import-dataset`
 
-Converts a local file into an OpenBench JSONL dataset. Nothing is downloaded.
+Convert a local file or a [Hugging Face Hub split](#import-from-the-hugging-face-hub) into
+OpenBench JSONL. Local imports need no extra packages and stay offline.
 
 | `--format` | Input |
 | --- | --- |
@@ -22,7 +23,7 @@ openbench import-dataset mmlu_math.csv --format mcq-csv --category math \
 - Multiple-choice prompts list the options as `A. ...` lines and ask for the letter only, and the
   reference answer is the letter, so `exact_match` scores them fairly. Questions with more than
   26 options exceed the A-Z labels and are reported as skipped.
-- Each record keeps its original ID (`metadata.source_id`), position, file name and the
+- Each local record keeps its original ID (`metadata.source_id`), position, file name and the
   `--source` and `--license` you give.
 - JSONL records are separated by physical newlines. Unicode line and paragraph separators inside
   a quoted prompt are preserved as text.
@@ -33,6 +34,30 @@ openbench import-dataset mmlu_math.csv --format mcq-csv --category math \
   (for the `-json` formats, their item number in the array, counting from 1). The output is
   validated with the normal dataset loader.
 - **Check the benchmark's licence** before you share the converted file or results.
+
+### Import from the Hugging Face Hub
+
+*New in v0.6.0.* From a checkout, install the optional `hub` extra and give
+`--hub-dataset` and `--split` in place of the file name. For example, to import
+the abstract algebra test questions from MMLU, run
+
+```bash
+python -m pip install -e ".[hub]"
+openbench import-dataset --hub-dataset cais/mmlu --config abstract_algebra --split test \
+  --format mcq-jsonl --category math --output algebra.jsonl
+```
+
+`--format` describes the layout of a row, even when the Hub stores the data as Parquet.
+The same field options and conversion rules apply. A missing default `id` is filled in by
+position. Skipped items are numbered from 1. Loading scripts are disabled.
+
+OpenBench resolves `--revision` (a branch, tag or commit, default `main`) **before** loading
+the data. Each record's metadata includes `hub_dataset`, `hub_config`, `hub_split` and the
+exact commit in `hub_revision`. To repeat the import, pass that commit to `--revision`.
+If you omit `--config`, the Hub dataset's default configuration is recorded.
+`source` defaults to the dataset ID and `license` to the licence on the dataset card, if
+available. You can still supply `--source` and `--license`. If you override the licence
+or the card lists several licences, `hub_license` preserves the original value.
 
 ## Contamination risk: `openbench audit-contamination`
 

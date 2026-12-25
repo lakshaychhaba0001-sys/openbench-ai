@@ -1,6 +1,6 @@
-"""Import local benchmark files into OpenBench's JSONL dataset format (v0.5.0, issue #35).
+"""Import local benchmark files or Hugging Face Hub splits into OpenBench's JSONL format.
 
-Supported input formats (local files only; nothing is downloaded):
+Supported row formats (only an explicit Hub source needs the network):
 
 * ``qa-jsonl`` / ``qa-csv`` / ``qa-json``: question/answer pairs. Field names default to
   ``question`` and ``answer`` and can be changed with ``question_field`` / ``answer_field``.
@@ -15,8 +15,8 @@ Supported input formats (local files only; nothing is downloaded):
 Multiple-choice prompts list the choices as ``A. ...`` lines and ask for the letter only, so
 ``exact_match`` scores them fairly; the reference answer is the letter.
 
-Every record keeps its original ID and position in ``metadata.source_id`` / ``source_index``,
-and the source and licence you give in ``metadata.source`` / ``metadata.license``. Records that
+Every record keeps its original ID and position in ``metadata.source_id`` / ``source_index``.
+Hub imports also record the dataset, config, split and exact revision. Records that
 cannot be converted are skipped and listed with the reason. The output is validated with the
 normal dataset loader.
 """
@@ -27,6 +27,7 @@ import csv
 import io
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,69 @@ class ImportResult:
 
     def to_jsonl(self) -> str:
         return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in self.records)
+
+
+@dataclass(frozen=True)
+class HubSource:
+    """A single split. Resolve a branch or tag once, before reading any rows."""
+
+    name: str
+    split: str
+    config: str | None = None
+    revision: str | None = None
+
+    def read(self, columns: list[str]) -> tuple[Iterable[tuple[int, Any]], dict[str, Any]]:
+        try:
+            from datasets import config as datasets_config
+            from datasets import load_dataset
+            from huggingface_hub import HfApi
+        except ImportError as exc:
+            raise ConfigurationError(
+                'Hub imports require the optional hub extra. Run pip install "openbench-ai[hub]".'
+            ) from exc
+
+        try:
+            info = HfApi().dataset_info(self.name, revision=self.revision)
+        except Exception as exc:
+            raise ConfigurationError(
+                f"Cannot resolve Hub dataset {self.name!r} at {self.revision or 'main'!r}. "
+                "Check the dataset ID, revision and access permissions."
+            ) from exc
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", info.sha or ""):
+            raise ConfigurationError(f"No commit SHA returned for Hub dataset {self.name!r}.")
+
+        # A local directory can have the same name. Keep the fallback cache specific
+        # to this commit too, so a network error cannot select another revision.
+        try:
+            rows = load_dataset(
+                f"hf://datasets/{self.name}",
+                name=self.config,
+                split=self.split,
+                revision=info.sha,
+                cache_dir=str(Path(datasets_config.HF_DATASETS_CACHE) / "openbench" / info.sha),
+                trust_remote_code=False,
+            )
+        except Exception as exc:
+            raise ConfigurationError(
+                f"Cannot load split {self.split!r} of Hub dataset {self.name!r}. "
+                "Check the config and split. Dataset scripts are disabled."
+            ) from exc
+        for column in columns:
+            if column not in rows.column_names:
+                raise ConfigurationError(
+                    f"No column {column!r} in split {self.split!r} of {self.name!r}."
+                )
+
+        origin = {
+            "hub_dataset": self.name,
+            "hub_config": rows.config_name,
+            "hub_split": self.split,
+            "hub_revision": info.sha,
+        }
+        licence = (info.card_data or {}).get("license")
+        if licence:
+            origin["hub_license"] = licence
+        return enumerate(rows, start=1), origin
 
 
 def _read_rows(path: Path, fmt: str) -> list[tuple[int, Any]]:
@@ -124,7 +188,7 @@ def _mcq_answer_letter(answer: Any, choices: list[str]) -> str:
 
 
 def import_benchmark(
-    path: str | Path,
+    path: str | Path | HubSource,
     fmt: str,
     *,
     category: str,
@@ -136,20 +200,38 @@ def import_benchmark(
     answer_field: str = "answer",
     id_field: str = "id",
 ) -> ImportResult:
-    """Convert a local benchmark file into OpenBench dataset records."""
+    """Convert a local file or a Hub split with the same per-row checks."""
     if fmt not in FORMATS:
         raise ConfigurationError(f"Unsupported format '{fmt}'. Use one of: {', '.join(FORMATS)}")
-    target = Path(path)
-    if not target.is_file():
+    target = path if isinstance(path, HubSource) else Path(path)
+    if isinstance(target, Path) and not target.is_file():
         raise FileNotFoundError(f"Input file does not exist: {target}")
     if not category or not category.strip():
         raise ConfigurationError("A category is required")
     if difficulty is not None and difficulty not in ("easy", "medium", "hard"):
         raise ConfigurationError("difficulty must be easy, medium or hard")
+    if isinstance(target, HubSource):
+        columns = [question_field, answer_field]
+        if id_field != "id":  # An absent default ID is filled in by position.
+            columns.append(id_field)
+        rows, origin = target.read(columns)
+        source = source or target.name
+        # OpenBench dataset cards use a string. Preserve a multi-licence list as well.
+        if not license_name:
+            licence = origin.get("hub_license")
+            if isinstance(licence, list):
+                license_name = ", ".join(licence)
+            else:
+                license_name = origin.pop("hub_license", None)
+    else:
+        rows = _read_rows(target, fmt)
+        origin = {"source_file": target.name}
+
+    local_csv = isinstance(target, Path) and fmt.endswith("-csv")
     prefix = _clean_id(id_prefix or category)
     result = ImportResult(records=[])
     seen: set[str] = set()
-    for index, (line, row) in enumerate(_read_rows(target, fmt)):
+    for index, (line, row) in enumerate(rows):
         try:
             if isinstance(row, Exception):
                 raise ValueError(f"invalid JSON ({row})")
@@ -157,7 +239,7 @@ def import_benchmark(
                 raise ValueError("row is not an object")
             if None in row:
                 raise ValueError("row has more cells than the header")
-            if fmt.endswith("-csv") and None in row.values():
+            if local_csv and None in row.values():
                 raise ValueError("row has fewer cells than the header")
             question = row.get(question_field)
             if not isinstance(question, str) or not question.strip():
@@ -193,7 +275,7 @@ def import_benchmark(
             metadata: dict[str, Any] = {
                 "source_id": None if original_id in (None, "") else str(original_id),
                 "source_index": index,
-                "source_file": target.name,
+                **origin,
                 "import_format": fmt,
                 **extra,
             }
