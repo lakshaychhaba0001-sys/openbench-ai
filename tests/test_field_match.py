@@ -184,6 +184,69 @@ def test_values_in_json(expected: Any, found: Any, right: bool) -> None:
     assert _score({"value": expected}, json.dumps({"value": found})).passed is right
 
 
+def _units(expected: Any, found: Any, **options: Any) -> tuple[str, Any]:
+    record = _record("", expected_fields={"x": expected})
+    result = FieldMatchMetric(**options).compute_item(record, json.dumps({"x": found}))
+    field = result.details["fields"][0]
+    return field["result"], field.get("units_left_out")
+
+
+@pytest.mark.parametrize(("expected", "found", "unit"), [
+    (1250, "$1,250", "$"), (1250, "1250 USD", "USD"), (1250, "\u20ac 1250", "\u20ac"), (12, "12 kg", "kg"),
+    (1250, "1250\u20ac", "\u20ac"), (1250, "usd 1250", "usd"), (1250, "US$1,250.00", "US$"), (1250, "CHF\u00a01250", "CHF"),
+    (100000, "\u20b91,00,000", "\u20b9"), (500, "Rs.500", "Rs."), (500, "Rs 500", "Rs"), (0.5, "$.5", "$"),
+    (-5, "-$5", "$"), (-5, "$-5", "$"), (-5, "\u2212 \u20ac5", "\u20ac"), (-5, "-5 \u00b0C", "\u00b0C"),
+    (12, "12kg", "kg"), (12, "12 KG.", "KG"), (5, "5 minutes", "minutes"), (5, "5 m\u00b2", "m\u00b2"), (5, "5 m2", "m2"),
+    (60, "60 km/h", "km/h"), (50, "50%", "%"), (0.5, "1/2 h", "h"), (1500, "1.5e3 m", "m"), (3, "3 items", "items"),
+    (5, "5 \u00b5g", "\u00b5g"), (5, "5 \u03bcg", "\u03bcg"), (5, "5 try", None), (5, "5 TRY", "TRY"),
+])
+def test_a_unit_beside_a_number_counts_only_with_the_option(expected: Any, found: str, unit: str | None) -> None:
+    assert _units(expected, found) == ("wrong", None)
+    assert _units(expected, found, units="strict") == ("wrong", None)
+    assert _units(expected, found, units="ignore") == (("right", [unit]) if unit else ("wrong", []))
+
+
+@pytest.mark.parametrize("found", [
+    "$5 USD", "$$5", "5 kg kg", "5 k", "5k", "5K", "5M", "$5M", "5 million", "5 lakh", "5 bn", "5 T", "5 or 6", "5 not",
+    "not 5", "try 5", "kg 5", "min 5", "5 PM", "5th", "5x", "5 boxes", "kg", "$", "5 $ 6", "$-", "--$5", "-$-5", "(5)",
+    "$5.", "about $5", "$5 per item", "1/0 kg", "$" * 100_000, "5" * 100_000 + " kg", "5" + " " * 100_000 + "kg",
+], ids=lambda found: found[:16])
+def test_what_the_option_still_refuses(found: str) -> None:
+    assert _units(5, found, units="ignore") == ("wrong", [])
+
+
+def test_the_option_leaves_every_other_comparison_alone() -> None:
+    # An expected value that has a unit is text.
+    for expected, found, result in [
+        ("5 lb", "5 kg", "wrong"), ("5 lb", "5", "wrong"), ("5 lb", "5 LB", "right"), ("$5", "\u20ac5", "wrong"),
+        ("50%", "50", "wrong"), ("01234", "1234 m", "wrong"), ("2026-03-04", "2026-03-04 h", "wrong"),
+        (None, "$", "wrong"), (True, "true m", "wrong"), (5, "5", "right"), (5, 5, "right"), (5, None, "wrong"),
+    ]:
+        assert _units(expected, found, units="ignore") == (result, []), (expected, found)
+        assert _units(expected, found)[0] == result, (expected, found)
+
+
+def test_the_details_name_every_unit_left_out_right_or_wrong() -> None:
+    assert _units(12, "$13", units="ignore") == ("wrong", ["$"])
+    assert _units([1, 2, 3], ["1 kg", "2 lb", "3 kg"], units="ignore") == ("right", ["kg", "lb"])
+    assert _units({"a": 5}, {"a": "5 h"}, units="ignore") == ("right", ["h"])
+    record = _record("", expected_fields={"x": 5, "y": 6})
+    result = FieldMatchMetric(units="ignore").compute_item(record, "x: 5 kg\nx: 5 lb")
+    assert [(f["result"], f["units_left_out"]) for f in result.details["fields"]] == [
+        ("right", ["kg", "lb"]), ("missing", []),
+    ]
+
+
+def test_the_units_option_is_named_only_when_it_is_on() -> None:
+    assert "units" not in FieldMatchMetric().config_summary()
+    metric = create_metric("field_match", units="ignore")
+    assert metric.config_summary()["units"] == "ignore"
+    assert "5 minutes" in metric.limitation_note and "5 minutes" not in FieldMatchMetric.limitation_note
+    for wrong in ("loose", True, None, ["ignore"]):
+        with pytest.raises(MetricError, match="units must be 'strict' or 'ignore'"):
+            create_metric("field_match", units=wrong)
+
+
 def test_an_empty_value_has_to_be_given() -> None:
     assert _results(_score({"city": "Oslo", "phone": None}, '{"city": "Oslo"}')) == {
         "city": "right", "phone": "missing",

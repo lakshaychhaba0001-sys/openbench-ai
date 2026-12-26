@@ -7,13 +7,14 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from datetime import date
+from fractions import Fraction
 from typing import Any
 
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError, MetricError
 from openbench.metrics.base import BaseMetric, MetricResult
 from openbench.metrics.normalization import NormalizationConfig, normalize_text
-from openbench.metrics.number_match import parse_number
+from openbench.metrics.number_match import MAX_NUMBER_LENGTH, parse_number
 
 MAX_NAME_LENGTH = 100
 MAX_SHOWN_LENGTH = 200
@@ -42,6 +43,44 @@ _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _LEADING_ZERO = re.compile(r"[+-]?0[0-9]")
 _LINE_START = re.compile(r"^\s*(?:(?:[-*+\u2022]|[0-9]{1,3}[.)]|#{1,6}|>)\s+)*")
 _WRAPPERS = ("**", "`", '"', "'")
+
+# What units="ignore" may leave out. Fixed lists: with "any short word", "5 k", "5 million" and
+# "5 or 6" would count as 5. A unit that isn't here is wrong, as it is without the option.
+_CURRENCY_SIGNS = (
+    *"$\u20ac\u00a3\u00a5\u20b9\u20a9\u20ba\u20bd\u20b4\u20ab\u20a6\u20b1\u20aa\u0e3f",
+    "US$", "CA$", "C$", "AU$", "A$", "NZ$", "HK$", "S$", "R$",
+)
+_CURRENCY_CODES = (
+    "USD EUR GBP INR JPY CNY AUD CAD NZD CHF SEK NOK DKK PLN CZK HUF RON TRY ILS AED SAR ZAR NGN KES "
+    "EGP BRL MXN ARS CLP COP SGD HKD TWD KRW THB VND IDR MYR PHP PKR BDT LKR NPR RUB UAH Rs"
+).split()
+# One letter can mean two things ("5 M", "5 K"), so these count only as written here.
+_SHORT_UNITS = frozenset("m g l L s h t W V % \u00b0".split())
+_UNITS = frozenset(
+    unit.casefold()
+    for unit in (
+        "mm cm km in inch inches ft foot feet yd yard yards mi mile miles metre metres meter meters "
+        "centimetre centimetres centimeter centimeters millimetre millimetres millimeter millimeters "
+        "kilometre kilometres kilometer kilometers "
+        "m2 m\u00b2 m^2 km2 km\u00b2 km^2 cm2 cm\u00b2 cm^2 ft2 ft\u00b2 ft^2 sqm sqft ha hectare hectares acre acres "
+        "m3 m\u00b3 m^3 cm3 cm\u00b3 cm^3 ml cl dl litre litres liter liters gal gallon gallons "
+        "\u00b5g mg kg lb lbs oz gram grams kilogram kilograms tonne tonnes ton tons pound pounds ounce ounces "
+        "ms sec secs second seconds min mins minute minutes hr hrs hour hours day days week weeks "
+        "month months yr yrs year years "
+        "km/h kmh kph mph m/s \u00b0C \u00b0F Hz kHz MHz GHz kW MW kWh MWh kJ cal kcal "
+        "byte bytes kB MB GB TB KiB MiB GiB TiB px pixel pixels percent "
+        "dollar dollars euro euros rupee rupees yen cent cents pence "
+        "pc pcs piece pieces item items unit units"
+    ).split()
+)
+_CURRENCY = frozenset(_CURRENCY_SIGNS).union(
+    *((code, code.lower()) for code in _CURRENCY_CODES if code != "TRY"),  # "try 5" is no amount
+    ("TRY",),
+)
+_LONGEST_UNIT = max(map(len, _CURRENCY | _UNITS))
+_CURRENCY_IN_FRONT = re.compile(
+    r"([+\u2212\u2013-]?)\s*(Rs\.|rs\.|" + "|".join(map(re.escape, sorted(_CURRENCY, key=lambda c: (-len(c), c)))) + ")"
+)
 
 
 def _normal_name(name: str) -> str:
@@ -228,6 +267,29 @@ def _show(value: Any) -> str | bool | None:
     return text if len(text) <= MAX_SHOWN_LENGTH else text[:MAX_SHOWN_LENGTH] + "..."
 
 
+def _number_without_unit(text: str) -> tuple[Fraction, str] | None:
+    """Read a number with one currency sign or unit, as in ``$1,250``, ``-$5`` and ``12 kg``.
+
+    Returns the number and the unit, or None if the text is anything else, a number with a unit
+    on both sides included. A currency may stand on either side, any other unit only behind.
+    """
+    text = text.strip()
+    if len(text) > MAX_NUMBER_LENGTH + _LONGEST_UNIT + 10:
+        return None
+    front = _CURRENCY_IN_FRONT.match(text)
+    if front is not None:
+        value = parse_number(front[1] + text[front.end() :].lstrip())
+        return None if value is None else (value, front[2])
+    body = text.removesuffix(".")  # "12 kg."
+    for length in range(min(_LONGEST_UNIT, len(body) - 1), 0, -1):
+        unit = body[-length:]
+        if unit in _CURRENCY or unit in _SHORT_UNITS or (length > 1 and unit.casefold() in _UNITS):
+            value = parse_number(body[:-length])
+            if value is not None:
+                return value, unit
+    return None
+
+
 class FieldMatchMetric(BaseMetric):
     """Scores the facts pulled out of a text field by field, without a judge model.
 
@@ -237,6 +299,10 @@ class FieldMatchMetric(BaseMetric):
     says for each one whether it is ``"right"``, ``"wrong"`` or ``"missing"``. Fields that
     nobody asked for are listed and don't lower the score. An item whose expected answer has no
     fields has no result.
+
+    ``units="ignore"`` also accepts a number with one currency sign or unit, such as ``$1,250`` or
+    ``12 kg``, where the expected value is a number without one. It doesn't check that it is the
+    right unit.
     """
 
     name = "field_match"
@@ -254,8 +320,19 @@ class FieldMatchMetric(BaseMetric):
     )
     allows_missing_item_result = True
 
-    def __init__(self, normalization: NormalizationConfig | None = None) -> None:
+    def __init__(self, normalization: NormalizationConfig | None = None, units: str = "strict") -> None:
+        if units not in ("strict", "ignore"):
+            raise MetricError(f"field_match: units must be 'strict' or 'ignore', got {units!r}")
         self.normalization = normalization or NormalizationConfig()
+        self.units = units
+        if units == "ignore":
+            self.limitation_note = (
+                "Compares values, not meanings: another wording or a date that is not written "
+                "YYYY-MM-DD is wrong. A unit or currency sign beside an expected plain number is left "
+                "out without checking that it is the right one, so '5 minutes' counts for an expected "
+                "5 that means hours. Extra fields are listed but not penalised. Items whose expected "
+                "answer has no fields are left out."
+            )
 
     def has_own_reference(self, record: DatasetRecord) -> bool:
         return record.metadata.get("expected_fields") is not None
@@ -276,7 +353,8 @@ class FieldMatchMetric(BaseMetric):
                 "metadata.expected_fields."
             )
 
-    def _is_right(self, expected: Any, found: Any) -> bool:
+    def _is_right(self, expected: Any, found: Any, units_left_out: list[str]) -> bool:
+        """Compare one value. Adds each unit that was left out to ``units_left_out``."""
         kind = _kind(expected)
         if kind == "empty" or _is_blank(found):
             return kind == "empty" and _is_blank(found)
@@ -286,20 +364,27 @@ class FieldMatchMetric(BaseMetric):
             given = _by_name(found)
             for name, value in expected:
                 pairs = given.get(_normal_name(name), [])
-                if not pairs or not all(self._is_right(value, item) for _, item in pairs):
+                if not pairs or not all(self._is_right(value, item, units_left_out) for _, item in pairs):
                     return False
             return True
         if kind == "list":
             return (
                 isinstance(found, list)
                 and len(found) == len(expected)
-                and all(self._is_right(*pair) for pair in zip(expected, found, strict=True))
+                and all(self._is_right(*pair, units_left_out) for pair in zip(expected, found, strict=True))
             )
         if isinstance(found, (list, _Fields)):
             return False
         text, found_text = _as_text(expected), _as_text(found)
         if kind == "number":
-            return parse_number(found_text) == parse_number(text)
+            value = parse_number(found_text)
+            if value is None and self.units == "ignore":
+                without_unit = _number_without_unit(found_text)
+                if without_unit is not None:
+                    value, unit = without_unit
+                    if unit not in units_left_out:
+                        units_left_out.append(unit)
+            return value == parse_number(text)
         if kind == "date":
             return found_text == text
         if kind == "true_false":
@@ -323,16 +408,18 @@ class FieldMatchMetric(BaseMetric):
         for name, value in expected:
             given = [item for _, item in given_fields.pop(_normal_name(name), [])]
             # A field given twice is right only if both are, so a reply can't hedge.
-            wrong = [item for item in given if not self._is_right(value, item)]
-            fields.append(
-                {
-                    "field": name,
-                    "result": "missing" if not given else "wrong" if wrong else "right",
-                    "compared_as": _kind(value),
-                    "expected": _show(value),
-                    "found": _show((wrong or given)[0]) if given else None,
-                }
-            )
+            units_left_out: list[str] = []
+            wrong = [item for item in given if not self._is_right(value, item, units_left_out)]
+            field: dict[str, Any] = {
+                "field": name,
+                "result": "missing" if not given else "wrong" if wrong else "right",
+                "compared_as": _kind(value),
+                "expected": _show(value),
+                "found": _show((wrong or given)[0]) if given else None,
+            }
+            if self.units == "ignore":
+                field["units_left_out"] = units_left_out
+            fields.append(field)
 
         extra_names = [_show(pairs[0][0]) for pairs in given_fields.values()]
         right = sum(1 for field in fields if field["result"] == "right")
@@ -351,9 +438,13 @@ class FieldMatchMetric(BaseMetric):
         )
 
     def config_summary(self) -> dict[str, Any]:
-        return {
+        summary: dict[str, Any] = {
             "name": self.name,
             "version": self.version,
             "description": self.description,
             "normalization": self.normalization.to_dict(),
         }
+        # Only when it is on, so that a run without it reads as it did before the option existed.
+        if self.units == "ignore":
+            summary["units"] = self.units
+        return summary

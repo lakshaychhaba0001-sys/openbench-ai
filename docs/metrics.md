@@ -164,7 +164,7 @@ How a field is compared depends on the expected value:
 
 | Expected value | Right when |
 | --- | --- |
-| A number, such as `8.75` or `"1,250"` | The reply's value is one number of the same value, read as in `number_match`: `8.750` and `35/4` are right for `8.75`, and `1,00,000` for `100000`. Units, currency signs and percent signs are not read, so `$1,250` is wrong for `1250`. |
+| A number, such as `8.75` or `"1,250"` | The reply's value is one number of the same value, read as in `number_match`: `8.750` and `35/4` are right for `8.75`, and `1,00,000` for `100000`. Units, currency signs and percent signs are not read, so `$1,250` is wrong for `1250`, unless you turn on `units: ignore` (below). |
 | A date written `YYYY-MM-DD` | It is the same date, written the same way. Any other way of writing it is wrong. |
 | `true` or `false` | It is the same, as a JSON value or as a word. `yes` is wrong. |
 | `null` or an empty text | The field is there and is `null` or empty. If the field isn't there, it is missing. |
@@ -172,6 +172,10 @@ How a field is compared depends on the expected value:
 | An object | Every expected field inside it is right. It counts as one field. |
 | Any other text | The text is the same after the usual normalisation, which ignores upper and lower case. A number that starts with a zero, such as the postcode `01234`, is text. |
 
+- **Units and currency signs:** `metric_options: {field_match: {units: ignore}}` also accepts a number with one of them; the default is `strict`. For an expected `1250`, `$1,250`, `1250 USD` and `€ 1250` are then right, and so is `12 kg` for `12`.
+    - It applies only where the expected value is a number without a unit. An expected `5 lb` is text, as before, so `5 kg` is wrong for it.
+    - A currency sign or code may stand in front or behind (`-$5` is read too), and a common unit, `%` or a word such as `items` only behind. The units are a fixed list. One that isn't on it, one on both sides (`$1250 USD`), or a word that changes the number (`5k`, `5 million`, `5 lakh`) is wrong.
+    - **The risk:** nothing checks that it is the right unit. `5 minutes` counts for an expected `5` that means hours, `€5` for one that means dollars. Say in the prompt which unit you want, and read `units_left_out`, which `details["fields"]` then has for each field.
 - **Names:** `due_date`, `Due date` and `due-date` are the same field. Fields that nobody asked for are listed in `extra_fields` and don't lower the score.
 - **A field given twice** is right only if both values are.
 - **JSON in a longer reply:** text around it and a code fence are fine. With several objects, the last one that has an expected field counts. Broken JSON is not repaired.
