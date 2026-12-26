@@ -42,6 +42,7 @@
     {
       "a": "run_a1",
       "b": "run_b1",
+      "tasks": 20,
       "only_a": 1,
       "only_b": 4,
       "difference": 0.15,

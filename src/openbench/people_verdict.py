@@ -397,13 +397,15 @@ def people_warnings(people: Mapping[str, Any], *, tied: bool = False) -> list[di
             "message": f"Some tasks couldn't be given to people at all: {', '.join(reasons)}.",
         })
     split = people["tasks_split_evenly"]
-    left_out = people["not_marked"] + people["undecided"] + split
+    partly = people.get("counted_for_some_pairs", {})  # those count for the other models
+    undecided, evenly = people["undecided"] - partly.get("undecided", 0), split - partly.get("split", 0)
+    left_out = people["not_marked"] + undecided + evenly
     if left_out:
         reasons = [
             (f"{count:,} " if count < left_out else "") + f"because {text}" for count, text in (
                 (people["not_marked"], "nobody marked every model's answer"),
-                (people["undecided"], "a point that decides was left open or unsure"),
-                (split, "people were split evenly on them"),
+                (undecided, "a point that decides was left open or unsure"),
+                (evenly, "people were split evenly on them"),
             ) if count
         ]
         out.append({

@@ -766,8 +766,8 @@ correction puts a model that is out ahead of one that is in. 220 invented tests 
 
 ## 23. The verdict: better, tied or not settled (`openbench.verdict`, v0.6.0)
 
-- **Input.** Tasks solved or not solved, on the tasks that every model has a result for. With
-  repetitions, a task counts as solved when more than half of them solved it, so each task is one
+- **Input.** Tasks solved or not solved. Each pair is compared on the tasks that both models have a result
+  for, out of those that every model was asked. With repetitions, a task counts as solved when more than half of them solved it, so each task is one
   binary outcome per model. If repetitions without a result could change that, the task has none.
 - **Difference test.** The exact McNemar test (section 4) for each pair, Holm-adjusted over all
   pairs. *Exact* when the two models are interchangeable on every task they disagree on.
@@ -788,8 +788,25 @@ correction puts a model that is out ahead of one that is in. 220 invented tests 
   With several pairs, Holm's method gets the worst p-value of every pair at once, which is safe and a
   little strict. *Checked* against every filling in 27,000 invented tests with 2 to 4 models and 1 to 6
   gaps: no result was said that some filling would change. With two models none was held back without
-  need, and with three or four fewer than 1% of those said or held back were. A result that is said
+  need, and with three or four about 1% of those said or held back were. A result that is said
   therefore keeps the error rates below, whatever the reason for the gaps.
+- **Pairs on different tasks.** With three or more models, a pair doesn't lose a task because a third model has no mark
+  for it. The number of pairs in Holm's method stays the same, also for a pair that shares no marked task. A pair is
+  only "better" or "tied" if every way to fill the gaps gives that, so it is one of the results that all marks would
+  have given, and the error rate over all pairs is at most theirs. *Checked* in 240 invented tests with three and four
+  models against a separate implementation: no pair's result was one that some filling changes. In simulation, 1,000
+  tests per number, 60 tasks, gap 0.2, 5% allowed. The last model lacks marks:
+
+| Marks that the last model lacks | Wrong "better" | Wrong "tied" | The same without filling the gaps |
+| --- | --- | --- | --- |
+| 3 in 10, at random | 0.020 | 0.010 | 0.026 and 0.014 |
+| 8 in 10 on the harder tasks | 0.014 | 0.015 | 0.024 and 0.016 |
+| 8 in 10 of its wrong answers | 0.018 | 0.011 | 0.518 and 0.140 |
+| All of them | 0.012 | 0.010 | the same |
+
+  Each number is the largest of five settings: three or four equal models, the last of three or four behind by the gap,
+  and the second of three behind by the gap. The last column shows why comparing a pair on its marked tasks is not
+  enough by itself.
 - **What that costs.** Share of the "better" results on full data that are still said when marks are
   missing at random for every model alike (gap 0.1, 400 to 1,000 tests per number):
 

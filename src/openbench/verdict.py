@@ -3,7 +3,7 @@
 Input: which tasks each model solved. Output: plain data plus a few fixed sentences that say
 no more than the numbers support.
 
-For every pair of models, on the tasks that every model has a result for:
+For every pair of models, on the tasks that both have a result for, out of those that every model was asked:
 
 * the **difference test** is the exact paired (McNemar) test. It is exact when the models are
   interchangeable on every task they disagree on;
@@ -387,10 +387,11 @@ def decide(
     decision used; ``interval`` is an unadjusted 95% percentile bootstrap interval (approximate) and
     decides nothing.
 
-    ``None`` is a gap: the model was asked, and there is no result. The counts and p-values cover
-    the tasks that every model has a result for, but a pair is only ``better`` or ``tied`` if it stays
-    so however the gaps are filled. A task that is absent for some model, or whose reason is
-    ``not_asked``, is left out and isn't a gap.
+    ``None`` is a gap: the model was asked, and there is no result. The counts and p-values of a pair cover
+    the ``tasks`` that both of its models have a result for, so a third model without marks doesn't stop it.
+    But a pair is only ``better`` or ``tied`` if it stays so however the gaps are filled, over all tasks that
+    every model was asked. A task that is absent for some model, or whose reason is ``not_asked``, is left
+    out for all and isn't a gap.
     """
     details = details or OutcomeDetails()
     costs = costs or {}
@@ -403,19 +404,24 @@ def decide(
     _check_costs(costs, arm_ids)
 
     every_task = set().union(*(outcomes[a] for a in arm_ids))
-    tasks = sorted(t for t in every_task if all(outcomes[a].get(t) is not None for a in arm_ids))
-    n = len(tasks)
-    solved = {a: {t for t in tasks if outcomes[a][t]} for a in arm_ids}
-
     asked = _asked(outcomes, details)
+    shared = {
+        (a, b): [t for t in asked if outcomes[a][t] is not None and outcomes[b][t] is not None]
+        for a, b in combinations(arm_ids, 2)
+    }
+    own = compared_tasks(outcomes, details)
+    n = len(set().union(*own.values()))
+    solved = {a: {t for t in own[a] if outcomes[a][t]} for a in arm_ids}
+
     pairs: list[dict[str, Any]] = []
-    if n >= 2:
+    if any(len(tasks) >= 2 for tasks in shared.values()):
         pairs = _compare_pairs(
-            arm_ids, tasks, solved, gap=gap, alpha=alpha, resamples=resamples,
+            shared, solved, gap=gap, alpha=alpha, resamples=resamples,
             analysis_seed=analysis_seed, metric=details.metric or "",
         )
     seen = _conclude(arm_ids, pairs)
-    if pairs and len(asked) > n:
+    gaps = any(outcomes[a][t] is None for a in arm_ids for t in asked)
+    if pairs and gaps:
         _hold_against_gaps(pairs, outcomes, asked, gap, alpha)
     outcome, candidates, open_pairs = _conclude(arm_ids, pairs)
     recommended: str | None = None
@@ -426,24 +432,25 @@ def decide(
         recommended, because = candidates[0], SOLVED_MORE
     # A result that was said holds however the gaps are filled. Without one, they may bring it.
     could_change = (
-        outcome in (NOT_SETTLED, NO_COMPARISON) and len(asked) > n and _gaps_can_settle(outcomes, arm_ids, asked, gap, alpha)
+        outcome in (NOT_SETTLED, NO_COMPARISON) and gaps and _gaps_can_settle(outcomes, arm_ids, asked, gap, alpha)
     )
     # Results that are missing come before more tasks, which would leave the same gaps.
     if outcome == NOT_SETTLED and seen[0] == NOT_SETTLED and not could_change:
         plan = [p for p in open_pairs if not p["gaps_decide"]]
-        if plan:
-            more_tasks, tie_out_of_reach = _more_tasks(plan, n, gap, alpha / len(pairs))
+        if plan and all(p["tasks"] >= 2 for p in plan):
+            more_tasks, tie_out_of_reach = _more_tasks(plan, min(p["tasks"] for p in plan), gap, alpha / len(pairs))
 
-    marked = [t for t in tasks if all(t in details.marks_share.get(a, {}) for a in arm_ids)]
+    unshared = {t for a in arm_ids for t in own[a] if t not in details.marks_share.get(a, {})}
+    marked = {a: sorted(set(own[a]) - unshared) for a in arm_ids}
     models: list[dict[str, Any]] = [
         {
             "arm_id": a,
             "label": " ".join(str(details.labels.get(a, a)).split()) or a,
             "solved": len(solved[a]),
-            "tasks": n,
-            "solved_rate": len(solved[a]) / n if n else None,
+            "tasks": len(own[a]),
+            "solved_rate": len(solved[a]) / len(own[a]) if own[a] else None,
             "marks_share": (
-                math.fsum(details.marks_share[a][t] for t in marked) / len(marked) if marked else None
+                math.fsum(details.marks_share[a][t] for t in marked[a]) / len(marked[a]) if marked[a] else None
             ),
             "candidate": a in candidates,
             "cost_per_task": float(costs[a][0]) if a in costs else None,
@@ -451,7 +458,7 @@ def decide(
         }
         for a in arm_ids
     ]
-    models.sort(key=lambda m: (-m["solved"], m["arm_id"]))
+    models.sort(key=lambda m: (-(m["solved_rate"] or 0.0), m["arm_id"]))
     payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "analysis": "verdict",
@@ -470,7 +477,7 @@ def decide(
         "more_tasks": more_tasks,
         "missing": _missing(outcomes, arm_ids, asked, details, seen[0], could_change),
         "warnings": [dict(w) for w in details.warnings]
-        + _warnings(outcomes, arm_ids, every_task, n, pairs, tie_out_of_reach, alpha),
+        + _warnings(outcomes, arm_ids, every_task, n, pairs, tie_out_of_reach, alpha, _fewer(own, n)),
     }
     payload["headline"] = _headline(payload)
     use_costs(payload, [])
@@ -523,6 +530,28 @@ def _asked(outcomes: Mapping[str, Mapping[str, float | None]], details: OutcomeD
         t for t in set().union(*outcomes.values())
         if all(t in row and details.reasons.get(a, {}).get(t) != NOT_ASKED for a, row in outcomes.items())
     )
+
+
+def compared_tasks(
+    outcomes: Mapping[str, Mapping[str, float | None]], details: OutcomeDetails | None = None
+) -> dict[str, list[str]]:
+    """The tasks that count for each model: it has a result for them, and so has another model.
+
+    That is one list for all if every model has a result for each of these tasks. If no two models share
+    more than one task, there is nothing to test, and only a task that all of them share counts.
+    """
+    known = {
+        a: {t for t in _asked(outcomes, details or OutcomeDetails()) if outcomes[a][t] is not None} for a in outcomes
+    }
+    if all(len(known[a] & known[b]) < 2 for a, b in combinations(known, 2)):
+        everyone = sorted(set.intersection(*known.values()))
+        return {a: everyone for a in known}
+    return {a: sorted(known[a] & set().union(*(known[b] for b in known if b != a))) for a in known}
+
+
+def on_same_tasks(payload: Mapping[str, Any]) -> bool:
+    """Whether all comparisons rest on the same tasks. With gaps and three models or more, they may not."""
+    return all(m["tasks"] == payload["tasks_compared"] for m in payload["models"])
 
 
 def result_holds(
@@ -711,8 +740,7 @@ def _check_costs(costs: Mapping[str, CostView], arm_ids: Sequence[str]) -> None:
 
 
 def _compare_pairs(
-    arm_ids: Sequence[str],
-    tasks: Sequence[str],
+    shared: Mapping[tuple[str, str], Sequence[str]],
     solved: Mapping[str, set[str]],
     *,
     gap: float,
@@ -721,24 +749,34 @@ def _compare_pairs(
     analysis_seed: int,
     metric: str,
 ) -> list[dict[str, Any]]:
-    """Test every pair and Holm-adjust the difference tests and the tie tests separately."""
-    n = len(tasks)
-    couples = list(combinations(arm_ids, 2))
-    counts = [(len(solved[a] - solved[b]), len(solved[b] - solved[a])) for a, b in couples]
+    """Test every pair on its own tasks and Holm-adjust the difference tests and the tie tests separately.
+
+    A pair with fewer than two tasks isn't tested, but it stays in both families: that the marks are missing
+    must not make the other pairs easier to settle.
+    """
+    counts = [
+        (len(solved[a].intersection(tasks) - solved[b]), len(solved[b].intersection(tasks) - solved[a]))
+        for (a, b), tasks in shared.items()
+    ]
     difference = adjust_p_values(
         [_mcnemar_p(only_b, only_a) for only_a, only_b in counts], "holm"
     ).adjusted
     ties = equivalence_family_holm(
-        [_tie_test(only_b, only_a, n, gap, alpha) for only_a, only_b in counts],
+        [
+            _tie_test(only_b, only_a, max(1, len(tasks)), gap, alpha)  # one task never shows a tie
+            for (only_a, only_b), tasks in zip(counts, shared.values(), strict=True)
+        ],
         alpha,
         "verdict_ties",
     )
     pairs: list[dict[str, Any]] = []
-    for (a, b), (only_a, only_b), p_difference, tie in zip(couples, counts, difference, ties, strict=True):
+    for ((a, b), tasks), (only_a, only_b), p_difference, tie in zip(
+        shared.items(), counts, difference, ties, strict=True
+    ):
         interval = paired_bootstrap_ci(
             [float(t in solved[b]) - float(t in solved[a]) for t in tasks],
             resamples=resamples, analysis_seed=analysis_seed, metric=metric, arm_a=a, arm_b=b,
-        )
+        ) if len(tasks) >= 2 else None
         if tie.familywise_result == ESTABLISHED:
             result = TIED
         elif p_difference <= alpha:
@@ -749,12 +787,13 @@ def _compare_pairs(
             {
                 "a": a,
                 "b": b,
+                "tasks": len(tasks),
                 "only_a": only_a,
                 "only_b": only_b,
-                "difference": (only_b - only_a) / n,
-                "interval": [interval.lower, interval.upper],
+                "difference": (only_b - only_a) / len(tasks) if tasks else None,
+                "interval": [interval.lower, interval.upper] if interval else None,
                 "p_difference": p_difference,
-                "p_tie": tie.adjusted_p_tost,
+                "p_tie": tie.adjusted_p_tost if len(tasks) >= 2 else None,
                 "result": result,
                 "open_tasks": 0,
                 "p_difference_worst": p_difference,
@@ -832,7 +871,7 @@ def _more_tasks(
     It is out of reach when the plan ends above ``BINARY_EXACT_MAX_N`` tasks, where a tie can't be
     confirmed. Then only finding a difference is planned, and there may be nothing to report.
     """
-    psi = max(max((p["only_a"] + p["only_b"] + 1) / (n + 2) for p in open_pairs), gap)
+    psi = max(max((p["only_a"] + p["only_b"] + 1) / (p["tasks"] + 2) for p in open_pairs), gap)
     needed = _tasks_needed(psi, gap, alpha)
     purpose = max(needed, key=lambda k: (needed[k], k))
     about = _round_up(max(1, needed[purpose] - n))
@@ -905,6 +944,11 @@ def _left_out(
     return result
 
 
+def _fewer(own: Mapping[str, Sequence[str]], n: int) -> dict[str, int]:
+    """The models that are compared on fewer than all ``n`` tasks that count for some pair, and on how many."""
+    return {a: len(tasks) for a, tasks in own.items() if len(tasks) < n}
+
+
 def _warnings(
     outcomes: Mapping[str, Mapping[str, float | None]],
     arm_ids: Sequence[str],
@@ -913,6 +957,7 @@ def _warnings(
     pairs: Sequence[Mapping[str, Any]],
     tie_out_of_reach: bool,
     alpha: float,
+    fewer: Mapping[str, int] | None = None,
 ) -> list[dict[str, str]]:
     found: list[tuple[str, str]] = []
     left_out = len(every_task) - n
@@ -938,7 +983,23 @@ def _warnings(
                 f"even one that solved every task that another missed. It takes at least {fewest}."
             )
         found.append(("few_tasks", message))
-    if any(p["interval"][0] == p["interval"][1] for p in pairs):
+    nothing = [a for a, count in fewer.items() if not count] if fewer else []
+    fewer = {a: count for a, count in fewer.items() if count} if fewer else {}
+    if nothing:
+        found.append((
+            "model_without_result",
+            f"{_join(nothing)} {'has' if len(nothing) == 1 else 'have'} no result for any task that was compared, so nothing "
+            f"is said about {'it' if len(nothing) == 1 else 'them'}.",
+        ))
+    if fewer:
+        listed = _join([f"{count:,} of {n:,} for {a}" for a, count in fewer.items()])
+        found.append((
+            "pairs_on_different_tasks",
+            f"Each two models are compared on the tasks that both have a result for. That is {listed}. "
+            + ("Its solved rate covers only those. If they are the easier tasks, it looks too good." if len(fewer) == 1 else
+               "Their solved rates cover only those. If they are the easier tasks, these rates look too good."),
+        ))
+    if any(p["interval"] and p["interval"][0] == p["interval"][1] for p in pairs):
         found.append((
             "interval_without_width",
             "For at least one pair every task came out alike, so its interval has no width. "
@@ -949,7 +1010,7 @@ def _warnings(
             "tie_not_tested",
             f"The exact tie test covers up to {BINARY_EXACT_MAX_N} tasks, so no tie can be confirmed here.",
         ))
-    elif any(p["p_tie"] is None for p in pairs):
+    elif any(p["p_tie"] is None and p["tasks"] >= 2 for p in pairs):
         found.append(("tie_not_tested", "The exact tie test gave no answer for at least one pair."))
     elif tie_out_of_reach:
         found.append((
@@ -1065,16 +1126,28 @@ MORE_THAN_LUCK = "That is more than luck would explain."
 def _describe_better(payload: Mapping[str, Any]) -> list[str]:
     names = _names(payload)
     best, *others = sorted(payload["models"], key=lambda m: not m["candidate"])
-    against = _join([f"{m['solved']} for {names[m['arm_id']]}" for m in others])
+    against = _join([f"{_solved_of(m, best)} for {names[m['arm_id']]}" for m in others])
     sentences = [
         f"{names[best['arm_id']]} solved more of these tasks: {best['solved']} of {best['tasks']}, "
         f"against {against}.",
         MORE_THAN_LUCK,
     ]
-    lead = (best["solved"] - max(m["solved"] for m in others)) / best["tasks"]
+    leads = [_lead(pair, best["arm_id"]) for pair in payload["pairs"] if best["arm_id"] in (pair["a"], pair["b"])]
+    lead = min(leads) if leads else (best["solved"] - max(m["solved"] for m in others)) / best["tasks"]
     if lead < payload["gap"] - 1e-9:
         sentences.append(f"The lead seen here is smaller than the {_points(payload['gap'])} you chose.")
     return sentences
+
+
+def _lead(pair: Mapping[str, Any], arm_id: str) -> float:
+    """By how much of their shared tasks a model is ahead of the other one of its pair."""
+    lead = pair["difference"] or 0.0
+    return float(lead if pair["b"] == arm_id else -lead)
+
+
+def _solved_of(model: Mapping[str, Any], other: Mapping[str, Any]) -> str:
+    """How many tasks a model solved, and of how many if that isn't the number just named for the other model."""
+    return f"{model['solved']}" + ("" if model["tasks"] == other["tasks"] else f" of {model['tasks']}")
 
 
 def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
@@ -1093,7 +1166,7 @@ def _describe_tied(payload: Mapping[str, Any]) -> list[str]:
             ahead = pair["b"] if behind == pair["a"] else pair["a"]
             sentences.append(
                 f"{names[ahead]} is slightly ahead of {names[behind]}: it solved "
-                f"{abs(pair['only_b'] - pair['only_a'])} more of {payload['tasks_compared']} tasks, "
+                f"{abs(pair['only_b'] - pair['only_a'])} more of {pair['tasks']} tasks, "
                 "which is more than luck would explain."
             )
     sentences += _describe_out(payload, names)
@@ -1156,9 +1229,11 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
                     f"Even with them, a tie couldn't be confirmed: these runs have {missing['tasks_asked']} tasks, and "
                     f"the tie test covers up to {BINARY_EXACT_MAX_N}."
                 )
-            return ["Not settled yet.", *gaps]
+            return ["Not settled yet.", *([] if on_same_tasks(payload) else _describe_known(payload, names)), *gaps]
     sentences = ["Not settled yet."]
-    if len(set(counts)) == 1:
+    if not on_same_tasks(payload):
+        sentences += _describe_known(payload, names)
+    elif len(set(counts)) == 1:
         sentences.append(f"{listed} each solved {counts[0]} of {n} tasks, which isn't enough to call a tie.")
     elif len(models) == 2:
         sentences.append(
@@ -1170,7 +1245,7 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
             f"{listed} solved {_join([str(c) for c in counts])} of {n} tasks, which isn't enough to "
             "separate them all or to call a tie."
         )
-    sentences += _describe_out(payload, names) + gaps
+    sentences += (_describe_out(payload, names) if on_same_tasks(payload) else []) + gaps
     more = payload["more_tasks"]
     points = _points(payload["gap"])
     above = n > BINARY_EXACT_MAX_N
@@ -1201,6 +1276,36 @@ def _describe_not_settled(payload: Mapping[str, Any]) -> list[str]:
     return sentences
 
 
+def _describe_known(payload: Mapping[str, Any], names: Mapping[str, str]) -> list[str]:
+    """What is known about single pairs when the comparisons rest on different tasks and nothing is settled over all."""
+    inside = {m["arm_id"] for m in _candidates(payload)}
+    pairs = [p for p in payload["pairs"] if {p["a"], p["b"]} <= inside]
+    sentences = [
+        f"{names[p['a']]} and {names[p['b']]} are tied on the {p['tasks']} tasks that both have a result for: the difference "
+        f"is smaller than the {_points(payload['gap'])} you chose."
+        for p in pairs if p["result"] == TIED
+    ]
+    unclear = [p for p in pairs if p["result"] == NOT_SETTLED and not p["gaps_decide"] and p["tasks"] >= 2]
+    if len(unclear) > 1:
+        about = [m for m in payload["models"] if any(m["arm_id"] in (p["a"], p["b"]) for p in unclear)]
+        counts = [f"{m['solved']} of {m['tasks']}" for m in about]
+        sentences.append(
+            f"{_join([names[m['arm_id']] for m in about])} solved {_join(counts)} "
+            "tasks, which isn't enough to separate them all or to call a tie."
+        )
+    elif unclear:
+        pair = unclear[0]
+        behind, more = _loser(pair), abs(pair["only_b"] - pair["only_a"])
+        ahead = pair["b"] if behind == pair["a"] else pair["a"]
+        sentences.append(
+            f"{names[ahead]} solved {more} more than {names[behind]} of the {pair['tasks']} tasks that both have a result "
+            "for, which could still be luck." if more else
+            f"{names[pair['a']]} and {names[pair['b']]} solved equally many of the {pair['tasks']} tasks that both have a result "
+            "for, which isn't enough to call a tie."
+        )
+    return sentences + _describe_out(payload, names)
+
+
 def _describe_no_comparison(payload: Mapping[str, Any]) -> list[str]:
     """With no shared task there is nothing to say, but one task has a result worth telling."""
     missing = payload.get("missing")
@@ -1229,7 +1334,7 @@ def _describe_no_comparison(payload: Mapping[str, Any]) -> list[str]:
 
 def _describe_out(payload: Mapping[str, Any], names: Mapping[str, str]) -> list[str]:
     """One sentence for each model that some other model is better than."""
-    solved = {m["arm_id"]: m["solved"] for m in payload["models"]}
+    models = {m["arm_id"]: m for m in payload["models"]}
     sentences = []
     for model in payload["models"]:
         a = model["arm_id"]
@@ -1240,10 +1345,10 @@ def _describe_out(payload: Mapping[str, Any], names: Mapping[str, str]) -> list[
             for p in payload["pairs"]
             if p["result"] == BETTER and _loser(p) == a
         ]
-        best = min(above, key=lambda other: (-solved[other], other))
+        best = min(above, key=lambda other: (-models[other]["solved_rate"], other))
         sentences.append(
-            f"{names[a]} is out: it solved {solved[a]} of {model['tasks']} tasks, against "
-            f"{solved[best]} for {names[best]}, which is more than luck would explain."
+            f"{names[a]} is out: it solved {model['solved']} of {model['tasks']} tasks, against "
+            f"{_solved_of(models[best], model)} for {names[best]}, which is more than luck would explain."
         )
     return sentences
 

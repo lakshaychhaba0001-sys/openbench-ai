@@ -61,11 +61,13 @@ from openbench.verdict import (
     _loser,
     _names,
     _points,
+    compared_tasks,
     decide,
     describe,
     fewest_tasks,
     in_doubt,
     missing_results_help,
+    on_same_tasks,
     outcomes_from_arms,
     result_holds,
     use_costs,
@@ -161,7 +163,8 @@ def verdict_report(
     judges = _judges(arms, metric)
     # Read first: a wrong file is told before the tests, which can take a while.
     checked = _load_review(review, metric, [a.arm_id for a in arms], judges) if review is not None else None
-    tasks = sorted(set.intersection(*({t for t, v in o.items() if v is not None} for o in outcomes.values())))
+    counted = compared_tasks(outcomes, details)
+    tasks = sorted(set().union(*counted.values()))
     prices = prices or {}
     spend = {
         a.arm_id: arm_spend(a, manager, metric=metric, task_ids=set(tasks) or None, pricing=prices.get(a.arm_id))
@@ -190,11 +193,16 @@ def verdict_report(
         by_hand["splits_lean_to"] = _splits_lean_to(payload, by_hand, runs)
         by_hand["rests_on_splits"] = by_hand["splits_lean_to"] is not None
         by_hand["tasks_counted"] = len(tasks)  # fewer than people settled if some repetitions have no answer
+        partly = {t for t in tasks if any(outcomes[a][t] is None for a in outcomes)}
+        if partly:  # with three models or more, for the pairs without the open answer
+            by_hand["counted_for_some_pairs"] = Counter(
+                row["reason"] for row in by_hand["results"] if row["record_id"] in partly
+            )
         # Said below in the words that fit people's marks.
         payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(
             by_hand, tied=payload["outcome"] == "tied"
         )
-    payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
+    payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload, outcomes)
     # Also writes the sentences: a warning can say why no cost decides a tie.
     use_costs(payload, cost_differences(
         # People's marks can be for some of the tasks only. The costs are known for all of them.
@@ -386,10 +394,10 @@ def _differences(
     by_hand: bool = False,
 ) -> dict[str, Any]:
     """Tasks that some models solved and others didn't, a few from each kind of difference."""
-    kinds: dict[tuple[bool, ...], list[str]] = {}
+    kinds: dict[tuple[int, ...], list[str]] = {}  # for each model 1 (solved), 0 (not solved) or -1 (no result)
     for task in tasks:
-        kind = tuple(bool(outcomes[a.arm_id][task]) for a in arms)
-        if len(set(kind)) > 1:
+        kind = tuple(-1 if (found := outcomes[a.arm_id][task]) is None else int(found) for a in arms)
+        if {0, 1} <= set(kind):
             kinds.setdefault(kind, []).append(task)
     # One task from each kind in turn, so that no direction fills the table on its own.
     turns = zip_longest(*(kinds[k] for k in sorted(kinds, reverse=True)))
@@ -412,7 +420,10 @@ def _differences(
     return {
         "tasks": sum(map(len, kinds.values())),
         "kinds": [
-            {"solved_by": [a.arm_id for a, yes in zip(arms, kind, strict=True) if yes], "tasks": len(kinds[kind])}
+            {
+                "solved_by": [a.arm_id for a, found in zip(arms, kind, strict=True) if found == 1], "tasks": len(kinds[kind]),
+                **({"no_result": [a.arm_id for a, found in zip(arms, kind, strict=True) if found == -1]} if -1 in kind else {}),
+            }
             for kind in sorted(kinds, reverse=True)
         ],
         "often_failed": [row for a in arms if (row := _often_failed(a, outcomes[a.arm_id], tasks, metric))],
@@ -482,6 +493,7 @@ def _results(
                 statuses, values = statuses[:1], values[:1]
             out[task][arm.arm_id] = {
                 "solved": bool(outcomes[arm.arm_id][task]),
+                **({"no_result": True} if outcomes[arm.arm_id][task] is None else {}),
                 "solved_repetitions": sum(v == 1.0 for v in values),
                 "repetitions": sum(v is not None or s == INVALID for v, s in zip(values, statuses, strict=True)),
                 "repetitions_without_result": sum(s in (MISSING, METRIC_UNAVAILABLE) for s in statuses),
@@ -494,7 +506,7 @@ def _often_failed(
     arm: ComparisonArm, outcomes: Mapping[str, float | None], tasks: Sequence[str], metric: str
 ) -> dict[str, Any] | None:
     """The checklist points behind more than half of the tasks that a model didn't solve, if any."""
-    unsolved = [task for task in tasks if not outcomes[task]]
+    unsolved = [task for task in tasks if outcomes[task] == 0.0]
     failed = [_failed_points(arm, task, metric) for task in unsolved]
     missed = Counter(text for points in failed for text in set(points["missed"]))
     did = Counter(text for points in failed for text in set(points["did_but_must_not"]))
@@ -676,15 +688,20 @@ def _not_confirmed_sentence(corrected: Mapping[str, Any]) -> str:
     return f"People left {count} open, so their marks can't confirm this result yet. Mark {those} first."
 
 
-def _mismatch(review: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> list[dict[str, str]]:
+def _mismatch(
+    review: Mapping[str, Any] | None, payload: Mapping[str, Any], outcomes: Mapping[str, Mapping[str, float | None]]
+) -> list[dict[str, str]]:
     """Warn when the review started from other judge results than this verdict."""
     corrected = (review or {}).get("corrected_rates")
     if not corrected:
         return []
     names = _names(payload)
     rates = {m["arm_id"]: m["judge_rate"] for m in corrected["models"]}
+    # The review counts the tasks that every model has a result for.
+    shared = set.intersection(*({t for t, v in row.items() if v is not None} for row in outcomes.values()))
     for model in payload["models"]:
-        here, there = model["solved_rate"], rates[model["arm_id"]]
+        values = [outcomes[model["arm_id"]][t] or 0.0 for t in shared]
+        here, there = sum(values) / len(values) if values else None, rates[model["arm_id"]]
         if here is not None and there is not None and abs(here - there) > 1e-9:
             return [_warning(
                 "review_from_other_results",
@@ -759,6 +776,7 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     out += [("banner", text) for place, text in notices if place == "below"]
     scored = "marked by people with the checklist" if p.get("people") else f"scored by {p['metric']}"
     out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, {scored}."
+                        + ("" if on_same_tasks(p) else " Not every model has a result for each of them: see the warnings.")
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))
     if p.get("suite"):  # added by openbench.suite
         when = p["suite"]["started_at"][:16].replace("T", " ")
@@ -847,10 +865,10 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
     for m in p["models"]:
         s = spend[m["arm_id"]]
         per_solved = _money(s["cost_per_solved"], s["currency"], s["cost_note"])
-        without = f", {gaps[m['arm_id']]} more without a result" if gaps.get(m["arm_id"]) else ""
+        without = f", {gaps[m['arm_id']]} more without a result" if gaps.get(m["arm_id"]) and m["tasks"] else ""
         if s["cost_per_solved_note"] == "none solved" and s["cost_per_task"] is not None:
             per_solved = "none solved"
-        solved = f"{m['solved']} of {m['tasks']} ({_percent(m['solved_rate'])})"
+        solved = f"{m['solved']} of {m['tasks']} ({_percent(m['solved_rate'])})" if m["tasks"] else "no result"
         rows.append([
             names[m["arm_id"]],
             solved + without if not one_task else "yes" if m["solved"] else "no",
@@ -975,6 +993,7 @@ def _difference_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[B
                            if len(d["shown"]) < d["tasks"] else "")))
     out.append(("list", [
         f"Solved only by {' and '.join(names[a] for a in kind['solved_by'])}: {_count(kind['tasks'], 'task')}"
+        + (f", without a result for {' and '.join(names[a] for a in kind['no_result'])}" if kind.get("no_result") else "")
         for kind in d["kinds"]
     ]))
     for row in d["often_failed"]:
@@ -1019,6 +1038,8 @@ def _point_result(point: Mapping[str, Any], arm_id: str, result: Mapping[str, An
 
 def _task_result(task: Mapping[str, Any], arm_id: str) -> str:
     result = task["results"][arm_id]
+    if result.get("no_result"):
+        return "no result"
     text = "yes" if result["solved"] else "no"
     gaps = result["repetitions_without_result"]
     if result["repetitions"] + gaps > 1:
@@ -1033,6 +1054,8 @@ def _task_result(task: Mapping[str, Any], arm_id: str) -> str:
 
 
 def _answer(result: Mapping[str, Any]) -> str:
+    if result.get("no_result"):
+        return "no result"
     text = "solved" if result["solved"] else "not solved"
     gaps = result["repetitions_without_result"]
     if result["repetitions"] + gaps > 1:
@@ -1134,15 +1157,19 @@ def _test_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     def p_value(value: float | None) -> str:
         return "not tested" if value is None else "below 0.0001" if value < 1e-4 else f"{value:.3g}"
 
+    even = on_same_tasks(p)
     return [
         ("subheading", "The tests"),
         ("table",
-         ["A", "B", "Only A solved", "Only B solved", "B minus A, in percentage points",
-          "95% interval (approximate, not used for the result)", "p, difference", "p, tie", "Result"],
-         [[names[q["a"]], names[q["b"]], q["only_a"], q["only_b"], _signed_points(q["difference"]),
-           " to ".join(_signed_points(v) for v in q["interval"]), p_value(q["p_difference"]), p_value(q["p_tie"]),
+         ["A", "B", *([] if even else ["Tasks with a result for both"]), "Only A solved", "Only B solved",
+          "B minus A, in percentage points", "95% interval (approximate, not used for the result)", "p, difference",
+          "p, tie", "Result"],
+         [[names[q["a"]], names[q["b"]], *([] if even else [q["tasks"]]), q["only_a"], q["only_b"],
+           "none" if q["difference"] is None else _signed_points(q["difference"]),
+           " to ".join(_signed_points(v) for v in q["interval"]) if q["interval"] else "none",
+           p_value(q["p_difference"] if q["interval"] else None), p_value(q["p_tie"]),
            _RESULT_WORDS[q["result"]]] for q in p["pairs"]],
-         {2, 3, 4, 5, 6, 7}),
+         {2, 3, 4, 5, 6, 7} | (set() if even else {8})),
         ("text", f"Difference: exact paired (McNemar) test. Tie: exact equivalence test with the gap of "
                  f"{_points(p['gap'])}. Both are Holm-adjusted for the number of pairs and count at or below "
                  f"{p['alpha']:g}. The interval is for one pair alone, so it can point another way than the result."),

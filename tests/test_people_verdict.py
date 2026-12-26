@@ -623,6 +623,25 @@ def test_three_models_of_which_two_lack_answers(tmp_path):
     assert "model-b has no answer to 2 of 30 tasks and model-c to 3." in payload["sentences"]
 
 
+def test_an_answer_left_open_for_one_of_three_models_doesnt_stop_the_other_two(tmp_path):
+    fails = {"a": {}, "b": dict.fromkeys(range(22), "action"), "c": dict.fromkeys(range(40), "UNSURE")}
+    manager, _ = runs_with_failures(tmp_path, 40, fails, {})
+    runs = ["run_a1", "run_b1", "run_c1"]
+    report = mark(
+        manager, tmp_path, {"ana": lambda _p, answer, point: "unsure" if answer == "UNSURE" else honest(answer, point)}, runs
+    )
+    payload = by_people(manager, report, runs)
+    assert payload["outcome"] == "not_settled" and [p["tasks"] for p in payload["pairs"]] == [40, 0, 0]
+    assert "model-b is out: it solved 18 of 40 tasks, against 40 for model-a, which is more than luck would explain." in (
+        payload["sentences"]
+    )
+    assert "People left model-c's answer open or unsure on 40 of 40 tasks, and that could change the result." in payload["sentences"]
+    # Those tasks count for the other two, so the page doesn't call them left out.
+    assert payload["people"]["tasks_counted"] == 40 and payload["people"]["counted_for_some_pairs"] == {"undecided": 40}
+    assert "tasks_not_settled_by_people" not in warnings(payload)
+    assert "Left out" not in render_verdict(payload, "markdown")
+
+
 def test_repetitions_without_an_answer(tmp_path):
     """With one answer of three, the other two could still turn the task around."""
     groups = ["grp_" + "a" * 12, "grp_" + "b" * 12]
