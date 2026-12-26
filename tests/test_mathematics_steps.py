@@ -15,7 +15,7 @@ from openbench.dataset import DatasetLoader
 from openbench.quality import DatasetAuditor
 
 ROOT = Path(__file__).resolve().parents[1]
-STEPS = ROOT / "datasets/mathematics_steps/steps.jsonl"
+STEPS = ROOT / "datasets/steps/mathematics/steps.jsonl"
 PROOF = "mathematics_048"
 SEVERAL_RESULTS = "mathematics_051"
 

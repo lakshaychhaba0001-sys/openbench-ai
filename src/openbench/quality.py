@@ -706,10 +706,7 @@ class DatasetAuditor:
             if diff is not None and diff not in ALLOWED_DIFFICULTIES:
                 out.append(AuditFinding("DQ009c", "warning", f"Record '{r.record_id}' has difficulty {diff!r}, not easy/medium/hard.", record_ids=(r.record_id,), remediation="Use easy, medium or hard."))
             category = r.payload.get("category")
-            if r.parent_dir is None or not isinstance(category, str) or not category.strip():
-                continue
-            # A second set of a category may have a folder of its own, such as mathematics_steps/.
-            if r.parent_dir != category.strip() and not r.parent_dir.startswith(category.strip() + "_"):
+            if r.parent_dir is not None and isinstance(category, str) and category.strip() and category.strip() != r.parent_dir:
                 out.append(AuditFinding("DQ009d", "warning", f"Record '{r.record_id}' has category '{category}' in directory '{r.parent_dir}'.", record_ids=(r.record_id,), remediation="Move the record or correct its category."))
         return out
 

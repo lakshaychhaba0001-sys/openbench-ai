@@ -10,7 +10,7 @@ The built-in catalog (record schema `v0.2.0`) provides **297 original evaluation
 | :--- | :--- | ---: | :--- |
 | **Reasoning** | `datasets/reasoning/sample.jsonl` | 20 | Syllogisms, scheduling constraints, arithmetic word problems, set theory, and rate problems. |
 | **Mathematics** | `datasets/mathematics/sample.jsonl`, `datasets/mathematics/hard.jsonl` | 35 | Algebra, calculus (derivatives/integrals), linear algebra, modular arithmetic, geometry, probability, combinatorics, ratios, and multi-step word problems. |
-| **Mathematics, with steps** | `datasets/mathematics_steps/steps.jsonl` | 20 | The category is `mathematics` too. Each task asks for the working and has a [checklist](checklists.md) for the steps and the result. See [maths with marks for each step](#maths-with-marks-for-each-step). |
+| **Mathematics, with steps** | `datasets/steps/mathematics/steps.jsonl` | 20 | The category is `mathematics` too. Each task asks for the working and has a [checklist](checklists.md) for the steps and the result. See [maths with marks for each step](#maths-with-marks-for-each-step). |
 | **Coding** | `datasets/coding/sample.jsonl` | 20 | Python standard library, data structures, time complexity, SQL clauses, Git, and HTTP semantics. |
 | **Debugging** | `datasets/debugging/sample.jsonl` | 20 | Root-cause identification for mutable default args, IEEE 754 floats, late binding, SQL NULLs, and C buffers. |
 | **Instruction Following** | `datasets/instruction_following/sample.jsonl` | 20 | Strict formatting constraints, casing transformations, custom delimiters, and sorting. |
@@ -85,7 +85,7 @@ person has marked these tasks yet.
 *New in v0.6.0, not yet on PyPI.*
 
 The other maths tasks have one final answer each. A model that reasons well and slips in the last line gets the same 0
-there as one that guesses. The 20 tasks in `datasets/mathematics_steps/steps.jsonl` ask for the working, and each has a
+there as one that guesses. The 20 tasks in `datasets/steps/mathematics/steps.jsonl` ask for the working, and each has a
 [checklist](checklists.md) with the steps a teacher would give marks for. They go from school to the first year at
 university:
 
@@ -105,7 +105,7 @@ university:
 The points are marked by a judge model or by people:
 
 ```bash
-openbench run --dataset datasets/mathematics_steps/steps.jsonl --provider ollama --model MODEL --metrics checklist_solved checklist --judge-model ollama=JUDGE
+openbench run --dataset datasets/steps/mathematics/steps.jsonl --provider ollama --model MODEL --metrics checklist_solved checklist --judge-model ollama=JUDGE
 ```
 
 `exact_match` and `accuracy` say nothing about these tasks: the sample answer is a whole solution, and nobody writes the
