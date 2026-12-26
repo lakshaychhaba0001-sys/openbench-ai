@@ -114,9 +114,8 @@ cost is known. With prices (`--pricing-file`), `--max-cost` stops before the fir
 could cost more. Your answers stay saved.
 
 You can add the judge later. Run the command again for each model with `--judge-model`: your answers
-are already there, so it only marks them. If the judge fails, nothing is lost. If only some of its
-requests failed, delete that run with `openbench runs delete` and run the command again. It then asks
-the judge only about the answers whose requests failed.
+are already there, so it only marks them. If the judge fails, nothing is lost. If some answers got no
+mark, the command says how many and why, prints what gets the missing ones, and ends with exit code 1.
 
 **By hand.** [`openbench review mark`](checking_the_judge.md) shows you one answer at a time without the
 name of the model, and asks about each point. If you add tasks later, `--marks-from` keeps the marks you

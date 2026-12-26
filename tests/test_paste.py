@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -679,6 +680,38 @@ def test_a_judge_can_mark_pasted_answers_later(checklist_tasks, paste, monkeypat
     assert main([*command[1:], "--resamples", "100", "--format", "json"]) == 0
     models = json.loads(capsys.readouterr().out)["models"]
     assert {m["label"]: m["solved"] for m in models} == {"Model A": 2, "Model B": 1}
+
+
+@pytest.mark.parametrize("reply", [RuntimeError("the judge is slow"), "1 | YES | words that are nowhere\n2 | NO |"],
+                         ids=["failed-request", "quote-not-found"])
+def test_missing_marks_are_counted_and_the_way_to_get_them_is_named(checklist_tasks, paste, monkeypatch, reply) -> None:
+    class Judge(BaseModelAdapter):
+        provider_name = "fake_judge"
+        trouble = reply
+
+        def generate_one(self, record) -> ResponseItem:
+            if "Sorry 2" in record.prompt and isinstance(self.trouble, Exception):
+                raise self.trouble
+            usual = "1 | YES | Sorry\n2 | NO |"
+            return ResponseItem(record.id, self.trouble if "Sorry 2" in record.prompt and self.trouble else usual)
+
+    monkeypatch.setitem(PROVIDER_REGISTRY, "fake_judge", Judge)
+    options = ("--judge-model", "fake_judge=judge-x", "--experiments-dir", "my runs")
+    output = paste(answers("Sorry 1", "Sorry 2", "Sorry 3"), *options, code=1)
+    assert "1 answered but not scored" in output and "3 of 3 tasks answered." in output
+    folder = ["--experiments-dir", "my runs"]
+    run_id = ExperimentManager("my runs").list_runs()[0].run_id
+    again = command_line(["openbench", "runs", "resume", run_id, "--missing-marks", *folder])
+    if isinstance(reply, str):
+        assert again not in output
+        assert "use the same command with another --judge-model." in output
+        assert command_line(["openbench", "review", "create", "--runs", run_id, "--output", "review", *folder]) in output
+        return
+    assert "First error: the judge is slow" in output and again in output
+    assert "1 answered but not scored" in paste("", *options, code=1)  # also when nothing is new
+    Judge.trouble = None
+    assert main(shlex.split(again)[1:]) == 0
+    assert "answered but not scored" not in paste("", *options)
 
 
 # -- storing answers that OpenBench didn't request ----------------------------------------------

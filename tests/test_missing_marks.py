@@ -374,7 +374,7 @@ def test_answers_that_openbench_did_not_request(fakes, capsys, command) -> None:
     fakes.trouble = {"t02": RuntimeError("down"), "t03": "?"}
     key = ["--judge-api-key-env", "JUDGE_KEY", "--judge-endpoint", "https://judge.example"] if command == "judge-key" else []
     assert main(["import-answers", "answers.jsonl", "--format", "jsonl", "--tasks", "tasks.jsonl", "--judge-model",
-                 "fake_judge=judge-x", *key]) == 0
+                 "fake_judge=judge-x", *key]) == 1  # two answers have no mark
     (run,) = ExperimentManager("experiments").list_runs()
     fakes.trouble, fakes.judged = {}, []
     if key:

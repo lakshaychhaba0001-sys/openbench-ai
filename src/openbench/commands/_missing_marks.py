@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from openbench.experiments import ExperimentManager
+    from openbench.experiments import ExperimentManager, ExperimentRecord
     from openbench.missing_marks import JudgePlan, MarkedRun
 
 
@@ -132,6 +132,26 @@ def other_marks_lines(runs: Sequence[str], experiments_dir: str | None, *, anoth
     people = command_line(["openbench", "review", "create", "--runs", *runs, "--output", "review", *folder])
     return [NO_USE_ASKING_AGAIN, another, "To mark the answers yourself"
             + (", name every run you compare" if len(runs) == 1 else "") + f": {people}"]
+
+
+def tell_missing_marks(
+    manager: ExperimentManager, records: Sequence[ExperimentRecord], *, judge_key: str | None, experiments_dir: str | None
+) -> bool:
+    """For answers from elsewhere: say how to get the marks that these stored runs miss. ``False`` if none does."""
+    from openbench.cli import _print_ask_judge_again
+    from openbench.missing_marks import asking_again_can_help
+    from openbench.run_marks import answers_without_marks, scored_answers
+
+    missing = [record.run_id for record in records if answers_without_marks(scored_answers(record)) is not None]
+    again = [run_id for run_id in missing if asking_again_can_help(manager, run_id)]
+    for run_id in again:
+        _print_ask_judge_again(manager, run_id, [], judge_key, experiments_dir)
+    if len(again) < len(missing):
+        print("\n".join(other_marks_lines(
+            [record.run_id for record in records], experiments_dir,
+            another="To let another judge mark all answers, use the same command with another --judge-model.",
+        )), file=sys.stderr)
+    return bool(missing)
 
 
 def _have(count: int) -> str:

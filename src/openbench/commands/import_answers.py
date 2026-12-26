@@ -231,9 +231,12 @@ def _own_judge_warnings(response_sets: Any, plans: list[Any]) -> list[str]:
 
 def handle(args: argparse.Namespace) -> int:
     from openbench.answer_import import answer_evaluator, judge_calls, read_answers, store_answers
+    from openbench.cli import _print_unmarked
+    from openbench.commands._missing_marks import tell_missing_marks
     from openbench.dataset import DatasetLoader
     from openbench.experiments import ExperimentManager
     from openbench.judging import JudgeOptionError
+    from openbench.run_marks import scored_answers
 
     if args.max_cost is not None and not (math.isfinite(args.max_cost) and args.max_cost >= 0):
         print("Error: --max-cost must be a number of 0 or more.", file=sys.stderr)
@@ -272,16 +275,24 @@ def handle(args: argparse.Namespace) -> int:
     # Everything is scored before anything is stored, so a judge that fails leaves no half import.
     results = evaluator.evaluate_multiple(dataset, imported.response_sets)
     manager = ExperimentManager(experiments_root=args.experiments_dir)
-    run_ids = []
+    records = []
     for answers, result in zip(imported.response_sets, results, strict=True):
         if config is not None:
             for warning in result.warnings:
                 print(f"Warning [{result.model_name}]: {warning}", file=sys.stderr)
         record = store_answers(manager, dataset, answers, result)
-        run_ids.append(record.run_id)
-        scores = ", ".join(f"{name} {score:.3f}" for name, score in record.aggregate_scores.items())
-        print(f"Stored {record.model_name} as {record.run_id}" + (f": {scores}" if scores else ""))
+        records.append(record)
+        counts = scored_answers(record)
+        scores = ", ".join(
+            f"{name} {counts[name].text(f'{score:.3f}') if name in counts else f'{score:.3f}'}"
+            for name, score in record.aggregate_scores.items()
+        )
+        print(f"Stored {record.model_name} as {record.run_id}" + (f": {scores}" if scores else ""), flush=True)
+        _print_unmarked(manager, record)
     if config is not None and any(result.missing_response_ids for result in results):
         print("These scores count a missing answer as 0. A verdict leaves that task out for every model.")
-    print("\n".join(_next_steps(run_ids, config, dataset, args.experiments_dir)))
-    return 0
+    unmarked = tell_missing_marks(
+        manager, records, judge_key=args.judge_api_key_env, experiments_dir=args.experiments_dir
+    )
+    print("\n".join(_next_steps([record.run_id for record in records], config, dataset, args.experiments_dir)))
+    return 1 if unmarked else 0

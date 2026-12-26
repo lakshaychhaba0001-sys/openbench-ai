@@ -132,8 +132,19 @@ the output and refuses other versions.
 - `--pricing-file prices.json` adds the most they can cost, and `--max-cost 2` stops before the first
   call if that is more than 2.
 
-If the judge fails, nothing is stored. What it did mark is kept in its cache, so running the
+If the judge fails on every answer, nothing is stored. What it did mark is kept in its cache, so running the
 command again doesn't pay for it twice.
+
+If it marked only some of them, the run is stored, and the command says how many marks are missing and why:
+
+```text
+Stored model-a as run_<a>: checklist_solved 0.500 (18 of 20 marked), checklist 0.644 (18 of 20 marked)
+  2 answered but not scored. First error: timed out after 30.0s
+To ask the judge for the missing marks: openbench runs resume run_<a> --missing-marks
+```
+
+It then ends with exit code 1. If the judge replied, but would only say the same again, it names
+[another judge or your own marks](verdict.md#when-marks-are-missing) instead.
 
 ### Check a judge on answers you already have
 

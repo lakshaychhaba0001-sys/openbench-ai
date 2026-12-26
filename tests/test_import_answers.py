@@ -636,6 +636,53 @@ def test_a_judge_that_fails_leaves_nothing_behind(work, judge, monkeypatch, caps
     assert _runs(work) == []
 
 
+@pytest.mark.parametrize("reply, helps", [
+    pytest.param(RuntimeError("the judge is slow"), True, id="failed-request"),
+    pytest.param("1 | YES | words that are nowhere\n2 | NO |", False, id="quote-not-found"),
+])
+def test_missing_marks_are_counted_and_the_way_to_get_them_is_named(work, judge, monkeypatch, capsys, reply, helps) -> None:
+    usual = judge.generate_one
+
+    def generate_one(self, record) -> ResponseItem:
+        if "Where is my parcel" not in record.prompt:
+            return usual(self, record)
+        if isinstance(reply, Exception):
+            raise reply
+        return ResponseItem(record.id, reply)
+
+    monkeypatch.setattr(judge, "generate_one", generate_one)
+    _write(work / "answers.csv", LONG.replace("yes", "refund") + "refund,b,refund\nshoes,b,refund\n")
+    folder = ["--experiments-dir", "my runs"]
+    assert _command(work, "--judge-model", "import_judge=judge-x", *folder) == 1
+    captured = capsys.readouterr()
+    a, b = (run.run_id for run in sorted(ExperimentManager("my runs").list_runs(), key=lambda run: run.model_name))
+    # The score of 0 for the answer to a task that model b wasn't given stays, as before.
+    assert f"Stored a as {a}: checklist_solved 1.000 (2 of 3 marked), checklist 1.000 (2 of 3 marked)" in captured.out
+    assert f"Stored b as {b}: checklist_solved 0.667, checklist 0.667\n" in captured.out
+    assert captured.err.count("answered but not scored") == 1
+    why = ". First error: the judge is slow" if helps else ": the judge gave no clear result."
+    assert f"  1 answered but not scored{why}" in captured.err
+    again = command_line(["openbench", "runs", "resume", a, "--missing-marks", *folder])
+    assert (again in captured.err) == helps
+    another = "To let another judge mark all answers, use the same command with another --judge-model."
+    people = command_line(["openbench", "review", "create", "--runs", a, b, "--output", "review", *folder])
+    assert (another in captured.err and people in captured.err) != helps
+    assert "openbench verdict --runs" in captured.out
+    if helps:
+        monkeypatch.setattr(judge, "generate_one", usual)
+        assert main(shlex.split(again)[1:]) == 0
+
+
+def test_no_mark_at_all_isnt_shown_as_a_score_of_zero(work, judge, monkeypatch, capsys) -> None:
+    """The judge decides one point of each answer, so ``checklist`` has a result nowhere."""
+    monkeypatch.setattr(judge, "generate_one", lambda self, record: ResponseItem(record.id, "1 | YES | nowhere\n2 | NO |"))
+    _write(work / "answers.csv", LONG)
+    assert _command(work, "--judge-model", "import_judge=judge-x") == 1
+    captured = capsys.readouterr()
+    assert ": checklist_solved no marks, checklist no marks" in captured.out and "0.000" not in captured.out
+    assert "3 answered but not scored: the judge gave no clear result." in captured.err
+
+
 def test_a_model_that_is_also_the_judge_is_pointed_out(work, judge, capsys) -> None:
     _write(work / "export.json", _export(_result(0, "x", provider="openai:chat:Judge-X", label="mine")))
     options = ["--judge-model", "import_judge=judge-x", "--dry-run"]
