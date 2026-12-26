@@ -238,6 +238,27 @@ def test_a_text_that_seems_misplaced_is_questioned(tasks, paste, text, question)
     assert saved()["three"] == text
 
 
+def test_the_answers_to_several_tasks_in_one_text_are_questioned(tasks, paste) -> None:
+    several = "Task 1\nIt is 11.\n\nTask 2\nIt is 33.\n\nTask 3\nIt is 22."
+    (tasks.parent / "my tasks").mkdir()
+    for path in tasks.iterdir():
+        path.rename(tasks.parent / "my tasks" / path.name)
+    output = paste(f"{several}\n/end\nn\n/stop\n", folder="my tasks")
+    assert 'This has lines for 3 tasks, from "Task 1" to "Task 3".' in output and "0 of 3 tasks done" in output
+    command = next(line for line in output.splitlines() if "openbench import-answers" in line)
+    Path("chat.txt").write_text(several, encoding="utf-8")
+    assert main([word if word != "FILE" else "chat.txt" for word in shlex.split(command)][1:]) == 0
+    ((_, run),) = runs().items()
+    assert run["aggregate_scores"]["accuracy"] == 1.0 and run["model_name"] == "Model A"
+    # Someone whose answer really is such a list can keep it.
+    paste(f"{several}\n/end\ny\n/stop\n", folder="my tasks")
+    assert saved(Path("pasted_answers/my_tasks/model_a.json")) == {"one": several}
+
+
+def test_one_task_line_in_an_answer_raises_no_question(tasks, paste) -> None:
+    assert "This has lines for" not in paste(answers("Task 1\nIt is 11.", "33", "22"))
+
+
 def test_the_text_of_another_model_is_questioned(tasks, paste) -> None:
     paste(answers(LONG, "33", "22"))
     output = paste(f"{LONG}\n/end\nn\n11\n/end\n/stop\n", model="Model B")

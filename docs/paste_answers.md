@@ -79,9 +79,11 @@ A pasted answer can easily land in the wrong place, so OpenBench asks before it 
 
 - is the task itself, or starts with it;
 - you already pasted for another task;
-- you already pasted as the answer of another model to these tasks.
+- you already pasted as the answer of another model to these tasks;
+- has lines such as `Task 1` and `Task 2`, so that it looks like the answers to several tasks. The command that
+  [reads them all at once](import_answers.md#one-text-from-a-chat) is shown too.
 
-It asks only when the text is long enough (40 characters) that this is unlikely to be chance. After
+For the first three, it asks only when the text is long enough (40 characters) that this is unlikely to be chance. After
 each answer it shows the name of the task and the first and last line it saved.
 
 **If an answer file is damaged**, only that model is affected. The others go on, and the message names

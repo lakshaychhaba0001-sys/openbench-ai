@@ -223,12 +223,12 @@ Show score changes between two recorded evaluations.
 
 ## `openbench import-answers`
 
-v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and store a run per model.
+v0.6.0: Read finished answers from a CSV, a JSONL, a text or a Promptfoo output file and store a run per model.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `file` | yes |  |  | v0.6.0: The file with the answers. It is only read. |
-| `--format` | yes |  | `csv`, `jsonl`, `promptfoo` | v0.6.0: What the file is. promptfoo is Promptfoo's .json or .jsonl output. |
+| `--format` | yes |  | `csv`, `jsonl`, `text`, `promptfoo` | v0.6.0: What the file is. text is one text with a line such as "Task 3" before each answer, for example from one chat. promptfoo is Promptfoo's .json or .jsonl output. |
 | `--tasks` | yes |  |  | v0.6.0: Your tasks: a folder of text files, or a JSONL file. |
 | `--id-field` |  |  |  | v0.6.0: The column with the task's ID (default: task_id or id). For Promptfoo, the variable or metadata field with it. |
 | `--question-field` |  |  |  | v0.6.0: The column with the task's text, for a file without IDs (default: question or prompt). It has to be the text word for word. |

@@ -20,6 +20,7 @@ from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from openbench.answer_text import split_at_tasks
 from openbench.evaluator import ModelResponseSet, ResponseItem, ResponseLoader
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.filewrite import write_text
@@ -326,11 +327,13 @@ class PasteSession:
         write: Callable[[str], None],
         others: Sequence[AnswerFile] = (),
         end_line: str = END_LINE,
+        tasks: str = "TASKS",
     ) -> None:
         self.file = file
         self.records = list(records)
         self.others = list(others)
         self.end_line = end_line
+        self.tasks = tasks  # where they are, for the command that reads several answers at once
         self._read = read
         self._write = write
         self._lines: deque[str] = deque()
@@ -457,6 +460,15 @@ class PasteSession:
         """Questions about an answer that looks like it belongs somewhere else."""
         text, prompt = _plain(answer), _plain(record.prompt)
         doubts = []
+        several = list(dict.fromkeys(part.name for part in split_at_tasks(answer, {r.id for r in self.records}).parts))
+        if len(several) > 1:
+            command = command_line(["openbench", "import-answers", "FILE", "--format", "text", "--tasks", self.tasks,
+                                    "--model-name", self.file.model_name])
+            doubts.append(
+                f"This has lines for {len(several)} tasks, from \"Task {on_one_line(several[0])}\" to \"Task "
+                f"{on_one_line(several[-1])}\". To load them all at once, type n and then {STOP}, save the text in a file and use:\n"
+                f"  {command}\nKeep all of it as the answer to \"{on_one_line(record.id)}\" alone?"
+            )
         if text == prompt:
             doubts.append("This is the task itself, not an answer. Keep it anyway?")
         elif len(prompt) >= _SAME_TEXT_CHARS and text.startswith(prompt):

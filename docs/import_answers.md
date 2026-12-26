@@ -82,6 +82,39 @@ As JSONL, that is one object on each line:
   write `""`. An empty reply scores 0. A missing answer doesn't in a verdict, which leaves that task
   out for every model. Only the average score of a run counts it as 0, here and in `openbench runs list`.
 
+## One text from a chat
+
+If you gave a chat all your tasks at once, you have one long text. Put a line such as `Task 3` before each
+answer, if the chat hasn't done it, save the text in a file, and look at what is matched to what:
+
+```bash
+openbench import-answers chat.txt --format text --tasks my_tasks/ --model-name "Model A" --dry-run
+```
+
+```text
+Read from chat.txt. Its parts were matched to your tasks by the line before each answer (the task's place in the list).
+  Model A
+    answers to 2 of 2 tasks
+    Task 1 is parcel: 'Where is my parcel?'
+      its answer: 'It left our warehouse on Monday.'
+    Task 2 is refund: 'I was charged twice. What now?'
+      its answer: 'We will return the second payment.'
+```
+
+If every task has its own answer, run it again without `--dry-run`.
+
+- **The line** has only the word "Task" and the number, or the task's ID: `Task 3`, `## Task 3`, `**Task 3:**` or
+  `Task refund`. If no line has only that, lines such as `Task 3: Returns` count too, and what follows the number
+  stays with the answer.
+- **The number** is the one in the task's ID, as in `support_003`, or the task's place in the list. A folder is counted
+  in the order of [`openbench paste`](paste_answers.md). If both are possible and mean different tasks, nothing is
+  read, and you are asked to write the IDs.
+- **What fits nowhere is named:** text before the first such line, a line that only looks like one, and an answer with
+  the task itself in it. Two answers to one task stop the import.
+
+In one chat, a model sees its earlier answers, and that can change the later ones. For a fair comparison, give
+every model its tasks in the same way, best each in a [new chat](paste_answers.md).
+
 ## A Promptfoo file
 
 Write Promptfoo's results to a file, then import it:

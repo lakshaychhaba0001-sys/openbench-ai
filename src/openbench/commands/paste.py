@@ -132,7 +132,7 @@ def handle(args: argparse.Namespace) -> int:
         print(_INTRO.format(model=file.model_name, path=file.path))
         if done:
             print(f"Done so far: {done} of {len(records)} tasks.")
-    session = PasteSession(file, records, read=read, write=print, others=others, end_line=end_line)
+    session = PasteSession(file, records, read=read, write=print, others=others, end_line=end_line, tasks=args.tasks)
     try:
         if not session.ask_all(args.redo):
             _say_where_it_stands(file, dataset)
