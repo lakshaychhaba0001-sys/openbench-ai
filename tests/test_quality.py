@@ -101,6 +101,14 @@ def test_category_vs_directory_and_cross_file_duplicate_ids(tmp_path):
     assert "DQ001" in checks and "DQ009d" in checks
 
 
+def test_a_second_set_of_a_category_may_have_a_folder_of_its_own(tmp_path):
+    _write(tmp_path / "ds" / "geo_steps" / "steps.jsonl", _many(20))
+    assert "DQ009d" not in _checks(_audit(tmp_path / "ds"))
+    _write(tmp_path / "ds" / "geology" / "sample.jsonl", _many(20, start=500))
+    found = [f for f in _audit(tmp_path / "ds")["findings"] if f["check_id"] == "DQ009d"]
+    assert [f["record_ids"] for f in found] == [[f"r{i:03d}"] for i in range(500, 520)]
+
+
 def test_normalisation_nfkc_casefold_and_accents_kept():
     assert normalise_prompt("  ＡＢＣ\tSTRASSE  ") == normalise_prompt("abc strasse")
     assert normalise_prompt("Straße") == normalise_prompt("STRASSE")

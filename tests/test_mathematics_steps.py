@@ -15,7 +15,7 @@ from openbench.dataset import DatasetLoader
 from openbench.quality import DatasetAuditor
 
 ROOT = Path(__file__).resolve().parents[1]
-STEPS = ROOT / "datasets/mathematics/steps.jsonl"
+STEPS = ROOT / "datasets/mathematics_steps/steps.jsonl"
 PROOF = "mathematics_048"
 SEVERAL_RESULTS = "mathematics_051"
 
@@ -50,6 +50,10 @@ def test_a_slip_in_the_result_keeps_most_marks_but_is_not_solved(records):
         assert slip["marks_earned"] / marks_available(record.checklist) >= 0.6, record.id
         guess = score_checklist(record.checklist, {**dict.fromkeys(found, False), "final": True})
         assert not guess["solved"], record.id
+
+
+def test_the_older_maths_folder_keeps_its_35_tasks():
+    assert len(DatasetLoader.load(ROOT / "datasets/mathematics")) == 35
 
 
 def test_audit_of_the_set_finds_only_its_size():

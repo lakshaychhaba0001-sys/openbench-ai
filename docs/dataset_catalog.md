@@ -1,6 +1,6 @@
 # Dataset Catalog & Management
 
-The built-in catalog (record schema `v0.2.0`) provides **297 original evaluation examples** across **11 benchmark categories** (55 in mathematics in three files, 32 in safety and 50 in multilingual in two files each, and 20 in each other category), managed through `openbench.catalog.DatasetCatalog`.
+The built-in catalog (record schema `v0.2.0`) provides **297 original evaluation examples** across **11 benchmark categories** (35 in mathematics, 32 in safety and 50 in multilingual, each split across two files; 20 more in mathematics with marks for each step, in a folder of their own; and 20 in each other category), managed through `openbench.catalog.DatasetCatalog`.
 
 ---
 
@@ -9,7 +9,8 @@ The built-in catalog (record schema `v0.2.0`) provides **297 original evaluation
 | Category | File Path | Items | Primary Focus & Evaluation Guidance |
 | :--- | :--- | ---: | :--- |
 | **Reasoning** | `datasets/reasoning/sample.jsonl` | 20 | Syllogisms, scheduling constraints, arithmetic word problems, set theory, and rate problems. |
-| **Mathematics** | `datasets/mathematics/sample.jsonl`, `datasets/mathematics/hard.jsonl`, `datasets/mathematics/steps.jsonl` | 55 | Algebra, calculus (derivatives/integrals), linear algebra, modular arithmetic, geometry, probability, combinatorics, ratios, and multi-step word problems. The 20 tasks in `steps.jsonl` have [marks for each step](#maths-with-marks-for-each-step). |
+| **Mathematics** | `datasets/mathematics/sample.jsonl`, `datasets/mathematics/hard.jsonl` | 35 | Algebra, calculus (derivatives/integrals), linear algebra, modular arithmetic, geometry, probability, combinatorics, ratios, and multi-step word problems. |
+| **Mathematics, with steps** | `datasets/mathematics_steps/steps.jsonl` | 20 | The category is `mathematics` too. Each task asks for the working and has a [checklist](checklists.md) for the steps and the result. See [maths with marks for each step](#maths-with-marks-for-each-step). |
 | **Coding** | `datasets/coding/sample.jsonl` | 20 | Python standard library, data structures, time complexity, SQL clauses, Git, and HTTP semantics. |
 | **Debugging** | `datasets/debugging/sample.jsonl` | 20 | Root-cause identification for mutable default args, IEEE 754 floats, late binding, SQL NULLs, and C buffers. |
 | **Instruction Following** | `datasets/instruction_following/sample.jsonl` | 20 | Strict formatting constraints, casing transformations, custom delimiters, and sorting. |
@@ -84,7 +85,7 @@ person has marked these tasks yet.
 *New in v0.6.0, not yet on PyPI.*
 
 The other maths tasks have one final answer each. A model that reasons well and slips in the last line gets the same 0
-there as one that guesses. The 20 tasks in `datasets/mathematics/steps.jsonl` ask for the working, and each has a
+there as one that guesses. The 20 tasks in `datasets/mathematics_steps/steps.jsonl` ask for the working, and each has a
 [checklist](checklists.md) with the steps a teacher would give marks for. They go from school to the first year at
 university:
 
@@ -104,12 +105,12 @@ university:
 The points are marked by a judge model or by people:
 
 ```bash
-openbench run --dataset datasets/mathematics/steps.jsonl --provider ollama --model MODEL --metrics checklist_solved checklist --judge-model ollama=JUDGE
+openbench run --dataset datasets/mathematics_steps/steps.jsonl --provider ollama --model MODEL --metrics checklist_solved checklist --judge-model ollama=JUDGE
 ```
 
 `exact_match` and `accuracy` say nothing about these tasks: the sample answer is a whole solution, and nobody writes the
-same one. If you score the whole `datasets/mathematics` folder with them, these 20 tasks count as wrong. Name
-`sample.jsonl` or `hard.jsonl` for those metrics.
+same one. That is why the set has a folder of its own: a run over `datasets/mathematics` has the 35 tasks with one
+final answer.
 
 Every result, and every number that a point names, was worked out twice, the second time by a program that doesn't use
 the first solution. Then the points were tried on 100 answers: usual solutions, solutions by unusual routes, solutions with a slip at the

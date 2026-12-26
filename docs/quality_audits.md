@@ -30,7 +30,7 @@ Each finding has a stable check ID, a severity (`error`, `warning` or `info`), a
 | DQ009a | warning | Several version labels in one file. |
 | DQ009b | info | A file mixes records with and without `metadata.version`. |
 | DQ009c | warning | Unexpected difficulty label. |
-| DQ009d | warning | Category differs from the directory name. |
+| DQ009d | warning | Category differs from the directory name. A directory such as `mathematics_steps` fits the category `mathematics`. |
 | DQ010 | info | Reviewed record: an accepted answer variant cannot be represented by keyword lists. |
 | DQ011 | warning | Reviewed record: an ambiguous item with more than one valid answer. |
 | DQ012 | error | Malformed structure: invalid JSON, a line that is not an object, a missing ID or category, metadata that is not an object, an invalid `metadata.checklist`, keywords that are not a list of strings, a file that is not UTF-8, or a file that is too large. |

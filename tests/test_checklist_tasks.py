@@ -207,7 +207,7 @@ def test_built_in_records_are_stored_and_hashed_exactly_as_before() -> None:
         dataset = DatasetLoader.load_file(path)
         assert dataset.checksum == hasher.hexdigest(), path
         assert all(record.has_reference for record in dataset)
-        has_checklists = path.parent.name == "customer_support" or path.name == "steps.jsonl"
+        has_checklists = path.parent.name in ("customer_support", "mathematics_steps")
         assert all(bool(record.checklist) == has_checklists for record in dataset)
 
 
