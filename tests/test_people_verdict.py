@@ -15,7 +15,15 @@ from openbench import ExperimentManager
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError
 from openbench.metrics import METRIC_REGISTRY
-from openbench.people_verdict import METRIC, _result, _uneven, leans_to, not_asked, settled_against
+from openbench.people_verdict import (
+    METRIC,
+    _chance_of_uneven,
+    _result,
+    _uneven,
+    leans_to,
+    not_asked,
+    settled_against,
+)
 from openbench.report_verdict import render_verdict, result_in_short, verdict_report
 from openbench.review import _people_results
 from openbench.stats import mcnemar_exact
@@ -858,21 +866,42 @@ def test_with_three_models_the_sentence_compares_with_the_fewest_splits(tmp_path
     manager, _ = runs_with_failures(tmp_path, 130, {k: dict.fromkeys(v, "action") for k, v in wrong.items()}, {})
     runs = ["run_a1", "run_b1", "run_c1"]
     report = mark(manager, tmp_path, {"ana": one_person, "ben": one_person}, runs, "--sample", "130")
-    splits = {"run_a1": set(range(60, 68)), "run_b1": set(range(70, 83)), "run_c1": set(range(85, 100))}
+    splits = {"run_a1": set(range(60, 69)), "run_b1": set(range(70, 84)), "run_c1": set(range(85, 102))}
     payload = by_people(manager, split_report(report, splits), runs, gap=0.2)
-    assert payload["outcome"] == outcome and payload["people"]["split_answers"] == {"run_a1": 8, "run_b1": 13, "run_c1": 15}
+    assert payload["outcome"] == outcome and payload["people"]["split_answers"] == {"run_a1": 9, "run_b1": 14, "run_c1": 17}
     assert payload["people"]["splits_lean_to"] == "run_b1"
     assert (
-        f"This result rests on leaving out 36 tasks on which people were split, and more of those splits are about model-b{ahead} than "
+        f"This result rests on leaving out 40 tasks on which people were split, and more of those splits are about model-b{ahead} than "
         "about model-a. If they were settled against model-b, the result wouldn't hold."
     ) in render_verdict(payload, "markdown")
 
 
 def test_of_two_equally_split_models_the_one_that_breaks_the_tie_is_named():
-    splits = {"a": 9, "b": 9, "c": 5}
+    splits = {"a": 18, "b": 18, "c": 10}
     people = {"split_counts_as_open": False, "split_answers": splits}
     assert leans_to(people, ["b", "a", "c"]) == ["b", "a"]
     assert leans_to(people, ["c"]) == [] and leans_to({**people, "split_counts_as_open": True}, ["a", "b"]) == []
+
+
+@pytest.mark.parametrize(("splits", "named"), [
+    pytest.param({"a": 13, "b": 9, "c": 8}, [], id="three-models-as-chance-does-it"),
+    pytest.param({"a": 16, "b": 9, "c": 9}, ["a"], id="three-models-and-rarely-by-chance"),
+    pytest.param({"a": 12, "b": 9, "c": 8, "d": 11}, [], id="four-models-as-chance-does-it"),
+    pytest.param({"a": 13, "b": 8}, ["a"], id="two-models-keep-the-old-rule"),
+    pytest.param({"a": 8, "b": 5, "c": 5}, [], id="few-splits-say-little"),
+    pytest.param({"a": 0, "b": 0, "c": 0}, [], id="no-splits"),
+])
+def test_with_three_models_the_splits_must_be_more_uneven_than_chance_makes_them(splits, named):
+    assert leans_to({"split_counts_as_open": False, "split_answers": splits}, ["a", "b"]) == named
+
+
+@pytest.mark.parametrize(("counts", "chance"), [
+    # From scipy.stats.chisquare(counts).pvalue
+    ([13, 8], 0.2752335), ([13, 9, 8], 0.4965853), ([16, 9, 9], 0.2366492), ([12, 9, 8, 11], 0.8012520),
+    ([40, 22, 31, 25, 19], 0.0385057), ([7, 7, 7], 1.0),
+])
+def test_how_often_chance_makes_splits_this_uneven(counts, chance):
+    assert _chance_of_uneven(counts) == pytest.approx(chance, abs=1e-6)
 
 
 def test_settling_the_splits_against_one_model_leaves_other_gaps_open():

@@ -915,6 +915,25 @@ correction puts a model that is out ahead of one that is in. 220 invented tests 
 | 85% and 60% | 5% or 10% for both models | 100 | 86% to 90%, right | about 7 of 90 |
 | 80% and 65% | 10% for both models | 200 | 81%, right | 3 of 81 |
 
+  **With three models or more, the splits must also be more uneven than chance makes them most of the time.** One of
+  several models often has 1.5 times as many split answers as another one by chance alone. So there the sentence stands
+  only if splits this uneven would come by chance in at most 30% of cases (chi-square test for equal numbers).
+  1,000 to 2,000 invented tests per row, 5% slips elsewhere:
+
+| Solved | How people slip | Tasks, gap | Result | With the sentence, by the limits above alone | With this rule |
+| --- | --- | --- | --- | --- | --- |
+| Three times 80% | 5% for all models | 200, 15 points | 81% "tied", right | 31% | 17% |
+| Four times 80% | The same | 200, 15 points | 58% "tied", right | 48% | 11% |
+| Three times 80% | The same | 100, 20 points | 53% "tied", right | 37% | 2% |
+| 85%, 60% and 60% | The same | 100, 10 points | 64% "better", right | 16% | 1% |
+| 75%, 60% and 60% | Take 1 in 4 of the third model's wrong answers for right | 200, 15 points | 4% "tied", wrong | 91% | 91% |
+| 75%, 75% and 60% | The same | 200, 15 points | 8% "tied", wrong | 82% | 81% |
+| Three times 60% | Take 1 in 3 of the second model's wrong answers for right | 200, 10 points | 3% "better", wrong | 98% | 98% |
+| Three times 60% | The same | 100, 10 points | 1.5% "better", wrong | 87% | 53% |
+
+  With 100 tasks there are too few split answers to tell, so more of the wrong results go without the sentence. They
+  are rare there. `tests/reference/test_split_note_calibration.py` repeats most of this with `OPENBENCH_RUN_SLOW=1`.
+
   **The same sentence stands under a tie**, by the same limits, for the tied model with the most split answers. A
   tie could break either way, but only that model's splits settled against it count. Counting both ways found
   up to 9 more in 100 of the wrong ties, but stood beside up to 8 more in 100 of the right ones. 4,000 invented tests per row.
@@ -930,7 +949,7 @@ correction puts a model that is out ahead of one that is in. 220 invented tests 
 | 80% and 80% | 2% for both models | 200, 10 points | 57%, right | 1 in 6 |
 | 80% and 80% | 5% for both models | 200, 15 points | 93%, right | 1 in 7 |
 | 80% and 80% | 10% for both models | 200, 15 points | 91%, right | 1 in 14 |
-| Three times 80% | 5% for all models | 200, 15 points | 80%, right | 1 in 3 |
+| Three times 80% | 5% for all models | 200, 15 points | 81%, right | 1 in 6 |
 
   **What open answers cost.** 400 invented tests per row, 60 tasks, one person, without slips. "Before" leaves
   open tasks out:
