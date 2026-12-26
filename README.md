@@ -69,7 +69,7 @@ Already on `main` (see "Unreleased" in the [changelog](CHANGELOG.md)):
 - **Tests you can repeat.** A [suite file](docs/suites.md) asks the same tasks every time, and `suite check` fails a build when a model got worse.
 - **No surprises with cost.** A plan and the highest cost before the first request, one limit for the models and the judge that holds during the run, and Ctrl+C keeps what was paid for. `pick --looks` stops a comparison as soon as a planned look settles it. Prices are never built in.
 - **Your own way in.** Tasks as plain text files, answers pasted from a [chat window](docs/paste_answers.md), and [answers from other tools](docs/import_answers.md).
-- **More to compare and share.** Named prompts and settings of one model, a [results page](docs/dashboard.md) from your own runs, native `anthropic` and `gemini` providers, HTML for more reports, and 77 more built-in examples, including a customer support starter set.
+- **More to compare and share.** Named prompts and settings of one model, a [results page](docs/dashboard.md) from your own runs, native `anthropic` and `gemini` providers, HTML for more reports, and 97 more built-in examples, including a customer support starter set and a maths set with marks for each step.
 
 The [roadmap](ROADMAP.md) lists what v0.6.0 will do at least; more can still be added from your ideas in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
 
@@ -241,12 +241,13 @@ See the [CLI reference](docs/cli_reference.md) for every flag.
 
 ---
 
-## Built-in Dataset Catalog (277 Examples)
+## Built-in Dataset Catalog (297 Examples)
 
 | Category | Path | Examples | Highlights |
 | :--- | :--- | ---: | :--- |
 | `reasoning` | `datasets/reasoning/sample.jsonl` | 20 | Deductive logic, scheduling, combinatorics, rate problems |
 | `mathematics` | `datasets/mathematics/sample.jsonl` + `hard.jsonl` | 35 | Algebra, calculus, linear algebra, geometry, probability, combinatorics, ratios, multi-step word problems |
+| `mathematics`, step by step | `datasets/steps/mathematics/steps.jsonl` | 20 | Tasks that ask for the working, each with a checklist for the steps and the result |
 | `coding` | `datasets/coding/sample.jsonl` | 20 | Python stdlib, algorithms, Big-O, SQL, HTTP, Git |
 | `debugging` | `datasets/debugging/sample.jsonl` | 20 | Root-cause analysis across Python, SQL, C, JS, and Git |
 | `instruction_following` | `datasets/instruction_following/sample.jsonl` | 20 | Strict formatting, delimiters, casing, sorting |
@@ -257,7 +258,7 @@ See the [CLI reference](docs/cli_reference.md) for every flag.
 | `structured_output` | `datasets/structured_output/sample.jsonl` | 20 | JSON generation with `required_keys`, `field_types`, `expected_schema` |
 | `customer_support` | `datasets/customer_support/starter.jsonl` | 20 | Replies to customers of an invented shop, each with a checklist |
 
-The built-in quality audit reports 0 errors, 6 warnings and 8 informational findings. These are documented historical keyword exceptions, one ambiguous item and accepted answer variants; see [quality audits](docs/quality_audits.md). The other eight categories have 20 items each, so comparisons within one of them have low power, and the reports warn below 30 aligned items (`low_power_wide_intervals`). The 35-item mathematics, 32-item safety, and 50-item multilingual sets clear that warning threshold, but comparisons with these sample sizes can still be underpowered.
+The built-in quality audit reports 0 errors, 6 warnings and 8 informational findings. These are documented historical keyword exceptions, one ambiguous item and accepted answer variants; see [quality audits](docs/quality_audits.md). The other eight categories have 20 items each, so comparisons within one of them have low power, and the reports warn below 30 aligned items (`low_power_wide_intervals`). The 35 items in `datasets/mathematics`, the 32-item safety set, and the 50-item multilingual set clear that warning threshold, but comparisons with these sample sizes can still be underpowered.
 
 ---
 
@@ -267,7 +268,7 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | :--- | :--- | :--- | :--- | :--- |
 | `exact_match` | `0.1.0` | binary | Normalized string equality (`1.0` or `0.0`). | Penalizes conversational framing. |
 | `accuracy` | `0.1.0` | binary | Deterministic correctness via exact or word-bounded answer containment. | Does not parse negation or complex paraphrases. |
-| `number_match` | `0.1.0` | binary | The final number in the answer, compared by value (`8.750` and `35/4` match `8.75`), with an optional `tolerance`. | Ignores units and percent signs, so `50%` counts as 50. |
+| `number_match` | `0.2.0` | binary | The final number in the answer, compared by value (`8.750` and `35/4` match `8.75`, `1,00,000` matches `100000`), with an optional `tolerance`. | Ignores units and percent signs, so `50%` counts as 50. |
 | `keyword_coverage` | `0.1.0` | continuous | Proportion of expected keywords present in the response. | **Not equivalent to semantic correctness.** |
 | `precision` | `0.2.0` | continuous | $\text{TP} / (\text{TP} + \text{FP})$ for binary decisions or element sets. | Applies to discrete decisions/sets, not free-form prose truth. |
 | `recall` | `0.2.0` | continuous | $\text{TP} / (\text{TP} + \text{FN})$ for binary decisions or element sets. | Does not penalize extra false-positive elements alone. |
@@ -277,9 +278,9 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | `semantic_similarity` | `0.2.0` | continuous | Embedding cosine similarity via configurable `EmbeddingProvider`; with the default `local_ngram_hash` provider it is a legacy alias for `lexical_similarity`. | **Not factual correctness**; opposite statements can have high similarity. |
 | `lexical_similarity` | `0.3.1` | continuous | Cosine similarity of hashed word and character 3-gram features. | Surface wording only; paraphrases score low and negations score high. |
 | `structured_output` | `0.2.0` | continuous | Validates JSON syntax, required keys, field types, and JSON Schema. | Structural validity is separate from factual value accuracy. |
-| `field_match` | `0.1.0` | continuous | Share of the expected fields that are right in a JSON object or `name: value` lines. | Compares values, not meaning; other wordings of a value need a judge. |
-| `checklist_solved` | `0.1.0` | binary | A judge model marks each point of the task's checklist; the task is solved or not. | As good as the judge. [Check it](docs/checking_the_judge.md) against people's marks. |
-| `checklist` | `0.1.0` | continuous | The share of the checklist's marks, from the same judge calls as `checklist_solved`. | As good as the judge, as above. |
+| `field_match` | `0.2.0` | continuous | Share of the expected fields that are right in a JSON object or `name: value` lines. With `units: ignore`, `$1,250` counts for `1250`. | Compares values, not meaning; other wordings of a value need a judge. |
+| `checklist_solved` | `0.2.0` | binary | A judge model marks each point of the task's checklist; the task is solved or not. | As good as the judge. [Check it](docs/checking_the_judge.md) against people's marks. |
+| `checklist` | `0.2.0` | continuous | The share of the checklist's marks, from the same judge calls as `checklist_solved`. | As good as the judge, as above. |
 
 The **kind** (`score_kind`) selects the statistical procedure in `analyze`. Metric scores and versions are unchanged in v0.4.0 and v0.5.0.
 
@@ -299,7 +300,7 @@ See the [statistical methodology](docs/statistical_methodology.md).
 
 ## Documentation Index
 
-- **Your own tasks**: [Test your support bot](docs/guide_support_bot.md) | [One person, one task](docs/guide_one_task.md) | [Pick a model in one go](docs/pick.md) | [The verdict](docs/verdict.md) | [A test that you repeat](docs/suites.md) | [Checklists](docs/checklists.md) | [Checking the judge](docs/checking_the_judge.md) | [Your own tasks as text files](docs/task_folders.md) | [Paste answers from a chat](docs/paste_answers.md) | [Answers from other tools](docs/import_answers.md) | [Estimating a big task](docs/estimating_a_big_task.md) | [Glossary](docs/glossary.md) | [Troubleshooting](docs/troubleshooting.md)
+- **Your own tasks**: [Test your support bot](docs/guide_support_bot.md) | [One person, one task](docs/guide_one_task.md) | [Two local models, without a key](docs/cookbook_local_pick.md) | [Pick a model in one go](docs/pick.md) | [The verdict](docs/verdict.md) | [A test that you repeat](docs/suites.md) | [Checklists](docs/checklists.md) | [Checking the judge](docs/checking_the_judge.md) | [Your own tasks as text files](docs/task_folders.md) | [Paste answers from a chat](docs/paste_answers.md) | [Answers from other tools](docs/import_answers.md) | [Estimating a big task](docs/estimating_a_big_task.md) | [Glossary](docs/glossary.md) | [Troubleshooting](docs/troubleshooting.md)
 - **Comparison, ranking & reports**: [Repeated runs](docs/repeated_runs.md) | [Model comparison](docs/model_comparison.md) | [Reading a comparison report](docs/reading_a_report.md) | [Ranking & planning](docs/ranking_and_planning.md) | [LLM judge](docs/llm_judge.md) | [Benchmark tools](docs/benchmark_tools.md) | [HTML reports & dashboard](docs/dashboard.md) | [Human preferences](docs/human_preferences.md) | [Quality audits](docs/quality_audits.md) | [Reproducibility & reports](docs/reproducibility.md) | [Statistical methodology](docs/statistical_methodology.md) | [CLI reference](docs/cli_reference.md) | [Python API](docs/api_reference.md) | [Migration from v0.3.1](V0_4_0_MIGRATION_GUIDE.md)
 - **Execution, providers & integrity**: [Model Execution Engine](docs/model_execution.md) | [Providers](docs/providers.md) | [Ollama](docs/ollama.md) | [Hugging Face (experimental)](docs/huggingface.md) | [Custom providers](docs/custom_provider.md) | [Plugins](docs/plugins.md) | [Experiment tracking](docs/experiment_tracking.md) | [Performance monitoring](docs/performance_monitoring.md) | [Reliability & caching](docs/reliability.md) | [Benchmark integrity](docs/benchmark_integrity.md) | [Security & privacy](docs/security_and_privacy.md)
 - **Datasets, metrics & configuration**: [Installation](docs/installation.md) | [Usage](docs/usage.md) | [Architecture](docs/architecture.md) | [Dataset catalog](docs/dataset_catalog.md) | [Core metrics](docs/metrics.md) | [Advanced metrics](docs/advanced_metrics.md) | [YAML profiles](docs/configuration.md) | [Historical tracking](docs/historical_tracking.md) | [v0.3 compatibility](docs/v0_3_compatibility.md)
