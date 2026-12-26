@@ -7,11 +7,12 @@ import shlex
 import shutil
 import signal
 import threading
-import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from _ctrl_c import main_thread_can_be_woken, press_ctrl_c, wait_until
 from openbench import ExperimentManager
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.cli import main
@@ -54,26 +55,17 @@ class Fakes:
         Without that, a busy machine sends any number of requests before the main thread looks.
         """
         if press:
-            _ctrl_c()
-        until = time.monotonic() + 30
-        while not (stop_requested() or self.seen.is_set()) and time.monotonic() < until:
-            time.sleep(0.005)
+            press_ctrl_c()
+        wait_until(lambda: stop_requested() or self.seen.is_set())
         self.seen.set()
         if self.presses == 2:
             if press and not self.release.is_set():
-                _ctrl_c()  # in the main thread, this call ends here
-            self.release.wait(30)  # nobody waits for this reply any more
-
-
-def _ctrl_c() -> None:
-    if hasattr(signal, "pthread_kill"):  # as from the keyboard: it wakes the main thread
-        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
-    else:
-        signal.raise_signal(signal.SIGINT)
+                press_ctrl_c()  # in the main thread, this call ends here
+            wait_until(self.release.is_set, look_every=0.05)  # nobody waits for this reply any more
 
 
 @pytest.fixture
-def fakes(monkeypatch, tmp_path) -> Fakes:
+def fakes(monkeypatch, tmp_path) -> Iterator[Fakes]:
     state = Fakes()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("JUDGE_KEY", "k")
@@ -122,7 +114,11 @@ def fakes(monkeypatch, tmp_path) -> Fakes:
 
     monkeypatch.setitem(PROVIDER_REGISTRY, "fake_model", Model)
     monkeypatch.setitem(PROVIDER_REGISTRY, "fake_judge", Judge)
-    return state
+    with main_thread_can_be_woken():
+        try:
+            yield state
+        finally:
+            state.release.set()
 
 
 def _tasks(count: int, category=lambda i: f"c{i % 2}") -> str:

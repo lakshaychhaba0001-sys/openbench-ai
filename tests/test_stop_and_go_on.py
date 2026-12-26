@@ -15,11 +15,12 @@ import signal
 import subprocess
 import sys
 import threading
-import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from _ctrl_c import main_thread_can_be_woken, press_ctrl_c, wait_until
 from openbench import interrupt, suite
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.cli import main
@@ -32,13 +33,6 @@ from openbench.suite import open_suite, plan_suite, stopped_suite
 
 TASKS = 12
 PRICE = {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}  # 0.1 USD for each request
-
-
-def press_ctrl_c() -> None:
-    if hasattr(signal, "pthread_kill"):  # as from the keyboard: it wakes the main thread
-        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
-    else:
-        signal.raise_signal(signal.SIGINT)
 
 
 class Shop:
@@ -64,9 +58,7 @@ class Shop:
             press_ctrl_c()
         # A busy machine could answer any number of requests before the main thread looks. So this one
         # and the later ones wait until it has.
-        until = time.monotonic() + 30
-        while self.hold and not stop_requested() and time.monotonic() < until:
-            time.sleep(0.005)
+        wait_until(lambda: not self.hold or stop_requested())
         self.hold = False
 
     def count(self) -> dict[str, int]:
@@ -77,7 +69,7 @@ class Shop:
 
 
 @pytest.fixture
-def shop(monkeypatch, tmp_path) -> Shop:
+def shop(monkeypatch, tmp_path) -> Iterator[Shop]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("openbench.execution.time.sleep", lambda seconds: None)
     shop = Shop()
@@ -100,7 +92,8 @@ def shop(monkeypatch, tmp_path) -> Shop:
     ]
     Path("tasks.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     Path("prices.json").write_text(json.dumps({name: PRICE for name in ("a", "b", "judge")}), encoding="utf-8")
-    return shop
+    with main_thread_can_be_woken():
+        yield shop
 
 
 def suite_file(**changes) -> str:
@@ -399,9 +392,12 @@ class Slow(BaseModelAdapter):
             while not stop_requested():
                 time.sleep(0.01)
             os.kill(os.getpid(), signal.SIGINT)
-        time.sleep(60)
+        for _ in range(60):
+            time.sleep(1)
+            os.kill(os.getpid(), signal.SIGURG)  # only wakes the main thread, see _ctrl_c.py
 
 PROVIDER_REGISTRY["slow"] = Slow
+signal.signal(signal.SIGURG, lambda number, frame: None)
 sys.exit(main())
 '''
     command = [sys.executable, "-c", program, "run", "--dataset", "tasks.jsonl", "--provider", "slow", "--model", "a",

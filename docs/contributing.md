@@ -28,3 +28,23 @@ pre-commit install
 ```
 
 The hooks use Ruff version 0.17.6, pinned in `.pre-commit-config.yaml` and in both CI workflows, so local and CI results agree.
+
+---
+
+## Running the tests side by side
+
+Plain `pytest` runs one test after the other. To run them side by side, one process for each processor of your computer:
+
+```bash
+pytest -n auto --dist worksteal
+```
+
+The CI jobs do this too. `pytest-xdist` comes with the `dev` extra. If you installed that a while ago, run
+`pip install -e ".[dev]"` once more.
+
+So a new test must not get in the way of another one that runs at the same moment:
+
+- Write only below `tmp_path`, never in the repository or in a folder with a fixed name.
+- Let the system choose a port for a test server: `("127.0.0.1", 0)`.
+- Don't expect something to be done within a second or two. Wait for the event itself, with a generous limit.
+- To press Ctrl+C, use `tests/_ctrl_c.py`.
