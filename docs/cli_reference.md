@@ -427,7 +427,7 @@ v0.5.0: how many questions are needed to detect a difference (or what n can dete
 | `--discordance` |  |  |  | Share of items where the two models disagree. Cannot be combined with --pilot-runs. |
 | `--continuous` |  |  |  | Plan for a continuous metric (sign-flip test). |
 | `--sd-difference` |  |  |  | SD of per-item differences (continuous). |
-| `--pilot-runs` |  |  |  | Estimate inputs from two stored runs. |
+| `--pilot-runs` |  |  |  | v0.6.0: estimate inputs from two stored runs or repeat groups. |
 | `--metric` |  | `exact_match` |  | Metric for --pilot-runs (default exact_match). |
 | `--experiments-dir` |  |  |  | Directory the --pilot-runs are read from (default: experiments). |
 | `--alpha` |  | `0.05` |  | Significance level of the planned test (default: 0.05). |

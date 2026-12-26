@@ -166,13 +166,27 @@ def _plan_cost_rows(cost: dict[str, Any]) -> list[list[Any]]:
     return rows
 
 
+def _plan_pilot_rows(pilot: dict[str, Any]) -> list[list[Any]]:
+    """Render repeat-group pilot details without changing the single-run report."""
+    repetitions = pilot.get("pilot_repetitions")
+    if not isinstance(repetitions, list):
+        return []
+    return [
+        ["Pilot items", pilot.get("pilot_items")],
+        ["Pilot repetitions", ", ".join(str(value) for value in repetitions)],
+        ["Pilot planning method", pilot.get("planning_method", "")],
+    ]
+
+
 def render_plan(payload: dict[str, Any], fmt_name: str) -> str:
+    pilot_rows = _plan_pilot_rows(payload.get("pilot") or {})
     if fmt_name == "html":
         from openbench.html_report import _page, esc
         from openbench.html_report import _table as html_table
 
         rows = [[k, fmt(v) if isinstance(v, float) else v]
                 for k, v in payload.items() if not isinstance(v, (dict, list))]
+        rows += pilot_rows
         body = "<h1>OpenBench AI sample-size plan</h1>"
         if payload.get("items_needed") is not None:
             body += (f"<p><strong>{esc(payload['items_needed'])} paired items</strong> are needed to detect a difference of "
@@ -193,6 +207,7 @@ def render_plan(payload: dict[str, Any], fmt_name: str) -> str:
     if fmt_name == "json":
         return to_json(payload)
     rows = [[k, fmt(v) if isinstance(v, float) else v] for k, v in payload.items() if not isinstance(v, (dict, list))]
+    rows += pilot_rows
     if fmt_name == "csv":
         if payload.get("cost"):
             rows += _plan_cost_rows(payload["cost"])
