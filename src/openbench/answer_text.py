@@ -14,7 +14,8 @@ from dataclasses import dataclass
 #: Marks of a Markdown heading, a quote or bold text around such a line.
 _MARKS = " \t#*_>"
 _NUMBER = re.compile(r"task\s+([0-9]{1,6})[*_]*(?:\s*[:.)\u2013\u2014-](?=[\s*_]|$))?", re.IGNORECASE)
-_NAME = re.compile(r"task\s+(\S.*?)[*_]*\s*:?", re.IGNORECASE)
+#: The number or bullet of a list, before a line that then isn't read as a task line.
+_LIST_MARK = re.compile(r"(?:[-+\u2022]|[0-9]{1,4}[.)])\s")
 
 
 @dataclass(frozen=True)
@@ -49,39 +50,53 @@ def split_at_tasks(text: str, task_ids: Collection[str] = ()) -> SplitText:
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     alone: list[tuple[int, str, str]] = []  # place, name, rest of the line
     longer: list[tuple[int, str, str]] = []
-    unknown: list[int] = []
+    unused: list[int] = []
     for place, line in enumerate(lines):
         plain = line.strip(_MARKS)
         if plain[:4].lower() != "task":
+            if (mark := _LIST_MARK.match(plain)) and _names_a_number(plain[mark.end():].lstrip(_MARKS)):
+                unused.append(place)
             continue
         number = _NUMBER.match(plain)
+        # Plain string methods: a pattern for this takes minutes on one long line of stars.
+        name = plain[4:].strip(_MARKS).removesuffix(":").rstrip(_MARKS) if plain[4:5].isspace() else ""
         if number is not None and not plain[number.end():].strip(_MARKS):
             alone.append((place, number[1], ""))
-        elif (name := _NAME.fullmatch(plain)) is not None and name[1] in task_ids:
-            alone.append((place, name[1], ""))
+        elif name in task_ids:
+            alone.append((place, name, ""))
         elif number is not None and (not number[0][-1].isdecimal() or line.lstrip().startswith("#")):
             longer.append((place, number[1], plain[number.end():].strip(_MARKS)))
-        elif name is not None and len(name[1].split()) == 1:
-            unknown.append(place)
+        elif _names_a_number(plain) or (name and len(name.split(maxsplit=1)) == 1):
+            unused.append(place)
     found = alone or longer
-    passed_over = sorted([*unknown, *(place for place, _, _ in longer if alone)])
+    passed_over = sorted([*unused, *(place for place, _, _ in longer if alone)])
+    odd = [(place + 1, lines[place].strip()) for place in passed_over]
     if not found:
-        return SplitText([], "", [])
+        return SplitText([], "", odd)
     ends = [place for place, _, _ in found[1:]] + [len(lines)]
     parts = [
         TaskPart(place + 1, name, "\n".join([rest, *lines[place + 1 : end]]).strip())
         for (place, name, rest), end in zip(found, ends, strict=True)
     ]
     before = "\n".join(lines[: found[0][0]]).strip()
-    return SplitText(parts, before, [(place + 1, lines[place].strip()) for place in passed_over])
+    return SplitText(parts, before, odd)
+
+
+def _names_a_number(line: str) -> bool:
+    """Whether a line starts like "Task 3", "Task #3" or "Task3", whatever comes after it."""
+    return line[:4].lower() == "task" and line[4:].lstrip(_MARKS)[:1].isdecimal()
 
 
 def tasks_by_number(numbers: Collection[int], task_ids: Sequence[str]) -> list[tuple[str, dict[int, str]]]:
     """How these numbers can be read, each reading in words and with the task of each number.
 
     A number is the one in a task's ID (``support_003``), or the task's place in the list. Only a reading that has a
-    task for every number is returned, and only one if both mean the same tasks.
+    task for every number is returned, and only one if both mean the same tasks. An ID that is the number itself
+    always wins: then no other reading of that number is returned.
     """
+    exact = {int(task_id): task_id for task_id in task_ids if task_id.isdecimal()}
+    if numbers and all(number in exact for number in numbers):
+        return [("the task's ID", {number: exact[number] for number in numbers})]
     digits = [re.findall("[0-9]+", task_id) for task_id in task_ids]
     in_ids: dict[int, str] = {}
     if all(len(found) == 1 for found in digits):
@@ -91,6 +106,6 @@ def tasks_by_number(numbers: Collection[int], task_ids: Sequence[str]) -> list[t
     readings = [("the number in the task's ID", in_ids), ("the task's place in the list", dict(enumerate(task_ids, start=1)))]
     fitting = [
         (words, {number: tasks[number] for number in numbers}) for words, tasks in readings
-        if all(number in tasks for number in numbers)
+        if all(number in tasks and exact.get(number, tasks[number]) == tasks[number] for number in numbers)
     ]
     return fitting[:1] if len(fitting) == 2 and fitting[0][1] == fitting[1][1] else fitting

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -87,6 +88,10 @@ def test_longer_lines_dont_cut_a_text_that_has_the_short_ones() -> None:
     pytest.param([1], ["q0", "q1"], [{1: "q1"}, {1: "q0"}], id="two-readings"),
     pytest.param([1, 2], ["q1", "q1b2"], [{1: "q1", 2: "q1b2"}], id="an-id-with-two-numbers"),
     pytest.param([3], ["apple", "pear"], [], id="no-such-task"),
+    pytest.param([1, 4], ["0", "1", "2", "3", "4"], [{1: "1", 4: "4"}], id="the-number-is-the-id"),
+    pytest.param([1, 2], ["10", "20"], [{1: "10", 2: "20"}], id="ids-that-no-number-names"),
+    pytest.param([1, 2], ["2", "3", "4"], [], id="an-id-and-a-place-in-one-text"),
+    pytest.param([1, 2], ["1", "2", "apple"], [{1: "1", 2: "2"}], id="some-ids-are-numbers"),
 ])
 def test_what_a_number_can_mean(numbers, ids, expected) -> None:
     assert [tasks for _, tasks in tasks_by_number(numbers, ids)] == expected
@@ -113,6 +118,40 @@ def test_a_number_with_two_meanings_is_never_guessed() -> None:
     assert "\"Task 1\" can mean 'q1' (the number in the task's ID) or 'q0' (the task's place in the list)" in message
     assert 'for example "Task q1"' in message
     assert _read("Task q1\nHello.\nTask q2\nBye.", tasks).response_sets[0].response_map == {"q1": "Hello.", "q2": "Bye."}
+
+
+def test_ids_that_are_only_a_number(capsys) -> None:
+    tasks = _tasks("0", "1", "2")
+    imported = _read("Task 1\nHello.\nTask 2\nBye.", tasks)
+    assert imported.response_sets[0].response_map == {"1": "Hello.", "2": "Bye."}
+    assert imported.matched_by == "the line before each answer (the task's ID)"
+    message = _problem("Task 1\na\nTask 2\nb\nTask 3\nc", _tasks("2", "3", "4"))
+    assert "some of the numbers" in message and "a CSV or JSONL file with the IDs" in message
+
+
+@pytest.mark.parametrize("line", [
+    "Task 3 (refund)", "Task 3 of 20", "Task #3", "- Task 3", "1. Task 3", "* 2) **Task 3**", "Task3", "Task 3 is this:",
+    "Task 3: Refund",
+])
+def test_a_task_line_in_another_form_is_named(line) -> None:
+    text = f"Task 1\nHello.\n{line}\nBye.\nTask 2\nYes."
+    split = split_at_tasks(text)
+    assert [part.name for part in split.parts] == ["1", "2"] and split.passed_over == [(3, line)]
+    (note,) = [note for note in _read(text, _tasks("a", "b", "c")).notes if "not as the start of one" in note]
+    assert "line 3 (" in note
+
+
+def test_a_text_with_only_odd_task_lines_names_them() -> None:
+    message = _problem("Task 1 (refund)\nHello.\nTask #2\nBye.", _tasks("a", "b"))
+    assert "line 1 ('Task 1 (refund)'), line 3 ('Task #2')" in message
+
+
+@pytest.mark.parametrize("filler", ["*", " ", "_ ", ": ", "#", "1"])
+@pytest.mark.parametrize("start", ["task a", "Task 1", "1. ", "- task ", ""])
+def test_a_long_line_takes_no_time(start, filler) -> None:
+    began = time.perf_counter()
+    split_at_tasks(f"{start}{filler * 200_000}x\nTask 2\nHello.", ["a"])
+    assert time.perf_counter() - began < 2  # a pattern that tries every length would take minutes
 
 
 @pytest.mark.parametrize("text, expected", [

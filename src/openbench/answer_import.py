@@ -425,15 +425,23 @@ def _text_rows(path: Path, text: str, dataset: Dataset, model: str) -> tuple[lis
     records = in_reading_order(dataset.records) if Path(dataset.source_path).is_dir() else dataset.records
     order = [record.id for record in records]
     split = split_at_tasks(text, order)
+    unused = ", ".join(f"line {line} ({_shown(words)})" for line, words in split.passed_over)
     if not split.parts:
         raise ResponseValidationError(
             f'{path.name} has no line such as "Task 1" before an answer. Write one before each answer, with the number '
             "or the ID of the task and nothing else in that line."
+            + (f" These lines don't count, because there is more in them: {unused}." if unused else "")
         )
     numbers = [part.number for part in split.parts if part.number is not None]
     readings = tasks_by_number(numbers, order)
     if not readings:
-        lost = [n for n in numbers if not tasks_by_number([n], order)] or numbers
+        lost = [n for n in numbers if not tasks_by_number([n], order)]
+        if not lost:  # each number has a task, but some are IDs and the others can only be places
+            raise ResponseValidationError(
+                f"{path.name}: some of the numbers after \"Task\" are IDs of your tasks and others aren't, so it isn't clear "
+                f"what they count. The tasks are {_listed(map(_shown, order))}. Put the answers in a CSV or JSONL file with "
+                "the IDs instead."
+            )
         raise ResponseValidationError(
             f"{path.name}: your {len(order)} tasks have no {_listed(f'task {n}' for n in lost)}. The number has to be the "
             f"one in the task's ID, or the task's place in the list. The tasks are {_listed(map(_shown, order))}."
@@ -459,7 +467,7 @@ def _text_rows(path: Path, text: str, dataset: Dataset, model: str) -> tuple[lis
     if split.passed_over:
         notes.append(
             "Read as part of an answer, and not as the start of one: "
-            + _listed(f"line {line} ({_shown(words)})" for line, words in split.passed_over)
+            + unused
         )
     if numbers != sorted(numbers):
         notes.append("The numbers of the tasks don't go up from line to line. Check that no answer has such a line of its own.")

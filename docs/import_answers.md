@@ -108,9 +108,9 @@ If every task has its own answer, run it again without `--dry-run`.
   stays with the answer.
 - **The number** is the one in the task's ID, as in `support_003`, or the task's place in the list. A folder is counted
   in the order of [`openbench paste`](paste_answers.md). If both are possible and mean different tasks, nothing is
-  read, and you are asked to write the IDs.
-- **What fits nowhere is named:** text before the first such line, a line that only looks like one, and an answer with
-  the task itself in it. Two answers to one task stop the import.
+  read, and you are asked to write the IDs. An ID that is only a number, such as `3`, always wins.
+- **What fits nowhere is named:** text before the first such line, a line that only looks like one, such as
+  `Task 3 of 20` or `1. Task 3`, and an answer with the task itself in it. Two answers to one task stop the import.
 
 In one chat, a model sees its earlier answers, and that can change the later ones. For a fair comparison, give
 every model its tasks in the same way, best each in a [new chat](paste_answers.md).
