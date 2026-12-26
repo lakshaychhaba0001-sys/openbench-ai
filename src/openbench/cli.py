@@ -3022,7 +3022,7 @@ def _handle_run(args: argparse.Namespace) -> int:
             (o["api_key_env"] for o in (eval_cfg.metric_options or {}).values() if o.get("api_key_env")), None
         )
         _print_ask_judge_again(
-            group.repeat_group_id or run_records[-1].run_id, group.performance_reports, judge_key, exp_dir,
+            manager, group.repeat_group_id or run_records[-1].run_id, group.performance_reports, judge_key, exp_dir,
             rest=len(run_records) < repeat_count,
         )
         return 1
@@ -3068,7 +3068,7 @@ def _print_unmarked(manager: ExperimentManager, record: Any) -> bool:
 
 
 def _print_ask_judge_again(
-    run_or_group_id: str, reports: Sequence[Any], judge_key: str | None, experiments_dir: str | None,
+    manager: ExperimentManager, run_or_group_id: str, reports: Sequence[Any], judge_key: str | None, experiments_dir: str | None,
     *, rest: bool = False, timeout: float | None = None,
 ) -> None:
     """``rest``: the judge failed before the last repetition, so the whole group has to go on.
@@ -3077,6 +3077,12 @@ def _print_ask_judge_again(
     """
     if reports and (reports[-1].cost_limit or {}).get("stopped"):
         return  # _print_cost_limit said how to go on
+    from openbench.commands._missing_marks import other_marks_lines
+    from openbench.missing_marks import asking_again_can_help
+
+    if not rest and not asking_again_can_help(manager, run_or_group_id):
+        print("\n".join(other_marks_lines([run_or_group_id], experiments_dir)), file=sys.stderr)
+        return
     command = ["openbench", "runs", "resume", run_or_group_id, *([] if rest else ["--missing-marks"])]
     command += ["--judge-api-key-env", str(judge_key)] if judge_key else []
     command += ["--timeout", f"{timeout:g}"] if timeout is not None else []
@@ -3463,7 +3469,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
         _print_cost_limit([rec], [perf], None)
         if unmarked:
             _print_ask_judge_again(
-                rec.run_id, [perf], args.judge_api_key_env, args.experiments_dir, timeout=args.timeout
+                manager, rec.run_id, [perf], args.judge_api_key_env, args.experiments_dir, timeout=args.timeout
             )
             return 1
         return 0 if rec.status == "completed" else 1
@@ -3792,7 +3798,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     _print_cost_limit(result.records, result.performance_reports, group_id)
     if any(unmarked):
         _print_ask_judge_again(
-            group_id, result.performance_reports, args.judge_api_key_env, args.experiments_dir,
+            manager, group_id, result.performance_reports, args.judge_api_key_env, args.experiments_dir,
             rest=len(result.records) < result.planned_repetitions, timeout=args.timeout,
         )
         return 1

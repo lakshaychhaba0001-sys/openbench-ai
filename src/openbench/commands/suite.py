@@ -156,14 +156,19 @@ def _missing_marks(
     The report counts them, because a run that was finished may have some from before the stop. A
     model that was cut short, or whose judge failed, is left out: ``suite run`` goes on with it itself.
     """
+    from openbench.commands._missing_marks import other_marks_lines
     from openbench.commands.pick import missing_marks_command
-    from openbench.missing_marks import what_to_fill_in
+    from openbench.missing_marks import asking_again_can_help, what_to_fill_in
 
     going_on = {run.identifier for run in result.runs if run.cut_short or run.judge_failed}
     count = 0
     commands = []
+    repeats = False
     for arm_id, missing in ((report.get("missing") or {}).get("by_model") or {}).items():
         if not missing.get("no_mark") or arm_id in going_on:
+            continue
+        if not asking_again_can_help(manager, arm_id):
+            repeats = True
             continue
         command = missing_marks_command(
             manager, arm_id, judge_api_key_env=test.suite.judge.get("api_key_env"), experiments_dir=args.experiments_dir
@@ -171,10 +176,16 @@ def _missing_marks(
         if command is not None:
             count += missing["no_mark"]
             commands.append(command)
+    lines = other_marks_lines(
+        [run.identifier for run in result.runs if run.identifier is not None], args.experiments_dir,
+        another=f"To let another judge mark all answers, name it in {test.suite.path} and run the "
+                "test again. That asks the models again too.",
+    ) if repeats else []
     if not commands:
-        return []
+        return lines
     # The words of `pick`.
     return [
+        *lines,
         f"To ask the judge again, only for the missing mark{'s' if count > 1 else ''} ({count}):",
         *(f"  {line}" for line in (*commands, *what_to_fill_in(commands))),
     ]

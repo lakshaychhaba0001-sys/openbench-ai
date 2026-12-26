@@ -146,7 +146,8 @@ report says how many were used. To have every answer marked again, name an empty
 | 130 | You stopped it with Ctrl+C |
 
 **When the judge couldn't mark some answers,** `suite run` prints the command that asks the judge only for
-these, and still ends with 0. Whether they matter is for [`suite check`](#fail-when-a-model-got-worse) to
+these, and still ends with 0. If the judge replied and would only repeat itself, it names another judge, for
+which you run the test again, or your own marks instead. Whether they matter is for [`suite check`](#fail-when-a-model-got-worse) to
 decide: it gives 2 if they could change the result.
 
 ## Read the report
@@ -189,7 +190,7 @@ counts as ok, because it could be what a model gets wrong. So each of these give
 - answers have no mark, for example because the judge failed, and these marks could change the
   result. The check counts every one of them against the candidate. If all candidates still pass, it
   gives 0, and a note says how many marks are missing. Otherwise it prints the command that asks the
-  judge again, only for the missing marks
+  judge again, only for the missing marks, or says that another judge is needed
 - the last `suite run` stopped before it stored anything. The check never falls back to an older run.
   A run that was refused before it started, for example because a price is missing, doesn't count
 - the baseline solved no task, so that nothing could be worse

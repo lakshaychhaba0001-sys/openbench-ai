@@ -328,6 +328,9 @@ Without a result, the report prints the commands that get them, ready to copy:
   `--max-cost` sets a new one. If the tasks or the judge's instructions have changed since the run,
   nothing is sent.
 
+  If the judge replied, but its quotes aren't in the answers, it would most likely say the same again.
+  Then use another judge or people, as below.
+
   You can stop it with Ctrl+C. It waits for the replies on their way, and stores them and their cost.
   The same command then asks only for the rest. A second Ctrl+C doesn't wait. The replies on their way
   then count toward the cost limit at the most that they can cost.

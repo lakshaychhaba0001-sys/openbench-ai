@@ -194,7 +194,8 @@ openbench verdict --runs run_<a> run_<b> --gap 0.2 --people review/report.json -
 | "model ... not found" | `ollama pull` it, with exactly the name you gave to `--models` |
 | "timed out after 300.0s" | The model or the judge is too slow for your computer. Run the same command with a higher `--timeout`: the answers are kept. Or take a smaller model |
 | "the judge failed on all ... call(s)" without a timeout | The judge doesn't keep to the form of the reply. Take another one |
-| "answered but not scored: the judge gave no clear result", perhaps with "No verdict" and no page | The judge quoted words that aren't in the answer, or left a point out, so these answers have no mark. The command prints lines such as `openbench runs resume run_<a> --missing-marks`. They ask the judge again, only for the missing marks. Then run the `pick` command again to get the page. If marks are still missing, take another judge |
+| "answered but not scored: the judge gave no clear result", perhaps with "No verdict" and no page | The judge quoted words that aren't in the answer, or left a point out, so these answers have no mark. The same judge would most likely say the same again. Use the same command with another `--judge-model` (the models aren't asked again), or mark the answers yourself with the `openbench review create` line that the command prints |
+| The command prints `openbench runs resume run_<a> --missing-marks` | A request to the judge failed, or its reply couldn't be read. This line asks the judge again, only for the missing marks. Then run the `pick` command again to get the page |
 | Empty or cut-off answers | A reply ends after 256 tokens. Raise `--max-tokens`, above all for models that think before they answer |
 
 **Long texts:** on most computers, Ollama gives a model room for 4,096 tokens, roughly 3,000 English words. The task and

@@ -261,7 +261,8 @@ twice in different ways, stays unscored.
 
 A YES counts only when its quote is really in the answer. Letter case, spacing, the style of
 quotation marks, and Markdown marks for bold, italics, code, lists and headings don't matter. A
-long quote may be shortened with `...`. A quote that isn't in the answer leaves the point
+long quote may be shortened with `...`. Where a quote goes over the end of a line, the judge may write ` / ` for
+the line break. Both sides must then be in the answer, one straight after the other. A quote that isn't in the answer leaves the point
 unscored, because the judge may have made it up. A point with `"quote": false` needs no quote.
 
 A quote also needs at least three letters or digits, because one letter is in nearly every answer, and the judge is told
@@ -309,6 +310,10 @@ without marks, so you don't pay for the answers twice.
 
 To ask the judge again for only the missing decisions, use
 `openbench runs resume run_<id> --missing-marks`. A decision that is there is never replaced.
+That helps when requests failed or a reply couldn't be read. A judge that did reply, with a quote
+that isn't in the answer, would most likely say the same again. The commands tell you so, and name the
+two things that do help: another judge for all answers (`--judge-model`), or your own marks
+([`openbench review create`](checking_the_judge.md)).
 
 `checklist` can have a result where `checklist_solved` has none, and the other way round. When
 only a must-pass point with 0 marks is open, the share of marks is known, but whether the task is

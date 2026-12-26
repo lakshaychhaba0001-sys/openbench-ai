@@ -378,7 +378,8 @@ def _summary(
 ) -> list[str]:
     """What is worth knowing beside the verdict itself."""
     from openbench.cache import ResponseCache
-    from openbench.missing_marks import what_to_fill_in
+    from openbench.commands._missing_marks import other_marks_lines
+    from openbench.missing_marks import asking_again_can_help, what_to_fill_in
     from openbench.shell import command_line
 
     lines = list(result.problems)
@@ -431,6 +432,15 @@ def _summary(
             judge_api_key_env=_judge_key_variable(args), experiments_dir=args.experiments_dir,
         )) is not None
     ]
+    repeats = [run for run, _ in lacking if not run.judge_failed and run.answered == run.expected
+               and not asking_again_can_help(manager, str(run.identifier))]
+    if repeats:  # the judge replied, and would only say the same again
+        lacking = [(run, command) for run, command in lacking if run not in repeats]
+        stored = [str(run.identifier) for run in result.runs if run.identifier is not None]
+        kept = not (args.fresh or plan.repetitions > 1 or secret)  # whether the cache has all answers
+        lines += other_marks_lines(stored, args.experiments_dir, another=(
+            "To let another judge mark all answers, use the same command with another --judge-model." if kept else None
+        ))
     if lacking:
         failed = any(run.judge_failed for run, _ in lacking)
         count = sum(run.unmarked for run, _ in lacking)
