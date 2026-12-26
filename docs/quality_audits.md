@@ -36,6 +36,7 @@ Each finding has a stable check ID, a severity (`error`, `warning` or `info`), a
 | DQ012 | error | Malformed structure: invalid JSON, a line that is not an object, a missing ID or category, metadata that is not an object, an invalid `metadata.checklist`, keywords that are not a list of strings, a file that is not UTF-8, or a file that is too large. |
 | DQ013 | warning below 10 records, info below 30 | Too few records for statistical conclusions. |
 | DQ014 | info | The near-duplicate check was skipped: more than 5,000 records, or prompts longer than 20,000 characters. A skip is always reported, never silent. |
+| DQ015 | info | A `metadata.accepted_answers` entry is the same as the reference answer or an earlier entry after the normalisation `exact_match` uses, so it never changes scoring. One finding for each repeated entry. |
 
 **Near-duplicates (DQ003)** are a lexical heuristic:
 

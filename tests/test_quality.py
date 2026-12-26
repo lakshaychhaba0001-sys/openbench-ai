@@ -515,3 +515,19 @@ def test_audit_keeps_unicode_line_separators_in_prompts(tmp_path):
     row = _rec("a", prompt="one\u2028two")
     path.write_text(json.dumps(row, ensure_ascii=False) + "\r\n", encoding="utf-8")
     assert "DQ012" not in _checks(_audit(path))
+
+
+def test_dq015_flags_accepted_answers_repeating_reference_or_earlier_entry(tmp_path):
+    rows = [_rec("gas", prompt="Which gas?", answer="carbon dioxide",
+                 accepted_answers=["Carbon Dioxide", "CO2", "co2"])] + _many(40, start=200)
+    rep = _audit(_write(tmp_path / "d.jsonl", rows))
+    hits = [f for f in rep["findings"] if f["check_id"] == "DQ015"]
+    assert [f["details"]["redundant_answer"] for f in hits] == ["Carbon Dioxide", "co2"]
+    assert all(f["severity"] == "info" and f["record_ids"] == ["gas"] for f in hits)
+
+
+def test_dq015_silent_for_distinct_or_absent_accepted_answers(tmp_path):
+    rows = [_rec("gas", prompt="Which gas?", answer="carbon dioxide",
+                 accepted_answers=["CO2", "carbonic acid gas"])] + _many(40, start=300)
+    rep = _audit(_write(tmp_path / "d.jsonl", rows))
+    assert [f for f in rep["findings"] if f["check_id"] == "DQ015"] == []
