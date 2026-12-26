@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import threading
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,18 @@ from openbench.performance import (
     format_cost_amount,
     format_performance_lines,
 )
+from openbench.points import (
+    NOT_MARKED,
+    evidence,
+    judge_name,
+    marks_by_metric,
+    marks_needed,
+    marks_of_task,
+    open_marks,
+    point_earned,
+    point_state,
+    verdict_of,
+)
 from openbench.reporting_v040 import fmt
 
 RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_-]{1,80}$")
@@ -69,6 +82,64 @@ def _created(record: ExperimentRecord) -> str:
     date = esc(record.created_at.split("T")[0])
     clock = esc(record.created_at[11:19]) if "T" in record.created_at else ""
     return f'<time datetime="{when}" title="{when}">{date}<small>{clock}</small></time>'
+
+
+def _points(v: View, names: list[str], judge: str | None, marks: dict[str, Any]) -> str:
+    """The checklist points of one answer, in the words of ``runs show --item``.
+
+    The texts of points, the quotes and the judge's name come from outside: each is escaped, and kept
+    apart with ``<bdi>`` so that direction marks in it can't turn the words around it.
+    """
+    t = v.tr
+    metrics = esc(", ".join(map(metric_name, names)))
+    source = t("points_of", metrics=metrics)
+    if judge:
+        source = t("points_marked_by", metrics=metrics, judge=f"<bdi>{esc(judge)}</bdi>")
+    kind = verdict_of(marks)
+    if kind == "not_judged":
+        return f'<div class="verdict">{t("points_not_judged")}<small>{source}</small></div>'
+
+    not_marked = open_marks(marks)
+    counts = t(
+        "points_counts_open" if not_marked else "points_counts",
+        earned=esc(marks["marks_earned"]),
+        available=esc(marks["marks_available"]),
+        needed=marks_needed(marks),
+        open=esc(not_marked),
+    )
+    broken = len(marks["must_pass_broken"])
+    verdict = t(
+        "points_one_broken" if kind == "broken" and broken == 1 else f"points_{kind}",
+        counts=counts,
+        broken=broken,
+    )
+    rows = []
+    for point in marks["points"]:
+        state = point_state(point)
+        look = {"kept": "success", "not marked": "muted"}.get(state, "danger")
+        text = f"<bdi>{esc(' '.join(str(point['text']).split()))}</bdi>"
+        if point.get("avoid"):
+            text = t("point_must_not" if point.get("must_pass") else "point_avoid", text=text)
+        elif point.get("must_pass"):
+            text = t("point_must", text=text)
+        note = ""
+        quote = evidence(point)
+        if quote is not None:
+            note = t("point_quote", quote=f"<bdi>{esc(' '.join(quote.split()))}</bdi>")
+        elif point["kept"] is None:
+            reason = str(point.get("reason"))
+            note = t("point_why", reason=t(f"point_{reason if reason in NOT_MARKED else 'no_decision'}"))
+            if reason == "quote_too_short":
+                note += f': "<bdi>{esc(point.get("quote"))}</bdi>"'
+        earned = t("point_marks", earned=esc(point_earned(point)), marks=esc(point["marks"])) if point["marks"] else ""
+        rows.append(
+            f'<li><span class="badge {look}">{t("point_" + state.replace(" ", "_"))}</span>'
+            f"<span>{earned}</span><div>{text}{f'<small>{note}</small>' if note else ''}</div></li>"
+        )
+    return (
+        f'<details class="verdict"><summary>{icon("down")}<span>{verdict}<small>{source}</small></span></summary>'
+        f"<ul>{''.join(rows)}</ul></details>"
+    )
 
 
 def _short(text: Any) -> str:
@@ -535,6 +606,7 @@ class Dashboard:
             filtered.append(item)
         start, pager = v.pagination(path, page, len(filtered), MAX_ITEMS_SHOWN)
         rows = []
+        points = marks_by_metric(ev)
         for item in filtered[start : start + MAX_ITEMS_SHOWN]:
             metrics = "".join(
                 f'<div class="score"><span>{esc(metric_name(key))}</span><b class="{"positive" if m.passed else "negative"}">'
@@ -552,6 +624,13 @@ class Dashboard:
                     cells.append(esc(text) if text else "—")
             cells.append(metrics or "—")
             rows.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
+            shown = []
+            for names, marks in marks_of_task(points, item.id):
+                # Damaged marks must not take the rest of the page away.
+                with suppress(KeyError, TypeError, ValueError, AttributeError):
+                    shown.append(_points(v, names, judge_name(ev, names[0]), marks))
+            if shown:
+                rows.append(f'<tr class="points"><td colspan="{len(cells)}">{"".join(shown)}</td></tr>')
         modes = [
             ("", t("all_samples")),
             ("miss", t("failed_metric")),

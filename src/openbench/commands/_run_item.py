@@ -15,7 +15,12 @@ from openbench.points import (
     judge_name,
     marks_by_metric,
     marks_needed,
+    marks_of_task,
+    open_marks,
+    point_earned,
     point_label,
+    point_state,
+    verdict_of,
 )
 from openbench.terminal import DIRECTION_MARKS
 
@@ -111,34 +116,19 @@ def item_text(run_id: str, result: EvaluationResult, item: ItemEvaluationResult)
     if item.model_response is not None:
         lines += _block("Answer", item.model_response or "(empty)")
 
-    shown_marks: list[tuple[list[str], dict[str, Any]]] = []
-    for name, by_task in marks_by_metric(result).items():
-        marks = by_task.get(item.id)
-        same = next((names for names, known in shown_marks if known == marks), None)
-        if marks is not None and same is not None:
-            same.append(name)  # both checklist metrics read one set of marks
-        elif marks is not None:
-            shown_marks.append(([name], marks))
-    for names, marks in shown_marks:
+    for names, marks in marks_of_task(marks_by_metric(result), item.id):
         lines += ["", *_marks_lines(names, judge_name(result, names[0]), marks)]
     return _printable("\n".join(lines))
 
 
 def _marks_lines(names: list[str], judge: str | None, marks: dict[str, Any]) -> list[str]:
     title = f"Points ({', '.join(names)}" + (f", marked by {judge})" if judge else ")")
-    if marks.get("judged") is False:
+    if verdict_of(marks) == "not_judged":
         return [f"{title}:", "  Not solved: the answer is empty or invalid, so no point was marked."]
     lines = [f"{title}:", f"  {_verdict(marks)}", ""]
     for point in marks["points"]:
-        if point["kept"] is None:
-            state = "not marked"
-        elif point["kept"]:
-            state = "kept"
-        else:
-            state = "broken" if point.get("must_pass") else "missed"
-        earned = {None: "?", True: point["marks"], False: 0}[point["kept"]]
-        marks_text = f"{earned} of {point['marks']}" if point["marks"] else ""
-        lines.append(f"  {state:<10}  {marks_text:<10}  {point_label(point)}")
+        marks_text = f"{point_earned(point)} of {point['marks']}" if point["marks"] else ""
+        lines.append(f"  {point_state(point):<10}  {marks_text:<10}  {point_label(point)}")
         quote = evidence(point)
         if quote is not None:
             lines.append(f"{'':<26}In the answer: \"{' '.join(quote.split())}\"")
@@ -150,14 +140,14 @@ def _marks_lines(names: list[str], judge: str | None, marks: dict[str, Any]) -> 
 
 def _verdict(marks: dict[str, Any]) -> str:
     earned = f"{marks['marks_earned']} of {marks['marks_available']} marks, {marks_needed(marks)} needed"
-    open_marks = sum(point["marks"] for point in marks["points"] if point["kept"] is None)
-    if open_marks:
-        earned += f", {open_marks} not marked"
+    if open_marks(marks):
+        earned += f", {open_marks(marks)} not marked"
     broken = len(marks["must_pass_broken"])
-    if marks["solved"] is None:
+    kind = verdict_of(marks)
+    if kind == "no_result":
         return f"No result: the points that couldn't be marked would decide it ({earned})."
-    if marks["solved"]:
+    if kind == "solved":
         return f"Solved: {earned}."
-    if broken:
+    if kind == "broken":
         return f"Not solved: {broken} must-pass point{'s' if broken > 1 else ''} broken ({earned})."
     return f"Not solved: too few marks ({earned})."

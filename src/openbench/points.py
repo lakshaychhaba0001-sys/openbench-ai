@@ -78,6 +78,51 @@ def evidence(point: dict[str, Any]) -> str | None:
     return None
 
 
+def marks_of_task(
+    by_metric: dict[str, dict[str, dict[str, Any]]], task_id: str
+) -> list[tuple[list[str], dict[str, Any]]]:
+    """The marks of one task from :func:`marks_by_metric`, each with the metrics that read them."""
+    shown: list[tuple[list[str], dict[str, Any]]] = []
+    for name, by_task in by_metric.items():
+        marks = by_task.get(task_id)
+        same = next((names for names, known in shown if known == marks), None)
+        if marks is not None and same is not None:
+            same.append(name)  # both checklist metrics read one set of marks
+        elif marks is not None:
+            shown.append(([name], marks))
+    return shown
+
+
+def verdict_of(marks: dict[str, Any]) -> str:
+    """``not_judged``, ``no_result``, ``solved``, ``broken`` (a must-pass point) or ``too_few`` (marks)."""
+    if marks.get("judged") is False:
+        return "not_judged"
+    if marks["solved"] is None:
+        return "no_result"
+    if marks["solved"]:
+        return "solved"
+    return "broken" if marks["must_pass_broken"] else "too_few"
+
+
+def open_marks(marks: dict[str, Any]) -> int:
+    """The marks of the points that couldn't be marked."""
+    return sum(point["marks"] for point in marks["points"] if point["kept"] is None)
+
+
+def point_state(point: dict[str, Any]) -> str:
+    """``not marked``, ``kept``, ``broken`` (a must-pass point) or ``missed``."""
+    if point["kept"] is None:
+        return "not marked"
+    if point["kept"]:
+        return "kept"
+    return "broken" if point.get("must_pass") else "missed"
+
+
+def point_earned(point: dict[str, Any]) -> str:
+    """The marks a point earned, or ``?`` when it couldn't be marked."""
+    return "?" if point["kept"] is None else str(point["marks"] if point["kept"] else 0)
+
+
 def shorten(text: str, limit: int) -> str:
     """The text on one line, cut to ``limit`` characters."""
     text = " ".join(text.split())

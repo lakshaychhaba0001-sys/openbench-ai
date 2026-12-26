@@ -166,6 +166,11 @@ counts. A dash means usage or cost data is unavailable, for example when pricing
 A run's page also shows the median and 95th-percentile request latency in ms next to the
 estimated cost, or `unavailable` when the run has no usable latency data.
 
+If a run was marked with a [checklist](checklists.md), a line under each answer says whether it is
+solved and why. Open it to see every point: kept, missed, broken (a must-pass point) or not marked,
+with its marks and the words in the answer that the judge quoted. A point that isn't marked says why.
+`openbench runs show RUN_ID --item TASK_ID` prints the same in the terminal.
+
 ### See how a score moved
 
 Open **Filters** and choose one model and one dataset. When at least two completed runs match, a

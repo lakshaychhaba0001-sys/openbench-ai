@@ -254,6 +254,15 @@ td a:hover b, td a:hover small { color: var(--accent); }
 .items td:nth-child(3) { width: 26%; min-width: 214px; color: var(--ink); }
 .items td:nth-child(4), .items td:nth-child(5) { width: 19%; min-width: 160px; }
 .items summary { color: var(--accent); }
+.items tr.points td { width: auto; min-width: 0; padding: 0 22px 14px; border: 0; color: var(--text); font: inherit; white-space: normal; }
+.verdict { padding: 9px 13px; border-radius: 9px; background: var(--quiet); }
+.verdict + .verdict { margin-top: 8px; }
+.verdict summary { display: flex; gap: 8px; align-items: flex-start; }
+.verdict[open] summary .icon { transform: rotate(180deg); }
+.verdict ul { list-style: none; margin: 10px 0 2px; padding: 0; }
+.verdict li { display: grid; grid-template-columns: 96px 64px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 0; border-top: 1px solid var(--thin); overflow-wrap: anywhere; }
+.verdict .badge { justify-self: start; }
+.verdict .badge.muted { background: var(--surface); }
 .pager { justify-content: center; gap: 22px; padding: 18px 0; }
 .pager span { color: var(--subtle); }
 
@@ -432,6 +441,8 @@ td a:hover b, td a:hover small { color: var(--accent); }
   .items td:nth-child(4)::before, .items td:nth-child(5)::before { font-size: 12px; font-weight: 550; display: block; color: var(--subtle); }
   .items td:nth-child(4)::before { content: var(--label-response); }
   .items td:nth-child(5)::before { content: var(--label-reference); }
+  .items tr.points { padding-top: 0; border-top: 0; }
+  .items tr.points td { grid-column: 1 / -1; }
 }
 @media (max-width: 720px) {
   .run-table tr td:first-child:has(input) { padding-left: 23px; }
@@ -440,6 +451,8 @@ td a:hover b, td a:hover small { color: var(--accent); }
   .paired-info { padding: 12px; gap: 6px 10px; }
   .paired-info span:first-child { width: 100%; }
   .plot text { font-size: 10px; }
+  .verdict li { grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; }
+  .verdict li div { grid-column: 1 / -1; }
   .selection { padding: 7px 10px; gap: 8px; font-size: 12px; }
 }
 @media (max-width: 370px) {
