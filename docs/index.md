@@ -36,6 +36,7 @@ These four are new in v0.6.0. `openbench --help` lists every command, in groups.
 | Install it and run a first comparison | [Installation](installation.md), [Usage](usage.md) |
 | Know whether model B really beats model A | [Model comparison](model_comparison.md), [Reading a comparison report](reading_a_report.md) |
 | Rank several models, or plan how many questions you need | [Ranking and planning](ranking_and_planning.md) |
+| Compare two models on your own computer, with a local judge and no key | [Two local models](cookbook_local_pick.md) |
 | Run any model: Ollama, vLLM, LM Studio, llama.cpp or a hosted API | [Providers](providers.md), [Ollama](ollama.md) |
 | Measure run-to-run variability | [Repeated runs](repeated_runs.md) |
 | Compare with people, or use an LLM judge you can measure | [Human preferences](human_preferences.md), [LLM judge](llm_judge.md) |
