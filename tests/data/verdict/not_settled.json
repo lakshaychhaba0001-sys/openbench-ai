@@ -72,6 +72,7 @@
       "message": "Only 20 tasks were compared, so only a large gap can show."
     }
   ],
+  "review_command": "openbench review create --runs run_b1 run_a1 --output review",
   "runs": [
     {
       "arm_id": "run_b1",
@@ -368,6 +369,18 @@
     ]
   },
   "task_by_task": [],
+  "failed_only_by_must_not": [
+    {
+      "task_id": "support_014",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    }
+  ],
   "judges": [
     "example/judge-1"
   ],

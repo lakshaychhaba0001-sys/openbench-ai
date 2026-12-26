@@ -57,12 +57,17 @@ class SolvedStandIn(BaseMetric):
     needs_reference = False
     needs_checklist = True
     allows_missing_item_result = True
+    #: What the judge copies from an answer with the "must not" point.
+    promise = "you will have it back tomorrow"
 
     def compute_item(self, record, response_text):
         if response_text == UNMARKABLE:
             return None
         failed = [] if response_text == SOLVED else response_text.split(", ")
         details = score_checklist(record.checklist, {p.id: (p.id in failed) == p.avoid for p in record.checklist})
+        for point in details["points"]:
+            if point["avoid"] and point["found"]:
+                point["quote"] = self.promise
         score = float(details["solved"]) if self.score_kind == "binary" else details["marks_share"]
         return MetricResult(self.name, score, details["solved"], details)
 
@@ -227,6 +232,8 @@ def freeze(report: dict[str, Any]) -> dict[str, Any]:
         arm["files"] = [{**file, "sha256": "0" * 64} for file in arm["files"]]
         for lineage in arm["run_lineage"]:
             lineage.update(started_at=None, completed_at=None)
+    if report.get("review_command"):  # as it is for someone in the folder of these runs
+        report["review_command"] = report["review_command"].removesuffix(" --experiments-dir FOLDER")
     if report["review"]:
         report["review"].update(sha256="0" * 64)
         report["provenance"]["parameters_sha256"] = "0" * 64  # holds the review's checksum

@@ -780,6 +780,53 @@ def test_pick_names_another_command_when_the_answers_arent_in_the_cache(fakes, c
     assert len(fakes.asked) == asked
 
 
+@pytest.mark.parametrize("folder", ["experiments", "my runs"])
+def test_the_page_names_another_judge_and_people_when_the_same_one_would_repeat_itself(fakes, capsys, folder) -> None:
+    _tasks(60)
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(20)), NOWHERE)
+    fakes.vary = True
+    strong = _run("strong", root=folder)
+    fakes.trouble = {}
+    fakes.wrong = {f"t{i:02}" for i in range(20)}
+    weak = _run("weak", root=folder)
+    verdict = ["verdict", "--gap", "0.1", "--experiments-dir", folder, "--runs"]
+    capsys.readouterr()
+    assert main([*verdict, strong, weak]) == 0
+    page = capsys.readouterr().out
+    assert "**Not settled yet.**" in page and "--missing-marks" not in page
+    assert "What helps: get the missing marks from another judge or from people. The same judge would most likely say" in page
+    assert SAME_AGAIN in page
+    commands = [line for line in page.splitlines() if line.startswith("openbench runs resume")]
+    option = [] if folder == "experiments" else ["--experiments-dir", folder]
+    assert sorted(commands) == sorted(
+        command_line(["openbench", "runs", "resume", run, "--judge-model", "PROVIDER=NAME", *option]) for run in (strong, weak)
+    )
+    new = []
+    for command in commands:
+        assert main(shlex.split(command.replace("PROVIDER=NAME", "fake_judge=judge-y"))[1:]) == 0
+        new.append(capsys.readouterr().out.split("stored as ")[1].split(".")[0])
+    assert main([*verdict, *new]) == 0
+    assert "have no mark" not in capsys.readouterr().out
+    people = next(line for line in page.splitlines() if line.startswith("openbench review create"))
+    assert main(shlex.split(people)[1:]) == 0
+
+
+def test_failed_requests_and_useless_quotes_get_their_own_advice(fakes, capsys) -> None:
+    _tasks(60)
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(20)), RuntimeError("down"))
+    weak = _run("weak")
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(20)), NOWHERE)
+    fakes.vary = True
+    group = _run("strong", "--repetitions", "2", "--no-cache", judge={"cache_dir": "another"})
+    capsys.readouterr()
+    main(["verdict", "--runs", weak, group, "--gap", "0.1"])
+    page = capsys.readouterr().out
+    commands = [line for line in page.splitlines() if line.startswith("openbench runs resume")]
+    assert f"openbench runs resume {weak} --missing-marks" in commands
+    assert f"openbench runs resume {group} --missing-marks" not in commands and SAME_AGAIN in page
+    assert "What helps: ask the judge for the missing marks again" in page
+
+
 def test_a_suite_names_another_judge_when_the_same_one_would_repeat_itself(fakes, capsys) -> None:
     _tasks(30)
     fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(15)), NOWHERE)

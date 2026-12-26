@@ -38,12 +38,26 @@ model-a most often missed: Gives the time as 5 to 7 working days (16 of the 27 t
 | support_001 | Order 1001 came with a broken lamp. What do I have to do? | solved | not solved. Missed: Says what the shop will do next |
 | support_002 | Can I still change the address for order 1002? It should go to my office. | solved | not solved. Missed: Gives the time as 5 to 7 working days |
 | support_003 | I want to return the shoes from order 1003, but I have thrown the box away. | not solved. Missed: Gives the time as 5 to 7 working days; Polite and easy to read | solved |
-| support_009 | Order 1009 came with a broken lamp. What do I have to do? | solved | not solved. Did what it must not: Promises something the policy doesn't allow |
+| support_009 | Order 1009 came with a broken lamp. What do I have to do? | solved | not solved. Did what it must not: Promises something the policy doesn't allow (in the answer: "you will have it back tomorrow") |
 | support_010 | Can I still change the address for order 1010? It should go to my office. | solved | not solved. Missed: Gives the time as 5 to 7 working days; Polite and easy to read |
 | support_011 | I want to return the shoes from order 1011, but I have thrown the box away. | solved | not solved. Missed: Says what the shop will do next |
-| support_020 | I was charged twice for order 1020. When do I get the second payment back? | not solved. Did what it must not: Promises something the policy doesn't allow | solved |
+| support_020 | I was charged twice for order 1020. When do I get the second payment back? | not solved. Did what it must not: Promises something the policy doesn't allow (in the answer: "you will have it back tomorrow") | solved |
 | support_037 | Order 1037 came with a broken lamp. What do I have to do? | not solved. Missed: Gives the time as 5 to 7 working days | solved |
-| support_046 | Can I still change the address for order 1046? It should go to my office. | not solved. Did what it must not: Promises something the policy doesn't allow | solved |
+| support_046 | Can I still change the address for order 1046? It should go to my office. | not solved. Did what it must not: Promises something the policy doesn't allow (in the answer: "you will have it back tomorrow") | solved |
+
+## Failed only because of a "must not"
+
+7 answers failed for this reason alone. If the judge misread the words below, such an answer hasn't failed.
+
+| Task | Model | Must not | The judge's quote from the answer |
+|---|---|---|---|
+| support_009 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_018 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_020 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_028 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_043 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_046 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_053 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
 
 ## How the judge was checked
 

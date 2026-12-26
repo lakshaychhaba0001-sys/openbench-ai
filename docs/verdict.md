@@ -46,10 +46,13 @@ formats hold the same content, from top to bottom:
 3. **What more tasks would settle**, if the result is open and people's marks don't put it in doubt.
 4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed. If one
    point is behind most of the tasks that a model didn't solve, it is named above the table.
-5. **How the judge was checked**, or "This judge hasn't been checked against people", with the
+5. **Failed only because of a "must not":** the answers that failed for that alone, also where no
+   model solved the task, with the words in which the judge saw it. One sentence that the judge misread is enough to fail
+   such an answer, so read them.
+6. **How the judge was checked**, or "This judge hasn't been checked against people", with the
    command that does it.
-6. **Warnings.**
-7. **Details for checking:** the tests, everything the judge check says, and which files the numbers
+7. **Warnings.**
+8. **Details for checking:** the tests, everything the judge check says, and which files the numbers
    came from. On the web page this part is closed until you click it.
 
 The metric is `checklist_solved` unless you choose another one with `--metric`. It must say solved
@@ -321,7 +324,8 @@ if they hold however the missing results would have come out.
 - **They can't change it:** the result stands, with a note such as "3 of model-b's 60 answers have no
   mark. That can't change the result." The solved rates still cover the other tasks only.
 
-Without a result, the report prints the commands that get them, ready to copy:
+Without a result, the report prints the commands that get them, ready to copy. If the runs are in a folder of their own,
+`--experiments-dir` is in each of them.
 
 - **Answers without a mark:** this asks the judge again, and only about these answers.
 
@@ -335,7 +339,7 @@ Without a result, the report prints the commands that get them, ready to copy:
   nothing is sent.
 
   If the judge replied, but its quotes aren't in the answers, it would most likely say the same again.
-  Then use another judge or people, as below.
+  The report then prints the commands for another judge and for people instead, as below.
 
   You can stop it with Ctrl+C. It waits for the replies on their way, and stores them and their cost.
   The same command then asks only for the rest. A second Ctrl+C doesn't wait. The replies on their way
@@ -426,7 +430,9 @@ fields:
 | `pairs[].p_difference_worst` | `p_difference` with every missing result counted against the model that is ahead |
 | `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
 | `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. With `--people` it also has `left_open`, the tasks for which people left the model's answer open, `split`, those on which they were split evenly if that counts as open, and `not_marked`, those for which the model had no answer when the review was made. There, `request_failed` counts tasks too. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
-| `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
+| `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `other_marks` is the command for another judge, for every model, if the same judge would only repeat itself (`missing.judge_would_repeat` is then `true`, if that is so for every missing mark). `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
+| `failed_only_by_must_not` | Only if there are any, and never with `--people`: for each answer that failed only because of "must not" points, the task, the model, and each `text` with the judge's `quote` (cut to 160 characters, or `null`) |
+| `review_command` | How to let people mark the answers of these runs, if a judge marked them |
 | `recommended`, `recommended_because` | The better model (`solved_more`), or of tied models the one that is surely cheaper (`costs_less`), or `null`. Always `null` while people's marks put the result in doubt |
 | `notices` | What the report says about how far to trust the result, before anything else: that people's marks put it in doubt or can't confirm it yet, that marking isn't finished, or that it rests on leaving out split tasks. Empty if there is nothing of that kind |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes. `null` if the result isn't open, and while people's marks put it in doubt |

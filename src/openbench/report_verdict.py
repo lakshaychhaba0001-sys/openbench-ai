@@ -35,7 +35,12 @@ from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_i
 from openbench.jsonread import read_json
 from openbench.judge_check import FEW_TASKS
 from openbench.looks import cut_to_look, decide_looks, look_lines, look_of, stored_test
-from openbench.missing_marks import what_to_fill_in
+from openbench.missing_marks import (
+    NO_USE_ASKING_AGAIN,
+    folder_option,
+    judge_may_say_more,
+    what_to_fill_in,
+)
 from openbench.people_verdict import METRIC as PEOPLE
 from openbench.people_verdict import (
     lean_sentence,
@@ -50,10 +55,13 @@ from openbench.people_verdict import (
     unfinished_sentence,
     why_missing,
 )
+from openbench.points import evidence, shorten
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reuse import AnswerDays, answer_days
+from openbench.shell import command_line
 from openbench.spend import NOT_MEASURED, arm_spend, stored_rates
 from openbench.stats import BINARY_EXACT_MAX_N
+from openbench.terminal import without_controls
 from openbench.verdict import (
     BETTER,
     TIED,
@@ -81,6 +89,10 @@ if TYPE_CHECKING:
 FORMATS = ("markdown", "json", "html")
 #: How many tasks "Where the models differed" shows.
 SHOWN_TASKS = 10
+#: How many answers that failed only for a "must not" point are on the page. The JSON report has all.
+SHOWN_ANSWERS = 30
+#: A quote of the judge is cut to this many characters.
+_QUOTE_LENGTH = 160
 #: With more models than this, the many pairs of costs stand in the details.
 _COSTS_ON_PAGE = 3
 JUDGE_NOT_CHECKED = "This judge hasn't been checked against people."
@@ -202,6 +214,11 @@ def verdict_report(
         payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(
             by_hand, tied=payload["outcome"] == "tied"
         )
+    if payload["missing"] and not by_hand:
+        # Marks that are missing although the judge did reply. It would say the same again.
+        open_marks = [by_id[a] for a, count in payload["missing"]["by_model"].items() if count.get("no_mark")]
+        if open_marks and not any(judge_may_say_more(arm.evaluations) for arm in open_marks):
+            payload["missing"]["judge_would_repeat"] = True
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload, outcomes)
     # Also writes the sentences: a warning can say why no cost decides a tie.
     use_costs(payload, cost_differences(
@@ -230,6 +247,7 @@ def verdict_report(
         **payload,
         **({"user_notes": notes} if notes else {}),
         **({"commands_for_gaps": commands} if commands else {}),
+        **({"review_command": _review_command(order, manager)} if judges and manager is not None and not by_hand else {}),
         **({"people": by_hand} if by_hand else {}),
         **added,
         "runs": [
@@ -246,11 +264,19 @@ def verdict_report(
             _task_by_task([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None)
             if len(tasks) < fewest_tasks(len(arms), payload["alpha"]) else []
         ),
+        **({"failed_only_by_must_not": only} if (
+            only := [] if by_hand else _only_by_must_not([by_id[a] for a in order], outcomes, tasks, metric)
+        ) else {}),
         "judges": judges,
         "review": checked,
         "provenance": provenance_block(parameters=parameters, inputs=_inputs(arms), analysis_seed=analysis_seed),
     }
     return {**report, "notices": [text for _, text in _notices(report)]}
+
+
+def _review_command(arm_ids: Sequence[str], manager: ExperimentManager) -> str:
+    """How to let people mark some of the answers."""
+    return command_line(["openbench", "review", "create", "--runs", *arm_ids, "--output", "review", *folder_option(manager)])
 
 
 def _splits_lean_to(
@@ -312,9 +338,18 @@ def _commands_for_gaps(
     for gets, count in (("answers", "request_failed"), ("marks", "no_mark")):
         for arm in arms:
             if missing["by_model"].get(arm.arm_id, {}).get(count):
+                if gets == "marks" and not judge_may_say_more(arm.evaluations):
+                    continue
                 command = resume_command(manager, arm.arm_id, marks=gets == "marks")
                 if command:
                     found.append({"arm_id": arm.arm_id, "gets": gets, "command": command})
+    if any(missing["by_model"].get(a.arm_id, {}).get("no_mark") and not judge_may_say_more(a.evaluations) for a in arms):
+        # Two judges can be strict in different ways, so the other one marks every run of the report.
+        found += [
+            {"arm_id": arm.arm_id, "gets": "other_marks", "command": command_line([
+                "openbench", "runs", "resume", arm.arm_id, "--judge-model", "PROVIDER=NAME", *folder_option(manager),
+            ])} for arm in arms
+        ]
     return found
 
 
@@ -410,9 +445,10 @@ def _differences(
     for task in shown:
         for arm in arms:
             solved = results[task][arm.arm_id]["solved"]
-            results[task][arm.arm_id].update(
-                _failed_points(arm, task, metric) if not solved else {"missed": [], "did_but_must_not": []}
-            )
+            points = _failed_points(arm, task, metric) if not solved else {"missed": [], "did_but_must_not": [], "quotes": []}
+            quotes = points.pop("quotes")
+            # In the order of "did_but_must_not", with null where the judge gave none.
+            results[task][arm.arm_id].update({**points, **({"quotes": quotes} if any(quotes) else {})})
         rows.append({
             "task_id": task, "category": categories.get(task, ""),
             "prompt": _excerpt(prompts.get(task, ""), shared), "results": results[task],
@@ -466,6 +502,8 @@ def _task_by_task(
                             })
                             row["models"][arm.arm_id]["kept"] += point.get("kept") is True
                             row["models"][arm.arm_id]["decided"] += point.get("kept") is not None
+                            if point.get("avoid") and point.get("kept") is False and (quote := _quote(point)):
+                                row["models"][arm.arm_id].setdefault("quote", quote)  # of the first such answer
             # With repetitions, the marks can differ from one answer to the next.
             earned, available = next(iter(marks)) if len(marks) == 1 else (None, None)
             results[task][arm.arm_id].update(marks_earned=earned, marks_available=available)
@@ -534,7 +572,54 @@ def _excerpt(prompt: str, shared: str) -> str:
     return f"{before}{start} ... {end}"
 
 
-def _failed_points(arm: ComparisonArm, task: str, metric: str) -> dict[str, list[str]]:
+def _quote(point: Mapping[str, Any]) -> str | None:
+    """What the judge copied from the answer, on one line and fit for a page or a terminal."""
+    found = evidence(dict(point))
+    return shorten(without_controls(" ".join(found.split())), _QUOTE_LENGTH) if found else None
+
+
+def _only_by_must_not(
+    arms: Sequence[ComparisonArm], outcomes: Mapping[str, Mapping[str, float | None]], tasks: Sequence[str], metric: str
+) -> list[dict[str, Any]]:
+    """Tasks that a model failed only for the "must not" points that the judge found in its answer.
+
+    One misread sentence is enough to fail such an answer, also when no other model solved the task. With
+    repetitions, it is the first of the answers like that.
+    """
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for arm in arms:
+        for evaluation in arm.evaluations:
+            for item in evaluation.individual_results:
+                result = item.metrics.get(metric)
+                if (item.id, arm.arm_id) in found or result is None or result.score != 0.0:
+                    continue
+                if outcomes[arm.arm_id].get(item.id) != 0.0:
+                    continue
+                points = _broken_must_nots(result.details)
+                if points:
+                    found[item.id, arm.arm_id] = {
+                        "task_id": item.id, "arm_id": arm.arm_id,
+                        "points": [{"text": str(p.get("text")), "quote": _quote(p)} for p in points],
+                    }
+    return [found[task, arm.arm_id] for task in tasks for arm in arms if (task, arm.arm_id) in found]
+
+
+def _broken_must_nots(marks: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The broken "must not" points of an answer that has failed for nothing else, if it is one.
+
+    A point without a mark isn't a reason: without the "must not", such an answer has no result yet.
+    """
+    points = marks.get("points")
+    if not isinstance(points, list) or not isinstance(marks.get("pass_mark"), (int, float)):
+        return []
+    broken = [p for p in points if p.get("must_pass") and p.get("kept") is False]
+    if not all(p.get("avoid") for p in broken):
+        return []
+    at_best = marks["marks_earned"] + sum(p["marks"] for p in points if p in broken or p.get("kept") is None)
+    return broken if at_best >= marks["pass_mark"] * marks["marks_available"] - 1e-9 else []
+
+
+def _failed_points(arm: ComparisonArm, task: str, metric: str) -> dict[str, list[Any]]:
     """The checklist points behind the first answer that wasn't solved."""
     for evaluation in arm.evaluations:
         for item in evaluation.individual_results:
@@ -545,8 +630,9 @@ def _failed_points(arm: ComparisonArm, task: str, metric: str) -> dict[str, list
                 return {
                     "missed": [str(p.get("text")) for p in failed if not p.get("avoid")],
                     "did_but_must_not": [str(p.get("text")) for p in failed if p.get("avoid")],
+                    "quotes": [_quote(p) for p in failed if p.get("avoid")],
                 }
-    return {"missed": [], "did_but_must_not": []}
+    return {"missed": [], "did_but_must_not": [], "quotes": []}
 
 
 def _load_review(
@@ -788,7 +874,7 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
         # With so few tasks, what happened on each of them says more than any count.
         out += _task_blocks(p, names) + _model_blocks(p, names) + _more_blocks(p)
     else:
-        out += _model_blocks(p, names) + _more_blocks(p) + _difference_blocks(p, names)
+        out += _model_blocks(p, names) + _more_blocks(p) + _difference_blocks(p, names) + _must_not_blocks(p, names)
     out += _judge_blocks(p, names)
     warnings = _warning_lines(p["warnings"], names)
     if warnings:
@@ -835,8 +921,16 @@ def _gap_blocks(p: Mapping[str, Any]) -> list[Block]:
         chosen = [c["command"] for c in commands if c["gets"] == gets]
         if chosen:
             out += [("text", what), *(("command", command) for command in chosen)]
+    others = [c["command"] for c in commands if c["gets"] == "other_marks"]
+    if others:
+        out += [
+            ("text", f"{NO_USE_ASKING_AGAIN} Another judge can mark all answers, for every run in this report:"),
+            *(("command", command) for command in others),
+        ]
+        if p.get("review_command"):
+            out += [("text", "Or let people mark them:"), ("command", p["review_command"])]
     fill_in = what_to_fill_in([c["command"] for c in commands])
-    after = ["Then make this report again."]
+    after = ["Then make this report again" + (", with the runs that the other judge's marks are stored in." if others else ".")]
     if p.get("people"):
         after = [
             "Then make a new review with 'openbench review create', because people haven't seen those answers. Its "
@@ -1008,6 +1102,22 @@ def _difference_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[B
     return out
 
 
+def _must_not_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
+    """The answers that one "must not" point failed, with the words that the judge saw it in."""
+    rows = p.get("failed_only_by_must_not", [])
+    if not rows:
+        return []
+    more = f" The first {SHOWN_ANSWERS} are shown, and the JSON report has all." if len(rows) > SHOWN_ANSWERS else ""
+    return [
+        ("heading", "Failed only because of a \"must not\""),
+        ("text", f"{_count(len(rows), 'answer')} failed for this reason alone. If the judge misread the words below, such an "
+                 f"answer hasn't failed.{more}"),
+        ("table", ["Task", "Model", "Must not", "The judge's quote from the answer"],
+         [[row["task_id"], names[row["arm_id"]], point["text"], point["quote"] or "no quote"]
+          for row in rows[:SHOWN_ANSWERS] for point in row["points"]], set()),
+    ]
+
+
 def _task_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     """Every compared task, point by point. Only for a few tasks, where nobody can be found better."""
     ids = [m["arm_id"] for m in p["models"]]
@@ -1032,9 +1142,11 @@ def _point_result(point: Mapping[str, Any], arm_id: str, result: Mapping[str, An
     kept, decided = point["models"][arm_id]["kept"], point["models"][arm_id]["decided"]
     if not decided:
         return "no usable reply" if result["unusable_reply"] else "not marked"
+    quote = point["models"][arm_id].get("quote")
+    says = f': "{quote}"' if quote else ""
     if 0 < kept < decided:
-        return f"kept {kept} of {decided} times"
-    return "kept" if kept else "did it" if point["avoid"] else "missed"
+        return f"kept {kept} of {decided} times" + (f", and once{says}" if says else "")
+    return "kept" if kept else f"did it{says}" if point["avoid"] else "missed"
 
 
 def _task_result(task: Mapping[str, Any], arm_id: str) -> str:
@@ -1067,7 +1179,11 @@ def _answer(result: Mapping[str, Any]) -> str:
     if result["missed"]:
         text += f". Missed: {'; '.join(result['missed'])}"
     if result["did_but_must_not"]:
-        text += f". Did what it must not: {'; '.join(result['did_but_must_not'])}"
+        quotes = result.get("quotes") or [None] * len(result["did_but_must_not"])
+        text += ". Did what it must not: " + "; ".join(
+            point + (f' (in the answer: "{quote}")' if quote else "")
+            for point, quote in zip(result["did_but_must_not"], quotes, strict=True)
+        )
     if result["unusable_reply"] and not result["missed"] and not result["did_but_must_not"]:
         text += ". The reply was empty or unusable"
     return text
@@ -1087,9 +1203,12 @@ def _judge_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
     if p["review"] is None:
         if not all(run["run_ids"] for run in p["runs"]):
             return [*out, ("text", f"{judge} {JUDGE_NOT_CHECKED}")]
+        command = p.get("review_command") or command_line(
+            ["openbench", "review", "create", "--runs", *names, "--output", "review"]
+        )
         return [
             *out, ("text", f"{judge} {JUDGE_NOT_CHECKED} To check it, mark some of the answers yourself:"),
-            ("command", f"openbench review create --runs {' '.join(names)} --output review"),
+            ("command", command), *(("text", hint) for hint in what_to_fill_in([command])),
         ]
     check, corrected = p["review"]["judge_check"], p["review"]["corrected_rates"]
     # How often the judge agreed with a person, then how often two people agreed, if two marked.

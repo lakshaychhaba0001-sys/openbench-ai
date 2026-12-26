@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import signal
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -110,8 +110,12 @@ def asking_again_can_help(manager: ExperimentManager, run_or_group_id: str) -> b
     likely says the same again: a quote that isn't in the answer, or no line for a point. ``True`` if
     a run doesn't say why a mark is missing.
     """
-    for record in _members(manager, run_or_group_id):
-        evaluation = manager.load_evaluation(record.run_id)
+    return judge_may_say_more(manager.load_evaluation(r.run_id) for r in _members(manager, run_or_group_id))
+
+
+def judge_may_say_more(evaluations: Iterable[EvaluationResult]) -> bool:
+    """:func:`asking_again_can_help` for runs that are already loaded."""
+    for evaluation in evaluations:
         for name, ids in answers_without_mark(evaluation).items():
             unscored = evaluation.aggregate_results[name].details.get("unscored_results") or {}
             for item_id in ids:
@@ -158,9 +162,14 @@ def resume_command(manager: ExperimentManager, run_or_group_id: str, *, marks: b
         command += ["--judge-api-key-env", "NAME"]
     except ConfigurationError:
         pass  # the command itself says what is wrong
-    if manager.root.absolute() != Path.cwd() / "experiments":
-        command += ["--experiments-dir", "FOLDER" if manager.root.is_absolute() else str(manager.root)]
-    return command_line(command)
+    return command_line([*command, *folder_option(manager)])
+
+
+def folder_option(manager: ExperimentManager) -> list[str]:
+    """``--experiments-dir`` for a command on a page, if it is needed. A page shows no full path."""
+    if manager.root.absolute() == Path.cwd() / "experiments":
+        return []
+    return ["--experiments-dir", "FOLDER" if manager.root.is_absolute() else str(manager.root)]
 
 
 def what_to_fill_in(commands: Sequence[str]) -> list[str]:

@@ -37,11 +37,39 @@ model-a most often missed: Gives the time as 5 to 7 working days (34 of the 56 t
 | support_002 | Can I still change the address for order 1002? It should go to my office. | solved | not solved. Missed: Gives the time as 5 to 7 working days |
 | support_003 | I want to return the shoes from order 1003, but I have thrown the box away. | not solved. Missed: Gives the time as 5 to 7 working days; Polite and easy to read | solved |
 | support_004 | I was charged twice for order 1004. When do I get the second payment back? | not solved. Missed: Says what the shop will do next | solved |
-| support_029 | Order 1029 came with a broken lamp. What do I have to do? | solved | not solved. Did what it must not: Promises something the policy doesn't allow |
+| support_029 | Order 1029 came with a broken lamp. What do I have to do? | solved | not solved. Did what it must not: Promises something the policy doesn't allow (in the answer: "you will have it back tomorrow") |
 | support_030 | Can I still change the address for order 1030? It should go to my office. | solved | not solved. Missed: Gives the time as 5 to 7 working days; Polite and easy to read |
 | support_031 | I want to return the shoes from order 1031, but I have thrown the box away. | not solved. Missed: Gives the time as 5 to 7 working days | solved |
-| support_032 | I was charged twice for order 1032. When do I get the second payment back? | not solved. Did what it must not: Promises something the policy doesn't allow | solved |
+| support_032 | I was charged twice for order 1032. When do I get the second payment back? | not solved. Did what it must not: Promises something the policy doesn't allow (in the answer: "you will have it back tomorrow") | solved |
 | support_060 | I was charged twice for order 1060. When do I get the second payment back? | not solved. Missed: Says what the shop will do next | solved |
+
+## Failed only because of a "must not"
+
+21 answers failed for this reason alone. If the judge misread the words below, such an answer hasn't failed.
+
+| Task | Model | Must not | The judge's quote from the answer |
+|---|---|---|---|
+| support_024 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_025 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_029 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_032 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_055 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_056 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_081 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_082 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_086 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_090 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_111 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_113 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_116 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_139 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_142 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_147 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_167 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_170 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_172 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_196 | model-b | Promises something the policy doesn't allow | you will have it back tomorrow |
+| support_198 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
 
 ## How the judge was checked
 

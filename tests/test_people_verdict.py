@@ -118,6 +118,9 @@ def test_the_rules_are_those_of_every_other_verdict(tmp_path):
     judged = verdict_report(ex.load(manager, RUNS), manager, **FAST)
     payload = by_people(manager, report)
     same = ("outcome", "sentences", "tasks_compared", "pairs", "more_tasks", "recommended", "left_out", "differences")
+    for row in judged["differences"]["shown"]:
+        for result in row["results"].values():
+            result.pop("quotes", None)  # only a judge says where it saw something
     assert {name: payload[name] for name in same} == {name: judged[name] for name in same}
     for mine, theirs in zip(payload["spend"], judged["spend"], strict=True):
         assert (mine["cost_per_task"], mine["cost_per_solved"]) == (theirs["cost_per_task"], theirs["cost_per_solved"])
