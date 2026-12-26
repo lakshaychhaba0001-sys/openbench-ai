@@ -138,10 +138,11 @@ A judge model scores each response against a rubric; the score is normalised to 
 | `answer_marker` | The number that the last "answer is" or "answer:" gives directly, as in "The answer is 19" or "Answer: x = 19". If a calculation or an explanation follows the phrase instead: the first number after the last "answer is", "answer:" or `=`, whichever comes last in the reply. |
 | `last_number` | The last number in the reply. |
 
-- **Read as numbers:** `8.75`, `.5`, `-4` (also with a typographic minus), `1,250`, `35/4`, `\frac{35}{4}` and `1.5e3`. They are compared as exact fractions. `metric_options: {number_match: {tolerance: 0.01}}` allows a difference of up to 0.01; the default is 0.
+- **Read as numbers:** `8.75`, `.5`, `-4` (also with a typographic minus), `1,250`, `1,00,000` (grouped the Indian way), `35/4`, `\frac{35}{4}` and `1.5e3`. They are compared as exact fractions. `metric_options: {number_match: {tolerance: 0.01}}` allows a difference of up to 0.01; the default is 0.
 - **Left out, not scored 0:** an item whose `expected_answer` is not one number, such as `6x+4` or `50%`. Entries of `metadata.accepted_answers` that are numbers also pass.
-- **Not understood:** algebra (`2^10` is not worked out), numbers in words, powers written as `1.5 × 10^3`, decimal commas (`8,75`), and thousands split by spaces or in groups other than three (`1,00,000`). Units and percent signs are ignored, so `50%` counts as 50. A mixed number (`3 1/2`), a division by zero, or a number of more than 1,000 characters is always wrong.
+- **Not understood:** algebra (`2^10` is not worked out), numbers in words, powers written as `1.5 × 10^3`, decimal commas (`8,75`), and thousands split by spaces or in other groups (`1,00,00`). Units and percent signs are ignored, so `50%` counts as 50. A mixed number (`3 1/2`), a division by zero, or a number of more than 1,000 characters is always wrong.
 - A check after a plain answer doesn't replace it: "The answer is 19. Check: 6 × 19 - 12 = 102." reads 19. Without such a phrase the last `=` decides, so "x = 19. Check: 6 × 19 - 12 = 102." reads 102. **Known loss:** a correction that doesn't say "the answer is" again is missed, so "The answer is 12. Wait, that is wrong: 3 × 5 = 15." reads 12. Ask for the answer at the end or in `\boxed{}`.
+- **Version 0.2.0** reads `1,00,000` as one number. Results of version 0.1.0 aren't compared with it as if nothing had changed. The same goes for `field_match`.
 
 ## `field_match`
 
@@ -163,7 +164,7 @@ How a field is compared depends on the expected value:
 
 | Expected value | Right when |
 | --- | --- |
-| A number, such as `8.75` or `"1,250"` | The reply's value is one number of the same value, read as in `number_match`: `8.750` and `35/4` are right for `8.75`. Units, currency signs and percent signs are not read, so `$1,250` is wrong for `1250`. |
+| A number, such as `8.75` or `"1,250"` | The reply's value is one number of the same value, read as in `number_match`: `8.750` and `35/4` are right for `8.75`, and `1,00,000` for `100000`. Units, currency signs and percent signs are not read, so `$1,250` is wrong for `1250`. |
 | A date written `YYYY-MM-DD` | It is the same date, written the same way. Any other way of writing it is wrong. |
 | `true` or `false` | It is the same, as a JSON value or as a word. `yes` is wrong. |
 | `null` or an empty text | The field is there and is `null` or empty. If the field isn't there, it is missing. |

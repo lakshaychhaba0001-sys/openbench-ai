@@ -18,6 +18,7 @@ from openbench.exceptions import MetricError
 from openbench.metrics import (
     METRIC_REGISTRY,
     AccuracyMetric,
+    FieldMatchMetric,
     MetricResult,
     NumberMatchMetric,
     create_metric,
@@ -78,6 +79,16 @@ def test_the_two_faults_of_text_matching_are_gone_and_accuracy_is_unchanged() ->
         ("1250", "1{,}250"),
         ("1250.5", "1,250.50"),
         ("1234567", "1,234,567"),
+        ("100000", "1,00,000"),
+        ("1,00,000", "100,000"),
+        ("1234567", "12,34,567"),
+        ("12345678", "1,23,45,678"),
+        ("1000000000", "1,00,00,00,000"),
+        ("100000", "1{,}00{,}000"),
+        ("-1234567.5", "\u221212,34,567.50"),
+        ("100000", "The total comes to \u20b91,00,000."),
+        ("1234567", "The answer is 12,34,567, so they can pay."),
+        ("50000", "1,00,000/2"),
         ("0.5", ".5"),
         ("1500", "1.5e3"),
         ("7", "007"),
@@ -262,6 +273,9 @@ def test_percent_signs_are_out_of_scope_and_ignored() -> None:
         "1e" + "9" * 200_000,
         "1e999999999",
         "1,111" * 40_000,
+        "1" + ",11" * 60_000,
+        "11,11," * 30_000 + "x",
+        "1,11,111;" * 20_000,
         "1 " * 100_000 + "x",
         "1" + " " * 200_000 + "x",
         r"\boxed{" * 40_000,
@@ -295,12 +309,33 @@ def test_the_longest_number_that_is_read_stays_below_pythons_digit_limit() -> No
 
 @pytest.mark.parametrize(
     "expected",
-    ["6x+4", "Yes", "R2", "50%", "3 1/2", "1/0", "1, 2", "8.75 kg", "1,25", "1-2", "", "9" * 5000],
+    ["6x+4", "Yes", "R2", "50%", "3 1/2", "1/0", "1, 2", "8.75 kg", "1,25", "1-2", "", "9" * 5000,
+     "1,00", "1,00,00", "1, 00, 000", "1,00,0000", "100,00,000", "0,00,000", "1,00,000,000", "1,000,00,000", "1,00,000,5"],
     ids=lambda expected: expected[:8] or "empty",
 )
 def test_expected_answer_that_is_not_one_number_has_no_result(expected: str) -> None:
     assert parse_number(expected) is None
     assert NumberMatchMetric().compute_item(_record(expected), "6") is None
+
+
+@pytest.mark.parametrize(
+    ("response", "number"),
+    [
+        ("1,00", "00"),
+        ("1,00,00", "00"),
+        ("1, 00, 000", "000"),
+        ("1,00,000,000", "000"),
+        ("1,00,0000", "0000"),
+        ("5,1,00,000", "000"),
+        ("1,234,56", "56"),
+    ],
+)
+def test_other_groups_are_read_piece_by_piece_as_before(response: str, number: str) -> None:
+    assert _judge("100000", response).details["response_number"] == number
+
+
+def test_results_from_before_the_indian_grouping_have_another_version() -> None:
+    assert NumberMatchMetric.version == FieldMatchMetric.version == "0.2.0"
 
 
 def test_parse_number_is_exact() -> None:

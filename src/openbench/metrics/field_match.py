@@ -240,7 +240,8 @@ class FieldMatchMetric(BaseMetric):
     """
 
     name = "field_match"
-    version = "0.1.0"
+    # 0.2.0 reads numbers grouped the Indian way, as number_match does.
+    version = "0.2.0"
     score_kind = "bounded_continuous"
     description = (
         "Share of the expected fields that the response gets right, read from JSON or from "

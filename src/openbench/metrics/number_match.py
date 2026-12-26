@@ -20,9 +20,17 @@ MAX_EXPONENT_DIGITS = 3
 _MINUS_SIGNS = "\u2212\u2013-"
 _CURRENCY_SIGNS = "$\u20ac\u00a3\u20b9"
 
-# 1250, 1,250, 8.75, .5 and 1.5e3. "{,}" is how LaTeX writes a comma between thousands.
+# "{,}" is how LaTeX writes a comma between thousands.
+_COMMA = r"(?:,|\{,\})"
+# 1,00,000 and 12,34,567, as in India: groups of two, then one of three. It has to be the whole run
+# of groups, because a piece of 1,00,000,000 is not a number that anyone wrote.
+_INDIAN_GROUPS = (
+    rf"(?<![0-9],)(?<![0-9]\{{,\}})[1-9][0-9]?(?:{_COMMA}[0-9]{{2}})+{_COMMA}[0-9]{{3}}(?!{_COMMA}?[0-9])"
+)
+# 1250, 1,250, 1,00,000, 8.75, .5 and 1.5e3.
 _NUMBER = (
-    r"(?:(?:[1-9][0-9]{0,2}(?:(?:,|\{,\})[0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?|(?<!\.)\.[0-9]+)"
+    rf"(?:(?:[1-9][0-9]{{0,2}}(?:{_COMMA}[0-9]{{3}})+(?![0-9])|{_INDIAN_GROUPS}|[0-9]+)(?:\.[0-9]+)?"
+    r"|(?<!\.)\.[0-9]+)"
     r"(?:[eE][+-]?[0-9]+)?"
 )
 _LATEX_FRACTION = (
@@ -85,8 +93,9 @@ def _unsigned_value(match: re.Match[str]) -> Fraction | None:
 def parse_number(text: str) -> Fraction | None:
     """Return the exact value of ``text`` if the whole text is one number, else ``None``.
 
-    Reads ``8.75``, ``-4``, ``35/4``, ``1,250``, ``1.5e3`` and ``\\frac{35}{4}``. Returns ``None``
-    for ``6x+4``, ``50%``, ``3 1/2``, ``1/0`` and numbers longer than ``MAX_NUMBER_LENGTH``.
+    Reads ``8.75``, ``-4``, ``35/4``, ``1,250``, ``1,00,000``, ``1.5e3`` and ``\\frac{35}{4}``.
+    Returns ``None`` for ``6x+4``, ``50%``, ``3 1/2``, ``1/0`` and numbers longer than
+    ``MAX_NUMBER_LENGTH``.
     """
     match = _WHOLE_NUMBER.fullmatch(text.strip())
     if match is None:
@@ -198,7 +207,8 @@ class NumberMatchMetric(BaseMetric):
     """
 
     name = "number_match"
-    version = "0.1.0"
+    # 0.2.0 reads numbers grouped the Indian way.
+    version = "0.2.0"
     score_kind = "binary"
     description = (
         "Checks whether the final number in the response equals the expected number by value "

@@ -142,6 +142,7 @@ def test_a_name_may_be_a_number_and_a_line_without_a_name_is_passed_over() -> No
 @pytest.mark.parametrize(("expected", "found", "kind", "right"), [
     # Numbers, by value and exactly.
     (8.75, "8.750", "number", True), ("8.75", "35/4", "number", True), (1250, "1,250", "number", True),
+    (100000, "1,00,000", "number", True), ("12,34,567", "1,234,567", "number", True), (100000, "1,00,00", "number", False),
     (-4, "\u22124", "number", True), (1250, "1.25", "number", False), (0.1, "0.1000000000000000001", "number", False),
     (9007199254740993, "9007199254740992", "number", False), (1, "1/0", "number", False),
     (50, "50%", "number", False), (1250, "$1,250", "number", False), (5, "5 kg", "number", False),
