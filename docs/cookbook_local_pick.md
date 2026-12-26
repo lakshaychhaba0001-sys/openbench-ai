@@ -132,7 +132,8 @@ The answers are stored. If something stops the command, the same command asks on
 
 Open `verdict.html` in your browser.
 
-1. **The verdict stands first.** With three tasks it is always "Not settled yet", whichever models you take. Three tasks
+1. **The verdict stands first.** With three tasks it can't say more than "Not settled yet", whichever models you take. If
+   too many marks are missing, there is no verdict and no page: see [below](#if-something-gets-in-the-way). Three tasks
    show how it works, and they show mistakes. They can't show which model is better. For a gap of 20 percentage points,
    two models take [roughly 43 to 86 tasks](verdict.md#how-many-tasks-do-i-need), depending on how often they disagree.
 2. **"What each model kept and missed"** is worth the most here. It shows every point of every task for both models.
@@ -195,6 +196,7 @@ openbench verdict --runs run_<a> run_<b> --gap 0.2 --people review/report.json -
 | "timed out after 300.0s" | The model is too slow for your computer. Take a smaller one, or raise `--timeout` |
 | "the judge failed on all ... call(s)" and "timed out after 30.0s" | Run the same command once more. The answers are kept, and the judge may be loaded by now. If it says so again, it needs [more time](#a-judge-that-needs-longer) |
 | "the judge failed on all ... call(s)" without a timeout | The judge doesn't keep to the form of the reply. Take another one |
+| "answered but not scored: the judge gave no clear result", perhaps with "No verdict" and no page | The judge quoted words that aren't in the answer, or left a point out, so these answers have no mark. The command prints lines such as `openbench runs resume run_<a> --missing-marks`. They ask the judge again, only for the missing marks. Then run the `pick` command again to get the page. If marks are still missing, take another judge |
 | Empty or cut-off answers | A reply ends after 256 tokens. Raise `--max-tokens`, above all for models that think before they answer |
 
 **Long texts:** on most computers, Ollama gives a model room for 4,096 tokens, roughly 3,000 English words. The task and
