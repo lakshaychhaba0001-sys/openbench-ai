@@ -878,3 +878,31 @@ def test_a_run_that_was_cut_short_is_marked_anew_as_a_whole(fakes, capsys, old_j
     assert sorted(fakes.judged) == [f"t{i:02}" for i in range(6)]
     now = _evaluation(run)["metrics_used"][0]
     assert (now["version"], now["judge"]["prompt_version"]) == ("0.2.0", "checklist-v3")
+
+
+@pytest.mark.parametrize("repetitions, stop_at", [(1, 8), (2, 9)], ids=["the-first-model-is-finished", "one-of-two-repetitions-is"])
+def test_a_stopped_suite_doesnt_go_on_under_other_instructions(fakes, capsys, old_judge, repetitions, stop_at) -> None:
+    _tasks(6)
+    fakes.vary = True
+    fakes.wrong = {f"t{i:02}" for i in range(6)}  # so the second model's answers are new to the judge
+    Path("suite.json").write_text(json.dumps({
+        "suite_version": 1, "name": "bot", "tasks": "tasks.jsonl", "gap": 0.1, "repetitions": repetitions,
+        "models": [{"id": m, "provider": "fake_model", "model": m} for m in ("strong", "weak")],
+        "judge": {"provider": "fake_judge", "model": "judge-x"}, "metrics": ["checklist_solved"],
+    }))
+    _press(fakes, stop_at)
+    assert main(["suite", "run", "suite.json"]) == 130
+    fakes.press_at = None
+    assert any(run.status == "completed" for run in ExperimentManager("experiments").list_runs())
+    old_judge.undo()
+
+    fakes.asked, fakes.judged = [], []
+    capsys.readouterr()
+    for command in (["suite", "run", "suite.json"], ["suite", "run", "suite.json", "--dry-run"]):
+        assert main(command) == 2
+        said = "".join(capsys.readouterr())
+        assert "The instructions for the judge of 'checklist_solved' have changed since run" in said
+        assert "To ask every model everything again, use --restart." in said and "Start a new run" not in said
+    assert fakes.asked == fakes.judged == []
+    assert main(["suite", "run", "suite.json", "--restart"]) == 0
+    assert len(fakes.asked) == 12 * repetitions

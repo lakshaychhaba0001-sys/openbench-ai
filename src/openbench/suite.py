@@ -661,7 +661,13 @@ def stopped_suite(test: SuiteTest, manager: ExperimentManager, *, go_on: bool = 
             f"The last run of this test, of {stopped.started_at:%Y-%m-%d %H:%M} UTC, didn't say how it ended: "
             f"{_MAYBE_RUNNING}."
         )
-    return stopped if stopped.answers else None
+    if not stopped.answers:
+        return None
+    try:  # before a request, because the runs couldn't be compared afterwards
+        manager._check_judge_instructions(records, test.suite.judge.get("api_key_env"))
+    except ConfigurationError as exc:
+        raise SuiteError(f"{str(exc).removesuffix('Start a new run instead.')}To ask every model everything again, use --restart.") from exc
+    return stopped
 
 
 def _answered(manager: ExperimentManager, record: ExperimentRecord) -> frozenset[str]:
