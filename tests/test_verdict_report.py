@@ -217,6 +217,31 @@ def test_costs_cover_the_compared_tasks_only(tmp_path):
     assert whole["answers"] == 30 and whole["cost_per_task"] > 0.9
 
 
+def test_missing_marks_dont_make_a_solved_task_dearer(tmp_path):
+    """Every answer costs 0.0027. model-c solved all 30 tasks that have a mark, so a solved task costs it the same."""
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 60)
+    unmarked = {f"support_{t:03d}": ex.UNMARKABLE for t in range(30)}
+    runs = [
+        ex.store_run(manager, tasks, "run_a1", ex.Invented("model-a", ex.replies(60, set(range(5))))),
+        ex.store_run(manager, tasks, "run_b1", ex.Invented("model-b", ex.replies(60, set(range(28))))),
+        ex.store_run(manager, tasks, "run_c1", ex.Invented("model-c", {**ex.replies(60, set()), **unmarked})),
+    ]
+    payload = report(manager, runs)
+    spend = {s["arm_id"]: s for s in payload["spend"]}
+    assert {s["cost_per_task"] for s in spend.values()} == {0.0027} and spend["run_c1"]["cost_total"] == 0.162
+    assert spend["run_a1"]["cost_per_solved"] == pytest.approx(0.162 / 55)
+    assert spend["run_c1"]["cost_per_solved"] == 0.0027
+
+    # 30 of 30 isn't above 55 of 60: its tasks may be the easier ones.
+    rows = [line for line in render_verdict(payload, "markdown").splitlines() if " of " in line and line.startswith("| model-")]
+    assert [row.split(" | ")[:2] for row in rows[:3]] == [
+        ["| model-a", "55 of 60 (91.7%)"],
+        ["| model-b", "32 of 60 (53.3%)"],
+        ["| model-c", "30 of 30 (100%), 30 more without a result"],
+    ]
+
+
 def test_tied_without_prices(tmp_path):
     payload = report(*ex.pair_of_runs(tmp_path, 60, 1, 1, 50, price_b=None))
     assert payload["outcome"] == "tied" and payload["recommended"] is None
@@ -337,6 +362,46 @@ def test_missing_marks_never_make_the_winner(tmp_path, repetitions, gaps):
     assert "| model-b | 40 of 40 (100%), 20 more without a result |" in page
     assert "whatever its p-values" in page.partition("### The tests")[2]
     assert payload["missing"]["result_without_them"] == "better"
+
+
+@pytest.fixture(params=[60, 20], ids=["no-mark-at-all", "a-third-without"])
+def third_lacks_marks(request, tmp_path):
+    """model-a solves 55 of 60 tasks, model-b 32, and the judge can't mark some or all answers of model-c."""
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 60)
+    unmarked = {f"support_{t:03d}": ex.UNMARKABLE for t in range(60 - request.param, 60)}
+    runs = [
+        ex.store_run(manager, tasks, "run_a1", ex.Invented("model-a", ex.replies(60, set(range(5))))),
+        ex.store_run(manager, tasks, "run_b1", ex.Invented("model-b", ex.replies(60, set(range(28))))),
+        ex.store_run(manager, tasks, "run_c1", ex.Invented("model-c", {**ex.replies(60, set(range(20))), **unmarked})),
+    ]
+    return request.param, report(manager, runs)
+
+
+def test_the_page_compares_two_models_when_the_third_lacks_marks(third_lacks_marks):
+    without, payload = third_lacks_marks
+    page = render_verdict(payload, "markdown")
+    top, tests = page.partition("## ")[0], page.partition("### The tests")[2]
+    assert payload["outcome"] == ("not_settled" if without == 60 else "better")
+    assert ("**Not settled yet.** model-b is out: it solved 32 of 60 tasks, against 55 for model-a" if without == 60 else
+            "**model-a solved more of these tasks: 55 of 60, against 32 for model-b and 20 of 40 for model-c.**") in top
+    assert "60 tasks compared" in top and "Not every model has a result for each of them" in top
+    assert f"{without} of model-c's 60 answers have no mark" in top
+    assert "| A | B | Tasks with a result for both | Only A solved |" in tests
+    assert "| model-a | model-b | 60 | 23 | 0 |" in tests
+    assert f"| model-a | model-c | {60 - without} |" in tests
+    assert "Solved only by model-a: " in page
+    # What it cost is known without a mark, so every model is priced for the same 60 answers.
+    assert {row["answers"] for row in payload["spend"]} == {60}
+    if without == 60:
+        assert "| model-c | no result |" in page and ", without a result for model-c" in page
+        assert "| solved | not solved. " in page and "| no result |" in page
+        assert "model-c has no result for any task that was compared, so nothing is said about it." in page
+        assert "| model-a | model-c | 0 | 0 | 0 | none | none | not tested | not tested | not settled |" in tests
+    else:
+        assert "| model-c | 20 of 40 (50%), 20 more without a result |" in page
+        assert "That is 40 of 60 for model-c. Its solved rate covers only those." in page
+    assert _words_of_markdown(page) == _words_of_html(render_verdict(payload, "html"))
 
 
 def test_a_missing_repetition_that_changes_nothing_is_still_named(tmp_path):
@@ -593,6 +658,8 @@ def test_an_open_result_in_doubt_says_what_helps_and_asks_for_no_more_tasks(few,
 ])
 def test_every_wording_of_more_tasks_goes_while_a_result_is_in_doubt(change):
     stored = {**json.loads((STORED / "not_settled.json").read_text(encoding="utf-8")), **change}
+    for model in stored["models"]:
+        model["tasks"] = stored["tasks_compared"]
     assert "ore tasks" in " ".join(describe(stored)) or "90 more" in " ".join(describe(stored))
     doubted = {**stored, "review": {"in_doubt": True}}
     use_costs(doubted, [])

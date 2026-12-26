@@ -27,6 +27,7 @@ import math
 from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
+from statistics import NormalDist
 from typing import Any, TypeVar
 
 from openbench.performance import compute_percentile
@@ -469,6 +470,34 @@ def _percentile_interval(draws: Sequence[float], confidence_level: float) -> lis
     return [compute_percentile(ordered, tail), compute_percentile(ordered, 100.0 - tail)]
 
 
+def _spread(values: Sequence[float]) -> float:
+    """The standard deviation of the resampled values, which is the standard error of the estimate."""
+    middle = math.fsum(values) / len(values)
+    return math.sqrt(math.fsum((value - middle) ** 2 for value in values) / len(values))
+
+
+def _tail_beyond_range(width: float, error: float, level: float) -> float:
+    """What share of the resamples to cut off beyond each end of a range, to hold the true value at ``level``.
+
+    The interval of Imbens and Manski (2004) for a value that is only known to lie in a range. The truth
+    can't be at both ends at once. So with a wide range, 5% may be cut off at each end for a level of 95%, and
+    with a range of no width 2.5%, as always. In between, ``c`` solves
+    ``F(c + width / error) - F(-c) = level``, where F is the normal distribution and ``error`` the larger
+    standard error of the two ends.
+    """
+    normal = NormalDist()
+    if error <= 0:
+        return 1.0 - level
+    low, high = normal.inv_cdf(level), normal.inv_cdf((1.0 + level) / 2)
+    for _ in range(60):
+        c = (low + high) / 2
+        if normal.cdf(c + width / error) - normal.cdf(-c) < level:
+            low = c
+        else:
+            high = c
+    return normal.cdf(-high)
+
+
 def corrected_rates(
     judge_solved: Mapping[str, Mapping[str, float | None]],
     people_solved: Mapping[str, Mapping[str, float | None]],
@@ -495,9 +524,9 @@ def corrected_rates(
 
     People may leave open the very answers that one model got wrong. So with open answers, every rate
     is worked out twice, with all of them solved and with none, and every difference with those of
-    one model solved and those of the other not. ``corrected_range`` holds the two ends, ``interval``
-    goes from the lower end's interval to the upper end's, and ``corrected_rate`` or
-    ``corrected_difference`` is the middle of the range. If the two ends put different models ahead,
+    one model solved and those of the other not. ``corrected_range`` holds the two ends, and ``corrected_rate`` or
+    ``corrected_difference`` is the middle of the range. ``interval`` goes beyond both ends, by as much as
+    it takes to hold the true value at ``confidence_level`` (see :func:`_tail_beyond_range`). If the two ends put different models ahead,
     ``ahead_corrected`` and ``order_changed`` are ``None`` and ``open_answers_decide`` is true.
     ``without_open_tasks`` says what comes out when the tasks with open answers are left out.
     """
@@ -564,9 +593,11 @@ def corrected_rates(
             ends, analysis_seed=analysis_seed, resamples=resamples,
         )
 
-    def interval(low: Sequence[float], high: Sequence[float]) -> list[float]:
-        lower = _percentile_interval(low, confidence_level)
-        return [lower[0], _percentile_interval(high, confidence_level)[1]] if left_open else lower
+    def interval(low: Sequence[float], high: Sequence[float], width: float) -> list[float]:
+        if width <= _TOLERANCE:  # no open answer counts here, so the two ends are one
+            return _percentile_interval(low, confidence_level)
+        level = 1.0 - 2.0 * _tail_beyond_range(width, max(_spread(low), _spread(high)), confidence_level)
+        return [_percentile_interval(low, level)[0], _percentile_interval(high, level)[1]]
 
     models = [{
         "arm_id": arm,
@@ -576,7 +607,9 @@ def corrected_rates(
         "correction": _mean(gaps[arm]) if reason is None else None,
         "corrected_rate": None if reason else (corrected[arm, 0] + corrected[arm, top]) / 2 if left_open else corrected[arm, 0],
         "corrected_range": [corrected[arm, 0], corrected[arm, top]] if left_open and not reason else None,
-        "interval": None if reason else interval(draws[arm, 0], draws[arm, top]),
+        "interval": None if reason else interval(
+            draws[arm, 0], draws[arm, top], corrected[arm, top] - corrected[arm, 0]
+        ),
         "open_answers": sum(people[arm][t] is None for t in left_open),
         "tasks_with_a_difference": sum(abs(gap) > _TOLERANCE for gap in gaps[arm]),
     } for arm in arms]
@@ -599,6 +632,7 @@ def corrected_rates(
             row["interval"] = interval(
                 [y - x for x, y in zip(draws[a, top], draws[b, 0], strict=True)],
                 [y - x for x, y in zip(draws[a, 0], draws[b, top], strict=True)],
+                most - least,
             )
             leaders = {_leader(a, b, least), _leader(a, b, most)}
             if len(leaders) == 1:

@@ -615,22 +615,28 @@ people's result P (averaged over people) on n of them:
 - **Answers that people left open.** They may be the very answers that one model got wrong, so they aren't
   left out. Each rate is worked out twice, with all open answers solved and with none. A difference between two
   models takes the open answers of one as solved and those of the other as not solved, and then the other way round.
-  Every way to settle them lies between these two ends. The interval goes from the lower end's interval to the upper
-  end's. If the ends put different models ahead, no leader is named. `corrected_rate` in the JSON is then the middle
-  of the range. 1,000 invented tests per row: 400 tasks, 100 drawn, models at 80% and 65%, and a judge that passes 30%
-  of the wrong answers and misses 5% of the right ones:
+  Every way to settle them lies between these two ends. If the ends put different models ahead, no leader is named.
+  `corrected_rate` in the JSON is then the middle of the range.
+- **The interval around such a range** is that of Imbens and Manski (2004, Econometrica 72:1845-1857) for a value that
+  is only known to lie in a range. The truth can't be at both ends at once. So with a wide range, a 95% interval cuts
+  off 5% of the resamples beyond each end, and with a range of no width 2.5%, as always. In between, `c` solves
+  `F(c + width / error) - F(-c) = 0.95`, where F is the normal distribution and `error` the larger standard error of
+  the two ends, and `1 - F(c)` is cut off. It holds the true value, not the whole range, in about 95% of tests.
+  1,000 invented tests per row: 400 tasks, 100 drawn, models at 80% and 65%, and a judge that passes 30% of the wrong
+  answers and misses 5% of the right ones. "2.5% at each end" is the interval without this step:
 
-| Left open | Interval of the difference holds the truth, open tasks left out | With both ends | Shows that the first model is ahead, open tasks left out | With both ends |
-| --- | --- | --- | --- | --- |
-| Nothing | 98% | 98% | 84% | 84% |
-| 1% of all, at random | 98% | 99% | 88% | 80% |
-| 5% of all, at random | 97% | 99.9% | 82% | 44% |
-| 30% of the second model's wrong ones | 94% | 98% | 73% | 14% |
-| 60% of the second model's wrong ones | 84% | 98% | 53% | 0.2% |
+| Left open | Interval of the difference holds the truth: open tasks left out | 2.5% at each end | As it is | Shows that the first model is ahead: open tasks left out | 2.5% at each end | As it is |
+| --- | --- | --- | --- | --- | --- | --- |
+| Nothing | 95.5% | 95.5% | 95.5% | 85% | 85% | 85% |
+| 1% of all, at random | 95.1% | 97.1% | 95.4% | 85% | 77% | 82% |
+| 5% of all, at random | 94.8% | 99.5% | 99.2% | 83% | 38% | 51% |
+| 30% of the second model's wrong ones | 90.9% | 96.8% | 93.7% | 71% | 12% | 20% |
+| 60% of the second model's wrong ones | 79.2% | 97.1% | 93.8% | 48% | 0% | 0.2% |
 
   With two equal models at 70% and 60% of one model's wrong answers open, leaving them out made that model look ahead,
-  beyond chance, in 16% of the tests. With both ends it is 3%. The price is a wide range, so settling the open answers
-  is worth more than marking new ones.
+  beyond chance, in 14% of the tests. As it is, that is 6%, and 3% with 2.5% at each end. With nothing open it is 5% too,
+  but for either of the two models. The price is still a wide range, so settling the open answers is worth more than
+  marking new ones.
 - **No clipping.** Rates and interval ends are reported as they come, also below 0 or above 1.
   Clipping would shift the average.
 - **When people and the judge never differ** on the marked tasks, resampling can't show that the
@@ -709,7 +715,19 @@ they include cases that fall short:
 | The same, with many tasks | 1,000 | 50 | 89.2% / 92.3% / 92.8% | **no** |
 | The same, with many tasks | 1,000 | 100 | 93.7% / 93.5% / 93.7% | yes |
 
-In every row the average corrected difference is within 0.2 percentage points of the true one. The judge's own
+With open answers, every one of them wrong. An interval can hold the truth in more than 97% there, because the truth
+then lies well inside the range:
+
+| Invented test | All tasks | Marked | Interval holds the truth: A / B / difference | At least 93% |
+| --- | --- | --- | --- | --- |
+| Judge far too kind to B (both 60%), 10% of B's wrong answers left open | 200 | 50 | 94.5% / 95.2% / 95.2% | yes |
+| The same | 200 | 100 | 95.7% / 94.9% / 95.7% | yes |
+| Judge somewhat too kind to B (70% and 60%), 50% of B's wrong answers left open | 200 | 50 | 94.8% / 93.7% / 94.0% | yes |
+| The same | 200 | 100 | 95.5% / 94.3% / 95.0% | yes |
+| Careful judge (70% and 60%), 20% of the wrong answers of both left open | 200 | 50 | 96.0% / 94.5% / 99.5% | yes |
+| The same | 200 | 100 | 93.9% / 95.2% / 99.9% | yes |
+
+In every row without open answers, the average corrected difference is within 0.2 percentage points of the true one. The judge's own
 difference is off by 14 percentage points in the first setting.
 
 **When people's marks put a verdict in doubt (v0.6.0).** The report of `openbench verdict --review` says so at the top.
@@ -766,8 +784,8 @@ correction puts a model that is out ahead of one that is in. 220 invented tests 
 
 ## 23. The verdict: better, tied or not settled (`openbench.verdict`, v0.6.0)
 
-- **Input.** Tasks solved or not solved, on the tasks that every model has a result for. With
-  repetitions, a task counts as solved when more than half of them solved it, so each task is one
+- **Input.** Tasks solved or not solved. Each pair is compared on the tasks that both models have a result
+  for, out of those that every model was asked. With repetitions, a task counts as solved when more than half of them solved it, so each task is one
   binary outcome per model. If repetitions without a result could change that, the task has none.
 - **Difference test.** The exact McNemar test (section 4) for each pair, Holm-adjusted over all
   pairs. *Exact* when the two models are interchangeable on every task they disagree on.
@@ -788,8 +806,25 @@ correction puts a model that is out ahead of one that is in. 220 invented tests 
   With several pairs, Holm's method gets the worst p-value of every pair at once, which is safe and a
   little strict. *Checked* against every filling in 27,000 invented tests with 2 to 4 models and 1 to 6
   gaps: no result was said that some filling would change. With two models none was held back without
-  need, and with three or four fewer than 1% of those said or held back were. A result that is said
+  need, and with three or four about 1% of those said or held back were. A result that is said
   therefore keeps the error rates below, whatever the reason for the gaps.
+- **Pairs on different tasks.** With three or more models, a pair doesn't lose a task because a third model has no mark
+  for it. The number of pairs in Holm's method stays the same, also for a pair that shares no marked task. A pair is
+  only "better" or "tied" if every way to fill the gaps gives that, so it is one of the results that all marks would
+  have given, and the error rate over all pairs is at most theirs. *Checked* in 240 invented tests with three and four
+  models against a separate implementation: no pair's result was one that some filling changes. In simulation, 1,000
+  tests per number, 60 tasks, gap 0.2, 5% allowed. The last model lacks marks:
+
+| Marks that the last model lacks | Wrong "better" | Wrong "tied" | The same without filling the gaps |
+| --- | --- | --- | --- |
+| 3 in 10, at random | 0.020 | 0.010 | 0.026 and 0.014 |
+| 8 in 10 on the harder tasks | 0.014 | 0.015 | 0.024 and 0.016 |
+| 8 in 10 of its wrong answers | 0.018 | 0.011 | 0.518 and 0.140 |
+| All of them | 0.012 | 0.010 | the same |
+
+  Each number is the largest of five settings: three or four equal models, the last of three or four behind by the gap,
+  and the second of three behind by the gap. The last column shows why comparing a pair on its marked tasks is not
+  enough by itself.
 - **What that costs.** Share of the "better" results on full data that are still said when marks are
   missing at random for every model alike (gap 0.1, 400 to 1,000 tests per number):
 
@@ -898,6 +933,25 @@ correction puts a model that is out ahead of one that is in. 220 invented tests 
 | 85% and 60% | 5% or 10% for both models | 100 | 86% to 90%, right | about 7 of 90 |
 | 80% and 65% | 10% for both models | 200 | 81%, right | 3 of 81 |
 
+  **With three models or more, the splits must also be more uneven than chance makes them most of the time.** One of
+  several models often has 1.5 times as many split answers as another one by chance alone. So there the sentence stands
+  only if splits this uneven would come by chance in at most 30% of cases (chi-square test for equal numbers).
+  1,000 to 2,000 invented tests per row, 5% slips elsewhere:
+
+| Solved | How people slip | Tasks, gap | Result | With the sentence, by the limits above alone | With this rule |
+| --- | --- | --- | --- | --- | --- |
+| Three times 80% | 5% for all models | 200, 15 points | 81% "tied", right | 31% | 17% |
+| Four times 80% | The same | 200, 15 points | 58% "tied", right | 48% | 11% |
+| Three times 80% | The same | 100, 20 points | 53% "tied", right | 37% | 2% |
+| 85%, 60% and 60% | The same | 100, 10 points | 64% "better", right | 16% | 1% |
+| 75%, 60% and 60% | Take 1 in 4 of the third model's wrong answers for right | 200, 15 points | 4% "tied", wrong | 91% | 91% |
+| 75%, 75% and 60% | The same | 200, 15 points | 8% "tied", wrong | 82% | 81% |
+| Three times 60% | Take 1 in 3 of the second model's wrong answers for right | 200, 10 points | 3% "better", wrong | 98% | 98% |
+| Three times 60% | The same | 100, 10 points | 1.5% "better", wrong | 87% | 53% |
+
+  With 100 tasks there are too few split answers to tell, so more of the wrong results go without the sentence. They
+  are rare there. `tests/reference/test_split_note_calibration.py` repeats most of this with `OPENBENCH_RUN_SLOW=1`.
+
   **The same sentence stands under a tie**, by the same limits, for the tied model with the most split answers. A
   tie could break either way, but only that model's splits settled against it count. Counting both ways found
   up to 9 more in 100 of the wrong ties, but stood beside up to 8 more in 100 of the right ones. 4,000 invented tests per row.
@@ -913,7 +967,7 @@ correction puts a model that is out ahead of one that is in. 220 invented tests 
 | 80% and 80% | 2% for both models | 200, 10 points | 57%, right | 1 in 6 |
 | 80% and 80% | 5% for both models | 200, 15 points | 93%, right | 1 in 7 |
 | 80% and 80% | 10% for both models | 200, 15 points | 91%, right | 1 in 14 |
-| Three times 80% | 5% for all models | 200, 15 points | 80%, right | 1 in 3 |
+| Three times 80% | 5% for all models | 200, 15 points | 81%, right | 1 in 6 |
 
   **What open answers cost.** 400 invented tests per row, 60 tasks, one person, without slips. "Before" leaves
   open tasks out:

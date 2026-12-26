@@ -132,6 +132,15 @@ def test_metric_that_was_not_computed_is_not_none_solved(manager, data):
     assert spend["cost_per_task"] == 1.45
 
 
+def test_an_answer_without_a_mark_is_in_no_cost_per_solved_task(manager, data):
+    arm = ComparisonArm.from_experiments(manager, _run(manager, data, _provider(wrong=[2])))
+    del arm.evaluations[0].individual_results[3].metrics[METRIC]
+    spend = arm_spend(arm, manager, metric=METRIC)
+    assert (spend["answers"], spend["solved_answers"]) == (4, 2)
+    assert (spend["cost_per_task"], spend["cost_total"]) == (1.45, 5.8)
+    assert spend["cost_per_solved"] == pytest.approx((0.7 + 1.2 + 1.7) / 2)
+
+
 def test_no_prices_keeps_tokens_and_time(manager, data):
     spend = _spend(manager, _run(manager, data, _provider(), pricing=None))
     assert spend["cost_note"] == spend["cost_per_solved_note"] == "no prices"

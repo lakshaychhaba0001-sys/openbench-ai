@@ -10,6 +10,8 @@ Assumptions:
 * A failed request has no answer and no token counts. It is counted, but adds no cost and isn't
   part of any average.
 * An unknown amount stays unknown (``None``). It is never counted as zero.
+* An answer without a mark costs money too, but nobody knows whether it solved its task. So it is in
+  the cost per task and not in the cost per solved task.
 * An imported answer has a cost only if token counts came with it. Prices alone can't give it one.
 """
 
@@ -177,16 +179,16 @@ def task_costs(
 
 def _count_solved(
     evaluation: EvaluationResult, metric: str, task_ids: Collection[str] | None
-) -> tuple[int, int]:
-    """``(solved, scored)`` answers of one repetition. Solved is the metric's own ``passed``."""
-    solved = scored = 0
+) -> tuple[int, set[str]]:
+    """Solved answers of one repetition, and the tasks with a score. Solved is the metric's own ``passed``."""
+    solved, scored = 0, set()
     for item in evaluation.individual_results:
         if task_ids is not None and item.id not in task_ids:
             continue
         result = item.metrics.get(metric)
         if item.status != "evaluated" or item.model_response is None or result is None:
             continue
-        scored += 1
+        scored.add(item.id)
         if item.is_valid_response and result.passed:
             solved += 1
     return solved, scored
@@ -271,7 +273,8 @@ def arm_spend(
 
     ``cost_per_task`` is the average over answers with a price and token counts. ``cost_total``
     and ``cost_per_solved`` need all of them, and are ``None`` when part of the money is unknown;
-    ``cost_note`` then says why. ``cost_per_solved_note`` is ``"none solved"`` when no answer was
+    ``cost_note`` then says why. ``cost_per_solved`` leaves out answers without a score, and what
+    they cost: they say nothing about how often the model solves a task. ``cost_per_solved_note`` is ``"none solved"`` when no answer was
     solved. An evaluation file has no run behind it, so its cost and time are ``None``.
     """
     answers = cached = failed = solved = scored = 0
@@ -280,6 +283,7 @@ def arm_spend(
     sources: set[str] = set()
     seconds: list[float] = []
     amounts: list[float] = []
+    scored_amounts: list[float] = []
     currencies: set[str] = set()
     price_sources: set[tuple[str | None, str | None]] = set()
     has_rows = False
@@ -288,7 +292,7 @@ def arm_spend(
     for evaluation, performance, rows, rates in _stored_answers(arm, manager, pricing):
         run_solved, run_scored = _count_solved(evaluation, metric, task_ids)
         solved += run_solved
-        scored += run_scored
+        scored += len(run_scored)
 
         if not rows:
             answers += sum(
@@ -321,6 +325,8 @@ def arm_spend(
             sources.add(str(row.get("token_source")))
             if rates is not None:
                 amounts.append(_money(rates, row_in, row_out))
+                if row.get("record_id") in run_scored:
+                    scored_amounts.append(amounts[-1])
                 currencies.add(rates[2])
                 price_sources.add(stored_price_source(performance.get("estimated_cost")))
 
@@ -372,7 +378,7 @@ def arm_spend(
         "solved_answers": solved if scored else None,
         "cost_per_task": round(spent / len(amounts), _MONEY_DECIMALS) if comparable else None,
         "cost_per_solved": (
-            round(spent / solved, _MONEY_DECIMALS) if cost_per_solved_note is None else None
+            round(math.fsum(scored_amounts) / solved, _MONEY_DECIMALS) if cost_per_solved_note is None else None
         ),
         "cost_per_solved_note": cost_per_solved_note,
         "cost_total": round(spent, _MONEY_DECIMALS) if whole else None,

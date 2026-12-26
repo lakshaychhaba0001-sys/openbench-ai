@@ -35,12 +35,12 @@ TEMPLATE = tost_paired_binary_exact(0, 0, 2, margin=0.5, compute_interval=False)
 
 @functools.cache
 def step_p_tie(only_b: int, only_a: int, n: int, gap: float, alpha: float) -> float:
-    """The smallest of alpha/3, alpha/2 and alpha at which the exact tie test passes, else 1.
+    """The smallest of alpha/6, alpha/5 ... alpha at which the exact tie test passes, else 1.
 
-    Holm's method for up to three pairs only asks these three questions, and asking them is much
+    Holm's method for up to six pairs only asks these questions, and asking them is much
     quicker than computing the p-value. The test below checks it against the real function.
     """
-    for parts in (3, 2, 1):
+    for parts in range(6, 0, -1):
         level = alpha / parts
         if all(
             r.p_value <= level
@@ -100,22 +100,35 @@ def error_rates(n: int, gap: float, disagreements: tuple[float, ...]) -> dict[fl
     return {d: (rates[0], rates[1]) for d, rates in wrong.items()}
 
 
-def simulate(n: int, gap: float, behind: tuple[float, ...], tries: int, seed: int) -> dict[str, float]:
+def simulate(
+    n: int, gap: float, behind: tuple[float, ...], tries: int, seed: int, missing: str | None = None
+) -> dict[str, float]:
     """Error rates over ``tries`` invented tests.
 
     Half of the tasks are easy (solved 90% of the time) and half are harder (60%). Model ``i``
     solves each kind less often by ``behind[i]``.
+
+    ``missing`` takes marks of the last model away: ``"some"`` drops 3 in 10 at random, ``"hard"`` 8 in 10 on the
+    harder tasks, ``"wrong"`` 8 in 10 of those it got wrong, and ``"all"`` every one.
     """
     rng = random.Random(seed)
     arms = [chr(ord("a") + i) for i in range(len(behind))]
     truth = dict(zip(arms, behind, strict=True))
-    wrong_better = wrong_tied = settled = 0
+    wrong_better = wrong_tied = settled = pairs_said = 0
     for _ in range(tries):
         outcomes = {
             a: {f"t{t}": float(rng.random() < (0.9 if t % 2 else 0.6) - truth[a]) for t in range(n)}
             for a in arms
         }
+        last = outcomes[arms[-1]]
+        for t, solved in enumerate(list(last.values())):
+            chance = {
+                None: 0.0, "some": 0.3, "hard": 0.0 if t % 2 else 0.8, "wrong": 0.0 if solved else 0.8, "all": 1.0,
+            }[missing]
+            if rng.random() < chance:
+                last[f"t{t}"] = None
         payload = verdict.decide(outcomes, gap=gap, alpha=ALPHA, resamples=1)
+        pairs_said += sum(p["result"] != "not_settled" for p in payload["pairs"])
         better = tied = False
         for p in payload["pairs"]:
             apart = abs(truth[p["a"]] - truth[p["b"]])
@@ -124,7 +137,10 @@ def simulate(n: int, gap: float, behind: tuple[float, ...], tries: int, seed: in
         wrong_better += better
         wrong_tied += tied
         settled += payload["outcome"] != "not_settled"
-    return {"better": wrong_better / tries, "tied": wrong_tied / tries, "settled": settled / tries}
+    return {
+        "better": wrong_better / tries, "tied": wrong_tied / tries, "settled": settled / tries,
+        "pairs said": pairs_said / tries,
+    }
 
 
 @pytest.mark.parametrize(
@@ -134,7 +150,7 @@ def simulate(n: int, gap: float, behind: tuple[float, ...], tries: int, seed: in
 def test_quick_tie_answer_agrees_with_the_real_one(n, only_b, only_a, gap):
     p = verdict._tie_test(only_b, only_a, n, gap, ALPHA).p_tost
     step = step_p_tie(only_b, only_a, n, gap, ALPHA)
-    for parts in (3, 2, 1):
+    for parts in range(6, 0, -1):
         assert (p <= ALPHA / parts) == (step <= ALPHA / parts)
 
 
@@ -146,6 +162,24 @@ def test_error_rates_of_a_small_test(quick):
 def test_small_simulation(quick):
     assert simulate(24, 0.2, (0.0, 0.0), 150, seed=1)["better"] <= ALPHA
     assert simulate(24, 0.2, (0.0, 0.2), 150, seed=2)["tied"] <= ALPHA
+
+
+def test_a_model_without_marks_leaves_the_others_as_safe_as_before(quick):
+    assert simulate(24, 0.3, (0.0, 0.0, 0.0), 100, seed=3, missing="wrong")["better"] <= ALPHA
+    assert simulate(24, 0.3, (0.0, 0.3, 0.0), 100, seed=4, missing="all")["tied"] <= ALPHA
+
+
+@slow
+@pytest.mark.parametrize("missing", ["some", "hard", "wrong", "all"])
+@pytest.mark.parametrize(("n", "behind", "seed"), [
+    (60, (0.0, 0.0, 0.0), 41), (60, (0.0, 0.0, 0.2), 42), (60, (0.0, 0.2, 0.0), 43),
+    (60, (0.0, 0.0, 0.0, 0.0), 44), (60, (0.0, 0.0, 0.0, 0.2), 45), (100, (0.0, 0.0, 0.0), 46),
+])
+def test_error_rates_when_the_last_model_lacks_marks(quick, monkeypatch, n, behind, seed, missing):
+    monkeypatch.setattr(verdict, "_gaps_can_settle", lambda *args: False)  # says what helps, and never changes a result
+    rates = simulate(n, 0.2, behind, 1_000, seed, missing)
+    assert rates["better"] <= ALPHA and rates["tied"] <= ALPHA
+    assert rates["pairs said"] > 0.2  # the models with every mark are still told apart, or found to be tied
 
 
 @slow
@@ -187,7 +221,7 @@ def test_no_way_to_fill_the_gaps_changes_a_result(quick, monkeypatch, arms, test
     monkeypatch.setattr(verdict, "_more_tasks", lambda *args: (None, False))
     rng = random.Random(seed)
     costs = {a: (float(i), "USD") for i, a in enumerate(arms)}
-    said = held_back = needlessly = 0
+    said = held_back = agree = silent = needlessly = 0
     for _ in range(tests):
         n, gap = rng.choice([8, 12, 16, 24]), rng.choice([0.2, 0.3, 0.4, 0.5])
         rates = [rng.choice([0.2, 0.5, 0.8, 0.95, 1.0])] * len(arms)
@@ -206,11 +240,20 @@ def test_no_way_to_fill_the_gaps_changes_a_result(quick, monkeypatch, arms, test
             for (a, t), value in zip(cells, values, strict=True):
                 filled[a][t] = value
             fillings.add(conclusion(decide(filled)))
+        # Every filling gives this one result, whether or not the marks that are there show it.
+        settled = len(fillings) == 1 and next(iter(fillings))[0] in ("better", "tied")
+        agree += settled
         if seen["outcome"] in ("better", "tied"):
             said += 1
             assert fillings == {conclusion(seen)}
-        elif seen["missing"]["result_without_them"] in ("better", "tied"):
-            held_back += 1
-            needlessly += len(fillings) == 1 and next(iter(fillings))[0] == seen["missing"]["result_without_them"]
+        else:
+            shown = seen["missing"]["result_without_them"]  # by the marks that are there
+            held_back += shown in ("better", "tied")
+            silent += settled
+            needlessly += settled and next(iter(fillings))[0] == shown
     assert said > 100 and held_back > 50
-    assert needlessly == 0 if len(arms) == 2 else needlessly <= 0.02 * (said + held_back)
+    # Two models: a result that the marks show, and that no filling changes, is always said.
+    assert len(arms) > 2 or needlessly == 0
+    # Seldom, every filling agrees and nothing is said. The marks alone can be too few to show it, and with
+    # several pairs Holm's method gets the worst p-value of every pair at once, which is a little strict.
+    assert silent <= 0.07 * agree

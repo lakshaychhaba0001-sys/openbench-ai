@@ -476,7 +476,7 @@ def decide_looks(
         "left_out": _left_out(rows, found.arms, set(counted), details.reasons),
         "models": models,
         "pairs": [{
-            "a": a, "b": b, "only_a": only_a, "only_b": only_b, "difference": (only_b - only_a) / n,
+            "a": a, "b": b, "tasks": n, "only_a": only_a, "only_b": only_b, "difference": (only_b - only_a) / n,
             "interval": None, "p_difference": None, "p_tie": None, "result": outcome,
             "open_tasks": len(counted) - n, "p_difference_worst": None, "gaps_decide": could,
         }] if n else [],
