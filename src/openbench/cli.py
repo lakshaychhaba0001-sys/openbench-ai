@@ -1014,7 +1014,10 @@ def build_parser() -> argparse.ArgumentParser:
     plan_parser.add_argument("--discordance", type=float, default=None, help="Share of items where the two models disagree. Cannot be combined with --pilot-runs.")
     plan_parser.add_argument("--continuous", action="store_true", help="Plan for a continuous metric (sign-flip test).")
     plan_parser.add_argument("--sd-difference", type=float, default=None, help="SD of per-item differences (continuous).")
-    plan_parser.add_argument("--pilot-runs", nargs=2, default=None, metavar=("RUN_A", "RUN_B"), help="Estimate inputs from two stored runs.")
+    plan_parser.add_argument(
+        "--pilot-runs", nargs=2, default=None, metavar=("RUN_A", "RUN_B"),
+        help="v0.6.0: estimate inputs from two stored runs or repeat groups.",
+    )
     plan_parser.add_argument("--metric", type=str, default="exact_match", help="Metric for --pilot-runs (default exact_match).")
     plan_parser.add_argument("--experiments-dir", type=str, default=None,
                              help="Directory the --pilot-runs are read from (default: experiments).")
@@ -4469,27 +4472,69 @@ def _handle_rank(args: argparse.Namespace) -> int:
     return 0
 
 
+def _pilot_arms(args: argparse.Namespace) -> tuple[ExperimentManager, list[Any]]:
+    """Load the two stored pilot arms, expanding repeat-group IDs."""
+    from openbench.lineage import is_repeat_group_id
+    from openbench.paired import ComparisonArm
+
+    manager = ExperimentManager(experiments_root=args.experiments_dir)
+    arms = []
+    for identifier in args.pilot_runs:
+        if is_repeat_group_id(identifier):
+            arms.append(ComparisonArm.from_experiments(manager, identifier))
+            continue
+        try:
+            arms.append(ComparisonArm.from_experiments(manager, identifier))
+        except KeyError:
+            # Older tests and imported pilot artifacts may have an evaluation.json without
+            # the managed-run config. Preserve the historical single-file behavior.
+            try:
+                path = manager._run_dir(identifier) / "evaluation.json"
+                arms.append(ComparisonArm.from_evaluation_file(path, arm_id=identifier))
+            except FileNotFoundError as exc:
+                raise KeyError(str(exc)) from exc
+    return manager, arms
+
+
 def _pilot_inputs(args: argparse.Namespace) -> dict[str, Any]:
     from openbench.itemscores import collect_item_scores, metric_score_kind
     from openbench.stats._numeric import stdev
 
-    manager = ExperimentManager(experiments_root=args.experiments_dir)
-    ev_a = manager.load_evaluation(args.pilot_runs[0])
-    ev_b = manager.load_evaluation(args.pilot_runs[1])
-    if any((ev.config or {}).get("looks") for ev in (ev_a, ev_b)):
+    manager, arms = _pilot_arms(args)
+    if any((evaluation.config or {}).get("looks") for arm in arms for evaluation in arm.evaluations):
         raise OpenBenchError(
             "The pilot runs are from a test with planned early looks. When it stops early, it tends to show the lead "
             "larger than it is, so a plan based on it would ask for too few tasks. Use runs with all their tasks."
         )
-    obs_a = collect_item_scores([ev_a], args.metric)
-    obs_b = collect_item_scores([ev_b], args.metric)
-    pairs = [(obs_a[i].mean, obs_b[i].mean) for i in sorted(set(obs_a) & set(obs_b))
-             if obs_a[i].mean is not None and obs_b[i].mean is not None]
+    observations = [collect_item_scores(arm.evaluations, args.metric) for arm in arms]
+    pairs = [
+        (observations[0][item_id].mean, observations[1][item_id].mean)
+        for item_id in sorted(set(observations[0]) & set(observations[1]))
+        if observations[0][item_id].mean is not None and observations[1][item_id].mean is not None
+    ]
     if len(pairs) < 2:
         raise OpenBenchError("The pilot runs share fewer than 2 scored items")
     kind = metric_score_kind(args.metric)
-    out: dict[str, Any] = {"pilot_items": len(pairs), "pilot_runs": list(args.pilot_runs), "metric": args.metric, "score_kind": kind}
-    if kind == "binary" and not args.continuous:
+    out: dict[str, Any] = {
+        "pilot_items": len(pairs),
+        "pilot_runs": list(args.pilot_runs),
+        "metric": args.metric,
+        "score_kind": kind,
+    }
+    has_repeat_group = any(arm.source == "repeat_group" for arm in arms)
+    if has_repeat_group:
+        differences = [b - a for a, b in pairs]
+        out.update(
+            {
+                "pilot_repetitions": [arm.repetitions for arm in arms],
+                "planning_method": "paired_difference_sd",
+                "repetition_assumption": (
+                    "The full evaluation is assumed to use the same number of repetitions as the pilots."
+                ),
+                "sd_difference": stdev(differences),
+            }
+        )
+    elif kind == "binary" and not args.continuous:
         n = len(pairs)
         out["p01"] = sum(1 for a, b in pairs if a == 0 and b == 1) / n
         out["p10"] = sum(1 for a, b in pairs if a == 1 and b == 0) / n
@@ -4505,14 +4550,37 @@ def _pilot_plan_cost(args: argparse.Namespace, items: int | None) -> dict[str, A
 
     if items is None:
         return {"unknown_reason": "the planned item count is unavailable"}
-    manager = ExperimentManager(experiments_root=args.experiments_dir)
+    manager, arms = _pilot_arms(args)
     costs = []
-    for run_id in args.pilot_runs:
+    for run_id, arm in zip(args.pilot_runs, arms, strict=True):
+        if arm.source == "repeat_group":
+            total_cost = 0.0
+            completed_items = 0
+            currency = ""
+            for record in arm.run_records:
+                completed = record.get("completed_items")
+                if not isinstance(completed, int) or isinstance(completed, bool) or completed <= 0:
+                    return {"unknown_reason": f"completed item count unavailable for {run_id}"}
+                stats = extract_run_latency_and_cost_per_item(
+                    manager.load_performance(str(record["run_id"])), completed
+                )
+                if stats["cost_per_item"] is None or not stats["currency"]:
+                    return {"unknown_reason": f"estimated cost or currency unavailable for {run_id}"}
+                if currency and stats["currency"] != currency:
+                    return {"unknown_reason": f"repeat group {run_id} uses different currencies"}
+                currency = stats["currency"]
+                total_cost += stats["cost_per_item"] * completed
+                completed_items += completed
+            if not completed_items:
+                return {"unknown_reason": f"completed item count unavailable for {run_id}"}
+            costs.append({"cost_per_item": total_cost / completed_items, "currency": currency})
+            continue
+
         try:
-            completed = manager.load_run_record(run_id).completed_items
+            record = manager.load_run_record(run_id)
         except (KeyError, OpenBenchError):
             return {"unknown_reason": f"completed item count unavailable for {run_id}"}
-        stats = extract_run_latency_and_cost_per_item(manager.load_performance(run_id), completed)
+        stats = extract_run_latency_and_cost_per_item(manager.load_performance(run_id), record.completed_items)
         if stats["cost_per_item"] is None or not stats["currency"]:
             return {"unknown_reason": f"estimated cost, currency or completed item count unavailable for {run_id}"}
         costs.append(stats)
@@ -4526,7 +4594,6 @@ def _pilot_plan_cost(args: argparse.Namespace, items: int | None) -> dict[str, A
         "estimated_total_cost": sum(per_item) * items,
         "note": "Estimates use pilot token counts and user-supplied prices and may vary between runs.",
     }
-
 
 def _handle_plan(args: argparse.Namespace) -> int:
     """`openbench plan` (v0.5.0): sample-size and power planning; no provider calls."""
@@ -4550,7 +4617,7 @@ def _handle_plan(args: argparse.Namespace) -> int:
             return 1
     continuous = args.continuous or (pilot and "sd_difference" in pilot)
     discordance = args.discordance
-    assumption = "discordance rate given"
+    assumption = pilot.get("repetition_assumption", "discordance rate given")
     if "p01" in pilot:
         discordance = pilot["p01"] + pilot["p10"]
         assumption = "discordance rate estimated from the pilot runs"
@@ -4602,6 +4669,8 @@ def _handle_plan(args: argparse.Namespace) -> int:
         return 2
     if pilot:
         payload["pilot"] = pilot
+        if pilot.get("repetition_assumption"):
+            payload["assumption"] = assumption
         payload["cost"] = _pilot_plan_cost(args, payload.get("items_needed", payload.get("items")))
     payload["provider_calls"] = 0
     _write_or_print(render_plan(payload, args.format), args.output, f"Plan ({args.format})")

@@ -105,6 +105,13 @@ target power at the given item count, the command reports an error.
 Do not give `--discordance` together with `--pilot-runs`. The command refuses the pair
 (exit 2) instead of silently replacing the rate you typed with the pilot estimate.
 
+A pilot can be a single `run_...` or a repeat group `grp_...`. For a repeat group, OpenBench
+takes the mean score for each item across its repetitions and reports the repetition counts.
+It plans from the standard deviation of the paired per-item differences, rather than counting
+only 0-versus-1 disagreements. The report and JSON identify this as `paired_difference_sd`
+and state the assumption that the full evaluation will use the same repetition counts as the
+pilots. Two single-run pilots keep the original binary planning output.
+
 [Power](glossary.md#power-and-minimum-detectable-difference) for binary metrics is computed exactly for the [McNemar test](glossary.md#mcnemar-test) that `analyze` uses (normal
 approximation above 3,000 items). See [statistical_methodology.md](statistical_methodology.md), section 19.
 
