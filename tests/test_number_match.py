@@ -350,6 +350,8 @@ def test_every_built_in_maths_answer_that_is_a_number_passes_against_itself() ->
     passed = 0
     for path in MATHS_FILES:
         for record in DatasetLoader.load(path).records:
+            if record.checklist:
+                continue  # Its sample answer is a whole solution, not a number.
             for response in (record.expected_answer, f"The answer is {record.expected_answer}."):
                 result = metric.compute_item(record, response)
                 if result is None:
