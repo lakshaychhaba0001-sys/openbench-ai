@@ -164,6 +164,7 @@ Evaluate one or more pre-generated model response files against a dataset or YAM
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--timeout` |  |  |  | v0.6.0: seconds to wait for each reply of the judge (default: 30). |
 | `--yes` |  |  |  | v0.6.0: don't ask "Go on?" when the profile sends a key to an address that isn't the provider's own. Only a person at a terminal is asked. |
 | `--pricing-file` |  |  |  | v0.6.0: read the judge model's token prices from a JSON file keyed by model name, for the estimate printed before the judge is called. |
 | `--category` |  |  |  | Optional category filter(s) to apply to the dataset. |
@@ -240,6 +241,7 @@ v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--timeout` |  |  |  | v0.6.0: seconds to wait for each reply of the judge (default: 30). |
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices, for the cost estimate of the judge. |
 | `--max-cost` |  |  |  | v0.6.0: Stop before the first judge call if the judge could cost more than this, in the currency of its prices. |
 | `--dry-run` |  |  |  | v0.6.0: Read and match the answers and count the judge calls, but call and store nothing. |
@@ -370,6 +372,7 @@ v0.6.0: Paste a model's answers from a chat window and store them as a run. Need
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--timeout` |  |  |  | v0.6.0: seconds to wait for each reply of the judge (default: 30). |
 | `--pricing-file` |  |  |  | v0.6.0: Read the judge model's token prices from a JSON file keyed by model name. |
 | `--max-cost` |  |  |  | v0.6.0: Stop before the first judge call if the judge could cost more than this, in the currency of its prices. Your answers stay saved. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
@@ -404,7 +407,7 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--api-key-env` |  |  |  | v0.6.0: Environment variable with the models' API key, if they all use one provider. The key itself is never stored. |
 | `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
 | `--max-requests-per-minute` |  |  |  | v0.6.0: Limit on the requests to each model. |
-| `--timeout` |  |  |  | v0.6.0: Seconds to wait for a reply (default: 30). |
+| `--timeout` |  |  |  | v0.6.0: Seconds to wait for a reply (default: 30). The judge gets as long, and never less than 30. |
 | `--generation-seed` |  |  |  | v0.6.0: Seed sent to models that accept one (repetition i uses seed + i). |
 | `--fresh, --no-cache` |  |  |  | v0.6.0: Ask every model again. Without it, complete stored answers to exactly the same test are used, and answers in the cache aren't asked for again. With --looks, it starts a new test. |
 | `--cache-dir` |  |  |  | v0.6.0: Directory of the answer cache (default: .openbench_cache). |
@@ -736,6 +739,7 @@ Resume an interrupted or partial provider-executed experiment run.
 | `--api-key-env` |  |  |  | v0.6.0: environment variable holding the API key for an openai_compatible or anthropic run. The name is not stored with a run, so it is required only when the stored endpoint is neither local nor the provider's own API host (default: OPENAI_API_KEY for openai_compatible, ANTHROPIC_API_KEY for anthropic). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the API key of the run's judge model. The name is not stored with a run, so it is required when the judge had a variable of its own and is not local. |
 | `--max-cost` |  |  |  | v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it was started with, if any). |
+| `--timeout` |  |  |  | v0.6.0: seconds to wait for each reply, of the model and of the judge (default: as the run was started). |
 | `--missing-marks` |  |  |  | v0.6.0: ask the run's judge again, but only about answers without a mark. The model isn't asked, and marks that are there stay. Also works for imported and pasted answers. |
 | `--judge-model` |  |  |  | v0.6.0: let another judge (NAME or PROVIDER=NAME) mark all answers of the run, and store that as a new run. The model isn't asked, and the first run stays. With --max-cost, the limit is for this judge. |
 | `--judge-endpoint` |  |  |  | v0.6.0: with --judge-model, the endpoint of that judge. |
@@ -782,7 +786,7 @@ v0.6.0: Ask every model of the test all of its tasks, and say which did better.
 | `--go-on` |  |  |  | v0.6.0: Finish a run that didn't say how it ended, for example because the computer went off. Make sure that it isn't still running in another window: both would then be paid for. |
 | `--restart` |  |  |  | v0.6.0: Ask every model everything again, also if the last run was stopped. Without it, a stopped run is finished, and its answers aren't asked for again. |
 | `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
-| `--timeout` |  | `30.0` |  | v0.6.0: Seconds to wait for one answer (default: 30). |
+| `--timeout` |  |  |  | v0.6.0: Seconds to wait for one reply (default: 30). The judge gets as long, and never less than 30, unless the test file gives it a timeout_seconds of its own. |
 | `--max-requests-per-minute` |  |  |  | v0.6.0: Upper limit on requests per minute, for each model. |
 | `--use-cache` |  |  |  | v0.6.0: Take stored answers where there are any. By default the models are asked again, because a stored answer can't show that a model changed. |
 | `--cache-dir` |  |  |  | v0.6.0: Directory of the stored answers, for --use-cache. |

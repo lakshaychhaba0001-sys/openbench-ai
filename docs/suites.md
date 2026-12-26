@@ -113,6 +113,10 @@ run. A run that reached `max_cost`, or whose judge or key failed, is finished th
 failed is asked again, and the models only for answers that they haven't given yet. For a
 higher `max_cost`, change it in the file. What was used before still counts.
 
+**If the time for a reply ran out,** raise `--timeout`, or `timeout_seconds` under `judge` in the file, and run the
+same command. The run goes on with the new time. The same holds for the judge's `concurrency` and
+`max_requests_per_minute`. None of these changes a mark, so the runs can still be compared.
+
 - `--restart` asks everything again instead. **Use it in scheduled jobs that keep their
   `experiments/` folder.** A job then never goes on with the answers of an older one, and never waits
   for someone to say what happened to it.

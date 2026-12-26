@@ -63,8 +63,9 @@ def register(subparsers: Any) -> None:
                      help="v0.6.0: Ask every model everything again, also if the last run was stopped. Without it, a "
                           "stopped run is finished, and its answers aren't asked for again.")
     run.add_argument("--concurrency", type=int, default=1, help="v0.6.0: Requests at the same time (default: 1).")
-    run.add_argument("--timeout", type=float, default=30.0,
-                     help="v0.6.0: Seconds to wait for one answer (default: 30).")
+    run.add_argument("--timeout", type=float, default=None,
+                     help="v0.6.0: Seconds to wait for one reply (default: 30). The judge gets as long, and never less "
+                          "than 30, unless the test file gives it a timeout_seconds of its own.")
     run.add_argument("--max-requests-per-minute", type=float, default=None,
                      help="v0.6.0: Upper limit on requests per minute, for each model.")
     run.add_argument("--use-cache", action="store_true",
@@ -201,12 +202,13 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
 
     manager = ExperimentManager(experiments_root=args.experiments_dir)
     place = [*(["--experiments-dir", args.experiments_dir] if args.experiments_dir else []), *outside_option(test.suite)]
-    again = command_line(["openbench", "suite", "run", args.suite_file, *place])
+    slow = [] if args.timeout is None else ["--timeout", f"{args.timeout:g}"]
+    again = command_line(["openbench", "suite", "run", args.suite_file, *slow, *place])
     try:
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
         stopped = None if args.restart else stopped_suite(test, manager, go_on=args.go_on)
         plan = plan_suite(
-            test, concurrency=args.concurrency, timeout_seconds=args.timeout,
+            test, concurrency=args.concurrency, timeout_seconds=30.0 if args.timeout is None else args.timeout,
             max_requests_per_minute=args.max_requests_per_minute, use_cache=args.use_cache, stopped=stopped,
         )
     except SuiteStillOpenError as exc:

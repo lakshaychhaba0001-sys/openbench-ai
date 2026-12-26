@@ -250,12 +250,13 @@ def _named(names: tuple[str, ...], limit: int = 5) -> str:
 def _show_plan(args: argparse.Namespace, model: Any, requests: list[_Request], pricing: Any) -> bool:
     """Say what is sent and what it can cost, before anything is sent. False if that is too much."""
     from openbench.performance import ceiling_tokens, format_cost_amount
+    from openbench.pick import place_of
 
     sends = requests[0].sends if len(requests) == 1 else f"{len(requests)} tasks"
     if args.reference is not None:
         sends += f", with {args.reference} each time," if len(requests) > 1 else f" and {args.reference}"
     endpoint = getattr(model, "endpoint", None)
-    where = f" at {endpoint}" if endpoint else ""
+    where = f" at {place_of(model.provider_name, endpoint, model.model_name)}" if endpoint else ""
     count = "1 request" if len(requests) == 1 else f"{len(requests)} requests, one for each task"
     _tell(f"This sends {sends} to {model.provider_name}/{model.model_name}{where}: {count}.")
     tokens_in = sum(ceiling_tokens(request.prompt) for request in requests)

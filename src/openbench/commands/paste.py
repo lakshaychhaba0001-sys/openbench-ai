@@ -28,7 +28,7 @@ You can stop at any time. The same command goes on where you stopped."""
 
 
 def register(subparsers: Any) -> None:
-    from openbench.cli import _add_judge_arguments
+    from openbench.cli import _add_judge_arguments, _add_judge_timeout
 
     parser = subparsers.add_parser(
         NAME,
@@ -63,6 +63,7 @@ def register(subparsers: Any) -> None:
                              "answer; for tasks with a checklist, checklist_solved and checklist if you name a "
                              "judge model, otherwise none, so that people can mark them).")
     _add_judge_arguments(parser)
+    _add_judge_timeout(parser)
     parser.add_argument("--pricing-file", default=None, metavar="FILE",
                         help="v0.6.0: Read the judge model's token prices from a JSON file keyed by model name.")
     parser.add_argument("--max-cost", type=float, default=None, metavar="AMOUNT",
@@ -229,7 +230,13 @@ class _UsageError(ValueError):
 def _scoring(args: argparse.Namespace, dataset: Dataset) -> EvaluationConfig | None:
     """How to score the answers, or ``None`` to store them for people to mark."""
     from openbench.evaluator import EvaluationConfig
-    from openbench.judging import CHECKLIST_METRICS, judge_metrics, require_judge_model, with_judge
+    from openbench.judging import (
+        CHECKLIST_METRICS,
+        judge_metrics,
+        require_judge_model,
+        with_judge,
+        with_judge_timeout,
+    )
 
     with_checklist = sum(bool(r.checklist) for r in dataset.records)
     with_answer = sum(r.has_reference for r in dataset.records)
@@ -256,6 +263,7 @@ def _scoring(args: argparse.Namespace, dataset: Dataset) -> EvaluationConfig | N
     )
     if args.pricing_file is not None and not judge_metrics(config.metric_names):
         raise _UsageError("--pricing-file gives the judge's prices here, and no selected metric uses a judge.")
+    config = with_judge_timeout(config, args.timeout)
     require_judge_model(config)
     return config
 

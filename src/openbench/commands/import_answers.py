@@ -14,7 +14,7 @@ NAME = "import-answers"
 
 def register(subparsers: Any) -> None:
     from openbench.answer_import import FORMATS
-    from openbench.cli import _add_judge_arguments
+    from openbench.cli import _add_judge_arguments, _add_judge_timeout
 
     parser = subparsers.add_parser(
         NAME,
@@ -53,6 +53,7 @@ def register(subparsers: Any) -> None:
                              "checklist and a judge is named, exact_match accuracy keyword_coverage when every task has "
                              "a sample answer and no checklist, otherwise none: the answers are stored for people to mark).")
     _add_judge_arguments(parser)
+    _add_judge_timeout(parser)
     parser.add_argument("--pricing-file", default=None, metavar="FILE",
                         help="v0.6.0: JSON file with token prices, for the cost estimate of the judge.")
     parser.add_argument("--max-cost", type=float, default=None, metavar="AMOUNT",
@@ -74,6 +75,7 @@ def _config(args: argparse.Namespace, dataset: Any) -> Any:
         judge_metrics,
         require_judge_model,
         with_judge,
+        with_judge_timeout,
     )
 
     names = args.metrics
@@ -97,6 +99,7 @@ def _config(args: argparse.Namespace, dataset: Any) -> Any:
         pass_mark=args.pass_mark,
         pricing_file=args.pricing_file,
     )
+    config = with_judge_timeout(config, args.timeout)
     require_judge_model(config)
     if args.max_cost is not None and not judge_metrics(config.metric_names):
         raise JudgeOptionError("--max-cost limits what a judge can cost, and none is used here.")

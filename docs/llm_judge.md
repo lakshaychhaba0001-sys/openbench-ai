@@ -115,6 +115,7 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider ollama --mode
 | `--judge-api-key-env NAME` | The name of the variable that holds the judge's key, never the key itself. Without it, the provider's own variable is used, but only [at the provider's own address or on this computer](providers.md#which-key-goes-where-v060). |
 | `--pass-mark SHARE` | Only for the [checklist metrics](checklists.md). |
 | `--pricing-file FILE` | The same [file of prices](performance_monitoring.md#prices-for-several-models-in-one-file) as for the models. The judge needs an entry in it. |
+| `--timeout SECONDS` | How long to wait for a reply, 30 if you say nothing. `evaluate`, `import-answers` and `paste` ask only the judge, so it is the judge's time. In `run`, `pick` and `suite run` it is the time for the models, and the judge gets as long, but never less than 30. `timeout_seconds` in the judge's own options, in a profile or a test file, comes before the time of these three. |
 
 The options apply to `llm_judge`, `checklist_solved` and `checklist`, and they win over
 `metric_options` in a profile. When you name another judge than the profile's, the profile's

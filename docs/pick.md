@@ -189,6 +189,8 @@ than about 200 tasks.
   8 replies can be used, it isn't asked for the rest, and you see the first error. The answers are kept,
   so the same command goes on without paying for them again, and asks the judge again. With
   `--repetitions` or `--fresh`, use the `openbench runs resume` line that the command prints first.
+- **A judge that needs more than 30 seconds**, such as a large model on your own computer: run the same command
+  again with `--timeout 300`. The time counts for the models and for the judge.
 - **A judge that leaves out some answers doesn't stop it.** The command that asks only for these marks
   is printed at the end.
 - **A wrong API key stops it too.** Before the first task is sent, each provider is asked for its list of

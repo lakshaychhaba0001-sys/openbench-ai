@@ -28,8 +28,8 @@ They take 2.0, 1.9 and 5.4 GB. They are only examples, and any others will do. F
 - **Take the largest model that your computer runs at a bearable speed.** It has the harder job.
 - **Don't take one of the two that you compare,** and best not one of the same family. Judges tend to prefer answers that
   sound like their own.
-- **Leave out names that end in `-cloud`.** These models run on Ollama's servers, although you reach them through your
-  own computer. OpenBench's plan can't tell, and says "this computer" for them too.
+- **Leave out names that end in `-cloud` or `:cloud`.** These models run on Ollama's servers, although you reach them
+  through your own computer. The plan in step 3 says so. It can only tell by the name.
 
 Check that OpenBench finds the judge. For the other two, put in their names:
 
@@ -122,9 +122,8 @@ another kind of server.
 openbench pick --tasks my_tasks/ --provider ollama --models llama3.2:3b qwen2.5:3b --judge-model ollama=gemma2:9b --gap 0.2 --timeout 300 --output verdict.html
 ```
 
-`--timeout 300` gives each of the two models five minutes for a reply, because the first one has to wait until the model
-is loaded. It doesn't count for the judge, which has 30 seconds for each reply. If that isn't enough, see
-[A judge that needs longer](#a-judge-that-needs-longer).
+`--timeout 300` gives the two models and the judge five minutes for each reply. The usual 30 seconds are often too
+short on a computer without a graphics card, and the first reply also has to wait until the model is loaded.
 
 The answers are stored. If something stops the command, the same command asks only for what is missing.
 
@@ -193,8 +192,7 @@ openbench verdict --runs run_<a> run_<b> --gap 0.2 --people review/report.json -
 | --- | --- |
 | "Could not connect to Ollama server" | Start Ollama. With `--endpoint`, you can name another address |
 | "model ... not found" | `ollama pull` it, with exactly the name you gave to `--models` |
-| "timed out after 300.0s" | The model is too slow for your computer. Take a smaller one, or raise `--timeout` |
-| "the judge failed on all ... call(s)" and "timed out after 30.0s" | Run the same command once more. The answers are kept, and the judge may be loaded by now. If it says so again, it needs [more time](#a-judge-that-needs-longer) |
+| "timed out after 300.0s" | The model or the judge is too slow for your computer. Run the same command with a higher `--timeout`: the answers are kept. Or take a smaller model |
 | "the judge failed on all ... call(s)" without a timeout | The judge doesn't keep to the form of the reply. Take another one |
 | "answered but not scored: the judge gave no clear result", perhaps with "No verdict" and no page | The judge quoted words that aren't in the answer, or left a point out, so these answers have no mark. The command prints lines such as `openbench runs resume run_<a> --missing-marks`. They ask the judge again, only for the missing marks. Then run the `pick` command again to get the page. If marks are still missing, take another judge |
 | Empty or cut-off answers | A reply ends after 256 tokens. Raise `--max-tokens`, above all for models that think before they answer |
@@ -204,10 +202,10 @@ the reply have to fit in. For the judge, so do the answer, the checklist and abo
 doesn't see when Ollama cuts something off. Ollama's page on the
 [context length](https://docs.ollama.com/context-length) says how to give it more.
 
-### A judge that needs longer
+### The same test as a file
 
-Without a graphics card, a judge of this size can take more than 30 seconds for a reply. In a
-[test file](suites.md) you can give it more time. Save this as `local_test.json` next to `my_tasks`:
+If you want to repeat the test, or give the judge settings of its own, write a [test file](suites.md). Save this as
+`local_test.json` next to `my_tasks`:
 
 ```json
 {
@@ -224,15 +222,15 @@ Without a graphics card, a judge of this size can take more than 30 seconds for 
 }
 ```
 
-It does the same as the command above, and you can repeat it whenever you like:
+It does the same as the command above:
 
 ```bash
 openbench suite run local_test.json --timeout 300
 openbench suite report local_test.json --output report.html
 ```
 
-- **If you raise `timeout_seconds` after a run that timed out,** add `--restart` to `suite run` once. Without it, the stopped
-  run goes on with the old time.
+- **`timeout_seconds`** is the judge's own time. Without it, the judge gets that of `--timeout`. If it was too short, raise
+  it and run the same command: it goes on with what is missing.
 - **`"per_point": true`** beside it asks the judge about one point at a time. That is a smaller question each time, but one
   call for each point: 24 calls here in place of 6.
 

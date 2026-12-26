@@ -81,10 +81,13 @@ from openbench.judging import (
     judge_plans,
     key_variable_for,
     no_key_note,
+    pace_with_the_models,
     require_judge_model,
     takes_key_variable,
     why_not_limited,
     with_judge,
+    with_judge_pace,
+    with_judge_timeout,
 )
 from openbench.lineage import validate_variant
 from openbench.looks import planned_tasks, run_notes, side_by_side_note
@@ -206,6 +209,17 @@ def _add_judge_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_judge_timeout(parser: argparse.ArgumentParser) -> None:
+    """For a command that asks a judge and no other model."""
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="v0.6.0: seconds to wait for each reply of the judge (default: 30).",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the OpenBench AI CLI argument parser (preserving all v0.1.0 & v0.2.0 commands + v0.3.0 commands)."""
     parser = argparse.ArgumentParser(
@@ -306,6 +320,7 @@ def build_parser() -> argparse.ArgumentParser:
         "or checklist_solved checklist when every task has a checklist).",
     )
     _add_judge_arguments(eval_parser)
+    _add_judge_timeout(eval_parser)
     eval_parser.add_argument("--yes", action="store_true", help=RUN_YES_HELP)
     eval_parser.add_argument(
         "--pricing-file",
@@ -907,6 +922,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="v0.6.0: new cost limit for the run, counting what it has already used (default: the limit it "
         "was started with, if any).",
+    )
+    runs_resume_p.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="v0.6.0: seconds to wait for each reply, of the model and of the judge (default: as the run was started).",
     )
     runs_resume_p.add_argument(
         "--missing-marks",
@@ -2458,9 +2480,13 @@ def _select_run_items(
 
 
 def _with_judge_arguments(
-    args: argparse.Namespace, config: EvaluationConfig, dataset: Dataset, *, metrics_named: bool
+    args: argparse.Namespace, config: EvaluationConfig, dataset: Dataset, *, metrics_named: bool,
+    models_timeout: float | None = None,
 ) -> EvaluationConfig:
-    """Apply the judge options of `run` and `evaluate`, and choose the metrics if nobody named any."""
+    """Apply the judge options of `run` and `evaluate`, and choose the metrics if nobody named any.
+
+    ``models_timeout`` is how long `run` waits for the model. Without it, ``--timeout`` is the judge's.
+    """
     by_default = False
     if not metrics_named:
         items, _ = _select_run_items(dataset, config)
@@ -2475,6 +2501,10 @@ def _with_judge_arguments(
         pass_mark=args.pass_mark,
         pricing_file=args.pricing_file,
     )
+    if models_timeout is not None:
+        config = with_judge_pace(config, pace_with_the_models(models_timeout), keep_own=True)
+    else:
+        config = with_judge_timeout(config, args.timeout)
     require_judge_model(config, chosen_by_default=by_default)
     for note in judge_key_notes(config):
         print(f"Note: {note}", file=sys.stderr)
@@ -2783,7 +2813,8 @@ def _handle_run(args: argparse.Namespace) -> int:
     dataset = DatasetLoader.load(dataset_path)
     try:
         eval_cfg = _with_judge_arguments(
-            args, eval_cfg, dataset, metrics_named=bool(args.metrics) or (profile is not None and profile.names_metrics)
+            args, eval_cfg, dataset, metrics_named=bool(args.metrics) or (profile is not None and profile.names_metrics),
+            models_timeout=timeout_sec,
         )
     except JudgeOptionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -2998,6 +3029,14 @@ def _handle_run(args: argparse.Namespace) -> int:
     return 0 if all(r.status == "completed" for r in run_records) else 1
 
 
+def _pace_of_resume(args: argparse.Namespace, provider: Any) -> dict[str, Any] | None:
+    """Give the model the time of ``--timeout``, and return the same for the judge."""
+    if args.timeout is None:
+        return None
+    provider.timeout_seconds = float(args.timeout)
+    return {"timeout_seconds": float(args.timeout)}
+
+
 def _print_first_error(record: Any) -> None:
     """Say on standard error why answers of a run are missing."""
     if not record.failed_items:
@@ -3030,27 +3069,33 @@ def _print_unmarked(manager: ExperimentManager, record: Any) -> bool:
 
 def _print_ask_judge_again(
     run_or_group_id: str, reports: Sequence[Any], judge_key: str | None, experiments_dir: str | None,
-    *, rest: bool = False,
+    *, rest: bool = False, timeout: float | None = None,
 ) -> None:
-    """``rest``: the judge failed before the last repetition, so the whole group has to go on."""
+    """``rest``: the judge failed before the last repetition, so the whole group has to go on.
+
+    ``timeout`` is one that was given on resume. The run doesn't store it.
+    """
     if reports and (reports[-1].cost_limit or {}).get("stopped"):
         return  # _print_cost_limit said how to go on
     command = ["openbench", "runs", "resume", run_or_group_id, *([] if rest else ["--missing-marks"])]
     command += ["--judge-api-key-env", str(judge_key)] if judge_key else []
+    command += ["--timeout", f"{timeout:g}"] if timeout is not None else []
     command += ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
     what = "To go on once the judge works" if rest else "To ask the judge for the missing marks"
     print(f"{what}: {command_line(command)}", file=sys.stderr)
 
 
 def _print_interrupted(
-    records: Sequence[Any], repetitions: int, group_id: str | None, experiments_dir: str | None = None
+    records: Sequence[Any], repetitions: int, group_id: str | None, experiments_dir: str | None = None,
+    timeout: float | None = None,
 ) -> bool:
     """After Ctrl+C, say on standard error what is stored and how to go on. ``False`` if nothing is missing."""
     if len(records) == repetitions and all(record.status == "completed" for record in records):
         return False
     identifier = group_id or records[-1].run_id
     answered = sum(record.completed_items for record in records)
-    folder = ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
+    folder = ["--timeout", f"{timeout:g}"] if timeout is not None else []
+    folder += ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
     asked = records[0].total_items * repetitions
     marks = ", but not all of them are marked" if answered == asked else ""
     print(f"Stopped. {answered} of {asked} answers are stored in {identifier}{marks}.", file=sys.stderr)
@@ -3254,6 +3299,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
     ):
         print("Error: --max-cost must be a finite number of 0 or more.", file=sys.stderr)
         return 2
+    if args.runs_action == "resume" and args.timeout is not None and not (
+        math.isfinite(args.timeout) and args.timeout > 0
+    ):
+        print("Error: --timeout must be a number of seconds above 0.", file=sys.stderr)
+        return 2
 
     if args.runs_action == "resume" and (args.missing_marks or args.judge_model or args.judge_endpoint or args.pricing_file):
         from openbench.commands._missing_marks import handle
@@ -3388,13 +3438,14 @@ def _handle_runs(args: argparse.Namespace) -> int:
         except _ResumeKeyVariableError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
+        pace = _pace_of_resume(args, provider)
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
         _print_judge_key_notes(info, args)
         try:
             with finish_on_ctrl_c() as stop:
                 rec, _, perf = manager.resume_run(
                     args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
-                    max_cost=args.max_cost,
+                    max_cost=args.max_cost, judge_pace=pace,
                 )
         except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -3405,11 +3456,15 @@ def _handle_runs(args: argparse.Namespace) -> int:
         )
         _print_first_error(rec)
         unmarked = _print_unmarked(manager, rec)
-        if stop.requested and _print_interrupted([rec], 1, None, args.experiments_dir):
+        if stop.requested and _print_interrupted(
+            [rec], 1, None, args.experiments_dir, args.timeout
+        ):
             return EXIT_CODE
         _print_cost_limit([rec], [perf], None)
         if unmarked:
-            _print_ask_judge_again(rec.run_id, [perf], args.judge_api_key_env, args.experiments_dir)
+            _print_ask_judge_again(
+                rec.run_id, [perf], args.judge_api_key_env, args.experiments_dir, timeout=args.timeout
+            )
             return 1
         return 0 if rec.status == "completed" else 1
 
@@ -3709,13 +3764,14 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     except _ResumeKeyVariableError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    pace = _pace_of_resume(args, provider)
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
     _print_judge_key_notes(info, args)
     try:
         with finish_on_ctrl_c() as stop:
             result = manager.resume_group(
                 group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
-                max_cost=args.max_cost,
+                max_cost=args.max_cost, judge_pace=pace,
             )
     except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -3730,14 +3786,14 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         "repetitions completed"
     )
     if stop.requested and _print_interrupted(
-        result.records, result.planned_repetitions, group_id, args.experiments_dir
+        result.records, result.planned_repetitions, group_id, args.experiments_dir, args.timeout
     ):
         return EXIT_CODE
     _print_cost_limit(result.records, result.performance_reports, group_id)
     if any(unmarked):
         _print_ask_judge_again(
             group_id, result.performance_reports, args.judge_api_key_env, args.experiments_dir,
-            rest=len(result.records) < result.planned_repetitions,
+            rest=len(result.records) < result.planned_repetitions, timeout=args.timeout,
         )
         return 1
     return 0 if result.is_complete else 1

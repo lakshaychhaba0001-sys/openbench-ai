@@ -40,11 +40,13 @@ def handle(args: argparse.Namespace, manager: ExperimentManager) -> int:
                 _tell_key_notes(judge_key_notes(config))
                 runs = mark_missing(
                     manager, args.run_id, judge_api_key_env=args.judge_api_key_env, max_cost=args.max_cost,
+                    timeout_seconds=args.timeout,
                 )
             else:
                 new, runs = mark_with_another_judge(
                     manager, args.run_id, args.judge_model, judge_endpoint=args.judge_endpoint,
                     judge_api_key_env=args.judge_api_key_env, pricing_file=args.pricing_file, max_cost=args.max_cost,
+                    timeout_seconds=args.timeout,
                     on_plan=lambda plan: _tell_plan(args.run_id, plan),
                 )
     except KeyboardInterrupt:  # pressed again, and not while a request was on its way
@@ -113,7 +115,8 @@ def _command(args: argparse.Namespace, run_id: str, *options: str) -> str:
 
     key = ["--judge-api-key-env", args.judge_api_key_env] if args.judge_api_key_env else []
     folder = ["--experiments-dir", args.experiments_dir] if args.experiments_dir else []
-    return command_line(["openbench", "runs", "resume", run_id, *options, *key, *folder])
+    slow = ["--timeout", f"{args.timeout:g}"] if args.timeout is not None else []
+    return command_line(["openbench", "runs", "resume", run_id, *options, *key, *slow, *folder])
 
 
 def _have(count: int) -> str:

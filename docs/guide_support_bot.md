@@ -299,7 +299,7 @@ Full report: openbench suite report my_test.json --output report.html
 - **The judge left answers without a mark.** If that could change the result, the page prints a command that asks
   the judge again, and only about those answers. If the judge didn't work at all, there is no page yet. Then run the
   same `suite run` command again. The answers that are there aren't paid for twice.
-- **A model on your own computer is too slow,** and answers are missing: add `--timeout 300`.
+- **A model or a judge on your own computer is too slow,** and answers or marks are missing: add `--timeout 300`.
 
 ## Read the result
 

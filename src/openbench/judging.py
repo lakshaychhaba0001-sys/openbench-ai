@@ -15,8 +15,9 @@ The amounts are estimates at the prices the user gives. OpenBench has no prices 
 
 from __future__ import annotations
 
+import math
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,11 @@ _PRICE_OPTIONS = (
     "price_source",
     "price_source_file",
 )
+
+#: How fast a judge is asked and how long to wait for it. They don't change a mark.
+PACE_OPTIONS = ("timeout_seconds", "concurrency", "max_requests_per_minute")
+#: How long a judge has for a reply when nothing says so.
+JUDGE_TIMEOUT_SECONDS = 30.0
 
 
 class JudgeOptionError(ConfigurationError):
@@ -185,6 +191,16 @@ def on_this_computer(endpoint: str | None) -> bool:
     return address is not None and address[1] in _THIS_COMPUTER
 
 
+def is_ollama_cloud(model: str) -> bool:
+    """Whether a name is that of an Ollama cloud model, such as ``gpt-oss:120b-cloud`` or ``minimax-m2:cloud``.
+
+    An Ollama server on this computer passes what such a model gets on to Ollama's own servers. Only the
+    name can say so here. A model copied to another name isn't recognized.
+    """
+    tag = model.strip().lower().rpartition(":")
+    return bool(tag[1]) and (tag[2] == "cloud" or tag[2].endswith("-cloud"))
+
+
 def key_in_words(provider: str, variable: str | None) -> str:
     """Which key a model gets, by the name of its variable.
 
@@ -245,6 +261,45 @@ def with_profile_price_source(metric_options: dict[str, Any]) -> dict[str, Any]:
                 options["price_source"] = "profile"
             marked[name] = options
     return marked
+
+
+def with_judge_pace(config: EvaluationConfig, pace: Mapping[str, Any], *, keep_own: bool = False) -> EvaluationConfig:
+    """Return ``config`` with these :data:`PACE_OPTIONS` for every judge. ``None`` takes a setting out.
+
+    With ``keep_own``, a judge keeps the settings that its own options have. So the time that a command
+    gives every reply counts for the judge too, but never in place of one that is written for the judge.
+    """
+    metric_options = dict(config.metric_options)
+    for name, options in config.metric_options.items():  # where they are written: a metric can take another's
+        if _key(str(name)) in JUDGE_METRICS and isinstance(options, dict) and options.get("model"):
+            new = {**pace, **options} if keep_own else {**options, **pace}
+            metric_options[name] = {k: v for k, v in new.items() if k not in PACE_OPTIONS or v is not None}
+    return replace(config, metric_options=metric_options)
+
+
+def with_judge_timeout(config: EvaluationConfig, seconds: float | None) -> EvaluationConfig:
+    """Return ``config`` with this time for each reply of the judge. For a command that asks no other model."""
+    if seconds is None:
+        return config
+    if not judge_metrics(config.metric_names):
+        raise JudgeOptionError("--timeout is how long to wait for the judge, and no selected metric uses one.")
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise JudgeOptionError("--timeout must be a number of seconds above 0.")
+    return with_judge_pace(config, {"timeout_seconds": float(seconds)})
+
+
+def pace_with_the_models(timeout_seconds: float) -> dict[str, Any]:
+    """What a judge gets from the time that a command gives the models: the same, if it is more than the usual."""
+    return {"timeout_seconds": float(timeout_seconds)} if timeout_seconds > JUDGE_TIMEOUT_SECONDS else {}
+
+
+def judge_pace(config: EvaluationConfig) -> dict[str, Any]:
+    """The :data:`PACE_OPTIONS` of a configuration's judge, with ``None`` for each that isn't set.
+
+    ``pick`` and ``suite run`` have one judge, so the first one is it.
+    """
+    options = next((o for o in (judge_options(config, n) for n in judge_metrics(config.metric_names)) if o), {})
+    return {key: options.get(key) for key in PACE_OPTIONS}
 
 
 def has_judge_prices(config: EvaluationConfig) -> bool:
@@ -368,13 +423,14 @@ def require_judge_model(config: EvaluationConfig, *, chosen_by_default: bool = F
 
 
 def comparable_options(options: Any) -> Any:
-    """Return metric options without the judge's prices and cache folder, which don't change a score.
+    """Return metric options without the judge's prices, pace and cache folder, which don't change a score.
 
-    Two runs with the same judge stay comparable when its price changed in between.
+    Two runs with the same judge stay comparable when its price changed in between, or when the second
+    one gave it more time.
     """
     if not isinstance(options, dict):
         return options
-    return {key: value for key, value in options.items() if key not in (*_PRICE_OPTIONS, "cache_dir")}
+    return {key: value for key, value in options.items() if key not in (*_PRICE_OPTIONS, *PACE_OPTIONS, "cache_dir")}
 
 
 # -- cost -------------------------------------------------------------------------------------

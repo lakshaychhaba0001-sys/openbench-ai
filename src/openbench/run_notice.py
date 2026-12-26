@@ -87,7 +87,7 @@ def notice_of(
     prompt = settings.get("system_prompt") if prompt_from else None
     name = f"{provider}/{model}"
     services = [Destination(
-        name, place_of(provider, address), "the tasks and the system prompt" if prompt else "the tasks", provider, variable
+        name, place_of(provider, address, model), "the tasks and the system prompt" if prompt else "the tasks", provider, variable
     )]
     to_confirm = []
     if key_from_profile and sends_key_elsewhere(provider, endpoint, variable):
@@ -124,8 +124,8 @@ def judges_of(
         key = key_variable_for(judge, judge_endpoint, given) if takes_key_variable(judge) else given
         name = f"{judge}/{options['model']}"
         services.append(Destination(
-            f"{name} (judge)", place_of(judge, judge_endpoint or _default_address(judge)), "the tasks and every answer",
-            judge, key,
+            f"{name} (judge)", place_of(judge, judge_endpoint or _default_address(judge), str(options["model"])),
+            "the tasks and every answer", judge, key,
         ))
         if from_profile and given and sends_key_elsewhere(judge, judge_endpoint, key):
             to_confirm.append(f"{name} (judge) gets the key in {key}, at {judge_endpoint}")

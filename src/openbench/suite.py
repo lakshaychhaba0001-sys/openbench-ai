@@ -37,9 +37,11 @@ from openbench.judging import (
     endpoint_for,
     judge_metrics,
     key_variable_for,
+    pace_with_the_models,
     sends_key_elsewhere,
     takes_key_variable,
     with_judge,
+    with_judge_pace,
 )
 from openbench.lineage import record_content_hashes
 from openbench.shell import command_line
@@ -711,6 +713,7 @@ def plan_suite(
         EvaluationConfig(metric_names=list(test.metrics), metric_options=options), pricing_file=suite.pricing_file
     )
     try:
+        evaluation = with_judge_pace(evaluation, pace_with_the_models(timeout_seconds), keep_own=True)
         Evaluator(config=evaluation)
     except (TypeError, ValueError) as exc:  # a judge option of the wrong type, such as "ten"
         raise SuiteError(f"{suite.path}, judge: {exc}") from exc

@@ -91,7 +91,8 @@ def register(subparsers: Any) -> None:
              "never stored.")
     add("--concurrency", type=_positive_int, default=1, help="v0.6.0: Requests at the same time (default: 1).")
     add("--max-requests-per-minute", type=float, default=None, help="v0.6.0: Limit on the requests to each model.")
-    add("--timeout", type=float, default=None, help="v0.6.0: Seconds to wait for a reply (default: 30).")
+    add("--timeout", type=float, default=None, help="v0.6.0: Seconds to wait for a reply (default: 30). "
+        "The judge gets as long, and never less than 30.")
     add("--generation-seed", type=int, default=None,
         help="v0.6.0: Seed sent to models that accept one (repetition i uses seed + i).")
     add("--fresh", "--no-cache", dest="fresh", action="store_true",
@@ -258,7 +259,9 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
     from openbench.judging import (
         judge_metrics,
         judge_options,
+        pace_with_the_models,
         with_judge,
+        with_judge_pace,
     )
     from openbench.pick import choose_metric, plan_pick
     from openbench.pick_looks import plan_with_looks
@@ -272,6 +275,7 @@ def _plan(args: argparse.Namespace, manager: ExperimentManager, cache: ResponseC
             evaluation, model=args.judge_model, endpoint=args.judge_endpoint, api_key_env=_judge_key_variable(args),
             pass_mark=args.pass_mark, pricing_file=args.pricing_file,
         )
+        evaluation = with_judge_pace(evaluation, pace_with_the_models(_timeout(args)))
         if not judge_options(evaluation, names[0]).get("model"):
             raise ConfigurationError(
                 "a judge model has to mark the checklists. Name it with --judge-model NAME or "

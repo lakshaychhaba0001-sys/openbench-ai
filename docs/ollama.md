@@ -42,4 +42,6 @@ openbench run   --dataset datasets/reasoning/sample.jsonl   --provider ollama   
 - **Generation Options**: Maps `temperature`, `max_tokens` (`num_predict`), `top_p`, `seed`, `stop_sequences` (`stop`), and `extra_options` to Ollama's `/api/generate` payload.
 - **Provider-Reported Token Accounting**: Automatically extracts `prompt_eval_count` (`prompt_tokens`) and `eval_count` (`completion_tokens`) from Ollama responses.
 - **Streaming Support**: Set `stream: true` in `GenerationConfig` to consume NDJSON chunks incrementally.
+- **Slow Models**: The first reply has to wait until the model is loaded. If requests time out, add `--timeout 300`. In v0.6.0, the time counts for a local [judge](llm_judge.md) too.
+- **Cloud Models (v0.6.0)**: A name such as `gpt-oss:120b-cloud` or `minimax-m2:cloud` is a model on Ollama's own servers. Your server passes on what it gets, so your tasks leave your computer. `run`, `pick`, `suite run` and the commands with a judge say so before they start. They can only tell by the name: a cloud model that you copied to another name isn't recognized. See Ollama's page on [cloud models](https://ollama.com/cloud).
 - **Endpoint Security Validation**: Rejects unsafe URL schemes (`file://`) and forbids plain `http://` to non-loopback remote hosts unless `allow_remote_http=True` is explicitly set.

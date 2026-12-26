@@ -30,6 +30,8 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
   Since v0.6.0, a judge gets a provider's usual key only at that provider's own address or on
   this computer, and no key follows a redirect to another address. See
   [which key goes where](providers.md#which-key-goes-where-v060).
+- **An Ollama server on your computer can pass your tasks on.** It does for cloud models, whose names end in `cloud`.
+  Since v0.6.0, the plan says so in place of "this computer". See [Ollama](ollama.md#3-supported-features).
 - **Plugins are trusted code.** Installing an OpenBench plugin runs its code with your
   permissions. Set `OPENBENCH_DISABLE_PLUGINS=1` to turn plugin discovery off. See
   [plugins.md](plugins.md).

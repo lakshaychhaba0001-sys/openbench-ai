@@ -34,7 +34,13 @@ from openbench.experiments import (
     evaluation_config_from_record,
 )
 from openbench.interrupt import stop_requested
-from openbench.judging import JUDGE_METRICS, judge_key_notes, judge_metrics, with_judge
+from openbench.judging import (
+    JUDGE_METRICS,
+    judge_key_notes,
+    judge_metrics,
+    with_judge,
+    with_judge_timeout,
+)
 from openbench.lineage import is_repeat_group_id, new_repeat_group_id
 from openbench.metrics.base import (
     AggregateMetricResult,
@@ -147,12 +153,14 @@ def mark_missing(
     *,
     judge_api_key_env: str | None = None,
     max_cost: float | None = None,
+    timeout_seconds: float | None = None,
 ) -> list[MarkedRun]:
     """Ask the judge of a run, or of every run of a group, about the answers without a mark.
 
     The judge, its instructions and the checklists have to be those of the run, or nothing is sent.
     ``max_cost`` is as for ``ExperimentManager.resume_run``: a limit for everything the run or its
-    group has used so far, and the stored one if there is one. Returns one entry for each run that
+    group has used so far, and the stored one if there is one. ``timeout_seconds`` is how long to wait
+    for each reply, in place of the time that the run was started with. Returns one entry for each run that
     had such answers, and stops after the run in which the limit is reached.
 
     Whatever ends it early, the marks that came in and their cost are stored. Inside
@@ -163,7 +171,7 @@ def mark_missing(
         raise ConfigurationError(f"'{run_or_group_id}' was not marked by a judge, so there is no judge to ask again.")
     # Everything is checked for all runs before the first request.
     open_runs = [
-        _OpenRun(manager, record, judge_api_key_env)
+        _OpenRun(manager, record, judge_api_key_env, timeout_seconds)
         for record in records
         if answers_without_mark(manager.load_evaluation(record.run_id))
     ]
@@ -198,13 +206,15 @@ def mark_with_another_judge(
     judge_api_key_env: str | None = None,
     pricing_file: str | Path | None = None,
     max_cost: float | None = None,
+    timeout_seconds: float | None = None,
     on_plan: Callable[[JudgePlan], None] | None = None,
 ) -> tuple[str, list[MarkedRun]]:
     """Let another judge mark every answer of a run or repeat group, and store that as a new one.
 
     Returns the new ID and one entry for each run. The model isn't asked: its answers, their cost and
     their times are taken over. The rubric, the checklists and the pass mark stay the same. The first
-    run isn't changed. ``max_cost`` limits what this judge costs.
+    run isn't changed. ``max_cost`` limits what this judge costs. ``timeout_seconds`` is how long to wait
+    for each of its replies.
 
     ``on_plan`` is called before the first request. It can raise an error to stop here. After a stop,
     everything is stored, and :func:`mark_missing` asks this judge for the rest.
@@ -225,7 +235,7 @@ def mark_with_another_judge(
             evaluation_config_from_record(record, check_judge_key=False), model=judge_model, endpoint=judge_endpoint,
             api_key_env=judge_api_key_env, pricing_file=pricing_file,
         )
-        config = _with_judge_key_variable(config, None)
+        config = with_judge_timeout(_with_judge_key_variable(config, None), timeout_seconds)
         ready.append((record, _tasks_of(record, evaluation), answers, config))
     guard = None
     if max_cost is not None:
@@ -352,7 +362,10 @@ def _prices_of(metric: BaseMetric) -> PricingConfig | None:
 class _OpenRun:
     """A stored run with answers that have no mark, ready to ask its judge about them."""
 
-    def __init__(self, manager: ExperimentManager, record: ExperimentRecord, judge_api_key_env: str | None) -> None:
+    def __init__(
+        self, manager: ExperimentManager, record: ExperimentRecord, judge_api_key_env: str | None,
+        timeout_seconds: float | None = None,
+    ) -> None:
         self.manager = manager
         self.record = record
         self.evaluation = manager.load_evaluation(record.run_id)
@@ -360,7 +373,9 @@ class _OpenRun:
         dataset = _tasks_of(record, self.evaluation)
         self.tasks = {task.id: task for task in dataset.records}
         self.answers = ResponseLoader.load_file(manager._run_dir(record.run_id) / "responses.json").response_map
-        config = evaluation_config_from_record(record, judge_api_key_env=judge_api_key_env)
+        config = with_judge_timeout(
+            evaluation_config_from_record(record, judge_api_key_env=judge_api_key_env), timeout_seconds
+        )
         every = Evaluator(config=config).metrics
         self.metrics = [m for m in every if m.name in JUDGE_METRICS and m.name in self.evaluation.aggregate_results]
         for metric in self.metrics:

@@ -32,7 +32,9 @@ from openbench.judging import (
     CHECKLIST_METRICS,
     LOCAL_PROVIDERS,
     CostCeiling,
+    is_ollama_cloud,
     judge_cost,
+    judge_pace,
     judge_plans,
     key_in_words,
     no_key_note,
@@ -647,14 +649,16 @@ def _judge_adapters(evaluator: Evaluator) -> Mapping[str, BaseModelAdapter]:
 
 def _where(provider: BaseModelAdapter) -> str:
     """Where a provider sends its prompts, in words."""
-    return place_of(provider.provider_name, getattr(provider, "endpoint", None))
+    return place_of(provider.provider_name, getattr(provider, "endpoint", None), provider.model_name)
 
 
-def place_of(provider: str, endpoint: str | None) -> str:
+def place_of(provider: str, endpoint: str | None, model: str) -> str:
     """Where a model gets its prompts, in words. ``endpoint`` is the address that is really used."""
     if not endpoint:
         return "this computer" if provider.strip().lower() in LOCAL_PROVIDERS else "a place its plugin decides"
     local = urlparse(str(endpoint)).hostname in _LOCAL_HOSTS
+    if local and is_ollama_cloud(model):
+        return f"{endpoint} (a cloud model: passed on to Ollama's servers)"
     return f"{endpoint} (this computer)" if local else str(endpoint)
 
 
@@ -1057,14 +1061,15 @@ def _finish(
     """Ask only for what a stopped run doesn't have yet."""
     options = (plan.evaluation.metric_options or {}).values()
     judge_key = next((str(o["api_key_env"]) for o in options if o.get("api_key_env")), None)
+    pace = judge_pace(plan.evaluation)  # as it is now: the first run may have stopped because it was wrong
     if started.identifier.startswith("grp_"):
         group = manager.resume_group(
             started.identifier, step.model.provider, cache=cache, judge_api_key_env=judge_key,
-            max_cost=plan.max_cost, spend_guard=guard,
+            max_cost=plan.max_cost, spend_guard=guard, judge_pace=pace,
         )
         return group.records, group.evaluations
     record, evaluation, _ = manager.resume_run(
         started.identifier, step.model.provider, cache=cache, judge_api_key_env=judge_key,
-        max_cost=plan.max_cost, spend_guard=guard,
+        max_cost=plan.max_cost, spend_guard=guard, judge_pace=pace,
     )
     return [record], [evaluation]

@@ -8,7 +8,7 @@ import shutil
 import stat
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -45,6 +45,7 @@ from openbench.judging import (
     judge_plans,
     no_key_note,
     why_not_limited,
+    with_judge_pace,
 )
 from openbench.lineage import (
     GROUP_INDEX_SCHEMA_VERSION,
@@ -830,6 +831,7 @@ class ExperimentManager:
         judge_api_key_env: str | None = None,
         max_cost: float | None = None,
         spend_guard: SpendGuard | None = None,
+        judge_pace: Mapping[str, Any] | None = None,
     ) -> tuple[ExperimentRecord, EvaluationResult, PerformanceReport]:
         """Resume an interrupted or partial run, preserving already completed response items.
 
@@ -839,6 +841,10 @@ class ExperimentManager:
         A run with a cost limit keeps it (v0.6.0), and what was used under it before still counts,
         failed attempts included. ``max_cost`` sets another limit for the same total. A run that
         had none is refused if its judge has no prices in the currency of the limit.
+
+        ``judge_pace`` (v0.6.0) replaces the judge's stored ``timeout_seconds``, ``concurrency`` and
+        ``max_requests_per_minute``, each where it is given. They don't change a mark. ``None`` for one
+        of them brings back its default.
 
         ``provider`` must have the run's own ``extra_options`` and reasoning effort (v0.6.0).
         Otherwise :class:`ResumeSettingsError` is raised before any request.
@@ -879,7 +885,9 @@ class ExperimentManager:
         preserved_items = existing_resp_set.response_item_map
 
         is_v040 = bool(rec.lineage) and not rec.lineage.get("legacy_run", False)
-        eval_cfg = evaluation_config_from_record(rec, judge_api_key_env=judge_api_key_env)
+        eval_cfg = with_judge_pace(
+            evaluation_config_from_record(rec, judge_api_key_env=judge_api_key_env), judge_pace or {}
+        )
         lineage = RunLineage.from_dict(rec.lineage) if is_v040 else None
         exec_cfg = execution_config_from_record(rec, provider) if is_v040 else None
         if max_cost is None and spend_guard is None:
@@ -1394,14 +1402,15 @@ class ExperimentManager:
         judge_api_key_env: str | None = None,
         max_cost: float | None = None,
         spend_guard: SpendGuard | None = None,
+        judge_pace: Mapping[str, Any] | None = None,
     ) -> RepeatGroupResult:
         """Resume a repeat group: finish partial members and create missing repetitions.
 
         Completed members are never re-requested. Partial members are resumed in place,
         keeping their completed items. Missing repetition indices are executed under the
         same group ID with their own lineage, seed and cache context. ``judge_api_key_env`` and
-        ``max_cost`` are as for :meth:`resume_run`, with one limit for the whole group. A
-        ``spend_guard`` is one that is shared with other runs.
+        ``max_cost`` are as for :meth:`resume_run`, with one limit for the whole group, and so is
+        ``judge_pace``. A ``spend_guard`` is one that is shared with other runs.
         Every member must have the ``extra_options`` and reasoning effort of ``provider`` (v0.6.0).
         """
         group = self.load_group(repeat_group_id)
@@ -1448,7 +1457,7 @@ class ExperimentManager:
             if existing:
                 rec, ev, perf = self.resume_run(
                     existing[0].run_id, provider=provider, cache=cache, judge_api_key_env=judge_api_key_env,
-                    max_cost=max_cost, spend_guard=spend_guard,
+                    max_cost=max_cost, spend_guard=spend_guard, judge_pace=judge_pace,
                 )
             else:
                 lineage = RunLineage.for_repetition(
@@ -1464,7 +1473,9 @@ class ExperimentManager:
                 rec, ev, perf = self.execute_and_record(
                     dataset=DatasetLoader.load(template.dataset_path),
                     provider=provider,
-                    evaluation_config=evaluation_config_from_record(template, judge_api_key_env=judge_api_key_env),
+                    evaluation_config=with_judge_pace(
+                        evaluation_config_from_record(template, judge_api_key_env=judge_api_key_env), judge_pace or {}
+                    ),
                     execution_config=template_config,
                     cache=cache,
                     lineage=lineage,
