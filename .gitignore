@@ -19,6 +19,7 @@ env/
 .pytest_cache/
 .ruff_cache/
 .coverage
+.coverage.*
 htmlcov/
 
 # Local runtime artifacts (keep examples, ignore ad-hoc runs & caches)

@@ -22,7 +22,7 @@ jobs:
     # Forks inherit the schedule, and don't need to run it.
     if: github.repository == 'lakshaychhaba0001-sys/openbench-ai'
     runs-on: macos-latest
-    timeout-minutes: 60   # it takes about 25; a stuck test must not hold the machine for hours
+    timeout-minutes: 60   # far more than it takes; a stuck test must not hold the machine for hours
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -34,7 +34,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,config,metrics]"
       - name: Pytest
-        run: python -m pytest -W error::SyntaxWarning -q -rf -p no:cacheprovider
+        run: python -m pytest -n auto --dist worksteal -W error::SyntaxWarning -q -rf -p no:cacheprovider
       - name: CLI smoke
         run: |
           openbench --version

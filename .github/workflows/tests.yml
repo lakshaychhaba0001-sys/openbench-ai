@@ -99,12 +99,14 @@ jobs:
         run: python scripts/validate_datasets.py
 
       - name: Run pytest suite with SyntaxWarning treated as error
+        # -n auto runs the tests side by side, one process for each processor. With worksteal, a
+        # process that is done takes over tests from one that isn't.
         run: |
           if [ "${{ matrix.python-version }}" = "3.12" ]; then
             # sysmon measures the same lines as the default in about half the time
-            COVERAGE_CORE=sysmon pytest -W error::SyntaxWarning -v --cov=openbench --cov-report=term-missing --cov-report=xml
+            COVERAGE_CORE=sysmon pytest -n auto --dist worksteal -W error::SyntaxWarning -v --cov=openbench --cov-report=term-missing --cov-report=xml
           else
-            pytest -W error::SyntaxWarning -v
+            pytest -n auto --dist worksteal -W error::SyntaxWarning -v
           fi
 
       - name: Upload test coverage report artifact
@@ -145,7 +147,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,config,metrics]"
       - name: Pytest
-        run: python -m pytest -W error::SyntaxWarning -q -rf -p no:cacheprovider
+        run: python -m pytest -n auto --dist worksteal -W error::SyntaxWarning -q -rf -p no:cacheprovider
       - name: CLI smoke
         run: |
           openbench --version
@@ -182,9 +184,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,config,metrics]"
       - name: First run
-        run: pytest -W error::SyntaxWarning -q -p no:cacheprovider
+        run: pytest -n auto --dist worksteal -W error::SyntaxWarning -q -p no:cacheprovider
+      # After a merge, the second run is a plain `pytest`, one test after the other, as many people
+      # run it on their own computer.
       - name: Second run
-        run: pytest -W error::SyntaxWarning -q -p no:cacheprovider
+        run: pytest ${{ github.event_name == 'pull_request' && '-n auto --dist worksteal' || '' }} -W error::SyntaxWarning -q -p no:cacheprovider
 
   stats-ref:
     name: Statistical reference & calibration checks (Python 3.12)
@@ -207,7 +211,7 @@ jobs:
       - name: Run statistical tests, reference cross-checks and exact binary calibration
         env:
           OPENBENCH_RUN_SLOW: "1"
-        run: pytest -W error::SyntaxWarning -v tests/test_stats_tests.py tests/test_stats_bootstrap_effects_rng.py tests/test_stats_equivalence.py tests/test_stats_audit_fixes.py tests/test_stats_postfix_fixes.py tests/test_stats_numeric.py tests/test_score_kind.py tests/test_variability.py tests/test_paired_engine.py tests/test_preferences.py tests/test_v050_statistics.py tests/reference
+        run: pytest -n auto --dist worksteal -W error::SyntaxWarning -v tests/test_stats_tests.py tests/test_stats_bootstrap_effects_rng.py tests/test_stats_equivalence.py tests/test_stats_audit_fixes.py tests/test_stats_postfix_fixes.py tests/test_stats_numeric.py tests/test_score_kind.py tests/test_variability.py tests/test_paired_engine.py tests/test_preferences.py tests/test_v050_statistics.py tests/reference
 
   build:
     name: Build sdist & wheel, install from the wheel (Python 3.12)

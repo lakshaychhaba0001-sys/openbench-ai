@@ -71,7 +71,7 @@ the key. `init` sends nothing, and it never replaces a file that exists.
 
 | Extra | Installs | Used for |
 | --- | --- | --- |
-| `dev` | pytest, ruff, PyYAML, jsonschema | Tests, linting, YAML profiles, JSON Schema checks |
+| `dev` | pytest, pytest-xdist, ruff, PyYAML, jsonschema | Tests, linting, YAML profiles, JSON Schema checks |
 | `config` | PyYAML | YAML profiles |
 | `metrics` | jsonschema | `structured_output` JSON Schema validation |
 | `semantic` | sentence-transformers | Neural `semantic_similarity` |
