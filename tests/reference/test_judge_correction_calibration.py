@@ -37,6 +37,7 @@ class Setting:
     too_kind: tuple[float, float]     # P(judge says solved | not solved)
     sees_solved: tuple[float, float]  # P(judge says solved | solved)
     tasks: int = 200
+    left_open: tuple[float, float] = (0.0, 0.0)  # share of the wrong answers that people leave open
 
 
 SETTINGS = {
@@ -45,12 +46,16 @@ SETTINGS = {
     "careful_judge": Setting((0.7, 0.6), (0.05, 0.05), (0.97, 0.97)),
     "nearly_all_solved": Setting((0.9, 0.85), (0.1, 0.4), (0.95, 0.98)),
     "many_tasks": Setting((0.9, 0.85), (0.1, 0.4), (0.95, 0.98), tasks=1_000),
+    # The truth is at one end of the range: every open answer is wrong.
+    "few_open": Setting((0.6, 0.6), (0.05, 0.4), (0.95, 0.95), left_open=(0.0, 0.1)),
+    "many_open": Setting((0.7, 0.6), (0.1, 0.25), (0.95, 0.95), left_open=(0.0, 0.5)),
+    "open_for_both": Setting((0.7, 0.6), (0.05, 0.05), (0.97, 0.97), left_open=(0.2, 0.2)),
 }
 
 
 def one_try(setting: Setting, marked: int, rng: random.Random) -> tuple[dict, dict]:
     judge: dict[str, dict[str, float]] = {"a": {}, "b": {}}
-    people: dict[str, dict[str, float]] = {"a": {}, "b": {}}
+    people: dict[str, dict[str, float | None]] = {"a": {}, "b": {}}
     # Tasks are independent of each other, so the first ``marked`` ones are a random draw.
     for i in range(setting.tasks):
         shared = rng.random()  # half of the tasks are equally hard for both models
@@ -60,7 +65,8 @@ def one_try(setting: Setting, marked: int, rng: random.Random) -> tuple[dict, di
             chance = setting.sees_solved[k] if truth else setting.too_kind[k]
             judge[arm][f"t{i:04d}"] = float(rng.random() < chance)
             if i < marked:
-                people[arm][f"t{i:04d}"] = float(truth)
+                left_open = not truth and setting.left_open[k] and rng.random() < setting.left_open[k]
+                people[arm][f"t{i:04d}"] = None if left_open else float(truth)
     return judge, people
 
 
@@ -108,6 +114,20 @@ RECORDED = {
 }
 
 
+#: With open answers the range can only be too wide, because the truth lies between its ends. In the first two
+#: settings every open answer is wrong, so the truth is at one end for the difference. In the third, both models have
+#: some, so it is at one end for each rate and in the middle for the difference. The middle of the range,
+#: ``corrected``, isn't the true difference then.
+RECORDED_OPEN = {
+    ("few_open", 50): {"a": 94.5, "b": 95.2, "difference": 95.2, "plain": 14.1, "corrected": 2.2},
+    ("few_open", 100): {"a": 95.7, "b": 94.9, "difference": 95.7, "plain": 14.0, "corrected": 2.0},
+    ("many_open", 50): {"a": 94.8, "b": 93.7, "difference": 94.0, "plain": -2.5, "corrected": 0.3},
+    ("many_open", 100): {"a": 95.5, "b": 94.3, "difference": 95.0, "plain": -2.4, "corrected": 0.1},
+    ("open_for_both", 50): {"a": 96.0, "b": 94.5, "difference": 99.5, "plain": -9.2, "corrected": -8.9},
+    ("open_for_both", 100): {"a": 93.9, "b": 95.2, "difference": 99.9, "plain": -9.3, "corrected": -9.1},
+}
+
+
 def passes(row: dict[str, float]) -> bool:
     return all(93.0 <= row[key] <= 97.0 for key in ("a", "b", "difference"))
 
@@ -133,9 +153,15 @@ def test_corrected_difference_is_right_on_average_in_every_setting():
         assert row["corrected"] == pytest.approx(100 * (b - a), abs=0.5), (name, marked)
 
 
+def test_the_interval_with_open_answers_holds_the_truth():
+    for (name, marked), row in RECORDED_OPEN.items():
+        assert min(row["a"], row["b"], row["difference"]) >= 93.0, (name, marked)
+        assert name == "open_for_both" or row["difference"] <= 97.0  # and isn't wider than it has to be
+
+
 def test_docs_print_the_recorded_numbers():
     text = DOCS.read_text(encoding="utf-8")
-    for (name, marked), row in RECORDED.items():
+    for (name, marked), row in {**RECORDED, **RECORDED_OPEN}.items():
         cells = f"{row['a']:.1f}% / {row['b']:.1f}% / {row['difference']:.1f}%"
         assert cells in text, (name, marked)
 
@@ -147,12 +173,22 @@ def test_short_simulation():
     assert min(row["a"], row["b"], row["difference"]) >= 88
 
 
+def test_short_simulation_with_open_answers():
+    row = simulate("many_open", 50, tries=150, resamples=300)
+    assert min(row["a"], row["b"], row["difference"]) >= 86
+
+
 @pytest.mark.skipif(not os.environ.get("OPENBENCH_RUN_SLOW"), reason="set OPENBENCH_RUN_SLOW=1")
 def test_main_setting_repeats_exactly():
     assert simulate("kind_to_one", 30) == RECORDED["kind_to_one", 30]
 
 
+@pytest.mark.skipif(not os.environ.get("OPENBENCH_RUN_SLOW"), reason="set OPENBENCH_RUN_SLOW=1")
+def test_a_setting_with_open_answers_repeats_exactly():
+    assert simulate("many_open", 50) == RECORDED_OPEN["many_open", 50]
+
+
 @pytest.mark.skipif(not os.environ.get("OPENBENCH_RUN_CALIBRATION"), reason="set OPENBENCH_RUN_CALIBRATION=1")
-@pytest.mark.parametrize(("name", "marked"), list(RECORDED))
+@pytest.mark.parametrize(("name", "marked"), [*RECORDED, *RECORDED_OPEN])
 def test_full_grid_repeats_exactly(name, marked):
-    assert simulate(name, marked) == RECORDED[name, marked]
+    assert simulate(name, marked) == {**RECORDED, **RECORDED_OPEN}[name, marked]

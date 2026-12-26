@@ -615,22 +615,28 @@ people's result P (averaged over people) on n of them:
 - **Answers that people left open.** They may be the very answers that one model got wrong, so they aren't
   left out. Each rate is worked out twice, with all open answers solved and with none. A difference between two
   models takes the open answers of one as solved and those of the other as not solved, and then the other way round.
-  Every way to settle them lies between these two ends. The interval goes from the lower end's interval to the upper
-  end's. If the ends put different models ahead, no leader is named. `corrected_rate` in the JSON is then the middle
-  of the range. 1,000 invented tests per row: 400 tasks, 100 drawn, models at 80% and 65%, and a judge that passes 30%
-  of the wrong answers and misses 5% of the right ones:
+  Every way to settle them lies between these two ends. If the ends put different models ahead, no leader is named.
+  `corrected_rate` in the JSON is then the middle of the range.
+- **The interval around such a range** is that of Imbens and Manski (2004, Econometrica 72:1845-1857) for a value that
+  is only known to lie in a range. The truth can't be at both ends at once. So with a wide range, a 95% interval cuts
+  off 5% of the resamples beyond each end, and with a range of no width 2.5%, as always. In between, `c` solves
+  `F(c + width / error) - F(-c) = 0.95`, where F is the normal distribution and `error` the larger standard error of
+  the two ends, and `1 - F(c)` is cut off. It holds the true value, not the whole range, in about 95% of tests.
+  1,000 invented tests per row: 400 tasks, 100 drawn, models at 80% and 65%, and a judge that passes 30% of the wrong
+  answers and misses 5% of the right ones. "2.5% at each end" is the interval without this step:
 
-| Left open | Interval of the difference holds the truth, open tasks left out | With both ends | Shows that the first model is ahead, open tasks left out | With both ends |
-| --- | --- | --- | --- | --- |
-| Nothing | 98% | 98% | 84% | 84% |
-| 1% of all, at random | 98% | 99% | 88% | 80% |
-| 5% of all, at random | 97% | 99.9% | 82% | 44% |
-| 30% of the second model's wrong ones | 94% | 98% | 73% | 14% |
-| 60% of the second model's wrong ones | 84% | 98% | 53% | 0.2% |
+| Left open | Interval of the difference holds the truth: open tasks left out | 2.5% at each end | As it is | Shows that the first model is ahead: open tasks left out | 2.5% at each end | As it is |
+| --- | --- | --- | --- | --- | --- | --- |
+| Nothing | 95.5% | 95.5% | 95.5% | 85% | 85% | 85% |
+| 1% of all, at random | 95.1% | 97.1% | 95.4% | 85% | 77% | 82% |
+| 5% of all, at random | 94.8% | 99.5% | 99.2% | 83% | 38% | 51% |
+| 30% of the second model's wrong ones | 90.9% | 96.8% | 93.7% | 71% | 12% | 20% |
+| 60% of the second model's wrong ones | 79.2% | 97.1% | 93.8% | 48% | 0% | 0.2% |
 
   With two equal models at 70% and 60% of one model's wrong answers open, leaving them out made that model look ahead,
-  beyond chance, in 16% of the tests. With both ends it is 3%. The price is a wide range, so settling the open answers
-  is worth more than marking new ones.
+  beyond chance, in 14% of the tests. As it is, that is 6%, and 3% with 2.5% at each end. With nothing open it is 5% too,
+  but for either of the two models. The price is still a wide range, so settling the open answers is worth more than
+  marking new ones.
 - **No clipping.** Rates and interval ends are reported as they come, also below 0 or above 1.
   Clipping would shift the average.
 - **When people and the judge never differ** on the marked tasks, resampling can't show that the
@@ -709,7 +715,19 @@ they include cases that fall short:
 | The same, with many tasks | 1,000 | 50 | 89.2% / 92.3% / 92.8% | **no** |
 | The same, with many tasks | 1,000 | 100 | 93.7% / 93.5% / 93.7% | yes |
 
-In every row the average corrected difference is within 0.2 percentage points of the true one. The judge's own
+With open answers, every one of them wrong. An interval can hold the truth in more than 97% there, because the truth
+then lies well inside the range:
+
+| Invented test | All tasks | Marked | Interval holds the truth: A / B / difference | At least 93% |
+| --- | --- | --- | --- | --- |
+| Judge far too kind to B (both 60%), 10% of B's wrong answers left open | 200 | 50 | 94.5% / 95.2% / 95.2% | yes |
+| The same | 200 | 100 | 95.7% / 94.9% / 95.7% | yes |
+| Judge somewhat too kind to B (70% and 60%), 50% of B's wrong answers left open | 200 | 50 | 94.8% / 93.7% / 94.0% | yes |
+| The same | 200 | 100 | 95.5% / 94.3% / 95.0% | yes |
+| Careful judge (70% and 60%), 20% of the wrong answers of both left open | 200 | 50 | 96.0% / 94.5% / 99.5% | yes |
+| The same | 200 | 100 | 93.9% / 95.2% / 99.9% | yes |
+
+In every row without open answers, the average corrected difference is within 0.2 percentage points of the true one. The judge's own
 difference is off by 14 percentage points in the first setting.
 
 **When people's marks put a verdict in doubt (v0.6.0).** The report of `openbench verdict --review` says so at the top.
