@@ -217,6 +217,31 @@ def test_costs_cover_the_compared_tasks_only(tmp_path):
     assert whole["answers"] == 30 and whole["cost_per_task"] > 0.9
 
 
+def test_missing_marks_dont_make_a_solved_task_dearer(tmp_path):
+    """Every answer costs 0.0027. model-c solved all 30 tasks that have a mark, so a solved task costs it the same."""
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 60)
+    unmarked = {f"support_{t:03d}": ex.UNMARKABLE for t in range(30)}
+    runs = [
+        ex.store_run(manager, tasks, "run_a1", ex.Invented("model-a", ex.replies(60, set(range(5))))),
+        ex.store_run(manager, tasks, "run_b1", ex.Invented("model-b", ex.replies(60, set(range(28))))),
+        ex.store_run(manager, tasks, "run_c1", ex.Invented("model-c", {**ex.replies(60, set()), **unmarked})),
+    ]
+    payload = report(manager, runs)
+    spend = {s["arm_id"]: s for s in payload["spend"]}
+    assert {s["cost_per_task"] for s in spend.values()} == {0.0027} and spend["run_c1"]["cost_total"] == 0.162
+    assert spend["run_a1"]["cost_per_solved"] == pytest.approx(0.162 / 55)
+    assert spend["run_c1"]["cost_per_solved"] == 0.0027
+
+    # 30 of 30 isn't above 55 of 60: its tasks may be the easier ones.
+    rows = [line for line in render_verdict(payload, "markdown").splitlines() if " of " in line and line.startswith("| model-")]
+    assert [row.split(" | ")[:2] for row in rows[:3]] == [
+        ["| model-a", "55 of 60 (91.7%)"],
+        ["| model-b", "32 of 60 (53.3%)"],
+        ["| model-c", "30 of 30 (100%), 30 more without a result"],
+    ]
+
+
 def test_tied_without_prices(tmp_path):
     payload = report(*ex.pair_of_runs(tmp_path, 60, 1, 1, 50, price_b=None))
     assert payload["outcome"] == "tied" and payload["recommended"] is None

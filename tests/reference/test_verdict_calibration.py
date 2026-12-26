@@ -221,7 +221,7 @@ def test_no_way_to_fill_the_gaps_changes_a_result(quick, monkeypatch, arms, test
     monkeypatch.setattr(verdict, "_more_tasks", lambda *args: (None, False))
     rng = random.Random(seed)
     costs = {a: (float(i), "USD") for i, a in enumerate(arms)}
-    said = held_back = needlessly = 0
+    said = held_back = agree = silent = needlessly = 0
     for _ in range(tests):
         n, gap = rng.choice([8, 12, 16, 24]), rng.choice([0.2, 0.3, 0.4, 0.5])
         rates = [rng.choice([0.2, 0.5, 0.8, 0.95, 1.0])] * len(arms)
@@ -240,12 +240,20 @@ def test_no_way_to_fill_the_gaps_changes_a_result(quick, monkeypatch, arms, test
             for (a, t), value in zip(cells, values, strict=True):
                 filled[a][t] = value
             fillings.add(conclusion(decide(filled)))
+        # Every filling gives this one result, whether or not the marks that are there show it.
+        settled = len(fillings) == 1 and next(iter(fillings))[0] in ("better", "tied")
+        agree += settled
         if seen["outcome"] in ("better", "tied"):
             said += 1
             assert fillings == {conclusion(seen)}
-        elif seen["missing"]["result_without_them"] in ("better", "tied"):
-            held_back += 1
-            needlessly += len(fillings) == 1 and next(iter(fillings))[0] == seen["missing"]["result_without_them"]
+        else:
+            shown = seen["missing"]["result_without_them"]  # by the marks that are there
+            held_back += shown in ("better", "tied")
+            silent += settled
+            needlessly += settled and next(iter(fillings))[0] == shown
     assert said > 100 and held_back > 50
-    # Holm's method gets the worst p-value of every pair at once, which is a little strict with several pairs.
-    assert needlessly == 0 if len(arms) == 2 else needlessly <= 0.03 * (said + held_back)
+    # Two models: a result that the marks show, and that no filling changes, is always said.
+    assert len(arms) > 2 or needlessly == 0
+    # Seldom, every filling agrees and nothing is said. The marks alone can be too few to show it, and with
+    # several pairs Holm's method gets the worst p-value of every pair at once, which is a little strict.
+    assert silent <= 0.07 * agree

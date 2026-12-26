@@ -273,7 +273,7 @@ print(spend["cost_per_task"], spend["cost_per_solved"], spend["currency"], spend
 | `solved_answers` | Answers that passed the metric; `None` when the metric has no scores |
 | `cost_per_task` | Average cost of an answer with a price and token counts |
 | `cost_total` | Cost of all answers |
-| `cost_per_solved` | `cost_total` divided by `solved_answers` |
+| `cost_per_solved` | Cost of the answers with a mark, divided by `solved_answers`. That is `cost_total` divided by `solved_answers` when every answer has one |
 | `cost_note`, `cost_per_solved_note` | Why a cost is missing, for example `no prices`, `none solved`, or `not measured` for answers that were [pasted in](paste_answers.md) or imported without token counts; `None` when nothing is missing |
 | `currency` | Currency of the three costs |
 | `tokens_in_per_task`, `tokens_out_per_task` | Average prompt and completion tokens per answer |
@@ -289,6 +289,7 @@ How the numbers are counted:
 - **Repeat groups:** the costs of all repetitions are added, and each repetition of a task counts as one answer. Running a test three times makes `cost_total` three times as large, but doesn't change `cost_per_task` or `cost_per_solved` by itself.
 - **Cached answers** cost the same as when they were generated ([section 4](#the-estimate-counts-cache-hits-and-the-provider-does-not)), but they have no real response time, so they are left out of the times. If every answer came from the cache, `timed_answers` is 0 and the times are `None`.
 - **Failed requests** add no cost and aren't part of any average, so a model doesn't look cheaper because it failed. If your provider charges for failed or retried requests, the real cost is higher.
+- **Answers without a mark** cost money too, so they are in `cost_per_task` and `cost_total`. They aren't in `cost_per_solved`, because nobody knows whether they solved their task. A model doesn't look dearer because its marks are missing.
 - **Unknown is never zero.** If some answers have no price or no token counts, `cost_per_task` is the average of the others, and `cost_total` and `cost_per_solved` are `None`.
 - **Different currencies are never added.** The three costs are then `None`.
 - **An evaluation file** has no run behind it, so its cost and time are `None`.

@@ -862,7 +862,8 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
     spend = {s["arm_id"]: s for s in p["spend"]}
     gaps = {a: count["tasks_open"] for a, count in (p.get("missing") or {"by_model": {}})["by_model"].items()}
     rows = []
-    for m in p["models"]:
+    # 30 of 30 isn't ahead of 55 of 60: a rate over fewer tasks may only cover the easier ones.
+    for m in sorted(p["models"], key=lambda m: (m["tasks"] < p["tasks_compared"], not m["tasks"])):
         s = spend[m["arm_id"]]
         per_solved = _money(s["cost_per_solved"], s["currency"], s["cost_note"])
         without = f", {gaps[m['arm_id']]} more without a result" if gaps.get(m["arm_id"]) and m["tasks"] else ""
