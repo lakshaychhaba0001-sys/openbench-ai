@@ -76,7 +76,8 @@ def _serve_dashboard(experiments_dir: Path, reports_dir: Path, run_id: str, prob
     reader = threading.Thread(target=read_output, daemon=True)
     reader.start()
     base_url: str | None = None
-    deadline = time.monotonic() + 15
+    # A busy machine (the macOS runner with tests side by side) can take well over 15 s to start it.
+    deadline = time.monotonic() + 90
     try:
         while time.monotonic() < deadline:
             try:
