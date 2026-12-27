@@ -24,7 +24,9 @@ writing a report. Add `--limit N` to judge only the first N eligible pairs in re
 the report records how many pairs were selected out of the total. The options can be combined.
 Add `--pricing-file prices.json` to `--dry-run` to estimate a cost ceiling using the judge
 model's prices, local token counts for both display orders of each selected pair and the
-maximum completion length per request.
+maximum completion length per request. Without `--dry-run`, the same number of requests and the same ceiling
+go to standard error before the first request, so a report on standard output stays as it is (v0.6.0).
+Answers of the judge that are in the cache cost nothing, so the bill can be lower.
 
 ## What it does
 

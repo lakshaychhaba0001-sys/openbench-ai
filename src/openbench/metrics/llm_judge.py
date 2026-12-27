@@ -26,6 +26,8 @@ from openbench.interrupt import stop_requested
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
 
 if TYPE_CHECKING:
+    from openbench.dataset import Dataset
+    from openbench.execution import ExecutionEngine
     from openbench.performance import PricingConfig
     from openbench.spend_guard import SpendGuard
 
@@ -324,21 +326,41 @@ class LLMJudgeMetric(BaseMetric):
             pricing=self.pricing,
         )
 
-    def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
+    def plan_answers(self, items: Sequence[tuple[DatasetRecord, str]]) -> JudgeCallPlan:
+        """One call per answer that has no mark yet and no reply in the judge's cache (v0.6.0)."""
+        from openbench.performance import ceiling_tokens
+
+        left: list[DatasetRecord] = []
+        open_items = self._without_mark(items)
+        if open_items:
+            engine, dataset = self._asking(open_items)
+            cached = engine.cached_answers(dataset)
+            left = [record for record in dataset.records if record.id not in cached]
+        return JudgeCallPlan(
+            metric=self.name,
+            judge=f"{self.judge.provider_name}/{self.judge.model_name}",
+            calls=len(left),
+            prompt_tokens=sum(ceiling_tokens(record.prompt) for record in left),
+            completion_tokens=len(left) * int(self.judge.generation_config.max_tokens),
+            pricing=self.pricing,
+        )
+
+    def _without_mark(self, items: Sequence[tuple[DatasetRecord, str]]) -> list[tuple[DatasetRecord, str]]:
+        earlier = self.earlier_marks
+        if earlier is None:
+            return list(items)
+        return [
+            item for item in items
+            if item[0].id in earlier.open_ids and earlier.details.get(item[0].id, {}).get("judge_score") is None
+        ]
+
+    def _asking(
+        self, items: Sequence[tuple[DatasetRecord, str]], *, guard: SpendGuard | None = None, known_usable: bool = False
+    ) -> tuple[ExecutionEngine, Dataset]:
+        """What asks the judge about these answers, and the requests for it. Nothing is sent yet."""
         from openbench.cache import ResponseCache
         from openbench.dataset import Dataset
         from openbench.execution import ExecutionConfig, ExecutionEngine
-        from openbench.performance import ceiling_tokens, format_cost_amount
-
-        self._scores = {}
-        self._judge_stats = {}
-        earlier = self.earlier_marks
-        if earlier is not None:
-            stored = {record.id: earlier.details.get(record.id, {}).get("judge_score") for record, _ in items}
-            self._scores = dict(stored)
-            items = [item for item in items if item[0].id in earlier.open_ids and stored[item[0].id] is None]
-        if not items:
-            return
 
         records: list[DatasetRecord] = []
         for record, text in items:
@@ -351,17 +373,6 @@ class LLMJudgeMetric(BaseMetric):
                     metadata={"difficulty": record.difficulty},
                 )
             )
-        planned = len(records)
-        message = f"llm_judge: {planned} judge call(s) planned with {self.judge.provider_name}/{self.judge.model_name}"
-        if self.pricing is not None:
-            prompt_tokens = sum(ceiling_tokens(r.prompt) for r in records)
-            completion_tokens = planned * int(self.judge.generation_config.max_tokens)
-            est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
-            amount = format_cost_amount(est["estimated_total_cost"])
-            message += f"; estimated cost ceiling {amount} {est['currency']} (estimate, not an invoice)"
-        if not stop_requested():
-            print(message, file=sys.stderr)
-
         dataset = Dataset(
             name=f"openbench-llm-judge/{self.judge.model_name}",
             version=f"{JUDGE_PROMPT_VERSION}+{self.prompt_sha256()[:12]}",
@@ -380,12 +391,42 @@ class LLMJudgeMetric(BaseMetric):
             return parse_score(reply, self.scale_min, self.scale_max) is not None
 
         cache = ResponseCache(cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True, accept=usable)
+        engine = ExecutionEngine(
+            self.judge, config, cache, spend_guard=guard, is_usable=usable, give_up_after=GIVE_UP_AFTER,
+            known_usable=known_usable,
+        )
+        return engine, dataset
+
+    def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
+        from openbench.performance import ceiling_tokens, format_cost_amount
+
+        self._scores = {}
+        self._judge_stats = {}
+        earlier = self.earlier_marks
+        if earlier is not None:
+            stored = {record.id: earlier.details.get(record.id, {}).get("judge_score") for record, _ in items}
+            self._scores = dict(stored)
+            items = self._without_mark(items)
+        if not items:
+            return
+
         marked_before = any(score is not None for score in self._scores.values())
         costs = JudgeCosts(self.spend_guard, self.pricing)
-        outcome = ExecutionEngine(
-            self.judge, config, cache, spend_guard=costs.guard, is_usable=usable, give_up_after=GIVE_UP_AFTER,
-            known_usable=marked_before,
-        ).execute_dataset(dataset)
+        engine, dataset = self._asking(items, guard=costs.guard, known_usable=marked_before)
+        planned = len(dataset.records)
+        message = f"llm_judge: {planned} judge call(s) planned with {self.judge.provider_name}/{self.judge.model_name}"
+        cached = engine.cached_answers(dataset)
+        if cached:
+            message += f", {len(cached)} of them free from its cache"
+        if self.pricing is not None:
+            prompt_tokens = sum(ceiling_tokens(r.prompt) for r in dataset.records if r.id not in cached)
+            completion_tokens = (planned - len(cached)) * int(self.judge.generation_config.max_tokens)
+            est = self.pricing.estimate_cost(prompt_tokens, completion_tokens)
+            amount = format_cost_amount(est["estimated_total_cost"])
+            message += f"; estimated cost ceiling {amount} {est['currency']} (estimate, not an invoice)"
+        if not stop_requested():
+            print(message, file=sys.stderr)
+        outcome = engine.execute_dataset(dataset)
 
         raw = {item.id: item for item in outcome.response_set.responses}
         parsed = 0

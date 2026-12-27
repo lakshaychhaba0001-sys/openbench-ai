@@ -953,6 +953,40 @@ def test_cli_judge_dry_run_pricing(tmp_path, capsys, monkeypatch, show_reference
     assert f"Estimated cost ceiling: {2 * cost} EUR" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("priced", [True, False])
+def test_cli_judge_says_the_most_it_can_cost_before_the_first_request(tmp_path, capsys, monkeypatch, priced):
+    dataset = write_dataset(tmp_path / "dataset.jsonl", 3)
+    a = evaluate(dataset, correct_answers(3), "a", tmp_path / "a.json")
+    b = evaluate(dataset, correct_answers(3, wrong=(1, 2)), "b", tmp_path / "b.json")
+    prices = tmp_path / "prices.json"
+    prices.write_text(json.dumps({"offline": {
+        "prompt_cost_per_1k_tokens": 2, "completion_cost_per_1k_tokens": 5, "currency": "EUR",
+    }}))
+    args = ["judge", "--results", str(a), str(b), "--judge-provider", "local_callable", "--judge-model", "offline",
+            "--no-cache", "--resamples", "200", "--limit", "2", "--format", "json",
+            *(["--pricing-file", str(prices)] if priced else [])]
+    assert main([*args, "--dry-run"]) == 0
+    dry = capsys.readouterr()
+    assert dry.err == ""
+    before = []
+
+    def answer(prompt):
+        before.append(capsys.readouterr().err)
+        return "tie"
+
+    adapter = LocalCallableAdapter("offline", answer)
+    monkeypatch.setattr("openbench.cli.create_provider", lambda *args, **kwargs: adapter)
+    assert main(args) == 0
+    assert len(before) == 4
+    if priced:
+        *_, amount = dry.out.splitlines()
+        assert amount.startswith("Estimated cost ceiling: ")
+        assert before[0] == f"Judge requests: 4 (two per pair). {amount}\n"
+    else:
+        assert before[0] == ""
+    json.loads(capsys.readouterr().out)  # the report, and nothing else
+
+
 @pytest.mark.parametrize("contents", ["{}", "not JSON"])
 def test_cli_judge_pricing_error_precedes_loading_results(tmp_path, capsys, contents):
     prices = tmp_path / "prices.json"

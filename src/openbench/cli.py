@@ -104,6 +104,7 @@ from openbench.performance import (
 )
 from openbench.places import file_name
 from openbench.reporting import ReportGenerator, escape_markdown_cell
+from openbench.resume_plan import ResumePlan
 from openbench.run_marks import (
     answers_without_marks,
     run_time,
@@ -1100,7 +1101,7 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser.add_argument(
         "--pricing-file", metavar="FILE",
         help="v0.6.0: use the judge model's prices from this JSON file to estimate a cost "
-        "ceiling with --dry-run.",
+        "ceiling before the first request, or only that with --dry-run.",
     )
     judge_parser.add_argument("--limit", type=_positive_int, default=None, metavar="N",
                               help="v0.6.0: judge at most N matched pairs in record ID order.")
@@ -3451,7 +3452,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             with finish_on_ctrl_c() as stop:
                 rec, _, perf = manager.resume_run(
                     args.run_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
-                    max_cost=args.max_cost, judge_pace=pace,
+                    max_cost=args.max_cost, judge_pace=pace, on_plan=_print_resume_plan,
                 )
         except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -3684,6 +3685,12 @@ def _print_judge_key_notes(info: dict[str, Any], args: argparse.Namespace) -> No
             print(f"Note: {note}", file=sys.stderr)
 
 
+def _print_resume_plan(plan: ResumePlan) -> None:
+    """Say what is left to ask and to pay, on standard error and before the first request."""
+    for line in plan.lines():
+        print(line, file=sys.stderr, flush=True)
+
+
 def _stored_use_cache(info: dict[str, Any]) -> bool:
     """v0.4.0 runs honour their recorded cache setting on resume; v0.3.x runs keep using the cache."""
     lineage = info.get("lineage") or {}
@@ -3777,7 +3784,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         with finish_on_ctrl_c() as stop:
             result = manager.resume_group(
                 group_id, provider=provider, cache=cache, judge_api_key_env=args.judge_api_key_env,
-                max_cost=args.max_cost, judge_pace=pace,
+                max_cost=args.max_cost, judge_pace=pace, on_plan=_print_resume_plan,
             )
     except (JudgeKeyVariableError, JudgeNotLimitedError, ResumeSettingsError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -4796,21 +4803,24 @@ def _handle_judge(args: argparse.Namespace) -> int:
     eligible = eligible_record_ids(sources[0], sources[1])
     selected = eligible[:args.limit] if args.limit is not None else eligible
     generation = GenerationConfig(temperature=0.0, max_tokens=8)
+    requests = 2 * len(selected)
+    ceiling = None
+    if pricing is not None:
+        records = judge_records(
+            sources[0], sources[1], selected,
+            criteria=_judge_criteria(args), show_reference=args.show_reference,
+        )
+        prompt_tokens = sum(ceiling_tokens(record.prompt) for record in records)
+        cost = pricing.estimate_cost(prompt_tokens, requests * generation.max_tokens)
+        ceiling = (
+            f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
+            f"{cost['currency']} (local token counts and user-supplied prices)"
+        )
     if args.dry_run:
-        requests = 2 * len(selected)
         print(f"Pairs to judge: {len(selected)} of {len(eligible)} matched pairs")
         print(f"Judge requests: {requests} (two per pair)")
-        if pricing is not None:
-            records = judge_records(
-                sources[0], sources[1], selected,
-                criteria=_judge_criteria(args), show_reference=args.show_reference,
-            )
-            prompt_tokens = sum(ceiling_tokens(record.prompt) for record in records)
-            cost = pricing.estimate_cost(prompt_tokens, requests * generation.max_tokens)
-            print(
-                f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
-                f"{cost['currency']} (local token counts and user-supplied prices)"
-            )
+        if ceiling is not None:
+            print(ceiling)
         return 0
     if not eligible:
         print("Error: No record has a valid response from both models; nothing to judge", file=sys.stderr)
@@ -4821,6 +4831,9 @@ def _handle_judge(args: argparse.Namespace) -> int:
     )
     if note is not None:
         print(f"Note: {note}", file=sys.stderr)
+    if ceiling is not None:
+        # Before the first request, and on stderr: stdout can be the report.
+        print(f"Judge requests: {requests} (two per pair). {ceiling}", file=sys.stderr, flush=True)
     judge_adapter = _instantiate_provider_from_args_or_profile(
         provider_name=args.judge_provider, model_name=args.judge_model, model_version="latest",
         endpoint=args.judge_endpoint, gen_cfg=generation,
