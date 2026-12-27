@@ -524,7 +524,7 @@ def runs_with_failures(folder: Path, count: int, answers: dict[str, dict[int, st
         texts = {**ex.replies(count, set()), **{f"support_{i:03d}": text for i, text in wrong.items()}}
         models[letter] = Failing(f"model-{letter}", texts)
         models[letter].down = frozenset(down.get(letter, ()))
-        ex.store_run(manager, tasks, f"run_{letter}1", models[letter], metrics=("exact_match",), **options)
+        ex.store_run(manager, tasks, f"run_{letter}1", models[letter], **{"metrics": ("exact_match",), **options})
     return manager, models
 
 
@@ -630,8 +630,150 @@ def test_three_models_of_which_two_lack_answers(tmp_path):
     manager, _ = runs_with_failures(tmp_path, 30, {"a": {}, "b": {}, "c": {}}, {"b": {1, 2}, "c": {2, 3, 4}})
     runs = ["run_a1", "run_b1", "run_c1"]
     payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, runs), runs)
-    assert payload["tasks_compared"] == 26
+    # Task 2 has an answer of model-a alone, so there is nothing to compare it with.
+    assert payload["tasks_compared"] == 29 and [p["tasks"] for p in payload["pairs"]] == [28, 27, 26]
     assert "model-b has no answer to 2 of 30 tasks and model-c to 3." in payload["sentences"]
+    assert "So were 3 more that not every model answered." in render_verdict(payload, "markdown")
+
+
+THREE = ["run_a1", "run_b1", "run_c1"]
+
+
+def third_failed(folder: Path, count: int = 60, down: int = 20, **options):
+    """model-a solves all but 5 tasks and model-b all but 28. The first requests of model-c failed, and it solved the rest."""
+    answers = {"a": dict.fromkeys(range(5), "action"), "b": dict.fromkeys(range(28), "action"), "c": {}}
+    return runs_with_failures(folder, count, answers, {"c": set(range(down))}, **options)[0]
+
+
+def test_failed_requests_of_a_third_model_dont_stop_the_other_two(tmp_path, capsys):
+    manager = third_failed(tmp_path)
+    report = mark(manager, tmp_path, {"ana": one_person}, THREE)
+    printed = capsys.readouterr()
+    assert "Drew 40 of 40 tasks at random: 160 answers to mark.\n20 more tasks are among them that not every" in printed.out
+    assert "model-c has no answer to 20 of 60 tasks. Nobody can mark what is missing, and that can keep" in printed.err
+    payload = by_people(manager, report, THREE)
+    assert [(p["a"], p["b"], p["tasks"], p["result"]) for p in payload["pairs"]] == [
+        ("run_a1", "run_b1", 60, "better"), ("run_a1", "run_c1", 40, "not_settled"), ("run_b1", "run_c1", 40, "better"),
+    ]
+    # model-c solved all that it answered. The rest may be what it got wrong, so it isn't ahead, and isn't out either.
+    assert payload["outcome"] == "not_settled" and payload["recommended"] is None
+    assert {m["label"] for m in payload["models"] if m["candidate"]} == {"model-a", "model-c"}
+    assert "model-c has no answer to 20 of 60 tasks, and that could change the result." in payload["sentences"]
+    assert payload["people"]["tasks_partly_answered"] == 20 and payload["people"]["not_marked"] == 0
+    page = render_verdict(payload, "markdown")
+    assert "| model-c | 40 of 40 (100%), 20 more without a result |" in page and "model-b is out" in page
+    assert (
+        "All tasks that every model answered were included. So were 20 more that not every model answered. People marked the "
+        "answers that are there, and the missing ones count as open."
+    ) in page
+    review = (tmp_path / "review" / "report.md").read_text(encoding="utf-8")
+    assert "The table leaves out 20 more tasks to mark that not every model answered." in review
+
+
+def test_failed_requests_of_a_third_model_give_what_a_judge_with_the_same_marks_gives(tmp_path):
+    manager = third_failed(tmp_path)
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, THREE), THREE)
+    (tmp_path / "judged").mkdir()
+    judge = third_failed(tmp_path / "judged", metrics=("checklist_solved", "checklist"))
+    judged = verdict_report(ex.load(judge, THREE), judge, **FAST)
+    for name in ("outcome", "pairs", "tasks_compared", "recommended"):
+        assert payload[name] == judged[name], name
+    solved = ("arm_id", "solved", "tasks", "candidate")
+    assert [[m[x] for x in solved] for m in payload["models"]] == [[m[x] for x in solved] for m in judged["models"]]
+
+
+def test_what_people_leave_open_beside_a_missing_answer_stays_open(tmp_path):
+    """model-c failed 10 tasks. Of these, one answer of model-b is unsure, and two people are split on another one."""
+    answers = {"a": {3: "tone"}, "b": {1: "UNSURE", 2: "action, tone"}, "c": {}}
+    manager, _ = runs_with_failures(tmp_path, 30, answers, {"c": set(range(10))})
+
+    def ana(_prompt, answer, point):
+        return "unsure" if answer == "UNSURE" else honest(answer, point)
+
+    def ben(_prompt, answer, point):
+        return "unsure" if answer == "UNSURE" else honest("" if answer == "action, tone" else answer, point)
+
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": ana, "ben": ben}, THREE), THREE)
+    people = payload["people"]
+    count = payload["missing"]["by_model"]
+    assert (count["run_b1"]["left_open"], count["run_b1"]["split"], count["run_c1"]["request_failed"]) == (1, 1, 10)
+    assert "run_a1" not in count and [p["tasks"] for p in payload["pairs"]] == [28, 20, 20]
+    # One split is no pattern. It only counts as open because model-c's gap stands beside it.
+    assert people["split_counts_as_open"] is False and people["tasks_split_evenly"] == 0
+    assert "Left out" not in render_verdict(payload, "markdown")
+    asked = {e["task_id"]: n for n, e in enumerate(json.loads(
+        (tmp_path / "review" / "tasks.key.json").read_text(encoding="utf-8"))["tasks"], start=1)}
+    key = json.loads((tmp_path / "review" / "tasks.key.json").read_text(encoding="utf-8"))["tasks"]
+    assert people["open_answers_to_settle"] == sorted(
+        asked[e["task_id"]] for e in key if e["record_id"] in ("support_001", "support_002")
+    )
+
+
+def test_partly_answered_tasks_that_nobody_got_to_are_left_out(tmp_path):
+    manager = third_failed(tmp_path, 60, 30)
+    seen = []
+
+    def stops(_prompt, answer, point):
+        seen.append(answer)
+        return honest(answer, point) if len(seen) <= 3 * 60 else ""
+
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": stops}, THREE), THREE)
+    people = payload["people"]
+    assert 0 < payload["missing"]["by_model"]["run_c1"]["request_failed"] < 30
+    assert people["not_marked"] == 60 - payload["missing"]["tasks_asked"] > 0
+    assert f"Left out: {people['not_marked']} of the 60 tasks to mark" in render_verdict(payload, "markdown")
+
+
+def test_a_random_part_takes_partly_answered_tasks_along(tmp_path):
+    manager = third_failed(tmp_path)
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, THREE, "--sample", "10"), THREE)
+    assert [p["tasks"] for p in payload["pairs"]] == [15, 10, 10]  # 20 beside 40, so 5 beside 10
+    assert (
+        "The 10 tasks were drawn at random from 40. 20 more don't have an answer from every model. The same share of those "
+        "counts here: 5. People marked the answers that are there, and the missing ones count as open."
+    ) in render_verdict(payload, "markdown")
+
+
+def test_an_empty_answer_beside_a_missing_one_isnt_solved(tmp_path):
+    answers = {"a": {}, "b": {0: "", 1: ""}, "c": {}}
+    manager, _ = runs_with_failures(tmp_path, 10, answers, {"c": {0, 1}})
+    payload = by_people(manager, mark(manager, tmp_path, {"ana": one_person}, THREE), THREE)
+    assert {m["label"]: (m["solved"], m["tasks"]) for m in payload["models"]} == {
+        "model-a": (10, 10), "model-b": (8, 10), "model-c": (8, 8)
+    }
+
+
+def test_a_judged_run_gets_no_more_to_mark(tmp_path, capsys):
+    """There, people check the judge on a plain random part of the tasks."""
+    manager = third_failed(tmp_path, metrics=("checklist_solved", "checklist"))
+    report = json.loads(mark(manager, tmp_path, {"ana": one_person}, THREE).read_text(encoding="utf-8"))
+    assert report["answers_to_mark"] == 120 and report["partly_answered"] == []
+    assert "Those tasks can't be marked" in capsys.readouterr().err
+
+
+def test_a_model_without_any_answer_is_named_to_leave_out(tmp_path, capsys):
+    manager = third_failed(tmp_path, 10, 10)
+    command = ["review", "create", "--experiments-dir", str(manager.root), "--output", str(tmp_path / "review"), "--runs"]
+    assert main([*command, *THREE]) != 0
+    assert "model-c has no answer to 10 of 10 tasks. To compare the other models, leave out model-c." in capsys.readouterr().err
+    assert main([*command, *RUNS]) == 0
+
+
+def test_damaged_marks_of_partly_answered_tasks_are_refused(tmp_path):
+    manager = third_failed(tmp_path, 10, 1)
+    report = mark(manager, tmp_path, {"ana": one_person}, THREE)
+    [row] = json.loads(report.read_text(encoding="utf-8"))["partly_answered"]
+    assert row["solved"] == {"run_a1": 0, "run_b1": 0}
+    for bad in (
+        [row, row], [{**row, "record_id": "support_004"}], [{**row, "solved": {**row["solved"], "run_c1": 1}}],
+        [{**row, "solved": {"run_a1": 0}}], [{**row, "people": 0}], [{**row, "answers": ["1"]}],
+    ):
+        damaged = changed(report, lambda data, bad=bad: data.update(partly_answered=bad))
+        with pytest.raises(ConfigurationError, match="damaged review report"):
+            by_people(manager, damaged, THREE)
+    # A report from before has no such list. Those tasks then stay open for all three.
+    before = by_people(manager, changed(report, lambda data: data.pop("partly_answered")), THREE)
+    assert before["tasks_compared"] == 9 and before["pairs"][0]["open_tasks"] == 1
 
 
 def test_an_answer_left_open_for_one_of_three_models_doesnt_stop_the_other_two(tmp_path):

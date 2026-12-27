@@ -208,7 +208,7 @@ def verdict_report(
         partly = {t for t in tasks if any(outcomes[a][t] is None for a in outcomes)}
         if partly:  # with three models or more, for the pairs without the open answer
             by_hand["counted_for_some_pairs"] = Counter(
-                row["reason"] for row in by_hand["results"] if row["record_id"] in partly
+                row["reason"] for row in by_hand["results"] if row["record_id"] in partly and "no_answer_from" not in row
             )
         # Said below in the words that fit people's marks.
         payload["warnings"] = [w for w in payload["warnings"] if w["code"] != "tasks_left_out"] + people_warnings(

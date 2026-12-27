@@ -398,9 +398,11 @@ def build_review(
     from how many can be drawn. Without a ``seed`` a secret one is drawn. It is stored in the key only. With it, someone who
     marks could work out which answers stood next to each other before the shuffle.
 
-    A task for which some model has no answer can't be marked. The key says under ``left_out`` which
+    A task for which some model has no answer isn't drawn. The key says under ``left_out`` which
     models lack how many answers. If only a part of the tasks is drawn, the same share of these tasks
-    goes with it, rounded up, so that a verdict can count them as open.
+    goes with it, rounded up, so that a verdict can count the missing answers as open. If no judge marked
+    the runs, and two models or more did answer such a task, people get those answers to mark too: a third
+    model with failed requests then doesn't stop the comparison of the other two.
     """
     if seed is None:
         seed = secrets.randbits(64)  # too many to try one by one
@@ -427,6 +429,7 @@ def build_review(
     prompts = {arm.arm_id: {item.id: item.prompt for ev in arm.evaluations for item in ev.individual_results} for arm in arms}
     never_answered = _never_answered(arms)
     unanswered: dict[str, list[str]] = {}
+    partly: dict[str, tuple[ChecklistPoint, ...]] = {}
     for record_id in sorted(set().union(*prompts.values())):
         if record_id in never_answered:
             left_out["no_answer_from_any_model"] += 1
@@ -434,6 +437,7 @@ def build_review(
         reason, points = _eligible(record_id, arms, by_arm, prompts, finder)
         if reason == NO_ANSWER:
             unanswered[record_id] = [arm_id for arm_id in arm_ids if record_id not in by_arm[arm_id]]
+            partly[record_id] = points
         if reason:
             left_out[reason] += 1
         else:
@@ -443,19 +447,24 @@ def build_review(
         if unanswered:
             named = _labels({"models": [{"arm_id": arm.arm_id, **arm.model_identity} for arm in arms]})
             message += f" {no_answer_text(_count_by_model(unanswered, named), sum(left_out.values()))}."
+            message += _who_to_leave_out(unanswered, arm_ids, named)
         raise ConfigurationError(message)
 
+    judge = _judge_block(arms, by_arm, checklists, pass_mark)
     available = sorted(checklists)
     if tasks is None:
         tasks = recommended_marked_tasks(len(available))
     picked = random.Random(_seed_int(f"{seed}|review_tasks")).sample(available, min(tasks, len(available)))
     share = -(-len(unanswered) * len(picked) // len(available))
     unanswered_drawn = random.Random(_seed_int(f"{seed}|review_unanswered")).sample(sorted(unanswered), share)
+    # Two answers can be compared without the third. If there is a judge, people only check it, on a plain random part.
+    also = [r for r in unanswered_drawn if len(arm_ids) - len(unanswered[r]) >= 2] if judge is None else []
+    points_of = {**checklists, **{record_id: partly[record_id] for record_id in also}}
     answers: list[_Answer] = []
     not_shown: list[dict[str, Any]] = []
-    for record_id in sorted(picked):
+    for record_id in sorted([*picked, *also]):
         for arm_id in arm_ids:
-            for answer in by_arm[arm_id][record_id]:
+            for answer in by_arm[arm_id].get(record_id, []):
                 if answer.valid:
                     answers.append(answer)
                 else:
@@ -470,7 +479,7 @@ def build_review(
     review = ReviewSet([], {})
     key_tasks = []
     for answer in answers:
-        points = checklists[answer.record_id]
+        points = points_of[answer.record_id]
         tid = task_id(seed, answer.record_id, answer.arm_id, answer.repetition_index)
         review.tasks.append(
             {
@@ -512,7 +521,7 @@ def build_review(
             {"arm_id": arm.arm_id, **arm.model_identity, "repetitions": arm.repetitions, "is_mock_provider": arm.is_mock}
             for arm in arms
         ],
-        "judge": _judge_block(arms, by_arm, checklists, pass_mark),
+        "judge": judge,
         "left_out": {
             reason: count if reason != NO_ANSWER else {
                 "tasks": count,
@@ -529,6 +538,17 @@ def build_review(
         "tasks": key_tasks,
     }
     return review
+
+
+def _who_to_leave_out(unanswered: Mapping[str, Sequence[str]], arm_ids: Sequence[str], names: Mapping[str, str]) -> str:
+    """What helps if every task lacks some model's answer: the other models can still be compared."""
+    missing = Counter(arm_id for arms in unanswered.values() for arm_id in arms)
+    silent = [arm_id for arm_id in arm_ids if missing[arm_id] == len(unanswered)]
+    others = [arm_id for arm_id in arm_ids if arm_id not in silent]
+    if not silent or len(others) < 2 or all(set(arms) - set(silent) for arms in unanswered.values()):
+        return ""
+    listed = " and ".join(filter(None, [", ".join(names[a] for a in silent[:-1]), names[silent[-1]]]))
+    return f" To compare the other models, leave out {listed}."
 
 
 def _count_by_model(unanswered: Mapping[str, Sequence[str]], names: Mapping[str, str]) -> dict[str, int]:
@@ -553,7 +573,7 @@ def _eligible(
     prompts: Mapping[str, Mapping[str, str]],
     finder: _Checklists,
 ) -> tuple[str | None, tuple[ChecklistPoint, ...]]:
-    """Return why a task can't be drawn (or None) and its checklist.
+    """Return why a task can't be drawn (or None) and its checklist, if it has one that fits.
 
     ``NO_ANSWER`` is for a task that could have been marked if every model had answered it.
     """
@@ -1107,11 +1127,25 @@ def _named(result: dict[str, Any], labels: Mapping[str, str]) -> dict[str, Any]:
     return out
 
 
+def partly_answered(key: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The tasks to mark that some model has no answer to, each with the models that did answer."""
+    found = key["left_out"].get(NO_ANSWER)
+    if not isinstance(found, dict):
+        return {}
+    to_mark = {entry["record_id"] for entry in (*key["tasks"], *key["not_shown"])}
+    return {
+        row["record_id"]: [m["arm_id"] for m in key["models"] if m["arm_id"] not in row["no_answer_from"]]
+        for row in found["drawn"] if row["record_id"] in to_mark
+    }
+
+
 def _people_results(
     key: Mapping[str, Any],
     marks: Mapping[tuple[str, str], ReviewMark],
     reviewers: Sequence[str],
     pass_mark: float,
+    *,
+    partly: bool = False,
 ) -> list[dict[str, Any]]:
     """What people found for each drawn task: how many count for it, and how many found it solved.
 
@@ -1132,8 +1166,12 @@ def _people_results(
     ``answers`` are the numbers of the task's answers in the review file. ``failed_points`` are the
     points that made a model fail in the eyes of at least half of these people. ``points`` are all
     points of the first answer, each kept if more than half of the people who marked it say so.
+
+    ``partly`` gives the tasks of :func:`partly_answered` instead. Everything in their rows is about
+    the models that did answer.
     """
-    arms = [model["arm_id"] for model in key["models"]]
+    everyone = [model["arm_id"] for model in key["models"]]
+    asked = partly_answered(key) if partly else {record_id: everyone for record_id in key["sampling"]["record_ids"]}
     shown: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for entry in sorted(key["tasks"], key=lambda entry: entry["repetition_index"]):
         shown.setdefault((entry["record_id"], entry["arm_id"]), []).append(entry)
@@ -1190,7 +1228,9 @@ def _people_results(
         r: (min(seen), max(seen)) for r in reviewers if (seen := [position[task_id] for task_id, who in scored if who == r])
     }
 
-    def left_open(record_id: str, rows: Mapping[str, Mapping[str, bool | None]]) -> dict[str, str] | None:
+    def left_open(
+        record_id: str, arms: Sequence[str], rows: Mapping[str, Mapping[str, bool | None]]
+    ) -> dict[str, str] | None:
         found = {}
         for arm in arms:
             answers = [entry["task_id"] for entry in shown.get((record_id, arm), [])]
@@ -1217,7 +1257,7 @@ def _people_results(
         return {arm: state or OPEN for arm, state in found.items()}
 
     out = []
-    for record_id in key["sampling"]["record_ids"]:
+    for record_id, arms in asked.items():
         rows = {reviewer: {arm: result(reviewer, record_id, arm) for arm in arms} for reviewer in reviewers}
         people = [reviewer for reviewer, row in rows.items() if None not in row.values()]
         solved = {arm: sum(bool(rows[person][arm]) for person in people) for arm in arms}
@@ -1233,7 +1273,7 @@ def _people_results(
             "people": len(people),
             "reason": reason,
             "solved": solved if people else None,
-            "left_open": None if people else left_open(record_id, rows),
+            "left_open": None if people else left_open(record_id, arms, rows),
             "failed_points": {
                 arm: failed_points(people, record_id, arm) for arm in arms if 2 * solved[arm] <= len(people)
             } if people else {},
@@ -1398,6 +1438,7 @@ def build_report(
         ],
         # A list, because names of tasks as keys could look like secrets and be scrubbed.
         "people_results": people_results,
+        "partly_answered": _people_results(key, marks, reviewers, pass_mark, partly=True),
         "judge_check": agreement,
         "corrected_rates": corrected,
         "differences": _differences(key, marks, reviewers),
@@ -1508,6 +1549,13 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             rate = "no result" if row["solved_rate"] is None else f"{100 * row['solved_rate']:.1f}%"
             lines.append(f"| {_md(labels[row['arm_id']])} | {row['tasks']} | {rate} |")
         lines += ["", "These are the marked tasks only, averaged over people.", ""]
+        if report["partly_answered"]:
+            count = len(report["partly_answered"])
+            lines += [
+                f"The table leaves out {count} more {'task' if count == 1 else 'tasks'} to mark that not every model answered. "
+                "The verdict takes them into account.",
+                "",
+            ]
 
     lines += ["## Agreement", ""]
     if corrected:

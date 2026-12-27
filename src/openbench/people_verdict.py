@@ -16,6 +16,10 @@ A task that people left open or were unsure about is different again. They may l
 answers that one model got wrong. So the verdict treats such an answer as a missing mark: a result is
 only said if it holds however the open answers would have come out. Tasks that nobody has got to yet
 are left out, because the review file is in random order.
+
+A task that some model has no answer to is a gap for that model. With three models or more, people mark
+the answers that the others did give, so that these can still be compared with each other. There, a
+split on an answer always counts as open, because leaving out the task would hide the gap beside it.
 """
 
 from __future__ import annotations
@@ -81,28 +85,16 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
             )
         tasks = {}
         for row in data["people_results"]:
-            people, solved = row["people"], row["solved"]
-            if row["record_id"] in tasks or not _is_count(people):
+            if row["record_id"] in tasks or not _is_sound(row, there):
                 raise ValueError(f"task {row['record_id']!r}")
-            if people and not all(_is_count(solved[arm]) and solved[arm] <= people for arm in there):
-                raise ValueError(f"task {row['record_id']!r}")
-            split = bool(people) and any(2 * solved[arm] == people for arm in there)
-            if row["reason"] not in (("split",) if split else (None,) if people else ("not_marked", "undecided")):
-                raise ValueError(f"task {row['record_id']!r}")
-            if not _is_left_open(row, there):
-                raise ValueError(f"task {row['record_id']!r}")
-            if not all(_is_count(number) for number in row["answers"]):
-                raise ValueError(f"task {row['record_id']!r}")
-            for points in row["failed_points"].values():
-                [(point["text"], point["avoid"]) for point in points]
-            if people:
-                [(p["id"], p["text"], p["marks"], p["must_pass"], p["avoid"], p["kept"])
-                 for arm in there for p in row["points"][arm]]
             tasks[row["record_id"]] = row
         marked = [row for row in tasks.values() if row["people"]]
         split_tasks = [row for row in marked if row["reason"] == "split"]
         open_tasks = [row for row in tasks.values() if row["left_open"]]
         unanswered = _unanswered(data["left_out"], tasks, there)
+        partly = _partly_answered(data.get("partly_answered", []), unanswered, there)
+        partly_marked = [row for row in partly if row["people"]]
+        partly_open = [row for row in partly if row["left_open"] or row["reason"] == "split"]
         split_answers = {arm: sum(2 * row["solved"][arm] == row["people"] for row in split_tasks) for arm in arm_ids}
         uneven = _uneven(split_answers)
         sampling = data["sampling"]
@@ -117,35 +109,58 @@ def load_people(path: str | Path, arm_ids: Sequence[str]) -> dict[str, Any]:
             "tasks_available": int(sampling["tasks_available"]),
             "tasks_picked": len(tasks),
             "tasks_counted": len(marked) - len(split_tasks),
-            "not_marked": sum(row["reason"] == "not_marked" for row in tasks.values()),
+            "not_marked": sum(row["reason"] == "not_marked" for row in tasks.values())
+            + sum(row["reason"] == "not_marked" and not row["left_open"] for row in partly),
             "could_not_be_marked": {
                 str(reason): int(count) for reason, count in data["left_out"].items() if not isinstance(count, dict)
             },
             "tasks_not_answered": int(data["left_out"][NO_ANSWER]["tasks"]) if unanswered else 0,
             "not_answered": unanswered,
             "undecided": sum(row["reason"] == "undecided" for row in tasks.values()),
-            "tasks_with_a_result": len(marked),
-            "tasks_with_two_people": sum(row["people"] > 1 for row in marked),
-            "tasks_disagreed": sum(any(0 < n < row["people"] for n in row["solved"].values()) for row in marked),
+            **({"tasks_partly_answered": len(partly)} if partly else {}),
+            "tasks_with_a_result": len(marked) + len(partly_marked),
+            "tasks_with_two_people": sum(row["people"] > 1 for row in [*marked, *partly_marked]),
+            "tasks_disagreed": sum(
+                any(0 < n < row["people"] for n in row["solved"].values()) for row in [*marked, *partly_marked]
+            ),
             "tasks_split_evenly": len(split_tasks),
             "split_answers": split_answers,
             "split_counts_as_open": uneven,
             "answers_to_settle": sorted(number for row in split_tasks for number in row["answers"]),
-            "tasks_left_open": len(open_tasks),
-            "open_answers": {arm: sum(row["left_open"][arm] == OPEN for row in open_tasks) for arm in arm_ids},
+            "tasks_left_open": len(open_tasks) + sum(bool(row["left_open"]) for row in partly),
+            "open_answers": {
+                arm: sum((row["left_open"] or {}).get(arm) == OPEN for row in [*open_tasks, *partly]) for arm in arm_ids
+            },
             "open_answers_to_settle": sorted(
-                number for row in [*open_tasks, *(split_tasks if uneven else [])] for number in row["answers"]
+                number for row in [*open_tasks, *partly_open, *(split_tasks if uneven else [])] for number in row["answers"]
             ),
             "pass_mark": float(data["pass_mark"]),
             "warnings": [
                 {"code": str(w["code"]), "message": str(w["message"])} for w in data["warnings"] if w["code"] in _WARNINGS
             ],
-            "results": list(tasks.values()),
+            "results": [*tasks.values(), *partly],
         }
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         if isinstance(exc, ConfigurationError):
             raise
         raise ConfigurationError(f"{target} is a damaged review report ({type(exc).__name__}: {exc}).") from exc
+
+
+def _is_sound(row: Mapping[str, Any], arm_ids: set[str]) -> bool:
+    """Whether a row of the report says in the known form what people found of these models' answers."""
+    people, solved = row["people"], row["solved"]
+    if not _is_count(people) or not all(_is_count(number) for number in row["answers"]):
+        return False
+    if people and not all(_is_count(solved[arm]) and solved[arm] <= people for arm in arm_ids):
+        return False
+    split = bool(people) and any(2 * solved[arm] == people for arm in arm_ids)
+    if row["reason"] not in (("split",) if split else (None,) if people else ("not_marked", "undecided")):
+        return False
+    for points in row["failed_points"].values():
+        [(point["text"], point["avoid"]) for point in points]
+    if people:
+        [(p["id"], p["text"], p["marks"], p["must_pass"], p["avoid"], p["kept"]) for arm in arm_ids for p in row["points"][arm]]
+    return _is_left_open(row, arm_ids)
 
 
 def _uneven(split_answers: Mapping[str, int]) -> bool:
@@ -184,6 +199,28 @@ def _unanswered(left_out: Mapping[str, Any], tasks: Mapping[str, Any], arm_ids: 
     return list(found["drawn"])
 
 
+def _partly_answered(
+    rows: Sequence[Mapping[str, Any]], unanswered: Sequence[Mapping[str, Any]], arm_ids: set[str]
+) -> list[dict[str, Any]]:
+    """What people found of the answers that are there, for tasks that some model had no answer to."""
+    missing = {row["record_id"]: set(row["no_answer_from"]) for row in unanswered}
+    out = []
+    for row in rows:
+        lacking = missing.pop(row["record_id"], None)  # a task can't be there twice
+        answered = arm_ids - (lacking or set())
+        if lacking is None or len(answered) < 2 or not _is_sound(row, answered):
+            raise ValueError(f"task {row['record_id']!r}")
+        if row["people"] and set(row["solved"]) != answered:
+            raise ValueError(f"task {row['record_id']!r}")
+        out.append({**row, "no_answer_from": sorted(lacking)})
+    return out
+
+
+def _split_is_open(people: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    """Whether a split on an answer to this task counts as open. Otherwise the task is left out for all models."""
+    return row["reason"] == "split" and (people.get("split_counts_as_open", False) or "no_answer_from" in row)
+
+
 def why_missing(people: Mapping[str, Any]) -> dict[str, dict[str, str]]:
     """``{arm_id: {task_id: why people gave no result}}``, for the models that this is about."""
     why: dict[str, dict[str, str]] = {arm: {} for arm in people["open_answers"]}
@@ -191,7 +228,7 @@ def why_missing(people: Mapping[str, Any]) -> dict[str, dict[str, str]]:
         for arm, state in (row["left_open"] or {}).items():
             if state == OPEN:
                 why[arm][row["record_id"]] = LEFT_OPEN
-        if people["split_counts_as_open"] and row["reason"] == "split":
+        if _split_is_open(people, row):
             for arm, solved in row["solved"].items():
                 if 2 * solved == row["people"]:
                     why[arm][row["record_id"]] = SPLIT
@@ -203,17 +240,16 @@ def why_missing(people: Mapping[str, Any]) -> dict[str, dict[str, str]]:
 
 def not_asked(people: Mapping[str, Any]) -> set[str]:
     """Tasks without a result that say nothing about a model: people split, or didn't get to them."""
-    split_is_open = people.get("split_counts_as_open", False)
     return {
         row["record_id"] for row in people["results"]
-        if row["reason"] and not row["left_open"] and not (split_is_open and row["reason"] == "split")
+        if row["reason"] and not row["left_open"] and not _split_is_open(people, row)
     }
 
 
 def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -> list[ComparisonArm]:
     """Return copies of the runs that hold the drawn tasks only, with people's results and no others.
 
-    The tasks that a model had no answer to are there too, without a result.
+    The tasks that a model had no answer to are there too, without a result for this model.
 
     A judge's results are taken out, so that the two can never mix. ``openbench review create``
     already checked that every model got the same prompt and the same checklist for each of these
@@ -230,7 +266,8 @@ def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -
                 raise ConfigurationError(f"{people['path']} names tasks that {arm.arm_id} doesn't have.")
             items = [
                 replace(item, metrics=(
-                    _result(rows[item.id], arm.arm_id, split_is_open=people["split_counts_as_open"]) if item.id in rows else {}
+                    _result(rows[item.id], arm.arm_id, split_is_open=_split_is_open(people, rows[item.id]))
+                    if item.id in rows else {}
                 )) for item in items
             ]
             passed = sum(any(m.passed for m in item.metrics.values()) for item in items)
@@ -254,6 +291,8 @@ def marked_by_people(arms: Sequence[ComparisonArm], people: Mapping[str, Any]) -
 
 
 def _result(row: Mapping[str, Any], arm_id: str, *, split_is_open: bool = False) -> dict[str, MetricResult]:
+    if arm_id in row.get("no_answer_from", ()):
+        return {}
     if row["left_open"] and row["left_open"][arm_id] != OPEN:
         # Another model's answer was left open. The task isn't compared, but this result is known.
         solved = row["left_open"][arm_id] == SOLVED
@@ -269,28 +308,44 @@ def _result(row: Mapping[str, Any], arm_id: str, *, split_is_open: bool = False)
     return {METRIC: MetricResult(METRIC, float(solved), solved, details)}
 
 
+def _tasks_to_mark(people: Mapping[str, Any]) -> int:
+    """The tasks that were drawn, and those that people marked for some of the models only."""
+    return int(people["tasks_picked"] + people.get("tasks_partly_answered", 0))
+
+
 def people_sentences(people: Mapping[str, Any]) -> list[str]:
     """How the marks came about, in words."""
+    partly = people.get("tasks_partly_answered", 0)
     counted, picked, available = people["tasks_counted"], people["tasks_picked"], people["tasks_available"]
     who = "1 person" if people["people"] == 1 else f"{people['people']} people"
     out = [f"Marked by {who}, without a judge, from files that don't say which model wrote an answer."]
     if picked < available:
         out.append(f"The {picked:,} tasks were drawn at random from {available:,}.")
-        if people["not_answered"]:
+        if people["not_answered"] and partly:
+            out.append(
+                f"{people['tasks_not_answered']:,} more don't have an answer from every model. The same share of those counts "
+                f"here: {len(people['not_answered']):,}. People marked the answers that are there"
+                + ("" if partly == len(people["not_answered"]) else f" for {partly:,} of them")
+                + ", and the missing ones count as open."
+            )
+        elif people["not_answered"]:
             out.append(
                 f"{people['tasks_not_answered']:,} more couldn't be marked, because not every model has an answer. The "
                 f"same share of those counts as open here: {len(people['not_answered']):,}."
             )
     else:
-        out.append(
-            "All tasks that every model answered were included. If you chose those tasks yourself, the result speaks "
-            "for them only."
-        )
+        out.append("All tasks that every model answered were included.")
+        if partly:
+            out.append(
+                f"So {'was' if partly == 1 else 'were'} {partly:,} more that not every model answered. People marked the answers "
+                "that are there, and the missing ones count as open."
+            )
+        out.append("If you chose those tasks yourself, the result speaks for them only.")
     if not counted:
         out.append("None of them could be compared.")
-    elif counted < picked:
+    elif counted < _tasks_to_mark(people):
         out.append(
-            f"{counted:,} of the {picked:,} could be compared. Chance didn't decide which ones, so the result speaks "
+            f"{counted:,} of the {_tasks_to_mark(people):,} could be compared. Chance didn't decide which ones, so the result speaks "
             "for those only."
         )
     if people["tasks_with_two_people"]:
@@ -314,10 +369,10 @@ def unfinished_sentence(people: Mapping[str, Any]) -> str | None:
         " Finish before you decide. Stopping as soon as a result shows finds a better model by luck too often."
     )
     if people["people"] > 1:
-        return (f"Marking isn't finished: on {people['not_marked']:,} of the {people['tasks_picked']:,} tasks, nobody "
+        return (f"Marking isn't finished: on {people['not_marked']:,} of the {_tasks_to_mark(people):,} tasks, nobody "
                 f"has marked every model's answer. This result is about the others only.{wait}")
     return (f"Marking isn't finished: {people['answers_marked']:,} of {people['answers_to_mark']:,} answers are "
-            f"marked. This result is about {people['tasks_counted']:,} of the {people['tasks_picked']:,} tasks.{wait}")
+            f"marked. This result is about {people['tasks_counted']:,} of the {_tasks_to_mark(people):,} tasks.{wait}")
 
 
 def open_sentence(people: Mapping[str, Any]) -> str | None:
@@ -430,7 +485,7 @@ def people_warnings(people: Mapping[str, Any], *, tied: bool = False) -> list[di
         ]
         out.append({
             "code": "tasks_not_settled_by_people",
-            "message": f"Left out: {left_out:,} of the {people['tasks_picked']:,} tasks to mark, "
+            "message": f"Left out: {left_out:,} of the {_tasks_to_mark(people):,} tasks to mark, "
                        f"{_listed(reasons)}."
                        + (" If those are the hard ones, the result speaks for the easier tasks only."
                           if people["tasks_counted"] else ""),
