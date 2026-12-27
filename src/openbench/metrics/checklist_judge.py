@@ -23,7 +23,7 @@ import sys
 import unicodedata
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -48,6 +48,8 @@ from openbench.metrics.llm_judge import (
 )
 
 if TYPE_CHECKING:
+    from openbench.dataset import Dataset
+    from openbench.execution import ExecutionEngine
     from openbench.performance import PricingConfig
     from openbench.spend_guard import SpendGuard
 
@@ -369,6 +371,10 @@ def read_reply(reply: str | None, points: Sequence[ChecklistPoint], answer: str)
     return decisions
 
 
+#: One call to the judge: record ID, the points it is about, and the answer.
+_Call = tuple[str, tuple[ChecklistPoint, ...], str]
+
+
 class ChecklistJudge:
     """Asks a judge model about every point of every answer and keeps its decisions."""
 
@@ -540,6 +546,102 @@ class ChecklistJudge:
         calls *= repetitions
         return calls, prompt_tokens * repetitions, calls * int(self.model.generation_config.max_tokens)
 
+    def plan_answers(
+        self, items: Sequence[tuple[DatasetRecord, str]], earlier: EarlierMarks | None = None
+    ) -> tuple[int, int, int]:
+        """The same as :meth:`plan` for answers that are there, without the calls whose reply is cached (v0.6.0)."""
+        from openbench.performance import ceiling_tokens
+
+        known, calls, requests = self._open_calls(items, earlier)
+        if requests:
+            engine, dataset = self._asking(known, calls, requests, earlier)
+            cached = engine.cached_answers(dataset)
+            requests = [request for request in requests if request.id not in cached]
+        prompt_tokens = sum(ceiling_tokens(request.prompt) for request in requests)
+        return len(requests), prompt_tokens, len(requests) * int(self.model.generation_config.max_tokens)
+
+    def _open_calls(
+        self, items: Sequence[tuple[DatasetRecord, str]], earlier: EarlierMarks | None
+    ) -> tuple[dict[str, dict[str, PointDecision]], list[_Call], list[DatasetRecord]]:
+        """What ``earlier`` decided, and the calls about everything else with a request for each."""
+        calls: list[_Call] = []
+        requests: list[DatasetRecord] = []
+        known: dict[str, dict[str, PointDecision]] = {}
+        if earlier is not None:
+            for record, _ in items:
+                rows = {row["id"]: row for row in earlier.details.get(record.id, {}).get("points", [])}
+                known[record.id] = {
+                    point.id: PointDecision(row.get("found"), row.get("quote"), str(row.get("reason") or CALL_FAILED))
+                    for point in record.checklist
+                    for row in [rows.get(point.id, {})]
+                }
+        for record, answer in items:
+            for call_id, points in self._calls_for(record):
+                if earlier is not None and (
+                    record.id not in earlier.open_ids
+                    or all(known[record.id][point.id].found is not None for point in points)
+                ):
+                    continue
+                calls.append((record.id, points, answer))
+                requests.append(
+                    DatasetRecord(
+                        id=call_id,
+                        category=record.category,
+                        prompt=self.build_prompt(record, points, answer),
+                        expected_answer="",
+                        metadata={"difficulty": record.difficulty},
+                    )
+                )
+        return known, calls, requests
+
+    def _asking(
+        self,
+        known: dict[str, dict[str, PointDecision]],
+        calls: Sequence[_Call],
+        requests: list[DatasetRecord],
+        earlier: EarlierMarks | None,
+        *,
+        guard: SpendGuard | None = None,
+        known_usable: bool = False,
+    ) -> tuple[ExecutionEngine, Dataset]:
+        """What makes these calls, and the requests for it. Nothing is sent yet."""
+        from openbench.cache import ResponseCache
+        from openbench.dataset import Dataset
+        from openbench.execution import ExecutionEngine
+
+        wanted = {request.id: call for request, call in zip(requests, calls, strict=True)}
+
+        def readable(call_id: str, reply: str) -> bool:
+            """Whether a reply has a line that can be read. Any other isn't kept."""
+            _, points, answer = wanted[call_id]
+            return any(decision.reason != UNREADABLE for decision in read_reply(reply, points, answer).values())
+
+        def helps(call_id: str, reply: str) -> bool:
+            """Whether a cached reply decides what is open. An unclear one is asked for again."""
+            record_id, points, answer = wanted[call_id]
+            found = read_reply(reply, points, answer)
+            return all(found[p.id].found is not None or known[record_id][p.id].found is not None for p in points)
+
+        engine = ExecutionEngine(
+            self.model,
+            self._execution_config,
+            ResponseCache(
+                cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True,
+                accept=helps if earlier is not None else readable,
+            ),
+            spend_guard=guard,
+            is_usable=readable,
+            give_up_after=GIVE_UP_AFTER,
+            known_usable=known_usable,
+        )
+        dataset = Dataset(
+            name=f"openbench-checklist-judge/{self.model.model_name}",
+            version=f"{JUDGE_PROMPT_VERSION}+{self.prompt_sha256()[:12]}",
+            records=requests,
+            source_path="checklist_judge",
+        )
+        return engine, dataset
+
     def prepare(
         self,
         items: Sequence[tuple[DatasetRecord, str]],
@@ -559,42 +661,11 @@ class ChecklistJudge:
         A reply without a readable line isn't kept (v0.6.0), so the next run asks again. A judge that
         fails on every call is an error, unless ``keeps_answers`` or ``earlier`` is given.
         """
-        from openbench.cache import ResponseCache
-        from openbench.dataset import Dataset
-        from openbench.execution import ExecutionEngine
-
-        calls: list[tuple[str, tuple[ChecklistPoint, ...], str]] = []  # call ID, points, answer
-        requests: list[DatasetRecord] = []
+        known, calls, requests = self._open_calls(items, earlier)
         digest = hashlib.sha256()
-        known: dict[str, dict[str, PointDecision]] = {}
-        if earlier is not None:
-            for record, _ in items:
-                rows = {row["id"]: row for row in earlier.details.get(record.id, {}).get("points", [])}
-                known[record.id] = {
-                    point.id: PointDecision(row.get("found"), row.get("quote"), str(row.get("reason") or CALL_FAILED))
-                    for point in record.checklist
-                    for row in [rows.get(point.id, {})]
-                }
-        for record, answer in items:
-            for call_id, points in self._calls_for(record):
-                if earlier is not None and (
-                    record.id not in earlier.open_ids
-                    or all(known[record.id][point.id].found is not None for point in points)
-                ):
-                    continue
-                prompt = self.build_prompt(record, points, answer)
-                for part in (call_id, prompt):
-                    digest.update(hashlib.sha256(part.encode("utf-8", "surrogatepass")).digest())
-                calls.append((record.id, points, answer))
-                requests.append(
-                    DatasetRecord(
-                        id=call_id,
-                        category=record.category,
-                        prompt=prompt,
-                        expected_answer="",
-                        metadata={"difficulty": record.difficulty},
-                    )
-                )
+        for request in requests:
+            for part in (request.id, request.prompt):
+                digest.update(hashlib.sha256(part.encode("utf-8", "surrogatepass")).digest())
         if self._prepared_items == digest.hexdigest() and not any(known is reader for known in self._served):
             self._served.append(reader)
             return
@@ -605,41 +676,13 @@ class ChecklistJudge:
         self._prepared_items = None
         self._served = []
         if calls:
-            self._announce(requests)
-            wanted = {request.id: call for request, call in zip(requests, calls, strict=True)}
-
-            def readable(call_id: str, reply: str) -> bool:
-                """Whether a reply has a line that can be read. Any other isn't kept."""
-                _, points, answer = wanted[call_id]
-                return any(decision.reason != UNREADABLE for decision in read_reply(reply, points, answer).values())
-
-            def helps(call_id: str, reply: str) -> bool:
-                """Whether a cached reply decides what is open. An unclear one is asked for again."""
-                record_id, points, answer = wanted[call_id]
-                found = read_reply(reply, points, answer)
-                return all(found[p.id].found is not None or known[record_id][p.id].found is not None for p in points)
-
             marked_before = any(decision.found is not None for points in known.values() for decision in points.values())
             costs = JudgeCosts(spend_guard, self.pricing)
-            outcome = ExecutionEngine(
-                self.model,
-                self._execution_config,
-                ResponseCache(
-                    cache_dir=self.cache_dir or JUDGE_CACHE_DIR, enabled=True,
-                    accept=helps if earlier is not None else readable,
-                ),
-                spend_guard=costs.guard,
-                is_usable=readable,
-                give_up_after=GIVE_UP_AFTER,
-                known_usable=marked_before,
-            ).execute_dataset(
-                Dataset(
-                    name=f"openbench-checklist-judge/{self.model.model_name}",
-                    version=f"{JUDGE_PROMPT_VERSION}+{self.prompt_sha256()[:12]}",
-                    records=requests,
-                    source_path="checklist_judge",
-                )
+            engine, dataset = self._asking(
+                known, calls, requests, earlier, guard=costs.guard, known_usable=marked_before
             )
+            self._announce(requests, engine.cached_answers(dataset))
+            outcome = engine.execute_dataset(dataset)
             self._read(
                 calls, requests, outcome, keeps_answers=keeps_answers or earlier is not None, marked_before=marked_before
             )
@@ -658,16 +701,18 @@ class ChecklistJudge:
         self._prepared_items = digest.hexdigest()
         self._served = [reader]
 
-    def _announce(self, requests: Sequence[DatasetRecord]) -> None:
+    def _announce(self, requests: Sequence[DatasetRecord], cached: Mapping[str, str]) -> None:
         if stop_requested():
             return
         from openbench.performance import ceiling_tokens, format_cost_amount
 
         message = f"checklist judge: {len(requests)} call(s) planned with {self.name}"
+        if cached:
+            message += f", {len(cached)} of them free from its cache"
         if self.pricing is not None:
             estimate = self.pricing.estimate_cost(
-                sum(ceiling_tokens(request.prompt) for request in requests),
-                len(requests) * int(self.model.generation_config.max_tokens),
+                sum(ceiling_tokens(request.prompt) for request in requests if request.id not in cached),
+                (len(requests) - len(cached)) * int(self.model.generation_config.max_tokens),
             )
             amount = format_cost_amount(estimate["estimated_total_cost"])
             message += f"; estimated cost ceiling {amount} {estimate['currency']} (estimate, not an invoice)"
@@ -832,9 +877,18 @@ class ChecklistMetric(BaseMetric):
         """The judge calls for these records. ``None`` if another metric's plan covers them."""
         if self._shares_judge_of is not None:
             return None
-        calls, prompt_tokens, completion_tokens = self.checklist_judge.plan(
-            records, max_response_tokens=max_response_tokens, repetitions=repetitions
+        return self._as_plan(
+            self.checklist_judge.plan(records, max_response_tokens=max_response_tokens, repetitions=repetitions)
         )
+
+    def plan_answers(self, items: Sequence[tuple[DatasetRecord, str]]) -> JudgeCallPlan | None:
+        """The calls that marking these answers still needs. ``None`` if another metric's plan covers them."""
+        if self._shares_judge_of is not None:
+            return None
+        return self._as_plan(self.checklist_judge.plan_answers(items, self.earlier_marks))
+
+    def _as_plan(self, counts: tuple[int, int, int]) -> JudgeCallPlan:
+        calls, prompt_tokens, completion_tokens = counts
         return JudgeCallPlan(
             metric=self.name,
             judge=self.checklist_judge.name,

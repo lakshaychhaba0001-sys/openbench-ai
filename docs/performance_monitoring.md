@@ -167,6 +167,17 @@ Estimated cost ceiling: 8.324 USD (prompt tokens estimated locally; completions 
 Run 'run_82741eeb833f' [completed]: 20/20 completed (provider=mock, model=m, scores={'exact_match': 1.0, 'accuracy': 1.0, 'keyword_coverage': 0.95}) -> .../experiments/run_82741eeb833f
 ```
 
+A resumed run says the same about what is left (v0.6.0). Its stored answers are kept, and what is in the cache, the judge's included, is free:
+
+```text
+Still to ask: 3 request(s) to openai_compatible/m, and up to 3 judge call(s). What is stored or cached isn't paid again.
+Estimated model cost ceiling: 0.639 USD
+Estimated judge cost ceiling: 0.795 USD (llm_judge: up to 3 call(s) with openai_compatible/judge-x)
+Estimated cost ceiling: 1.434 USD (model and judge; prompt tokens estimated locally; completions counted at max_tokens)
+```
+
+It takes the prices that the run was started with. For a repeat group, it is one estimate for all repetitions. A request that was on its way when the run stopped may still be billed, and isn't in it.
+
 #### The limit also holds during the run
 
 `--max-cost` is checked again before every request, for the model and the judge alike. Before a request is sent, the most it can cost is set aside. If that no longer fits under the limit, the request isn't sent and the run stops. After each answer, its real cost takes the place of what was set aside. This holds with parallel requests too, and for all repetitions together.

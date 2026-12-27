@@ -72,11 +72,14 @@ def select(name: str, label: str, options: Iterable[tuple[str, str]], value: str
     return f'<select aria-label="{esc(label)}" name="{name}">{choices}</select>'
 
 
-def status_badge(status: str, view: View) -> str:
+def status_label(status: str, view: View) -> str:
     key = f"status_{status}"
-    label = view.tr(key) if key in MESSAGES["en"] else status.capitalize()
+    return view.tr(key) if key in MESSAGES["en"] else status.capitalize()
+
+
+def status_badge(status: str, view: View) -> str:
     kind = {"completed": "success", "failed": "danger"}.get(status, "muted")
-    return f'<span class="badge {kind}"><i></i>{esc(label)}</span>'
+    return f'<span class="badge {kind}"><i></i>{esc(status_label(status, view))}</span>'
 
 
 def _use_percent(metric: str, values: Iterable[float]) -> bool:

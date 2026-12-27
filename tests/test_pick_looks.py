@@ -539,7 +539,10 @@ def test_an_open_result_because_of_gaps_can_be_finished_with_runs_resume(capsys)
     assert "Look 3 of 3: not settled, but results that are still missing could change that." in shown.err
     Fake.fails = set()
     first = _runs()[0]
+    asked = len(Fake.asked)
     assert main(["runs", "resume", first]) == 0
+    assert "Still to ask: 15 request(s) to fake/strong." in capsys.readouterr().err
+    assert len(Fake.asked) == asked + 15
     assert _record(first).lineage["looks"]["tasks"] == TASKS
     capsys.readouterr()
     assert _verdict() == 0
@@ -702,6 +705,23 @@ def test_a_judge_that_never_answers_stops_the_test_and_the_answers_are_kept(caps
     assert _judged("--yes") == 0
     assert "strong solved more of these tasks: 20 of 20" in capsys.readouterr().out
     assert len([a for a in Fake.asked if a[0] == "strong"]) == 20
+
+
+@pytest.mark.usefixtures("_checklists")
+def test_a_resume_counts_only_the_judge_calls_that_it_makes(capsys):
+    """Marks that a test with early looks has are kept, so they cost nothing, also without the judge's cache."""
+    Fake.fails = {("strong", f"t{i}") for i in range(0, TASKS, 4)} | {("judge", f"t{i}") for i in range(1, TASKS, 20)}
+    assert _judged("--yes", models=("strong", "twin")) in (0, 1)
+    Fake.fails = set()
+    for folder in Path.cwd().rglob("cache_entries.jsonl"):
+        folder.unlink()
+    capsys.readouterr()
+    before = len(Fake.asked)
+    assert main(["runs", "resume", _runs()[0]]) == 0
+    sent = [model for model, _ in Fake.asked[before:]]
+    first = capsys.readouterr().err.splitlines()[0]
+    assert (sent.count("strong"), sent.count("judge")) == (15, 18)
+    assert first.startswith("Still to ask: 15 request(s) to fake/strong, and up to 18 judge call(s).")
 
 
 @pytest.mark.usefixtures("_checklists")

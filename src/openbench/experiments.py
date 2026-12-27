@@ -8,12 +8,12 @@ import shutil
 import stat
 import sys
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from openbench.adapters.base import BaseModelAdapter
@@ -77,6 +77,9 @@ from openbench.places import file_name, from_stored, map_settings, to_stored
 from openbench.reporting import ReportGenerator
 from openbench.security import hidden_setting_names, redact_sensitive_data
 from openbench.spend_guard import SpendGuard, SpendLimitError
+
+if TYPE_CHECKING:
+    from openbench.resume_plan import ResumePlan
 
 
 @dataclass
@@ -832,6 +835,7 @@ class ExperimentManager:
         max_cost: float | None = None,
         spend_guard: SpendGuard | None = None,
         judge_pace: Mapping[str, Any] | None = None,
+        on_plan: Callable[[ResumePlan], None] | None = None,
     ) -> tuple[ExperimentRecord, EvaluationResult, PerformanceReport]:
         """Resume an interrupted or partial run, preserving already completed response items.
 
@@ -845,6 +849,9 @@ class ExperimentManager:
         ``judge_pace`` (v0.6.0) replaces the judge's stored ``timeout_seconds``, ``concurrency`` and
         ``max_requests_per_minute``, each where it is given. They don't change a mark. ``None`` for one
         of them brings back its default.
+
+        ``on_plan`` (v0.6.0) gets what is left to ask and the most it can cost, before the first
+        request. It isn't called for a finished run. It can raise an error to stop here.
 
         ``provider`` must have the run's own ``extra_options`` and reasoning effort (v0.6.0).
         Otherwise :class:`ResumeSettingsError` is raised before any request.
@@ -897,6 +904,8 @@ class ExperimentManager:
         if spend_guard is None and exec_cfg is not None:
             _check_judges_are_limited(rec, eval_cfg, exec_cfg, provider, dataset)
             spend_guard = self._guard_for_resume(rec.run_id, exec_cfg)
+        if on_plan is not None:
+            on_plan(self._plan_resume([rec], provider, cache, judge_api_key_env))
 
         return self.execute_and_record(
             dataset=dataset,
@@ -910,6 +919,39 @@ class ExperimentManager:
             spend_guard=spend_guard,
             stored_metric_configuration=dict(rec.metric_configuration) if is_v040 else None,
         )
+
+    def _plan_resume(
+        self,
+        records: Sequence[ExperimentRecord],
+        provider: BaseModelAdapter,
+        cache: ResponseCache | None,
+        judge_api_key_env: str | None,
+        template: ExperimentRecord | None = None,
+        new: Sequence[RunLineage] = (),
+    ) -> ResumePlan:
+        """What these runs still need, and ``new`` repetitions with the settings of ``template``."""
+        from openbench.resume_plan import OpenRun, plan_resume
+
+        runs = []
+        every: list[tuple[ExperimentRecord, RunLineage | None]] = [(record, None) for record in records]
+        every += [(template, lineage) for lineage in new] if template is not None else []
+        for record, lineage in every:
+            is_v040 = bool(record.lineage) and not record.lineage.get("legacy_run", False)
+            marks = None
+            if lineage is None and record.lineage.get("looks"):
+                with suppress(KeyError):
+                    marks = self.load_evaluation(record.run_id)
+            runs.append(OpenRun(
+                dataset=DatasetLoader.load(record.dataset_path),
+                evaluation=evaluation_config_from_record(record, judge_api_key_env=judge_api_key_env),
+                execution=execution_config_from_record(record, provider) if is_v040 else ExecutionConfig(),
+                lineage=lineage or (RunLineage.from_dict(record.lineage) if is_v040 else RunLineage()),
+                answers={} if lineage is not None
+                else ResponseLoader.load_file(self._run_dir(record.run_id) / "responses.json").response_map,
+                run_id=record.run_id if lineage is None else None,
+                marks=marks,
+            ))
+        return plan_resume(runs, provider, cache)
 
     def _guard_for_resume(self, run_id: str, config: ExecutionConfig) -> SpendGuard | None:
         """A guard for a stored run's limit that knows what was used under it so far.
@@ -1038,6 +1080,7 @@ class ExperimentManager:
         if len(run_ids) < 2:
             raise ConfigurationError("At least 2 run IDs are required for comparison")
         eval_results: list[EvaluationResult] = []
+        task_hashes: list[dict[str, str] | None] = []
         for rid in run_ids:
             run_dir = self._run_dir(rid)
             eval_file = run_dir / "evaluation.json"
@@ -1048,7 +1091,18 @@ class ExperimentManager:
             # Two named runs of one model would otherwise share a name in every table.
             result.model_name = variant_label(result.model_name, self.run_variant(rid))
             eval_results.append(result)
-        return ModelComparator.compare(eval_results)
+            task_hashes.append(self._task_hashes(rid))
+        names = [r.model_name for r in eval_results]
+        labels = [n if names.count(n) == 1 else f"{n} ({rid})" for n, rid in zip(names, run_ids, strict=True)]
+        return ModelComparator.compare(eval_results, labels=labels, task_hashes=task_hashes)
+
+    def _task_hashes(self, run_id: str) -> dict[str, str] | None:
+        """The content hash of each task of a run, or ``None`` for an older or unreadable one."""
+        try:
+            hashes = self.load_run_record(run_id).lineage.get("record_content_sha256")
+        except (KeyError, OpenBenchError, OSError, ValueError):
+            return None
+        return hashes if isinstance(hashes, dict) else None
 
     def run_variant(self, run_id: str) -> str | None:
         """A run's variant name, or ``None`` if it has none or its config.json can't be read (v0.6.0)."""
@@ -1403,6 +1457,7 @@ class ExperimentManager:
         max_cost: float | None = None,
         spend_guard: SpendGuard | None = None,
         judge_pace: Mapping[str, Any] | None = None,
+        on_plan: Callable[[ResumePlan], None] | None = None,
     ) -> RepeatGroupResult:
         """Resume a repeat group: finish partial members and create missing repetitions.
 
@@ -1410,7 +1465,8 @@ class ExperimentManager:
         keeping their completed items. Missing repetition indices are executed under the
         same group ID with their own lineage, seed and cache context. ``judge_api_key_env`` and
         ``max_cost`` are as for :meth:`resume_run`, with one limit for the whole group, and so is
-        ``judge_pace``. A ``spend_guard`` is one that is shared with other runs.
+        ``judge_pace``. A ``spend_guard`` is one that is shared with other runs. ``on_plan`` gets
+        what is left of the whole group.
         Every member must have the ``extra_options`` and reasoning effort of ``provider`` (v0.6.0).
         """
         group = self.load_group(repeat_group_id)
@@ -1450,6 +1506,22 @@ class ExperimentManager:
                 DatasetLoader.load(template.dataset_path),
             )
             spend_guard = self._guard_for_resume(template.run_id, template_config)
+        lineages = {
+            i: RunLineage.for_repetition(
+                repeat_group_id,
+                i,
+                planned,
+                generation_base_seed=template.lineage.get("generation_base_seed"),
+                experiment_id=template.lineage.get("experiment_id"),
+                parent_experiment_id=template.lineage.get("parent_experiment_id"),
+                variant=template.variant,
+                looks=template.lineage.get("looks"),
+            )
+            for i in range(planned) if not by_index.get(i)
+        }
+        unfinished = [by_index[i][0] for i in range(planned) if by_index.get(i) and not _is_finished(by_index[i][0])]
+        if on_plan is not None and (unfinished or lineages):
+            on_plan(self._plan_resume(unfinished, provider, cache, judge_api_key_env, template, list(lineages.values())))
         records: list[ExperimentRecord] = []
         evaluations: list[EvaluationResult] = []
         perfs: list[PerformanceReport] = []
@@ -1461,16 +1533,6 @@ class ExperimentManager:
                     max_cost=max_cost, spend_guard=spend_guard, judge_pace=judge_pace,
                 )
             else:
-                lineage = RunLineage.for_repetition(
-                    repeat_group_id,
-                    rep_index,
-                    planned,
-                    generation_base_seed=template.lineage.get("generation_base_seed"),
-                    experiment_id=template.lineage.get("experiment_id"),
-                    parent_experiment_id=template.lineage.get("parent_experiment_id"),
-                    variant=template.variant,
-                    looks=template.lineage.get("looks"),
-                )
                 rec, ev, perf = self.execute_and_record(
                     dataset=DatasetLoader.load(template.dataset_path),
                     provider=provider,
@@ -1479,7 +1541,7 @@ class ExperimentManager:
                     ),
                     execution_config=template_config,
                     cache=cache,
-                    lineage=lineage,
+                    lineage=lineages[rep_index],
                     spend_guard=spend_guard,
                     stored_metric_configuration=dict(template.metric_configuration),
                 )

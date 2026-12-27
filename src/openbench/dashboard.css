@@ -5,7 +5,7 @@
   --surface: #fff;
   --ink: #192034;
   --text: #3f495f;
-  --subtle: #637089;
+  --subtle: #616e87;
   --quiet: #f7f8fb;
   --line: #e2e6ee;
   --thin: #edf0f5;
@@ -254,6 +254,7 @@ td a:hover b, td a:hover small { color: var(--accent); }
 .items td:nth-child(3) { width: 26%; min-width: 214px; color: var(--ink); }
 .items td:nth-child(4), .items td:nth-child(5) { width: 19%; min-width: 160px; }
 .items summary { color: var(--accent); }
+[open] > summary .more { display: none; }
 .items tr.points td { width: auto; min-width: 0; padding: 0 22px 14px; border: 0; color: var(--text); font: inherit; white-space: normal; }
 .verdict { padding: 9px 13px; border-radius: 9px; background: var(--quiet); }
 .verdict + .verdict { margin-top: 8px; }

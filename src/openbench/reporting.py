@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from openbench.compare_notes import CSV_COLUMN, highest_note, unfair_notes
 from openbench.comparison import ComparisonResult, no_result_column
 from openbench.evaluator import EvaluationResult
 from openbench.filewrite import write_text
@@ -128,6 +129,9 @@ class ReportGenerator:
             ]
             if result.weights_used is not None:
                 headers.append("weighted_score")
+            notes = " ".join(unfair_notes(result.warnings))
+            if notes:
+                headers.append(CSV_COLUMN)
             writer.writerow(headers)
 
             for entry in result.models:
@@ -148,6 +152,8 @@ class ReportGenerator:
                         if entry.weighted_score is not None
                         else ""
                     )
+                if notes:
+                    row.append(redact_sensitive_data(notes))
                 writer.writerow(row)
             return buf.getvalue()
 
@@ -570,9 +576,11 @@ class ReportGenerator:
             f"- **Metrics Evaluated**: {', '.join(f'`{m}`' for m in comparison.metrics_compared)}",
             f"- **Comparison Timestamp**: `{comparison.comparison_timestamp}`",
             "",
-            "## Model Comparison Table",
-            "",
         ]
+        notes = unfair_notes(comparison.warnings)
+        for note in notes:
+            lines += [f"**Warning:** {_markdown_line(redact_sensitive_data(note))}", ""]
+        lines += ["## Model Comparison Table", ""]
 
         extra_metrics = [
             m for m in comparison.metrics_compared
@@ -644,6 +652,7 @@ class ReportGenerator:
                 "",
                 "## Highest Score by Metric",
                 "",
+                *([highest_note(notes), ""] if notes else []),
                 "| Metric | Highest Score | Percentage | Margin Over Runner-Up | Leading Model(s) |",
                 "| :--- | ---: | ---: | ---: | :--- |",
             ]
@@ -671,9 +680,10 @@ class ReportGenerator:
             for summary_line in comparison.relative_performance:
                 lines.append(f"- {_markdown_line(summary_line)}")
 
-        if comparison.warnings:
+        other_warnings = [w for w in comparison.warnings if w not in notes]
+        if other_warnings:
             lines.extend(["", "## Warnings", ""])
-            for warn in comparison.warnings:
+            for warn in other_warnings:
                 lines.append(f"- **Warning**: {_markdown_line(redact_sensitive_data(warn))}")
 
         lines.extend(

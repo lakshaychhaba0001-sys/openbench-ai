@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from openbench.adapters.base import BaseModelAdapter
-from openbench.cache import ResponseCache
+from openbench.cache import CacheRecord, ResponseCache
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError, ProviderRateLimitError
@@ -245,6 +245,27 @@ class ExecutionEngine:
                 f"{provider.provider_name}/{provider.model_name}"
             )
 
+    def _from_cache(self, dataset: Dataset, record: DatasetRecord) -> CacheRecord | None:
+        return self.cache.get(
+            provider_name=self.provider.provider_name,
+            model_name=self.provider.model_name,
+            model_version=self.provider.model_version,
+            dataset_name=dataset.name,
+            dataset_version=dataset.version,
+            record_id=record.id,
+            prompt=record.prompt,
+            generation_config=self.provider.inference_config,
+            repetition_context=self.repetition_context,
+        )
+
+    def cached_answers(self, dataset: Dataset) -> dict[str, str]:
+        """The answers that :meth:`execute_dataset` would take from the cache, by record ID (v0.6.0).
+
+        Nothing is sent. Any other record needs a request, unless its answer is given.
+        """
+        found = ((record.id, self._from_cache(dataset, record)) for record in dataset.records)
+        return {record_id: cached.response for record_id, cached in found if cached is not None}
+
     def execute_dataset(
         self,
         dataset: Dataset,
@@ -365,17 +386,7 @@ class ExecutionEngine:
 
             try:
                 # 1. Check response cache first
-                cached_rec = self.cache.get(
-                    provider_name=self.provider.provider_name,
-                    model_name=self.provider.model_name,
-                    model_version=self.provider.model_version,
-                    dataset_name=dataset.name,
-                    dataset_version=dataset.version,
-                    record_id=record.id,
-                    prompt=record.prompt,
-                    generation_config=self.provider.inference_config,
-                    repetition_context=self.repetition_context,
-                )
+                cached_rec = self._from_cache(dataset, record)
                 if cached_rec is not None:
                     item = ResponseItem(
                         id=record.id,

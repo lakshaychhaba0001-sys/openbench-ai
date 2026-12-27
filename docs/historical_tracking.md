@@ -16,6 +16,7 @@ Each recorded evaluation run appends a single JSON object containing:
 - `result_summary` (mapping of metric names to aggregate scores)
 - `total_items`, `evaluated_items`, and `missing_responses_count`
 - `report_path`
+- `metric_versions` (v0.6.0: the version of each metric that marked the answers)
 
 ---
 
@@ -41,6 +42,12 @@ openbench history compare eval_a1b2c3d4e5f6 eval_f6e5d4c3b2a1 --store results/hi
 listed separately, without a change. An unknown ID is an error (exit code 1). The change is a
 descriptive difference between two recorded results, not a significance test; use
 `openbench analyze` for a paired comparison.
+
+Since v0.6.0 it warns when the change can come from something else than the model: other versions or settings of a
+metric, a changed task file, or another number of tasks. The JSON then has the sentences in `warnings`. Older
+entries don't say which versions of the metrics they used, so for two different OpenBench versions the warning says
+just that.
+
 To write a self-contained HTML page, use `--output comparison.html` (or `.htm`); `.json` and
 `.md` select JSON and Markdown respectively, and an explicit `--format` overrides the suffix.
 Without a format or a recognized output suffix, the default is still text.

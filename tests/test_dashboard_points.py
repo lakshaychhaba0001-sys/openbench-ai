@@ -174,3 +174,48 @@ def test_every_language_has_the_labels_with_the_same_placeholders(tmp_path) -> N
     block = _text(_blocks(_page(tmp_path, run_id, lang="zh"))["open"])
     assert "没有结果" in block and "未评分：回答中找不到评审引用的内容" in block
     assert not re.search(r"\b(marked|marks|needed|kept|missed|answer)\b", block)
+
+
+def _with_answer(tmp_path, rid: str, answer: str) -> str:
+    """The run's page in English, with the text of its first answer replaced by ``answer``."""
+    path = tmp_path / "exp" / rid / "evaluation.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["individual_results"][0]["model_response"] = answer
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return _page(tmp_path, rid)
+
+
+def test_an_opened_long_answer_reads_as_it_was_written(tmp_path) -> None:
+    rid, _ = _evaluated(tmp_path, ANSWERS, MARKS)
+    words = " ".join(f"word{i}" for i in range(200))
+    page = _with_answer(tmp_path, rid, words)
+    first, rest = re.search(
+        r'<summary>(word0 [^<]*)<span class="more"> …</span></summary>([^<]*)</details>', page
+    ).groups()
+    assert f"{first} {rest}" == words and 520 < len(first) <= 600
+    assert "[open] > summary .more { display: none; }" in page
+    unbroken = _with_answer(tmp_path, rid, "<" * 900)
+    assert f'<summary>{"&lt;" * 600}<span class="more"> …</span></summary>{"&lt;" * 300}</details>' in unbroken
+
+
+@pytest.mark.parametrize(
+    ("lang", "words"),
+    [
+        ("en", ("completed", "no", "unavailable")),
+        ("zh", ("已完成", "否", "不可用")),
+        ("pt-BR", ("concluída", "não", "indisponível")),
+    ],
+)
+def test_the_details_of_a_run_are_in_the_language_of_the_page(
+    tmp_path, lang: str, words: tuple[str, ...]
+) -> None:
+    rid, _ = _evaluated(tmp_path, ANSWERS, MARKS)
+    exp = tmp_path / "exp"
+    (exp / rid / "performance.json").unlink(missing_ok=True)
+    page = Dashboard(exp).run(rid, lang=lang)
+    status, mock, missing = words
+    assert f"<td>{status}</td>" in page and f"<td>{missing}</td>" in page
+    assert f"<td>{mock}</td>" in page or f"<td>{MESSAGES[lang]['yes']}</td>" in page
+    if lang != "en":
+        assert "<td>completed</td>" not in page and "unavailable" not in page
+    assert f">{status}</a>" in Dashboard(exp).index(lang=lang)  # the status filter

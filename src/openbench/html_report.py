@@ -15,8 +15,10 @@ import math
 import re
 from typing import Any
 
+from openbench.compare_notes import highest_note
 from openbench.comparison import ComparisonResult, no_result_column
 from openbench.cost_difference import cost_block
+from openbench.gaps import warnings_once
 from openbench.points import compare_missed_points
 from openbench.reporting_v040 import (
     MD_DISPLAY_LIMIT,
@@ -240,9 +242,9 @@ def paired_html_body(p: dict[str, Any]) -> str:
     )
     if tests_note(p):
         out.append(f"<p>{_with_code(tests_note(p))}</p>")
-    for c in p["comparisons"]:
+    for c, notes in zip(p["comparisons"], warnings_once(p["comparisons"]), strict=True):
         items = [esc(c.get("interpretation", ""))]
-        notes, others = split_warnings(c.get("warnings"))
+        _, others = split_warnings(c.get("warnings"))
         items.extend(f'<strong>Warning:</strong> {_with_code(note)}' for note in notes)
         if params.get("cluster_by"):
             method = (c.get("confidence_interval") or {}).get("method")
@@ -450,6 +452,7 @@ def render_run_comparison_html(
         "<h2>Tokens and estimated cost</h2>",
         _table(usage_headers, usage_rows, numeric=usage_numeric),
         "<h2>Highest Score by Metric</h2>",
+        f"<p>{esc(beside_highest)}</p>" if (beside_highest := highest_note(comparison.warnings)) else "",
         _table(
             ["Metric", "Highest Score", "Margin Over Runner-Up", "Leading Model(s)"],
             [
@@ -799,6 +802,7 @@ def render_history_compare_html(p: dict[str, Any]) -> str:
     body = [
         f"<h1>{esc(title)}</h1>",
         _table(["Run", "Evaluation ID", "Model", "Dataset"], runs),
+        *(f'<p class="warn">Warning: {esc(redact_sensitive_data(note))}</p>' for note in p.get("warnings") or []),
         "<h2>Metrics</h2>",
         _table(["Metric", "Baseline", "Latest", "Change"], rows, numeric={1, 2, 3}),
     ]

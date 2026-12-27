@@ -13,7 +13,7 @@ from _v040_helpers import correct_answers, evaluate, write_dataset
 from openbench import ModelComparator
 from openbench.cli import main
 from openbench.evaluator import EvaluationResult
-from openbench.gaps import MISSING_COULD_CHANGE
+from openbench.gaps import MISSING_COULD_CHANGE, joined_warnings, warnings_once
 from openbench.html_report import render_html, render_run_comparison_html
 from openbench.paired import ComparisonArm, ComparisonPolicy, PairedComparisonEngine
 from openbench.ranking import rank_arms
@@ -307,3 +307,48 @@ def test_runs_compare_shows_what_has_no_result(tmp_path) -> None:
     assert {k: v for k, v in after.to_dict()["models"][0].items()} == before.to_dict()["models"][0]
 
 
+
+
+CHECKLIST = ("checklist", "checklist_solved")
+
+
+def test_what_is_missing_is_said_once_for_both_scores_of_a_checklist(tmp_path, capsys) -> None:
+    arms = [_arm("a", A, metrics=CHECKLIST), _arm("b", B, metrics=CHECKLIST)]
+    payload = _analyze(*arms, metrics=CHECKLIST)
+    assert all(len(_said(c["warnings"])) == 1 for c in payload["comparisons"])  # the JSON has it with each result
+    missing = "20 of 60 items are left out, because b has no result for them."
+    for page in (paired_markdown(payload), render_html(payload)):
+        assert page.count(missing) == 1
+        assert page.replace("<code>", "").count("Because of the missing results named under checklist, the result can turn around here.") == 1
+
+    files = [str(tmp_path / f"{arm.arm_id}.json") for arm in arms]
+    for path, arm in zip(files, arms, strict=True):
+        ReportGenerator.save_json(arm.evaluations[0], path)
+    assert main(["analyze", "--results", *files, "--resamples", "50", "--output", str(tmp_path / "p.md")]) == 0
+    err = capsys.readouterr().err
+    assert err.count("Warning:") == 1 and f"Warning: checklist and checklist_solved, a and b: {missing}" in err
+
+
+def test_joined_warnings_keep_what_differs() -> None:
+    def comparison(metric: str, message: str, pair: tuple[str, str] = ("a", "b")) -> dict:
+        return {"metric": {"name": metric}, "baseline": pair[0], "challenger": pair[1], "baseline_label": pair[0].upper(),
+                "challenger_label": pair[1].upper(), "warnings": [{"code": MISSING_COULD_CHANGE, "message": message}]}
+
+    gap = "9 of 60 items are left out, because B has no result for them."
+    low = f"{gap} If its scores there are low, the difference could be no more than chance."
+    wrong = f"{gap} If those are the ones it got wrong, the result can turn around. `openbench verdict` takes that into account."
+    other = f"8{gap[1:]} Depending on those, the two may not be equivalent."
+    found = [comparison("checklist", low), comparison("checklist_solved", wrong), comparison("f1", other), comparison("f1", low, ("a", "c"))]
+    assert joined_warnings(found) == [
+        f"checklist and checklist_solved, A and B: {wrong} For checklist, the difference could be no more than chance.",
+        f"f1, A and B: {other}",
+        f"f1, A and C: {low}",
+    ]
+    assert warnings_once(found) == [
+        [low],
+        ["Because of the missing results named under checklist, the result can turn around here. "
+         "`openbench verdict` takes that into account."],
+        [other],
+        [low],
+    ]
+    assert joined_warnings([]) == warnings_once([]) == []

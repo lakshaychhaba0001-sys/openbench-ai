@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from openbench.checklist import ChecklistError
@@ -105,6 +105,18 @@ class JudgeCallPlan:
     #: ``calls`` times the judge's ``max_tokens``.
     completion_tokens: int
     pricing: PricingConfig | None
+
+
+def added(first: JudgeCallPlan | None, second: JudgeCallPlan | None) -> JudgeCallPlan | None:
+    """Two plans of the same metric as one (v0.6.0). ``None`` stands for no judge."""
+    if first is None or second is None:
+        return first or second
+    return replace(
+        first,
+        calls=first.calls + second.calls,
+        prompt_tokens=first.prompt_tokens + second.prompt_tokens,
+        completion_tokens=first.completion_tokens + second.completion_tokens,
+    )
 
 
 class BaseMetric(ABC):
@@ -213,6 +225,19 @@ class BaseMetric(ABC):
     ) -> JudgeCallPlan | None:
         """Return the judge calls needed for these records, or ``None`` for no judge (v0.6.0)."""
         return None
+
+    def plan_answers(self, items: Sequence[tuple[DatasetRecord, str]]) -> JudgeCallPlan | None:
+        """Return the judge calls that marking these answers still needs, or ``None`` for no judge (v0.6.0).
+
+        Nothing is sent. A judge that keeps its replies leaves out the calls it wouldn't pay for again.
+        The default counts every call that :meth:`plan_judge_calls` names.
+        """
+        from openbench.performance import ceiling_tokens
+
+        plan: JudgeCallPlan | None = None
+        for record, answer in items:
+            plan = added(plan, self.plan_judge_calls([record], max_response_tokens=ceiling_tokens(answer)))
+        return plan
 
     def bind_peers(self, metrics: Sequence[BaseMetric]) -> None:  # noqa: B027
         """Optional hook, called once with all selected metrics after they are made (v0.6.0).

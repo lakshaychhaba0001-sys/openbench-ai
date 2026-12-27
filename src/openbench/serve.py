@@ -35,6 +35,7 @@ from openbench.dashboard_ui import (
     score_number,
     score_panel,
     status_badge,
+    status_label,
 )
 from openbench.exceptions import OpenBenchError
 from openbench.experiments import ExperimentManager, ExperimentRecord
@@ -142,9 +143,17 @@ def _points(v: View, names: list[str], judge: str | None, marks: dict[str, Any])
     )
 
 
-def _short(text: Any) -> str:
-    s = "" if text is None else str(text)
-    return s if len(s) <= MAX_TEXT else s[:MAX_TEXT] + " …"
+def _long(text: str) -> str:
+    """A long text with its first part as the button that opens the rest.
+
+    It is cut between two words where it can be, and the dots go away once it is open, so that the
+    open text reads as it was written.
+    """
+    cut = next((i for i in range(MAX_TEXT, MAX_TEXT - 80, -1) if text[i].isspace()), None)
+    first, rest = (text[:MAX_TEXT], text[MAX_TEXT:]) if cut is None else (text[:cut], text[cut + 1 :])
+    return (
+        f'<details><summary>{esc(first)}<span class="more"> …</span></summary>{esc(rest)}</details>'
+    )
 
 
 class Dashboard:
@@ -224,7 +233,9 @@ class Dashboard:
             options[key] = values
             if values:
                 links = " · ".join(
-                    f'<a href="{v.current(**{key: value})}">{esc(value)}</a>' for value in values
+                    f'<a href="{v.current(**{key: value})}">'
+                    f"{esc(status_label(value, v).lower() if key == 'status' else value)}</a>"
+                    for value in values
                 )
                 quick.append(f"<p>{caption}: {links}</p>")
         active = [f"{k}={esc(val)}" for k, val in filters.items() if val]
@@ -534,10 +545,15 @@ class Dashboard:
         perf = self.manager.load_performance(run_id)
         tokens_text, cost_text = format_performance_lines(perf)
         median_text, p95_text = self._latency(perf)
+        # The texts shared with the terminal are English; the two fixed ones have a translation.
+        fixed = {"unavailable": t("unavailable"), "not estimated (no prices given)": t("not_estimated")}
+        tokens_text, cost_text, median_text, p95_text = (
+            fixed.get(text, text) for text in (tokens_text, cost_text, median_text, p95_text)
+        )
         meta = [
-            [t("status"), rec.status],
+            [t("status"), status_label(rec.status, v).lower()],
             [t("model"), f"{rec.model_provider}:{rec.model_name} ({rec.model_version})"],
-            [t("mock_provider"), fmt(rec.is_mock_provider)],
+            [t("mock_provider"), t("yes" if rec.is_mock_provider else "no")],
             [t("dataset"), f"{rec.dataset_identifier} v{rec.dataset_version}"],
             [t("dataset_checksum"), rec.dataset_checksum],
             [t("items"), v.items(rec)],
@@ -616,12 +632,7 @@ class Dashboard:
             cells = [esc(item.id), esc(item.category)]
             for value in (item.prompt, item.model_response, item.expected_answer):
                 text = "" if value is None else str(value)
-                if len(text) > MAX_TEXT:
-                    cells.append(
-                        f"<details><summary>{esc(_short(text))}</summary>{esc(text[MAX_TEXT:])}</details>"
-                    )
-                else:
-                    cells.append(esc(text) if text else "—")
+                cells.append(_long(text) if len(text) > MAX_TEXT else esc(text) or "—")
             cells.append(metrics or "—")
             rows.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
             shown = []

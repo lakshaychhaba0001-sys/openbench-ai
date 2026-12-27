@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from openbench.compare_notes import result_notes
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import ConfigurationError
 from openbench.looks import side_by_side_note
@@ -150,12 +152,16 @@ class ComparisonResult:
         return payload
 
 
+def _run_labels(results: list[EvaluationResult]) -> list[str]:
+    """Each model by its name, with the evaluation it is from where two share one."""
+    names = [r.model_name for r in results]
+    return [r.model_name if names.count(r.model_name) == 1 else f"{r.model_name} ({r.evaluation_id})" for r in results]
+
+
 def _what_is_missing(results: list[EvaluationResult]) -> list[str]:
     """For each model, the answers that aren't there and the ones that a metric gave no result for (v0.6.0)."""
     found = []
-    names = [r.model_name for r in results]
-    for r in results:
-        name = r.model_name if names.count(r.model_name) == 1 else f"{r.model_name} ({r.evaluation_id})"
+    for r, name in zip(results, _run_labels(results), strict=True):
         total = r.total_dataset_items
         if r.missing_responses_count:
             found.append(
@@ -200,14 +206,22 @@ class ModelComparator:
     def compare(
         results: list[EvaluationResult],
         weights: dict[str, float] | None = None,
+        *,
+        labels: Sequence[str] | None = None,
+        task_hashes: Sequence[Mapping[str, str] | None] | None = None,
     ) -> ComparisonResult:
-        """Compare two or more EvaluationResult instances."""
+        """Compare two or more EvaluationResult instances.
+
+        Since v0.6.0, ``warnings`` begins with what keeps the results from a fair comparison: other
+        versions or settings of a metric, or other states of the tasks. ``labels`` names each run in
+        those sentences, and ``task_hashes`` holds a stored run's ``record_content_sha256``.
+        """
         if len(results) < 2:
             raise ConfigurationError(
                 f"Model comparison requires at least 2 evaluation results, got {len(results)}"
             )
 
-        warnings: list[str] = []
+        warnings = result_notes(results, labels or _run_labels(results), task_hashes)
         dataset_names = {
             str(r.dataset_summary.get("name", "unknown")) for r in results
         }

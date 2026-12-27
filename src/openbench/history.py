@@ -9,6 +9,7 @@ from typing import Any
 
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import OpenBenchError
+from openbench.itemscores import metric_version_of
 from openbench.places import file_name, map_settings, shown_place
 
 
@@ -30,9 +31,11 @@ class HistoryEntry:
     evaluated_items: int
     missing_responses_count: int
     report_path: str | None = None
+    #: v0.6.0: the version of each metric that marked the answers. ``None`` for older entries.
+    metric_versions: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "evaluation_id": self.evaluation_id,
             "timestamp": self.timestamp,
             "model_name": self.model_name,
@@ -48,6 +51,9 @@ class HistoryEntry:
             "missing_responses_count": self.missing_responses_count,
             "report_path": self.report_path,
         }
+        if self.metric_versions:
+            payload["metric_versions"] = dict(self.metric_versions)
+        return payload
 
 
 class ResultHistoryStore:
@@ -65,6 +71,7 @@ class ResultHistoryStore:
         report_path: str | Path | None = None,
     ) -> HistoryEntry:
         """Append an EvaluationResult summary to the local JSONL history store."""
+        versions = {name: metric_version_of(result, name) for name in result.aggregate_results}
         entry = HistoryEntry(
             evaluation_id=result.evaluation_id,
             timestamp=result.evaluation_timestamp,
@@ -82,6 +89,7 @@ class ResultHistoryStore:
             evaluated_items=result.evaluated_items_count,
             missing_responses_count=result.missing_responses_count,
             report_path=shown_place(str(report_path)) if report_path else None,
+            metric_versions={name: version for name, version in versions.items() if version is not None} or None,
         )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as fh:
@@ -124,6 +132,7 @@ class ResultHistoryStore:
                 evaluated_items=int(data.get("evaluated_items", 0)),
                 missing_responses_count=int(data.get("missing_responses_count", 0)),
                 report_path=data.get("report_path"),
+                metric_versions=dict(data["metric_versions"]) if data.get("metric_versions") else None,
             )
             if model_name and entry.model_name.lower() != model_name.lower():
                 continue
