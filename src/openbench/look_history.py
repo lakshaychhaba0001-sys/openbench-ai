@@ -29,9 +29,9 @@ from openbench.reuse import _NOT_AN_ANSWER_SETTING
 if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager, ExperimentRecord
 
-#: Up to this share of known questions, a test counts as a first one. In simulations, a wrong winner then came
-#: up at most 5% of the time, also when the best and the worst of up to 10 equal models were chosen by those questions.
-FEW_KNOWN = 0.02
+#: Up to this share of known questions, and always one, a test counts as a first one. A wrong winner then came up in
+#: at most 6% of simulated tests, even when somebody had picked known questions that all speak for the same model.
+FEW_KNOWN = 0.01
 
 
 @dataclass(frozen=True)
@@ -95,22 +95,31 @@ def earlier_answers(
             arms.setdefault(record.repeat_group_id or record.run_id, []).append(record)
 
     answered: list[set[str]] = [set(), set()]
-    different: list[set[str]] = [set(), set()]
+    given: list[list[set[tuple[str, str]]]] = [[], []]
     for members in arms.values():
         first = members[0]
         key = model_key(first.model_provider, first.model_name, first.model_version, first.generation_configuration)
         if key not in models:
             continue
-        given = _answers(manager, members)
-        known = {question for question, _ in given} & wanted
+        known = {pair for pair in _answers(manager, members) if pair[0] in wanted}
         if known:
             which = models.index(key)
-            answered[which] |= known
-            different[which].add(_sha256(sorted(given)))
+            answered[which] |= {question for question, _ in known}
+            given[which].append(known)
     both = answered[0] & answered[1]
-    if len(both.union(*looked.values())) <= FEW_KNOWN * len(wanted):
+    if len(both.union(*looked.values())) <= max(1, FEW_KNOWN * len(wanted)):
         return EarlierAnswers()
-    return EarlierAnswers(sum(map(bool, looked.values())), min(map(len, different)) if both else 0)
+    return EarlierAnswers(sum(map(bool, looked.values())), min(map(_times, given)) if both else 0)
+
+
+def _times(given: Sequence[set[tuple[str, str]]]) -> int:
+    """How many of these runs gave an answer that no larger one gave: the same answers to a part of the tasks are no new try."""
+    seen: set[tuple[str, str]] = set()
+    times = 0
+    for answers in sorted(given, key=len, reverse=True):
+        times += not answers <= seen
+        seen |= answers
+    return times
 
 
 def _answers(manager: ExperimentManager, members: Sequence[ExperimentRecord]) -> list[tuple[str, str]]:

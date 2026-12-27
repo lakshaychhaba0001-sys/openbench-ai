@@ -346,6 +346,23 @@ def test_the_same_answers_again_count_once(monkeypatch):
     assert _before() == (0, 2)
 
 
+def test_trying_a_part_first_is_no_second_comparison(monkeypatch):
+    few, half = _file("few.jsonl", 0, 10), _file("half.jsonl", 0, 30)
+    assert _usual(tasks=few) == 0
+    assert _before() == (0, 1)
+    monkeypatch.setattr(Fake, "fails", {(model, "t50") for model in MODELS})
+    _usual()
+    assert _before() == (0, 1), "all the tasks, but for a request that failed"
+    monkeypatch.setattr(Fake, "fails", set())
+    assert _usual() == 0
+    assert _before() == (0, 1), "and the same command again, which finishes them"
+    assert _usual("--fresh", tasks=half) == 0
+    assert _before() == (0, 1), "a part afterwards"
+    monkeypatch.setattr(Fake, "words", " Again.")
+    assert _usual("--fresh", tasks=few) == 0
+    assert _before() == (0, 2), "other answers to a part are a new try"
+
+
 def test_one_model_alone_shows_nothing_about_who_leads():
     assert _usual(models=("strong", "half")) == 0
     assert _before() == (0, 0)
@@ -373,13 +390,15 @@ def _file(name, first, last):
     return name
 
 
-@pytest.mark.parametrize(("shared", "counts"), [(0, False), (1, False), (2, True)])
-def test_a_test_on_new_tasks_is_a_first_test(shared, counts):
-    """Up to 1 known question in 50 doesn't matter. The IDs are the same in all files, and don't count."""
-    earlier = _file("earlier.jsonl", TASKS - shared, 2 * TASKS - shared)
+@pytest.mark.parametrize(("tasks", "shared", "counts"), [
+    (60, 0, False), (60, 1, False), (60, 2, True), (199, 2, True), (200, 2, False), (200, 3, True),
+])
+def test_a_test_on_new_tasks_is_a_first_test(tasks, shared, counts):
+    """Up to 1 known question in 100, and always one, doesn't matter. The IDs are the same in all files, and don't count."""
+    earlier = _file("earlier.jsonl", tasks - shared, tasks - shared + TASKS)
     assert _usual(tasks=earlier) == 0
     assert _pick("--yes", "--tasks", earlier) == 0
-    assert _before() == ((1, 1) if counts else (0, 0))
+    assert _before(tasks=_file("new.jsonl", 0, tasks)) == ((1, 1) if counts else (0, 0))
 
 
 def test_a_few_known_questions_from_each_of_several_tests_add_up():
@@ -425,10 +444,13 @@ def test_marks_of_another_judge_are_no_second_test(_checklists):
     assert _before(more=judge) == (0, 1)
 
 
-def test_a_run_that_cant_be_read_doesnt_stop_a_new_test():
+@pytest.mark.parametrize("name", ["config.json", "evaluation.json"])
+@pytest.mark.parametrize("content", [b"{", b"\xff\xfe{"], ids=["cut off", "not text"])
+def test_a_run_that_cant_be_read_doesnt_stop_a_new_test(name, content):
     assert _usual() == 0
-    Path("experiments", ExperimentManager("experiments").list_runs()[0].run_id, "evaluation.json").write_text("{", encoding="utf-8")
+    Path("experiments", ExperimentManager("experiments").list_runs()[0].run_id, name).write_bytes(content)
     assert _before() == (0, 0)
+    assert _pick("--yes") == 0
 
 
 def test_answers_of_other_runs_and_of_the_cache_are_not_used(capsys):

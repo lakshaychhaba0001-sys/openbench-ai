@@ -190,7 +190,8 @@ These two models were already asked some of these tasks in 1 test with early loo
 
 Nothing is refused, and the 5% limit then no longer holds. The most common trap is to compare five models, and then to
 test the best against the worst on the same tasks. If all five are equally good, that names a wrong winner in about
-one test in five. **For a result that counts like a first one, use new tasks.** Up to 1 known task in 50 is fine.
+one test in five. **For a result that counts like a first one, use new tasks,** and don't repeat that until you
+like the result. Up to 1 known task in 100 is fine, and always one.
 
 - **It counts** earlier tests with looks, also stopped ones, and other runs of both models from `pick`, `run` or a suite
   with the same settings. The same answers again count once.

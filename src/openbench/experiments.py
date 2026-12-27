@@ -1649,8 +1649,8 @@ class ExperimentManager:
         cfg_file = run_dir / "config.json"
         try:
             data = json.loads(cfg_file.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise OpenBenchError(f"Malformed config.json in {run_dir}: {exc.msg}") from exc
+        except ValueError as exc:  # not JSON, or not even text
+            raise OpenBenchError(f"Malformed config.json in {run_dir}: {getattr(exc, 'msg', exc)}") from exc
         if not isinstance(data, dict):
             raise OpenBenchError(f"Malformed config.json in {run_dir}: expected a JSON object")
 

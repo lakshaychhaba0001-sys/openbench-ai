@@ -1062,7 +1062,7 @@ evenly spaced tests a wrong "better" up to 12%. Planned looks are the safe way t
 have to be planned from the start: a test that was already looked at can't be turned into one.
 
 **Known answers.** The guarantee is for answers that nobody has seen. In simulations with equal models that give the
-same answers again (60 to 200 tasks, 8,000 to 20,000 tests per case), a wrong "better" came up this often:
+same answers again (60 to 200 tasks, 8,000 to 40,000 tests per case, unless a row says otherwise), a wrong "better" came up this often:
 
 | What came before, on the same tasks | Wrong "better" |
 | --- | --- |
@@ -1073,11 +1073,13 @@ same answers again (60 to 200 tasks, 8,000 to 20,000 tests per case), a wrong "b
 | The same with 10 models | 43.7% to 46.2% |
 | The same with 5 models, but only 20% of the tasks were in the comparison | 6.2% to 7.6% |
 | The same with 10 models, but only 5% of the tasks were in the comparison | 3.8% to 6.1% |
-| The same with 10 models, but only 2% of the tasks were in the comparison | 3.0% to 4.9% |
+| The same with 10 models, but only 1 in 100 of the tasks, and always one, was in the comparison (40 to 200 tasks) | 3.5% to 4.8% |
+| 1 in 100 of the tasks, and always one, chosen so that they all speak for the same one of two equal models (40 to 500 tasks) | 3.4% to 5.6% |
 
 If the models give new answers instead, choosing the best and the worst does no harm, but every further test does:
 with a usual test and then one with looks, one of the two is wrong up to 8.0% of the time. So `pick --looks` says what
-came before (`openbench.look_history`) once more than 1 task in 50 is known. It never refuses a test.
+came before (`openbench.look_history`) once more than 1 task in 100 is known, and
+more than one. It never refuses a test.
 
 ## 25. Worse than the baseline? (`openbench.gate`, v0.6.0)
 
