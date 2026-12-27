@@ -50,6 +50,9 @@ comparison scores all of its tasks in one way.
 
 ## Start from a list of questions
 
+Take the questions as they come. If you collect the ones your current model failed,
+[almost any other model looks better](pick.md#compare-real-models).
+
 ```bash
 openbench init --from questions.txt
 ```

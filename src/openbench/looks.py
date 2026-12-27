@@ -635,11 +635,13 @@ def look_lines(payload: Mapping[str, Any]) -> tuple[list[str], list[list[Any]], 
         ]
         for step in looks["steps"]
     ]
+    known = looks["earlier_tests"] or looks.get("earlier_comparisons")
+    together = "In a first test, all looks" if known else "All looks"
     headers = ["Look", "Tasks so far", f"Only {a} solved", f"Only {b} solved", "Without a result", "Lead needed", "Result"]
     return headers, rows, [
         f"Planned before the first request: {looks['planned_looks']} looks, after {_listed(looks['points'])} tasks, in a random "
         f"order. The gap was set to {100 * payload['gap']:g} percentage points.",
-        f"All looks together share one error rate of {payload['alpha']:g}, for a wrong \"better\" and for a wrong \"tied\" "
+        f"{together} together share one error rate of {payload['alpha']:g}, for a wrong \"better\" and for a wrong \"tied\" "
         "each. So a look asks for a larger lead than a test that looks only once. The lead is the difference between the "
         "two \"only\" columns. There are no p-values here, because the usual ones are for a single look.",
         *(["A result has to hold however the tasks without a result come out."] if any(s["open_tasks"] for s in looks["steps"]) else []),

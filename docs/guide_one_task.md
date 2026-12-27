@@ -88,7 +88,8 @@ week.
 ### 1. Collect past examples
 
 Look for times when you did this task before. Eight old weeks are eight examples. Take them as they come,
-and don't leave out the awkward ones.
+and don't leave out the awkward ones. Don't collect only the ones that your current model failed either: on those,
+almost any other model looks better.
 
 Put them all in one text file, here `weeks.txt`. Each example holds exactly what you would type into the chat,
 with the instruction at the top. A line with `---` stands between two examples. These are the first two of eight:

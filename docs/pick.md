@@ -27,6 +27,9 @@ openbench pick --tasks my_tasks/ --models mock=first mock=second --gap 0.2
 
 ## Compare real models
 
+**Don't choose tasks by how a model did on them.** If you collect the ones your current model failed, almost any other
+model looks better.
+
 ```bash
 openbench pick --tasks my_tasks/ --models ollama=llama3.2:3b openai_compatible=MODEL-A \
   --gap 0.2 --pricing-file prices.json --max-cost 2 --output verdict.html

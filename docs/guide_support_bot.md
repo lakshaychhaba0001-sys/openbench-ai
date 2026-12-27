@@ -77,6 +77,7 @@ outside company at all.
 Take real questions from your inbox, and take them as they come. If you pick only the interesting ones,
 the result is about interesting questions. Make sure that the difficult kinds are among them: an angry
 customer, a request that your rules don't allow, a question that your rules don't answer.
+But don't collect the ones that your current model failed. On those, almost any other model looks better.
 
 **How many?** It depends on the difference that matters to you. To settle a gap of 20 percentage points, such
 as 60% against 80% solved, plan for 45 to 90 questions. For 10 percentage points, it is 90 to 350

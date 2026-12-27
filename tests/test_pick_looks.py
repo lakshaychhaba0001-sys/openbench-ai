@@ -404,8 +404,12 @@ def test_every_known_task_is_mentioned_and_a_test_on_new_ones_is_a_first_test(ca
     new = _file("new.jsonl", 0, tasks)
     assert _plan_of_a_new_test(tasks=new)["known_tasks"] == shared
     capsys.readouterr()
-    assert _pick("--yes", "--tasks", new) == 0
-    out = capsys.readouterr().out
+    assert _pick("--yes", "--tasks", new, "--output", "verdict.md") == 0
+    out, err = capsys.readouterr()
+    assert (f"already asked {shared} of these {tasks} tasks" in err) == (shared > 0), "the plan says it before the first request"
+    page = Path("verdict.md").read_text(encoding="utf-8")
+    assert ("In a first test, all looks together share one error rate" in page) == (shared > 0)
+    assert "ll looks together share one error rate of 0.05" in page
     assert "strong solved more of these tasks: " in out
     assert ("already asked" in out) == (shared > 0)
     assert ("That is more than luck would explain." in out) == (shared == 0)

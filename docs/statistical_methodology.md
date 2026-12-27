@@ -1014,7 +1014,8 @@ result.outcome, result.winner, result.tasks_used  # ("better", "b", 60)
   each look the tie is tested first.
 - **Assumptions.** Independent tasks in random order. The number of tasks, the looks and the gap
   are fixed before the first result is seen, and both models have finished the same tasks at
-  each look. A file whose easy tasks come first must be shuffled.
+  each look. A file whose easy tasks come first must be shuffled. The tasks weren't chosen by how either
+  model did on them. No warning appears if only one of the two had answered them.
 - **Missing results** (`openbench.looks`). `check_looks` needs a result for every task. If an answer or a mark is missing, `pick` and
   `verdict` follow every way to fill the gaps through all looks so far, and stop only if each way has
   stopped with the same result. What the missing results really are is one of these ways. So a wrong "better" or "tied"
@@ -1096,6 +1097,10 @@ found, if all known tasks speak for the same model:
   for each of up to 4,000 drawn tests per case. With 2 known tasks it is above 5% only if the models disagree on 98% or more of
   the new tasks.
 - Wrong "tied": 40 to 500 tasks, 3 or 5 looks, gaps of 0.02 to 0.2, 20,000 tests per case.
+
+Choosing the rival that came closest has the same effect on ties. If one model is better than all others by the gap, and the
+closest of 2, 4 or 9 is tested against it on the same tasks with the same answers, a wrong "tied" comes up in 7.6%, 12% and
+20% of tests (100 tasks, 4 looks, gap 0.15).
 
 A share of the tasks is no safe limit either: with 500 tasks of which the models disagree on 10, five chosen ones are a third
 of all the evidence. So `pick --looks` mentions every known task, with the number (`openbench.look_history`). It
