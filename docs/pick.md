@@ -182,16 +182,21 @@ than about 200 tasks.
 ### When you have seen answers before
 
 A new test is one more chance for luck, and a model at temperature 0 mostly gives the same answers again. So
-if both models have answered some of these tasks before, the plan and the result say how often:
+if both models have answered any of these tasks before, the plan and the result say how many:
 
 ```text
-These two models were already asked some of these tasks in 1 test with early looks and 1 usual comparison. Every new test gives luck another chance, so its result says less than that of a first test.
+These two models were already asked 12 of these 200 tasks in 1 test with early looks and 1 usual comparison. If you chose the models or the tasks by those answers, or test again to get another result, this result says less than that of a first test. A task that is shared by accident does no harm.
 ```
 
-Nothing is refused, and the 5% limit then no longer holds. The most common trap is to compare five models, and then to
+Nothing is refused, and the verdict stays the same. But if you made your choice by those answers, a wrong result comes
+up more often than the 5% that a first test allows. The most common trap is to compare five models, and then to
 test the best against the worst on the same tasks. If all five are equally good, that names a wrong winner in about
 one test in five. **For a result that counts like a first one, use new tasks,** and don't repeat that until you
-like the result. Up to 1 known task in 100 is fine, and always one.
+like the result.
+
+**No number of known tasks is always fine.** A single one, chosen because the better model failed it, can make a wrong
+"tied" more likely: in up to 9% of simulated tests, instead of at most 5%. So the first known task is already mentioned.
+[The numbers](statistical_methodology.md#24-planned-early-looks-openbenchstatssequential-v060).
 
 - **It counts** earlier tests with looks, also stopped ones, and other runs of both models from `pick`, `run` or a suite
   with the same settings. The same answers again count once.

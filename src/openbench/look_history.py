@@ -3,7 +3,7 @@
 The error rate of such a test (:mod:`openbench.looks`) is that of results nobody has seen. If the
 models have answered the same questions before, somebody may know who leads there, and can start a new
 test until it says so. A model at temperature 0 mostly gives the same answers again. So a new test
-says how often that was the case (:func:`earlier_answers`). It never refuses one.
+says for how many tasks and how often that was the case (:func:`earlier_answers`). It never refuses one.
 
 Two kinds of earlier answers are found, by the questions and not by the task IDs, which repeat in other files:
 
@@ -12,13 +12,15 @@ Two kinds of earlier answers are found, by the questions and not by the task IDs
 * **Usual runs** of both models, from ``pick``, ``run`` or a suite. The same answers again count once,
   for example a copy that another judge marked.
 
-A test in which nearly all questions are new stays a first test (:data:`FEW_KNOWN`).
+There is no number of known tasks that is always fine: a single one, picked because the better model failed it,
+makes a wrong "tied" more likely than the 5% that a test promises (docs/statistical_methodology.md, section 24).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -29,22 +31,20 @@ from openbench.reuse import _NOT_AN_ANSWER_SETTING
 if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager, ExperimentRecord
 
-#: Up to this share of known questions, and always one, a test counts as a first one. A wrong winner then came up in
-#: at most 6% of simulated tests, even when somebody had picked known questions that all speak for the same model.
-FEW_KNOWN = 0.01
-
 
 @dataclass(frozen=True)
 class EarlierAnswers:
     """How often two models had answered questions of a new test before."""
 
+    #: How many tasks of the new test have such a question.
+    tasks: int = 0
     #: Tests with early looks.
     tests: int = 0
     #: Usual comparisons: how often both models have answered in other runs.
     comparisons: int = 0
 
     def __bool__(self) -> bool:
-        return bool(self.tests or self.comparisons)
+        return bool(self.tasks)
 
 
 def _sha256(value: Any) -> str:
@@ -77,22 +77,24 @@ def earlier_answers(
     """Find what both models have answered before.
 
     ``models`` are two :func:`model_key` values and ``questions`` the :func:`question_of` every task of
-    the new test. ``tests`` holds the questions of each test with looks that has a file of its own, by its ID.
-    Tests that only their runs still know are added here.
+    the new test. ``tests`` holds the questions of each test with looks that has a file of its own, by its ID. They
+    are used if its runs are gone. Otherwise only what its runs have answers for is known.
     """
-    wanted = set(questions)
-    looked = {test_id: set(asked) & wanted for test_id, asked in tests.items()}
+    wanted = Counter(questions)
+    looked: dict[str, set[str]] = {}
     pair = pair_key(models)
     arms: dict[str, list[ExperimentRecord]] = {}
     for record in manager.list_runs():
         block = record.lineage.get("looks")
         if isinstance(block, Mapping):
             test_id = str(block.get("test_id"))
-            if block.get("models") == pair and test_id not in tests:
-                known = {question for question, _ in _answers(manager, [record])} & wanted
-                looked[test_id] = looked.get(test_id, set()) | known
+            if block.get("models") == pair and (found := _answers(manager, [record])):
+                looked.setdefault(test_id, set()).update({question for question, _ in found} & wanted.keys())
         elif record.completed_items:
             arms.setdefault(record.repeat_group_id or record.run_id, []).append(record)
+
+    for test_id, asked in tests.items():
+        looked.setdefault(test_id, set(asked) & wanted.keys())
 
     answered: list[set[str]] = [set(), set()]
     given: list[list[set[tuple[str, str]]]] = [[], []]
@@ -107,9 +109,12 @@ def earlier_answers(
             answered[which] |= {question for question, _ in known}
             given[which].append(known)
     both = answered[0] & answered[1]
-    if len(both.union(*looked.values())) <= max(1, FEW_KNOWN * len(wanted)):
-        return EarlierAnswers()
-    return EarlierAnswers(sum(map(bool, looked.values())), min(map(_times, given)) if both else 0)
+    return EarlierAnswers(
+        # Counted as tasks: the same question can be there more than once.
+        tasks=sum(wanted[question] for question in both.union(*looked.values())),
+        tests=sum(map(bool, looked.values())),
+        comparisons=min(map(_times, given)) if both else 0,
+    )
 
 
 def _times(given: Sequence[set[tuple[str, str]]]) -> int:

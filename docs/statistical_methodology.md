@@ -1065,7 +1065,7 @@ evenly spaced tests a wrong "better" up to 12%. Planned looks are the safe way t
 have to be planned from the start: a test that was already looked at can't be turned into one.
 
 **Known answers.** The guarantee is for answers that nobody has seen. In simulations with equal models that give the
-same answers again (60 to 200 tasks, 8,000 to 40,000 tests per case, unless a row says otherwise), a wrong "better" came up this often:
+same answers again (60 to 200 tasks, 8,000 to 20,000 tests per case), a wrong "better" came up this often:
 
 | What came before, on the same tasks | Wrong "better" |
 | --- | --- |
@@ -1076,13 +1076,30 @@ same answers again (60 to 200 tasks, 8,000 to 40,000 tests per case, unless a ro
 | The same with 10 models | 43.7% to 46.2% |
 | The same with 5 models, but only 20% of the tasks were in the comparison | 6.2% to 7.6% |
 | The same with 10 models, but only 5% of the tasks were in the comparison | 3.8% to 6.1% |
-| The same with 10 models, but only 1 in 100 of the tasks, and always one, was in the comparison (40 to 200 tasks) | 3.5% to 4.8% |
-| 1 in 100 of the tasks, and always one, chosen so that they all speak for the same one of two equal models (40 to 500 tasks) | 3.4% to 5.6% |
 
 If the models give new answers instead, choosing the best and the worst does no harm, but every further test does:
-with a usual test and then one with looks, one of the two is wrong up to 8.0% of the time. So `pick --looks` says what
-came before (`openbench.look_history`) once more than 1 task in 100 is known, and
-more than one. It never refuses a test.
+with a usual test and then one with looks, one of the two is wrong up to 8.0% of the time.
+
+**Why there is no free number of known tasks.** What matters is how the tasks were chosen, and not only how many they
+are. Known tasks that are shared by accident change no error rate. Tasks chosen by their result do. The highest rates
+found, if all known tasks speak for the same model:
+
+| Known tasks | Wrong "better", two equal models | Wrong "tied", one model ahead by exactly the gap |
+| --- | --- | --- |
+| 0 | 5.0% | 4.9% |
+| 1 | 5.0% | 8.7% |
+| 2 | 5.5% | 16% |
+| 3 | 7.8% | 23% |
+| 5 | 28% | 45% |
+
+- Wrong "better": 40 to 500 tasks, 3 to 5 looks, any gap, 1 to 500 expected disagreements. The chance is worked out exactly
+  for each of up to 4,000 drawn tests per case. With 2 known tasks it is above 5% only if the models disagree on 98% or more of
+  the new tasks.
+- Wrong "tied": 40 to 500 tasks, 3 or 5 looks, gaps of 0.02 to 0.2, 20,000 tests per case.
+
+A share of the tasks is no safe limit either: with 500 tasks of which the models disagree on 10, five chosen ones are a third
+of all the evidence. So `pick --looks` mentions every known task, with the number (`openbench.look_history`). It
+never refuses a test, and the verdict stays the same.
 
 ## 25. Worse than the baseline? (`openbench.gate`, v0.6.0)
 

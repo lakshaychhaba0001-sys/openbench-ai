@@ -12,7 +12,7 @@ What keeps the looks valid:
 * No answer from another test is used, neither from a stored run nor from the cache. Its result may be
   known already, and an order could then be picked until one gives the winner that is wanted.
 * The same command on a finished test shows its result again and asks nothing. Only ``--fresh`` starts
-  another test, and that one says how often the models had answered these tasks before
+  another test, and that one says how many of these tasks the models had answered before
   (:mod:`openbench.look_history`).
 """
 
@@ -265,15 +265,15 @@ def plan_with_looks(
         return _go_on(plan, last, dataset, models, evaluation, manager, metric=metric, options=options)
     questions = tuple(sorted({question_of(record.prompt) for record in records}))
     # Not only tests that were looked at: the answers of a test that was stopped can be read too.
-    seen = earlier_answers(manager, models=keys, questions=questions, tests={
+    seen = earlier_answers(manager, models=keys, questions=[question_of(record.prompt) for record in records], tests={
         run.test.test_id: run.questions for run in before if run.models == pair and _has_answers(run, manager)
     })
     test = LookTest.draw(
         f"looks_{uuid.uuid4().hex[:12]}", look_plan, metric, [record.id for record in records],
         seed=secrets.randbits(63) if order_seed is None else order_seed, earlier_tests=seen.tests,
-        earlier_comparisons=seen.comparisons,
+        earlier_comparisons=seen.comparisons, known_tasks=seen.tasks,
     )
-    warnings = (tested_before(seen.tests, seen.comparisons),) if seen else ()
+    warnings = (tested_before(look_plan.tasks, seen.tasks, seen.tests, seen.comparisons),) if seen else ()
     now = datetime.now(timezone.utc)
     if before:  # the newest one counts, also if the clock is coarse or was set back
         now = max(now, datetime.fromisoformat(before[-1].started_at) + timedelta(microseconds=1))

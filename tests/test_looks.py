@@ -9,6 +9,7 @@ import pytest
 
 from openbench.exceptions import ConfigurationError
 from openbench.looks import LookTest, look_at
+from openbench.looks import tested_before as say_tested_before
 from openbench.stats.sequential import BETTER, CONTINUE, NOT_SETTLED, TIED, check_looks, plan_looks
 
 
@@ -120,8 +121,20 @@ def test_the_order_is_random_and_the_same_for_the_same_seed():
     assert test.tasks_at(1) == test.order[:15] and test.tasks_at(3) == test.order and test.tasks_at(0) == ()
 
 
+@pytest.mark.parametrize(("known", "tests", "comparisons", "start"), [
+    (1, 0, 1, "1 of these 200 tasks in 1 usual comparison."),
+    (12, 2, 0, "12 of these 200 tasks in 2 tests with early looks."),
+    (200, 1, 3, "all of these 200 tasks in 1 test with early looks and 3 usual comparisons."),
+    (0, 1, 0, "some of these 200 tasks in 1 test with early looks."),  # a plan from before they were counted
+])
+def test_the_sentence_says_how_many_tasks_were_known(known, tests, comparisons, start):
+    text = say_tested_before(200, known, tests, comparisons)
+    assert text.startswith(f"These two models were already asked {start} If you chose the models or the tasks by those answers,")
+    assert text.endswith("A task that is shared by accident does no harm.") == (known != 200)
+
+
 def test_a_stored_plan_comes_back_and_a_changed_one_is_refused():
-    test = _test(earlier_tests=2)
+    test = _test(earlier_tests=2, earlier_comparisons=1, known_tasks=7)
     block = test.to_dict(1)
     assert LookTest.from_dict(block) == test
     for name, value in (

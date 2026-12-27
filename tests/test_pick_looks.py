@@ -144,7 +144,7 @@ def test_a_dry_run_shows_the_plan_and_stores_nothing(capsys):
     data = json.loads(capsys.readouterr().out)["looks"]
     assert data == {
         "test_id": None, "state": "new", "looks": 3, "after_tasks": [20, 40, 60], "looks_taken": 0, "earlier_tests": 0,
-        "earlier_comparisons": 0,
+        "earlier_comparisons": 0, "known_tasks": 0,
     }
 
 
@@ -215,11 +215,11 @@ def test_fresh_starts_another_test_and_counts_the_one_before(capsys):
     capsys.readouterr()
     assert _pick("--yes", "--fresh") == 0
     shown = capsys.readouterr()
-    assert "already asked some of these tasks in 1 test with early looks" in shown.err
+    assert "already asked 20 of these 60 tasks in 1 test with early looks" in shown.err
     first, second = _stored_tests(ExperimentManager("experiments"))
     assert first.test.order != second.test.order and second.test.earlier_tests == 1
     assert _verdict() == 0
-    assert "already asked some of these tasks in 1 test with early looks" in capsys.readouterr().out
+    assert "already asked 20 of these 60 tasks in 1 test with early looks" in capsys.readouterr().out
 
 
 def test_a_test_that_was_stopped_before_its_first_look_counts_too(capsys, monkeypatch):
@@ -270,7 +270,7 @@ def test_the_result_of_a_repeated_test_says_so_itself(capsys, models):
     for times in ("1 test", "2 tests"):
         assert _pick("--yes", "--fresh", models=models) == 0
         shown = capsys.readouterr().out
-        assert f"already asked some of these tasks in {times} with early looks" in shown
+        assert f"of these 60 tasks in {times} with early looks" in shown
         assert "That is more than luck would explain." not in shown
         assert ("In a first test, that would be more than luck would explain." in shown) == (models == MODELS)
 
@@ -308,14 +308,20 @@ def _usual(*options, models=MODELS, tasks="tasks.jsonl"):
     ])
 
 
-def _before(**options):
-    """What a new test of the two models would say about earlier ones: with looks, and usual ones."""
+def _plan_of_a_new_test(**options):
+    """The plan's block about the looks, for a new test of the two models."""
     command = ["pick", "--tasks", options.pop("tasks", "tasks.jsonl"), "--provider", "fake", "--models",
                *options.pop("models", MODELS), "--gap", "0.2", "--looks", "3", "--fresh", "--dry-run", "--format", "json"]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         assert main([*command, *options.pop("more", ())]) == 0
-    looks = json.loads(out.getvalue())["looks"]
+    return json.loads(out.getvalue())["looks"]
+
+
+def _before(**options):
+    """What a new test of the two models would say about earlier ones: with looks, and usual ones."""
+    looks = _plan_of_a_new_test(**options)
+    assert (looks["known_tasks"] > 0) == (looks["earlier_tests"] + looks["earlier_comparisons"] > 0)
     return looks["earlier_tests"], looks["earlier_comparisons"]
 
 
@@ -327,7 +333,7 @@ def test_a_usual_comparison_before_counts(capsys):
     capsys.readouterr()
     assert _pick("--yes") == 0
     shown = capsys.readouterr()
-    words = "These two models were already asked some of these tasks in 1 usual comparison."
+    words = "These two models were already asked all of these 60 tasks in 1 usual comparison."
     assert words in shown.err and words in shown.out
     assert "In a first test, that would be more than luck would explain." in shown.out
     assert _verdict() == 0
@@ -390,21 +396,48 @@ def _file(name, first, last):
     return name
 
 
-@pytest.mark.parametrize(("tasks", "shared", "counts"), [
-    (60, 0, False), (60, 1, False), (60, 2, True), (199, 2, True), (200, 2, False), (200, 3, True),
-])
-def test_a_test_on_new_tasks_is_a_first_test(tasks, shared, counts):
-    """Up to 1 known question in 100, and always one, doesn't matter. The IDs are the same in all files, and don't count."""
-    earlier = _file("earlier.jsonl", tasks - shared, tasks - shared + TASKS)
-    assert _usual(tasks=earlier) == 0
-    assert _pick("--yes", "--tasks", earlier) == 0
-    assert _before(tasks=_file("new.jsonl", 0, tasks)) == ((1, 1) if counts else (0, 0))
+@pytest.mark.parametrize("tasks", [60, 200])
+@pytest.mark.parametrize("shared", [0, 1, 5])
+def test_every_known_task_is_mentioned_and_a_test_on_new_ones_is_a_first_test(capsys, tasks, shared):
+    """The IDs are the same in all files, and don't count. The verdict stays, whatever was known."""
+    assert _usual(tasks=_file("earlier.jsonl", tasks - shared, tasks - shared + TASKS)) == 0
+    new = _file("new.jsonl", 0, tasks)
+    assert _plan_of_a_new_test(tasks=new)["known_tasks"] == shared
+    capsys.readouterr()
+    assert _pick("--yes", "--tasks", new) == 0
+    out = capsys.readouterr().out
+    assert "strong solved more of these tasks: " in out
+    assert ("already asked" in out) == (shared > 0)
+    assert ("That is more than luck would explain." in out) == (shared == 0)
+    if shared:
+        assert f"already asked {shared} of these {tasks} tasks in 1 usual comparison." in out
+        assert "A task that is shared by accident does no harm." in out
+    assert _verdict() == 0
+    assert ("already asked" in capsys.readouterr().out) == (shared > 0)
 
 
 def test_a_few_known_questions_from_each_of_several_tests_add_up():
-    for start in (-59, 59):  # each shares 1 of the 60 questions, and not the same one
+    for start in (-58, 58):  # each shares 2 of the 60 questions, and not the same ones
         assert _usual(tasks=_file("other.jsonl", start, start + TASKS)) == 0
-    assert _before() == (0, 2)
+    looks = _plan_of_a_new_test()
+    assert (looks["known_tasks"], looks["earlier_comparisons"]) == (4, 2)
+
+
+def test_tasks_that_a_stopped_test_never_asked_are_not_known(monkeypatch):
+    monkeypatch.setattr(Fake, "on_ask", staticmethod(_stop_after(5)))
+    assert _pick("--yes") == 130
+    known = _plan_of_a_new_test()["known_tasks"]
+    assert 0 < known < 20
+    shutil.rmtree(Path("experiments", "look_tests"))
+    assert _plan_of_a_new_test()["known_tasks"] == known, "the same without the file of the test"
+
+
+def test_a_known_question_counts_for_every_task_that_has_it():
+    assert _usual(tasks=_file("once.jsonl", 0, 50)) == 0
+    row = {"category": "geo", "prompt": "Question 0?", "expected_answer": "Paris"}
+    new = [{"id": f"t{i}", **row, **({} if i < 3 else {"prompt": f"New {i}?"})} for i in range(TASKS)]
+    Path("again.jsonl").write_text("".join(json.dumps(r) + "\n" for r in new), encoding="utf-8")
+    assert _plan_of_a_new_test(tasks="again.jsonl")["known_tasks"] == 3
 
 
 def test_the_runs_still_count_when_the_file_of_the_test_is_deleted(capsys, monkeypatch):
@@ -430,10 +463,11 @@ def test_only_questions_that_both_models_answered_are_known(monkeypatch):
     assert _before() == (0, 0), "each was asked the other half"
     monkeypatch.setattr(Fake, "fails", {("weak", f"t{i}") for i in range(1, half)})
     _usual(tasks="first.jsonl", models=("weak", "half"))
-    assert _before() == (0, 0), "a request that failed gave no answer"
+    assert _plan_of_a_new_test()["known_tasks"] == 1, "a request that failed gave no answer"
     monkeypatch.setattr(Fake, "fails", set())
     assert _usual("--fresh", tasks="first.jsonl", models=("weak", "half")) == 0
     assert _before() == (0, 1), "strong has answered these only once"
+    assert _plan_of_a_new_test()["known_tasks"] == half
 
 
 def test_marks_of_another_judge_are_no_second_test(_checklists):
