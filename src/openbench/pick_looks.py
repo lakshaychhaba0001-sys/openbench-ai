@@ -12,7 +12,8 @@ What keeps the looks valid:
 * No answer from another test is used, neither from a stored run nor from the cache. Its result may be
   known already, and an order could then be picked until one gives the winner that is wanted.
 * The same command on a finished test shows its result again and asks nothing. Only ``--fresh`` starts
-  another test, and that one says how many came before it.
+  another test, and that one says how often the models had answered these tasks before
+  (:mod:`openbench.look_history`).
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from openbench.filewrite import is_link, write_text
 from openbench.interrupt import stop_requested
 from openbench.judging import comparable_options
 from openbench.lineage import RunLineage, new_repeat_group_id, record_content_hashes
+from openbench.look_history import earlier_answers, model_key, pair_key, question_of
 from openbench.looks import (
     SCHEMA_VERSION,
     LookTest,
@@ -188,6 +190,8 @@ def _model_settings(model: PickModel) -> dict[str, Any]:
             "and isn't stored. A test that was stopped couldn't be finished with the same settings."
         )
     return {
+        # Without the variant's name, so that another name doesn't hide an earlier test.
+        "key": model_key(provider.provider_name, provider.model_name, provider.model_version, settings),
         "provider": provider.provider_name, "model": provider.model_name, "version": provider.model_version,
         "endpoint": str(getattr(provider, "endpoint", None)), "variant": model.variant,
         "settings": {k: v for k, v in settings.items() if k not in _NOT_AN_ANSWER_SETTING},
@@ -237,9 +241,11 @@ def plan_with_looks(
     hashes = record_content_hashes(records)
     settings = [_model_settings(model) for model in models]
     marking = plan.evaluation.to_dict()
-    pair = _sha256(sorted(map(_sha256, settings)))
+    keys = (settings[0]["key"], settings[1]["key"])
+    pair = pair_key(keys)
     fingerprint = _sha256({
-        "tasks": hashes, "models": settings, "metric": metric, "metrics": list(plan.evaluation.metric_names),
+        "tasks": hashes, "models": [{k: v for k, v in s.items() if k != "key"} for s in settings],
+        "metric": metric, "metrics": list(plan.evaluation.metric_names),
         "options": {name: comparable_options(_plain(value)) for name, value in (marking.get("metric_options") or {}).items()},
         "normalization": _plain(marking["normalization"]), "repetitions": plan.repetitions,
         "generation_seed": plan.generation_base_seed, "tasks_planned": look_plan.tasks, "looks": look_plan.looks,
@@ -257,17 +263,17 @@ def plan_with_looks(
                 "computer went off."
             )
         return _go_on(plan, last, dataset, models, evaluation, manager, metric=metric, options=options)
-    questions = tuple(sorted({_sha256(record.prompt) for record in records}))
+    questions = tuple(sorted({question_of(record.prompt) for record in records}))
     # Not only tests that were looked at: the answers of a test that was stopped can be read too.
-    seen = [
-        run for run in before
-        if run.models == pair and not set(questions).isdisjoint(run.questions) and _has_answers(run, manager)
-    ]
+    seen = earlier_answers(manager, models=keys, questions=questions, tests={
+        run.test.test_id: run.questions for run in before if run.models == pair and _has_answers(run, manager)
+    })
     test = LookTest.draw(
         f"looks_{uuid.uuid4().hex[:12]}", look_plan, metric, [record.id for record in records],
-        seed=secrets.randbits(63) if order_seed is None else order_seed, earlier_tests=len(seen),
+        seed=secrets.randbits(63) if order_seed is None else order_seed, earlier_tests=seen.tests,
+        earlier_comparisons=seen.comparisons,
     )
-    warnings = (tested_before(len(seen)),) if seen else ()
+    warnings = (tested_before(seen.tests, seen.comparisons),) if seen else ()
     now = datetime.now(timezone.utc)
     if before:  # the newest one counts, also if the clock is coarse or was set back
         now = max(now, datetime.fromisoformat(before[-1].started_at) + timedelta(microseconds=1))
@@ -549,7 +555,8 @@ def _ask_part(
                 stored.append(record)
                 evaluations.append(evaluation)
                 continue
-        block = run.test.to_dict(number)
+        # The run says which two models the test is about, so that it is found when its own file is gone.
+        block = {**run.test.to_dict(number), "models": run.models}
         seed = plan.generation_base_seed
         if record is not None:
             lineage = RunLineage.from_dict(record.lineage)

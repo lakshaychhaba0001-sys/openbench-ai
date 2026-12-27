@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import shutil
@@ -41,6 +43,8 @@ class Fake(BaseModelAdapter):
 
     provider_name = "fake"
     asked: list[tuple[str, str]] = []
+    #: Said at the end of every answer.
+    words = ""
     fails: set[tuple[str, str]] = set()
     on_ask = staticmethod(lambda count: None)
 
@@ -58,13 +62,15 @@ class Fake(BaseModelAdapter):
             })
         solved = {"weak": False, "half": int(record.id[1:]) % 2 == 0}.get(self.model_name, True)
         usage = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}
-        return ResponseItem(record.id, f"It is Paris, says {self.model_name}." if solved else f"I don't know, says {self.model_name}.", 5.0, usage)
+        answer = "It is Paris" if solved else "I don't know"
+        return ResponseItem(record.id, f"{answer}, says {self.model_name}.{self.words}", 5.0, usage)
 
 
 @pytest.fixture(autouse=True)
 def _here(monkeypatch, tmp_path):
     monkeypatch.setitem(PROVIDER_REGISTRY, "fake", Fake)
     monkeypatch.setattr(Fake, "asked", [])
+    monkeypatch.setattr(Fake, "words", "")
     monkeypatch.setattr(Fake, "fails", set())
     monkeypatch.setattr(Fake, "on_ask", staticmethod(lambda count: None))
     monkeypatch.chdir(tmp_path)
@@ -138,6 +144,7 @@ def test_a_dry_run_shows_the_plan_and_stores_nothing(capsys):
     data = json.loads(capsys.readouterr().out)["looks"]
     assert data == {
         "test_id": None, "state": "new", "looks": 3, "after_tasks": [20, 40, 60], "looks_taken": 0, "earlier_tests": 0,
+        "earlier_comparisons": 0,
     }
 
 
@@ -293,6 +300,135 @@ def test_only_tests_that_got_an_answer_on_the_same_questions_count():
     assert _plan(manager).looks.test.earlier_tests == 1, "the same questions with other answers"
     Path("tasks.jsonl").write_text(text.replace("Question", "Other question"), encoding="utf-8")
     assert _plan(manager).looks.test.earlier_tests == 0, "other questions with the same IDs"
+
+
+def _usual(*options, models=MODELS, tasks="tasks.jsonl"):
+    return main([
+        "pick", "--tasks", tasks, "--provider", "fake", "--models", *models, "--gap", "0.2", "--yes", *options,
+    ])
+
+
+def _before(**options):
+    """What a new test of the two models would say about earlier ones: with looks, and usual ones."""
+    command = ["pick", "--tasks", options.pop("tasks", "tasks.jsonl"), "--provider", "fake", "--models",
+               *options.pop("models", MODELS), "--gap", "0.2", "--looks", "3", "--fresh", "--dry-run", "--format", "json"]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert main([*command, *options.pop("more", ())]) == 0
+    looks = json.loads(out.getvalue())["looks"]
+    return looks["earlier_tests"], looks["earlier_comparisons"]
+
+
+def test_a_usual_comparison_before_counts(capsys):
+    """Its result is known, and a model at temperature 0 mostly gives the same answers again."""
+    assert _before() == (0, 0)
+    assert _usual() == 0
+    assert _before() == (0, 1)
+    capsys.readouterr()
+    assert _pick("--yes") == 0
+    shown = capsys.readouterr()
+    words = "These two models were already asked some of these tasks in 1 usual comparison."
+    assert words in shown.err and words in shown.out
+    assert "In a first test, that would be more than luck would explain." in shown.out
+    assert _verdict() == 0
+    assert words in capsys.readouterr().out
+    assert _before() == (1, 1)
+    assert _pick("--yes", "--fresh") == 0
+    assert "in 1 test with early looks and 1 usual comparison." in capsys.readouterr().out
+
+
+def test_the_same_answers_again_count_once(monkeypatch):
+    assert _usual() == 0
+    assert _usual("--fresh") == 0
+    assert _before() == (0, 1)
+    monkeypatch.setattr(Fake, "words", " Again.")
+    assert _usual("--fresh") == 0
+    assert _before() == (0, 2)
+
+
+def test_one_model_alone_shows_nothing_about_who_leads():
+    assert _usual(models=("strong", "half")) == 0
+    assert _before() == (0, 0)
+    assert main(["run", "--dataset", "tasks.jsonl", "--provider", "fake", "--model", "weak", "--metrics", "accuracy"]) == 0
+    assert _before(more=["--max-tokens", "256"]) == (0, 1), "run and pick make the same kind of run"
+
+
+def test_other_settings_are_other_models_but_another_name_is_not():
+    assert _usual("--temperature", "0.7") == 0
+    assert _before() == (0, 0)
+    assert _before(more=["--temperature", "0.7"]) == (0, 1)
+    named = ["--variant", "brief", "max-tokens=100", "--variant", "long", "max-tokens=200"]
+    assert _usual(*named, models=("strong",)) == 0
+    named[1], named[4] = "a", "b"
+    assert _before(models=("strong",), more=named) == (0, 1)
+
+
+def _file(name, first, last):
+    """Tasks whose IDs start at t0 in every file, with the questions ``first`` to ``last``."""
+    rows = [
+        {"id": f"t{i}", "category": "geo", "prompt": f"Question {n}?", "expected_answer": "Paris"}
+        for i, n in enumerate(range(first, last))
+    ]
+    Path(name).write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    return name
+
+
+@pytest.mark.parametrize(("shared", "counts"), [(0, False), (1, False), (2, True)])
+def test_a_test_on_new_tasks_is_a_first_test(shared, counts):
+    """Up to 1 known question in 50 doesn't matter. The IDs are the same in all files, and don't count."""
+    earlier = _file("earlier.jsonl", TASKS - shared, 2 * TASKS - shared)
+    assert _usual(tasks=earlier) == 0
+    assert _pick("--yes", "--tasks", earlier) == 0
+    assert _before() == ((1, 1) if counts else (0, 0))
+
+
+def test_a_few_known_questions_from_each_of_several_tests_add_up():
+    for start in (-59, 59):  # each shares 1 of the 60 questions, and not the same one
+        assert _usual(tasks=_file("other.jsonl", start, start + TASKS)) == 0
+    assert _before() == (0, 2)
+
+
+def test_the_runs_still_count_when_the_file_of_the_test_is_deleted(capsys, monkeypatch):
+    assert _pick("--yes") == 0
+    shutil.rmtree(Path("experiments", "look_tests"))
+    assert _before() == (1, 0)
+    capsys.readouterr()
+    assert _pick("--yes") == 0, "the same command starts a new test, and says so"
+    assert "in 1 test with early looks" in capsys.readouterr().out
+    assert _before() == (2, 0), "one by its runs, one by both"
+    # Stopped in its first model's part, and only that model's run is left.
+    monkeypatch.setattr(Fake, "on_ask", staticmethod(_stop_after(len(Fake.asked) + 5)))
+    assert _pick("--yes", "--fresh") == 130
+    shutil.rmtree(Path("experiments", "look_tests"))
+    assert _before() == (3, 0)
+    assert _before(models=("strong", "half")) == (0, 0), "its run says which two models the test was about"
+
+
+def test_only_questions_that_both_models_answered_are_known(monkeypatch):
+    half = TASKS // 2
+    assert _usual(tasks=_file("first.jsonl", 0, half), models=("strong", "half")) == 0
+    assert _usual(tasks=_file("second.jsonl", half, TASKS), models=("weak", "half")) == 0
+    assert _before() == (0, 0), "each was asked the other half"
+    monkeypatch.setattr(Fake, "fails", {("weak", f"t{i}") for i in range(1, half)})
+    _usual(tasks="first.jsonl", models=("weak", "half"))
+    assert _before() == (0, 0), "a request that failed gave no answer"
+    monkeypatch.setattr(Fake, "fails", set())
+    assert _usual("--fresh", tasks="first.jsonl", models=("weak", "half")) == 0
+    assert _before() == (0, 1), "strong has answered these only once"
+
+
+def test_marks_of_another_judge_are_no_second_test(_checklists):
+    judge = ["--judge-model", "fake=judge"]
+    assert _usual(*judge) == 0
+    for record in ExperimentManager("experiments").list_runs():
+        assert main(["runs", "resume", record.run_id, "--judge-model", "fake=judge-strict"]) == 0
+    assert _before(more=judge) == (0, 1)
+
+
+def test_a_run_that_cant_be_read_doesnt_stop_a_new_test():
+    assert _usual() == 0
+    Path("experiments", ExperimentManager("experiments").list_runs()[0].run_id, "evaluation.json").write_text("{", encoding="utf-8")
+    assert _before() == (0, 0)
 
 
 def test_answers_of_other_runs_and_of_the_cache_are_not_used(capsys):

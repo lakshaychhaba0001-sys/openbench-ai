@@ -319,7 +319,7 @@ class PickPlan:
         return {
             "test_id": test.test_id if self.looks.stored else None, "state": self.looks.state if self.looks.stored else "new",
             "looks": test.plan.looks, "after_tasks": list(test.plan.points), "looks_taken": self.looks.looks_taken,
-            "earlier_tests": test.earlier_tests,
+            "earlier_tests": test.earlier_tests, "earlier_comparisons": test.earlier_comparisons,
         }
 
     def lines(self) -> list[str]:

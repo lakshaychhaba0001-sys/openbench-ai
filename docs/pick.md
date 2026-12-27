@@ -169,7 +169,7 @@ than about 200 tasks.
   pays for no answer twice. The cost limit then counts what was used so far. If the last run ended without a word,
   for example because the computer went off, add `--go-on`.
 - **On a finished test, the same command shows the result again** and asks nothing. `--fresh` starts a new test. That gives luck
-  another chance, so the new result says how many such tests of these models came before it.
+  another chance, so [the new result says so](#when-you-have-seen-answers-before).
 - **Answers from other runs and from the cache aren't used.** You may already know their result. Nor are the answers of this
   test used by a later `pick` or `suite`.
 - **Missing answers or marks** count as in [any verdict](verdict.md#when-marks-are-missing): a look settles the
@@ -178,6 +178,25 @@ than about 200 tasks.
 `openbench verdict` on the two runs knows the plan and gives the same result. Every other comparison, such as `analyze`,
 `rank` and `review`, refuses them and says why, because the usual tests are for a single look. `runs show` and
 `runs list` say that these runs hold only a part of the tasks.
+
+### When you have seen answers before
+
+A new test is one more chance for luck, and a model at temperature 0 mostly gives the same answers again. So
+if both models have answered some of these tasks before, the plan and the result say how often:
+
+```text
+These two models were already asked some of these tasks in 1 test with early looks and 1 usual comparison. Every new test gives luck another chance, so its result says less than that of a first test.
+```
+
+Nothing is refused, and the 5% limit then no longer holds. The most common trap is to compare five models, and then to
+test the best against the worst on the same tasks. If all five are equally good, that names a wrong winner in about
+one test in five. **For a result that counts like a first one, use new tasks.** Up to 1 known task in 50 is fine.
+
+- **It counts** earlier tests with looks, also stopped ones, and other runs of both models from `pick`, `run` or a suite
+  with the same settings. The same answers again count once.
+- **It goes by the question, not by the task's ID.** A task with changed wording is a new one.
+- **It can't see** runs in another `--experiments-dir`, deleted runs, answers you pasted or imported, or the same models with
+  other settings, such as another temperature.
 
 ## When something fails
 
