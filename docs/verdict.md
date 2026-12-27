@@ -141,6 +141,12 @@ The tests and the wording are the same as for any other verdict. What is differe
   without them, the verdict counts these tasks as open and says "model-b has no answer to 5 of 60 tasks". What helps
   is `openbench runs resume RUN` and then a new review, with `--marks-from` to keep the marks you have. If you drew a part of the tasks, the same share of these
   tasks counts, rounded up.
+- **With three models or more, the others are still compared.** If the requests of one model failed, people mark the
+  answers that the other models gave to those tasks. `review create` says how many of these tasks there are. These
+  models are then compared on all tasks that they answered. The missing answers stay open: the model with the gaps is
+  only ahead, tied or out if that holds however they would have come out. If one of the answers that are there is
+  left open, or people are split evenly on it, it counts as open too. If a judge marked the runs, people don't get
+  these tasks. For a model with no answers at all, leave it out of `--runs`.
 - **While marking isn't finished**, the report says so at the top, with the number of answers that are marked. Finish
   before you decide. If you look again and again and stop as soon as a result shows, luck names a better model too often.
 - **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
@@ -172,7 +178,8 @@ The tests and the wording are the same as for any other verdict. What is differe
 - **Mark once.** Decide how many tasks to mark before you start, as with any other test.
 
 In the JSON, `people` holds the number of people, the tasks that were left out, and what they found for each
-task. In `results`, `left_open` says for a task without a result whether each model's answer was `solved`,
+task. `tasks_partly_answered` is there if people marked tasks that not every model answered. In `results`, the row of
+such a task has `no_answer_from`, and the rest of it is about the other models. `left_open` says for a task without a result whether each model's answer was `solved`,
 `not_solved` or `open`. It is `null` if the task isn't open in this sense. `rests_on_splits` is `true` if
 "better" or "tied" wouldn't hold with the split answers settled against the winner, or against one of the tied
 models, and clearly more of the splits are about that model than about another one (with three models or more, also

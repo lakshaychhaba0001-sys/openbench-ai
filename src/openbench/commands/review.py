@@ -163,7 +163,14 @@ def _create(args: argparse.Namespace) -> int:
     from openbench.looks import stored_block
     from openbench.marking import CarriedMarks, carry_over, reviewers_of
     from openbench.paired import ComparisonArm
-    from openbench.review import NO_ANSWER, build_review, check_reviewers, find_marks, write_review
+    from openbench.review import (
+        NO_ANSWER,
+        build_review,
+        check_reviewers,
+        find_marks,
+        partly_answered,
+        write_review,
+    )
 
     earlier = args.marks_from
     if earlier is not None and not find_marks(earlier):
@@ -202,8 +209,14 @@ def _create(args: argparse.Namespace) -> int:
         f"Drew {sampling['tasks_picked']} of {sampling['tasks_available']} tasks at random: "
         f"{len(review.tasks)} answers to mark."
     )
+    also = len(partly_answered(review.key))
+    if also:
+        print(
+            f"{also} more task{'s are' if also > 1 else ' is'} among them that not every model answered. The answers that are "
+            "there are compared with each other."
+        )
     print(_why(args.sample, sampling["tasks_picked"], sampling["tasks_available"]))
-    too_few = _too_few(len(arms), sampling["tasks_picked"]) if review.key["judge"] is None else None
+    too_few = _too_few(len(arms), sampling["tasks_picked"] + also) if review.key["judge"] is None else None
     if too_few:
         print(too_few)
     for name, rows in carried.rows.items():
@@ -247,7 +260,7 @@ def _create(args: argparse.Namespace) -> int:
 def _warn_unanswered(key: dict[str, Any], manager: Any) -> None:
     """Say it before anyone marks: which models have no answer to a task, and how to get those answers."""
     from openbench.missing_marks import resume_command, what_to_fill_in
-    from openbench.review import NO_ANSWER, _labels
+    from openbench.review import NO_ANSWER, _labels, partly_answered
     from openbench.verdict import no_answer_text
 
     found, labels = key["left_out"][NO_ANSWER], _labels(key)
@@ -256,7 +269,8 @@ def _warn_unanswered(key: dict[str, Any], manager: Any) -> None:
         found["tasks"] + key["sampling"]["tasks_available"],
     )
     verdict = ", and that can keep a verdict from being settled" if len(labels) > 1 else ""
-    print(f"Warning: {text}. Those tasks can't be marked{verdict}.", file=sys.stderr)
+    cant = "Nobody can mark what is missing" if partly_answered(key) else "Those tasks can't be marked"
+    print(f"Warning: {text}. {cant}{verdict}.", file=sys.stderr)
     commands = [c for arm in found["by_model"] if (c := resume_command(manager, arm, marks=False))]
     if commands:
         hints = what_to_fill_in(commands)

@@ -63,7 +63,9 @@ openbench review create --runs run_<a> run_<b> --output review/ --reviewers ana 
 ```
 
 This draws tasks at random and takes every model's answer to each. How many follows the table above,
-and the output says why. `--sample` changes the number. The folder then holds:
+and the output says why. `--sample` changes the number. Without a judge, and with three models or more, tasks that
+one model failed to answer [can come along too](verdict.md#let-peoples-marks-decide-without-a-judge). The folder
+then holds:
 
 | File | What it is |
 | --- | --- |
