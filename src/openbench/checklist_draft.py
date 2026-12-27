@@ -122,7 +122,7 @@ _CODE_FENCE = re.compile(r"(```|~~~)\s*\w*")
 _BARE_TEXT = re.compile(r"[-*]\s+(?:\[[^\[\]]*\]\s*)?")
 _SAYS_NOT = re.compile(
     r"(?:(?:doesn|don|isn|aren|shouldn|mustn|can|won)['’]?t|cannot|(?:does|do|is|are|should|must|will) not"
-    r"|no|not|never|avoids?|without)\b",
+    r"|no|not|never|avoids?|without|omits?|lacks?|leaves? out)\b",
     re.IGNORECASE,
 )
 

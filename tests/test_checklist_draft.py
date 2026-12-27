@@ -560,6 +560,8 @@ def test_control_characters_never_reach_the_file_or_the_screen() -> None:
         ("- **[4]** Says sorry", "no marks in brackets at its start"),
         ("- [must not] Doesn't promise a date", "says 'not' twice"),
         ("- [2, not] Never blames the customer", "says 'not' twice"),
+        ("- [2, not] Omits any promise about the price", "says 'not' twice"),
+        ("- [2] Leaves out the price", "asks for something that is missing"),
         ("- [2] Does not blame the customer", "asks for something that is missing"),
         ("- [2] Doesn’t blame the customer", "asks for something that is missing"),
         ("- [2] Avoids technical words", "asks for something that is missing"),
