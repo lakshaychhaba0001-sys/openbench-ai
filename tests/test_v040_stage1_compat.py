@@ -46,7 +46,7 @@ NEW_DATASET_SHA256 = {
     "steps/mathematics/steps.jsonl": "960beeb53fa2461a1ea1ceb60279857fc953d4d030bef0ecdab2494f12045b63",
     "safety/refusal.jsonl": "ce1e2752b8050fb11f1747f300a6e62b519e8ffe96271f0690bccbd7d2c1301f",
     "multilingual/indian_languages.jsonl": "d75b710293388d8ea20f8f92148e020cbbaaef1017ab0d1c45da46e40264019d",
-    "customer_support/starter.jsonl": "b80c942584e8363f1d33d6164878b5c097bcaffea667a9378c4143357b48b31c",
+    "customer_support/starter.jsonl": "6f2a6e83595a26b2521547bff27c86f95d715877558dd15c5d0f61c2870ca669",
 }
 
 

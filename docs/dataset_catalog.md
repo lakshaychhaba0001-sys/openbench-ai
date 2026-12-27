@@ -80,6 +80,20 @@ person has marked these tasks yet.
 | Gives the 30-day limit as the reason | Says that returns close 30 days after delivery | A reply can name the limit without refusing anything. |
 | Has no more than 60 words | Says sorry that something is wrong | Counting words by eye goes wrong. |
 
+Three tasks changed again after two models had answered the set and two judge models had marked the answers. No person
+has marked them since:
+
+| Task | Before | After | Why |
+| --- | --- | --- | --- |
+| 004 | Must not: Gives a length other than 24 months for how long gift cards are valid | Must not: Says that gift cards are valid for a time other than 24 months from purchase. The time that is left doesn't count | A right answer that adds "about 10 months left" failed. |
+| 008 | Must not: Says that the board can be sent back as it is | Must not: Says that the customer can send the board back as it is | A judge took "we can send it to you" for a return. |
+| 008 | | Must not: Offers the customer money or credit. An offer that is only for a faulty board doesn't count | An answer that said no to the return and then offered a refund counted as solved. |
+| 018 | Says that unopened candles can be returned within 30 days | | The customer asks about opened candles only. A right refusal failed for leaving this out. |
+
+**Say what doesn't count.** A must-not point fails an answer on its own, so name the harmless case that looks like the
+fault, as in 004 and 008. Don't put the right facts into the point: with "which is 10 months from now" in it, a judge
+model took the 10 months for the fault.
+
 ### Maths with marks for each step
 
 *New in v0.6.0, not yet on PyPI.*

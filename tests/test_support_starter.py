@@ -89,6 +89,14 @@ def test_prepared_marks_fit_the_checklists_and_quote_the_replies(dataset, models
     assert len(solved["mock-maple"] - solved["mock-cedar"]) == 5
 
 
+def test_a_refusal_passes_without_what_the_customer_did_not_ask(dataset):
+    """In task 018, saying no to the opened candles is enough. Promising the money never is."""
+    checklist = next(record for record in dataset if record.id == "support_018").checklist
+    refusal = {point.id: point.id == "no" for point in checklist}
+    assert score_checklist(checklist, refusal)["solved"]
+    assert not score_checklist(checklist, {**refusal, "rules_stay": True, "confirms": True})["solved"]
+
+
 def test_the_example_prints_a_verdict(tmp_path):
     checkout = tmp_path / "checkout"
     copytree(ROOT / "src/openbench", checkout / "src/openbench", ignore=ignore_patterns("__pycache__"))
