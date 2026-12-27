@@ -12,6 +12,7 @@ No number of the report depends on this. ``openbench verdict`` holds such a resu
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +23,13 @@ from openbench.itemscores import ABSENT, INVALID, MISSING, VALID, ItemObservatio
 MISSING_COULD_CHANGE = "missing_results_could_change_this"
 
 _UNKNOWN = (-math.inf, math.inf)
+
+_TURNS = "the result can turn around"
+_CHANCE = "the difference could be no more than chance"
+_NOT_EQUIVALENT = "the two may not be equivalent"
+_VERDICT = "`openbench verdict` takes that into account."
+#: What comes after the sentences that say what is missing.
+_CONSEQUENCE = re.compile(r" (?=(?:If those are the ones it got |If its scores there are |Depending on those, ))")
 
 
 @dataclass(frozen=True)
@@ -158,7 +166,7 @@ def warning(
         also = "more" if left_out else f"of {total}"
         parts.append(f"{gaps.left_out_for_others} {also} items are left out, because another model has no result for them.")
     if winner is None:
-        parts.append("Depending on those, the two may not be equivalent.")
+        parts.append(f"Depending on those, {_NOT_EQUIVALENT}.")
     else:
         # Which way the gaps would have to fall, if they are all with one of the two.
         if len(lacking) == 1 and not gaps.left_out_for_others:
@@ -169,13 +177,62 @@ def warning(
                 condition = f"If its scores there are {'low' if own else 'high'}"
         else:
             condition = "Depending on those"
-        parts.append(f"{condition}, the result can turn around." if turns
-                     else f"{condition}, the difference could be no more than chance.")
+        parts.append(f"{condition}, {_TURNS if turns else _CHANCE}.")
     if verdict_can:
-        parts.append("`openbench verdict` takes that into account.")
+        parts.append(_VERDICT)
     text = " ".join(parts)
     entry = {"code": MISSING_COULD_CHANGE, "message": f"{a} and {b}: {text}" if name_pair else text}
     return {**entry, "models": [gaps.a, gaps.b]} if name_pair else entry
+
+
+def _same_gaps(comparisons: Sequence[Mapping[str, Any]]) -> list[list[tuple[int, str]]]:
+    """The warnings of ``analyze``, as (comparison, message), together where two models lack the same results.
+
+    A failed request or an answer without a mark is missing for every metric that needs it.
+    """
+    groups: dict[tuple[Any, ...], list[tuple[int, str]]] = {}
+    for index, comp in enumerate(comparisons):
+        for entry in comp.get("warnings") or []:
+            if entry["code"] == MISSING_COULD_CHANGE:
+                missing = _CONSEQUENCE.split(entry["message"])[0]
+                groups.setdefault((comp["baseline"], comp["challenger"], missing), []).append((index, entry["message"]))
+    return list(groups.values())
+
+
+def _outcome(message: str) -> str:
+    return next(o for o in (_TURNS, _CHANCE, _NOT_EQUIVALENT) if message.endswith((f"{o}.", f"{o}. {_VERDICT}")))
+
+
+def warnings_once(comparisons: Sequence[Mapping[str, Any]]) -> list[list[str]]:
+    """What to say next to each result: what is missing in full once, and after that only what it could change."""
+    said: list[list[str]] = [[] for _ in comparisons]
+    for (first, message), *later in _same_gaps(comparisons):
+        said[first].append(message)
+        for index, own in later:
+            note = f"Because of the missing results named under {comparisons[first]['metric']['name']}, {_outcome(own)} here."
+            said[index].append(f"{note} {_VERDICT}" if own.endswith(_VERDICT) and not message.endswith(_VERDICT) else note)
+    return said
+
+
+def joined_warnings(comparisons: Sequence[Mapping[str, Any]]) -> list[str]:
+    """One line for each pair of models and what they lack, with all metrics that it could change."""
+    lines = []
+    for group in _same_gaps(comparisons):
+        comp = comparisons[group[0][0]]
+        names = {index: comparisons[index]["metric"]["name"] for index, _ in group}
+        # The one that names the verdict, which reads "solved or not", and otherwise the first.
+        shown = next((message for _, message in group if message.endswith(_VERDICT)), group[0][1])
+        others: dict[str, list[str]] = {}
+        for index, message in group:
+            if _outcome(message) != _outcome(shown):
+                others.setdefault(_outcome(message), []).append(names[index])
+        line = f"{_and(list(names.values()))}, {comp['baseline_label']} and {comp['challenger_label']}: {shown}"
+        lines.append(" ".join([line, *(f"For {_and(metrics)}, {outcome}." for outcome, metrics in others.items())]))
+    return lines
+
+
+def _and(items: Sequence[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def names_with_ids(arms: Sequence[Any]) -> dict[str, str]:

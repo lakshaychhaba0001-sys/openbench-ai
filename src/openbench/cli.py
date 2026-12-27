@@ -2240,6 +2240,9 @@ _HISTORY_COMPARE_NOTE = (
 
 
 def _render_history_compare(baseline: Any, latest: Any, *, output_format: str) -> str:
+    from openbench.compare_notes import history_notes
+    from openbench.security import redact_sensitive_data
+
     shared = [m for m in baseline.result_summary if m in latest.result_summary]
     rows = [
         (
@@ -2252,6 +2255,7 @@ def _render_history_compare(baseline: Any, latest: Any, *, output_format: str) -
     ]
     only_baseline = {m: v for m, v in baseline.result_summary.items() if m not in latest.result_summary}
     only_latest = {m: v for m, v in latest.result_summary.items() if m not in baseline.result_summary}
+    warnings = redact_sensitive_data(history_notes(baseline, latest))
 
     if output_format in ("json", "html"):
         payload = {
@@ -2264,6 +2268,8 @@ def _render_history_compare(baseline: Any, latest: Any, *, output_format: str) -
             "only_in_latest": only_latest,
             "note": _HISTORY_COMPARE_NOTE,
         }
+        if warnings:
+            payload["warnings"] = warnings
         if output_format == "html":
             from openbench.html_report import render_history_compare_html
 
@@ -2280,6 +2286,7 @@ def _render_history_compare(baseline: Any, latest: Any, *, output_format: str) -
             f"- Latest: {escape_markdown_cell(latest.evaluation_id)} "
             f"({escape_markdown_cell(latest.model_name)}, dataset {escape_markdown_cell(latest.dataset_name)})",
             "",
+            *(line for w in warnings for line in (f"**Warning:** {escape_markdown_cell(w)}", "")),
             "| Metric | Baseline | Latest | Change |",
             "| --- | --- | --- | --- |",
         ]
@@ -2300,6 +2307,7 @@ def _render_history_compare(baseline: Any, latest: Any, *, output_format: str) -
         f"History comparison: {baseline.evaluation_id} -> {latest.evaluation_id}",
         f"  Baseline : {baseline.evaluation_id} | {baseline.model_name} | dataset={baseline.dataset_name}",
         f"  Latest   : {latest.evaluation_id} | {latest.model_name} | dataset={latest.dataset_name}",
+        *(f"  Warning  : {w}" for w in warnings),
     ]
     if rows:
         lines.append("  Metrics  :")
@@ -3549,11 +3557,14 @@ def _handle_runs(args: argparse.Namespace) -> int:
             import csv as _csv
             import io as _io
 
+            from openbench.compare_notes import unfair_notes
             from openbench.security import csv_safe
 
             base_csv = ReportGenerator.to_csv(comparison)
             reader = _csv.reader(_io.StringIO(base_csv))
             rows_in = list(reader)
+            # The note of an unfair comparison stays the last column, so the others keep their places.
+            notes = [[row.pop()] if unfair_notes(comparison.warnings) else [] for row in rows_in]
             buf = _io.StringIO()
             writer = _csv.writer(buf)
             if rows_in:
@@ -3565,8 +3576,9 @@ def _handle_runs(args: argparse.Namespace) -> int:
                     "p95_latency_ms",
                     "price_source",
                     "price_source_file",
+                    *notes[0],
                 ])
-                for base_row, (_, _, _, stats) in zip(rows_in[1:], run_perf_rows, strict=True):
+                for base_row, note, (_, _, _, stats) in zip(rows_in[1:], notes[1:], run_perf_rows, strict=True):
                     extra = [
                         csv_safe(stats["cost_per_item_csv"]),
                         csv_safe(stats["cost_per_item_currency_csv"]),
@@ -3575,7 +3587,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
                         csv_safe(stats["price_source"] or "n/a"),
                         csv_safe(stats["price_source_file"] or "n/a"),
                     ]
-                    writer.writerow([*base_row, *extra])
+                    writer.writerow([*base_row, *extra, *note])
             csv_report = buf.getvalue()
             if args.output:
                 out_p = Path(args.output)
@@ -3837,6 +3849,7 @@ def _verify_with_audit(args: argparse.Namespace, manager: ExperimentManager, che
 def _handle_analyze(args: argparse.Namespace) -> int:
     """`openbench analyze` (v0.4.0): paired comparison or repeated-run variability; no provider calls."""
     from openbench.dataset import load_ids_file
+    from openbench.gaps import joined_warnings
     from openbench.paired import ComparisonArm, ComparisonPolicy, PairedComparisonEngine
     from openbench.reporting_v040 import render_analysis
     from openbench.security import redact_sensitive_data, validate_safe_output_path
@@ -3955,13 +3968,9 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         text = render_html(payload)
     else:
         text = render_analysis(payload, output_format)
-    _print_gap_warnings(
-        [
-            {**w, "message": f"{c['metric']['name']}, {c['baseline_label']} and {c['challenger_label']}: {w['message']}"}
-            for c in payload.get("comparisons", []) for w in c["warnings"]
-        ],
-        on_screen=args.output is None and output_format == "markdown",
-    )
+    if args.output is not None or output_format != "markdown":
+        for note in joined_warnings(payload.get("comparisons") or []):
+            print(f"Warning: {note}", file=sys.stderr)
     if args.output:
         out = validate_safe_output_path(args.output)
         for parent in out.resolve().parents:

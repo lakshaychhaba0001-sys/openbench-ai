@@ -21,7 +21,7 @@ from typing import Any
 
 from openbench.cost_difference import cost_block
 from openbench.exceptions import ConfigurationError
-from openbench.gaps import MISSING_COULD_CHANGE
+from openbench.gaps import MISSING_COULD_CHANGE, warnings_once
 from openbench.performance import format_cost_amount
 from openbench.places import without_folder
 from openbench.reporting import escape_markdown_cell, markdown_code
@@ -355,10 +355,10 @@ def paired_markdown(p: dict[str, Any]) -> str:
     lines.append("")
     if tests_note(p):
         lines += [tests_note(p), ""]
-    for c in p["comparisons"]:
+    for c, notes in zip(p["comparisons"], warnings_once(p["comparisons"]), strict=True):
         lines += [f"### {c['metric']['name']}: {_cell(names[c['baseline']])} -> {_cell(names[c['challenger']])}", ""]
         lines.append(f"- {escape_markdown_cell(c.get('interpretation', ''))}")
-        notes, others = split_warnings(c.get("warnings"))
+        _, others = split_warnings(c.get("warnings"))
         lines += [f"- **Warning:** {escape_markdown_cell(note)}" for note in notes]
         if params.get("cluster_by"):
             method = (c.get("confidence_interval") or {}).get("method")

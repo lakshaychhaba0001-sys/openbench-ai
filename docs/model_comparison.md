@@ -66,8 +66,27 @@ next to the result, in the terminal and in `warnings` in the JSON, with the code
 No score, interval or p-value changes. An empty or broken reply counts as 0 in this check. To get missing
 marks, see [verdict.md](verdict.md#when-marks-are-missing).
 
+When several metrics lack the same results, as both scores of a checklist do, the terminal has one line for all
+of them. A report explains it at the first one. The JSON has the warning with each result.
+
 `runs compare` tests nothing. It counts a missing answer as 0, and a score covers only the answers that have
 a mark. It now says both for each model, and shows the number in the column **Without a result**.
+
+### Runs that weren't marked in the same way
+
+A score can also change because the metric or the tasks did. `analyze`, `rank` and `verdict` refuse such runs.
+`runs compare`, `compare` and `history compare` still show them side by side. Since v0.6.0 they say so at the
+top, with a sentence that begins with "Not a fair comparison":
+
+> Not a fair comparison: exact_match was marked by different versions of the metric (version 0.1.0 for model-a;
+> version 0.2.0 for model-b). A difference can come from the marking and not from the model.
+
+It also comes when a metric had other settings, such as another judge model, when answers were cleaned up in
+another way before marking, when tasks were changed in between, or when the runs had other tasks. A judge's
+prices, waiting time and key don't count, and neither does the order of the tasks. No score changes.
+
+In the JSON, the sentences are the first ones in `warnings`. The CSV has them in a last column,
+`comparison_notes`. Without such a difference, the output is as before.
 
 ## Methods
 

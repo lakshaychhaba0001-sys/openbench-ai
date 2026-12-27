@@ -1038,6 +1038,7 @@ class ExperimentManager:
         if len(run_ids) < 2:
             raise ConfigurationError("At least 2 run IDs are required for comparison")
         eval_results: list[EvaluationResult] = []
+        task_hashes: list[dict[str, str] | None] = []
         for rid in run_ids:
             run_dir = self._run_dir(rid)
             eval_file = run_dir / "evaluation.json"
@@ -1048,7 +1049,18 @@ class ExperimentManager:
             # Two named runs of one model would otherwise share a name in every table.
             result.model_name = variant_label(result.model_name, self.run_variant(rid))
             eval_results.append(result)
-        return ModelComparator.compare(eval_results)
+            task_hashes.append(self._task_hashes(rid))
+        names = [r.model_name for r in eval_results]
+        labels = [n if names.count(n) == 1 else f"{n} ({rid})" for n, rid in zip(names, run_ids, strict=True)]
+        return ModelComparator.compare(eval_results, labels=labels, task_hashes=task_hashes)
+
+    def _task_hashes(self, run_id: str) -> dict[str, str] | None:
+        """The content hash of each task of a run, or ``None`` for an older or unreadable one."""
+        try:
+            hashes = self.load_run_record(run_id).lineage.get("record_content_sha256")
+        except (KeyError, OpenBenchError, OSError, ValueError):
+            return None
+        return hashes if isinstance(hashes, dict) else None
 
     def run_variant(self, run_id: str) -> str | None:
         """A run's variant name, or ``None`` if it has none or its config.json can't be read (v0.6.0)."""
