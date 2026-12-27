@@ -519,7 +519,9 @@ def test_a_model_that_misses_some_tasks_stays_in_the_verdict(capsys):
     assert pick("--resamples", "200", "--format", "json", models=["fake=good", "fake=shaky", "fake=bad"]) == 1
     out, err = capsys.readouterr()
     payload = json.loads(out)
-    assert len(payload["models"]) == 3 and payload["tasks_compared"] == 6
+    assert len(payload["models"]) == 3 and payload["tasks_compared"] == 8
+    # The other two are compared on all 8 tasks, and each of them with shaky on the 6 that it answered.
+    assert sorted(p["tasks"] for p in payload["pairs"]) == [6, 6, 8]
     assert "Not complete: fake/shaky (6 of 8 answered)" in err
     whole = err.partition("only the models that answered everything:\n")[2].splitlines()[0]
     assert main(shlex.split(whole)[1:]) == 0

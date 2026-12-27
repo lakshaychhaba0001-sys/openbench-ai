@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from openbench.performance import PricingConfig
     from openbench.spend_guard import SpendGuard
 
-JUDGE_PROMPT_VERSION = "checklist-v2"
+JUDGE_PROMPT_VERSION = "checklist-v3"
 
 JUDGE_TEMPLATE = """You are checking one answer against a list of points. For each point, decide whether the answer does what the point says.
 
@@ -71,7 +71,7 @@ Points:
 How to decide:
 - Go only by what the answer says. Don't fill gaps from what you know, and don't reward length.
 - A point may describe a fault. YES still means that the answer does it.
-- For YES, give a quote: the shortest passage that proves it, copied word for word from the answer, on one line, with at least three letters or digits. For a short word or a number, copy the words beside it too. Copy the whole answer if it is shorter than that. You may shorten a long passage with "...". If no words in the answer prove the point, reply NO. A short quote is never a reason to reply NO.
+- For YES, give a quote: the shortest passage that proves it, copied word for word from between the two ANSWER lines, never from the task, even where both say the same thing, on one line, with at least three letters or digits. For a short word or a number, copy the words beside it too. Copy the whole answer if it is shorter than that. You may shorten a long passage with "...". If no words in the answer prove the point, reply NO. A short quote is never a reason to reply NO.
 - A point marked "{no_quote}" is about the answer as a whole. Leave its quote empty.
 
 Reply with one line for each point, in order, and nothing else:
@@ -108,6 +108,8 @@ _LIST_MARK = re.compile(r"^\s*(?:[-+*•]\s+|#{1,6}\s+|[0-9]{1,4}[.)][^\S\n]+(?=
 _BARE_NUMBER_MARK = re.compile(r"\s*[0-9]{1,4}[.)]\s*")
 _WRAPPING = " \t\"'`*|‘’‚‛“”„‟«»‹›"
 _MIN_PART_CHARS = 3
+#: What judges write where a quote goes over the end of a line.
+_LINE_BREAK = " / "
 #: A judge that has no quote may write "-" or "...". That proves nothing.
 _EMPTY_QUOTE = string.punctuation + "–—"
 #: How many letters or digits a quote needs. One letter is in nearly every answer.
@@ -157,6 +159,11 @@ def _comparable(text: str) -> str:
     return " ".join(text.translate(_EMPHASIS).split())
 
 
+def _with_line_breaks(text: str) -> str:
+    """The text on one line, with `` / `` between its lines. Empty lines are left out."""
+    return _LINE_BREAK.join(line for line in map(_comparable, text.split("\n")) if line)
+
+
 def quote_in_answer(quote: str, answer: str) -> bool:
     """Whether ``quote`` was copied from ``answer``.
 
@@ -165,6 +172,9 @@ def quote_in_answer(quote: str, answer: str) -> bool:
     in the quote must be one that the answer has. A quote may be shortened with ``...`` or ``…``:
     each part of at least three characters, or of a whole word in a script such as Chinese, must then
     appear, in order.
+
+    A judge has to write its quote on one line, so it may put `` / `` where the answer has a line break. Such a
+    quote counts only if it is the answer's own words from line to line, with nothing left out.
 
     A quote of one letter can be found too. Whether it is long enough is :func:`_checked_quote`'s part.
     """
@@ -212,6 +222,8 @@ def _numbers_are_whole(quote: str, answer: str) -> bool:
     bare = _LIST_MARK.sub("", answer)
     plain = [_comparable(text) for text in (*bare.split("\n"), bare)]  # a number ends with its line
     texts = [*plain, _comparable(answer), _comparable(_LINE_MARK.sub("", answer))]
+    if _LINE_BREAK in quote:
+        texts += [_with_line_breaks(_LINE_MARK.sub("", answer)), _with_line_breaks(answer)]
 
     def found(part: str) -> bool:
         digits = [place for place, character in enumerate(part) if character.isdecimal()]
@@ -270,6 +282,8 @@ def _letters_found(quote: str, answer: str) -> int | None:
     texts = [_comparable(_LINE_MARK.sub("", answer))]
     if not _BARE_NUMBER_MARK.fullmatch(quote):  # "1." may be only the number of a list item
         texts.append(_comparable(answer))
+    if _LINE_BREAK in quote:
+        texts += [_with_line_breaks(_LINE_MARK.sub("", answer)), _with_line_breaks(answer)]
     quotes = dict.fromkeys((_comparable(quote), _comparable(_BULLET_OR_HEADING.sub("", quote))))
     found = [count for wanted in quotes for text in texts if (count := _count_in(text, wanted)) is not None]
     return max(found, default=None)
@@ -721,7 +735,8 @@ class ChecklistMetric(BaseMetric):
     """The share of the marks that each answer earned, from 0 to 1."""
 
     name = "checklist"
-    version = "0.1.0"
+    #: 0.2.0: the judge is told to quote only the answer, and a quote can go over the end of a line.
+    version = "0.2.0"
     description = "Share of a task's checklist marks earned, as marked by a judge model, in [0, 1]."
     limitation_note = (
         "Marks are another model's opinion and can share its blind spots; they are not ground "

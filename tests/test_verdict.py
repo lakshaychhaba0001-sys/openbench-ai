@@ -112,7 +112,7 @@ def test_payload_has_exactly_the_agreed_fields():
         "marks_share": None, "candidate": True, "cost_per_task": 0.0021, "currency": "USD",
     }
     assert set(payload["pairs"][0]) == {
-        "a", "b", "only_a", "only_b", "difference", "interval", "p_difference", "p_tie", "result",
+        "a", "b", "tasks", "only_a", "only_b", "difference", "interval", "p_difference", "p_tie", "result",
         "open_tasks", "p_difference_worst", "gaps_decide",
     }
     assert payload["missing"] is None
@@ -880,6 +880,76 @@ def test_three_models_only_the_pairs_that_matter_hold_the_result_back():
     assert payload["missing"]["result_without_them"] == "better"
     assert payload["outcome"] == "not_settled"
     assert {m["arm_id"] for m in payload["models"] if m["candidate"]} == {"a", "c"}
+
+
+ALL60 = {f"t{t:04d}" for t in range(60)}
+
+
+def test_a_model_without_any_mark_doesnt_stop_the_other_two():
+    outcomes = columns(60, range(55), range(32), range(40))
+    payload = decide(with_gaps(outcomes, "c", range(60)), gap=0.1, **FAST)
+    ab, ac, bc = payload["pairs"]
+    assert (ab["tasks"], ab["only_a"], ab["only_b"], ab["result"]) == (60, 23, 0, "better")
+    for pair_ in (ac, bc):
+        assert (pair_["tasks"], pair_["difference"], pair_["interval"], pair_["p_tie"]) == (0, None, None, None)
+        assert (pair_["p_difference"], pair_["result"]) == (1.0, "not_settled")
+    # Nobody is recommended: c could still be the best one.
+    assert (payload["outcome"], payload["recommended"], payload["tasks_compared"]) == ("not_settled", None, 60)
+    assert payload["sentences"] == [
+        "Not settled yet.",
+        "b is out: it solved 32 of 60 tasks, against 55 for a, which is more than luck would explain.",
+        "60 of c's 60 answers have no mark, and that could change the result.",
+        "What helps: ask the judge for the missing marks again, or get them from another judge or from people.",
+        "This is about these tasks. Other tasks can come out differently.",
+    ]
+    last = payload["models"][-1]
+    assert (last["arm_id"], last["tasks"], last["solved_rate"], last["candidate"]) == ("c", 0, None, True)
+    assert "model_without_result" in codes(payload) and "pairs_on_different_tasks" not in codes(payload)
+    # The pair counts as one of three, as with every mark. Missing marks must not make a result easier to get.
+    alone = decide({a: outcomes[a] for a in "ab"}, gap=0.1, **FAST)["pairs"][0]
+    assert ab["p_difference"] == pytest.approx(3 * alone["p_difference"])
+    assert describe(json.loads(json.dumps(payload, allow_nan=False))) == payload["sentences"]
+
+
+@pytest.mark.parametrize(("a", "b", "says"), [
+    pytest.param(range(54), range(54), "a and b are tied on the 60 tasks that both have a result for: the difference is "
+                 "smaller than the 20 percentage points you chose.", id="tied"),
+    pytest.param(range(30), range(12, 46), "b solved 4 more than a of the 60 tasks that both have a result for, which could "
+                 "still be luck.", id="open"),
+    pytest.param(range(30), range(20, 50), "a and b solved equally many of the 60 tasks that both have a result for, which "
+                 "isn't enough to call a tie.", id="level"),
+])
+def test_what_is_known_about_the_other_two_is_said(a, b, says):
+    payload = decide(with_gaps(columns(60, a, b, range(50)), "c", range(60)), gap=0.2, **FAST)
+    assert payload["outcome"] == "not_settled" and says in payload["sentences"]
+    assert payload["more_tasks"] is None  # more tasks would leave the same gaps
+
+
+def test_each_pair_counts_the_tasks_that_both_have_a_result_for():
+    outcomes = with_gaps(with_gaps(columns(60, range(58), range(30), range(20)), "c", range(50, 60)), "b", range(1))
+    payload = decide(outcomes, gap=0.1, **FAST)
+    assert [(p["a"] + p["b"], p["tasks"]) for p in payload["pairs"]] == [("ab", 59), ("ac", 50), ("bc", 49)]
+    assert [(m["arm_id"], m["solved"], m["tasks"]) for m in payload["models"]] == [("a", 58, 60), ("b", 29, 59), ("c", 20, 50)]
+    assert payload["recommended"] == "a" and payload["tasks_compared"] == 60
+    assert payload["sentences"][0] == "a solved more of these tasks: 58 of 60, against 29 of 59 for b and 20 of 50 for c."
+    [warning] = [w["message"] for w in payload["warnings"] if w["code"] == "pairs_on_different_tasks"]
+    assert "That is 59 of 60 for b and 50 of 60 for c." in warning
+
+
+def test_a_task_that_one_run_never_had_counts_for_no_pair():
+    outcomes = columns(60, range(58), range(30), range(20))
+    outcomes["c"] = {t: v for t, v in outcomes["c"].items() if t < "t0040"}
+    payload = decide(outcomes, gap=0.1, **FAST)
+    assert {p["tasks"] for p in payload["pairs"]} == {40} and payload["missing"] is None
+
+
+def test_the_marks_of_a_model_cover_the_tasks_it_is_compared_on():
+    outcomes = with_gaps(columns(60, range(58), range(30), range(20)), "c", range(50, 60))
+    shares = {a: {t: 0.5 if t < "t0030" else 1.0 for t in ALL60} for a in "abc"}
+    payload = decide(outcomes, gap=0.1, details=OutcomeDetails(marks_share=shares), **FAST)
+    assert {m["arm_id"]: m["marks_share"] for m in payload["models"]} == {
+        "a": pytest.approx(0.75), "b": pytest.approx(0.75), "c": pytest.approx(0.7),
+    }
 
 
 def test_every_way_to_fill_the_gaps_agrees_with_the_rule(monkeypatch):

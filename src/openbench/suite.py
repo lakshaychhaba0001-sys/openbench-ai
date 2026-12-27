@@ -661,7 +661,13 @@ def stopped_suite(test: SuiteTest, manager: ExperimentManager, *, go_on: bool = 
             f"The last run of this test, of {stopped.started_at:%Y-%m-%d %H:%M} UTC, didn't say how it ended: "
             f"{_MAYBE_RUNNING}."
         )
-    return stopped if stopped.answers else None
+    if not stopped.answers:
+        return None
+    try:  # before a request, because the runs couldn't be compared afterwards
+        manager._check_judge_instructions(records, test.suite.judge.get("api_key_env"))
+    except ConfigurationError as exc:
+        raise SuiteError(f"{str(exc).removesuffix('Start a new run instead.')}To ask every model everything again, use --restart.") from exc
+    return stopped
 
 
 def _answered(manager: ExperimentManager, record: ExperimentRecord) -> frozenset[str]:
@@ -1090,7 +1096,11 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
         speaks_of_luck,
     )
     from openbench.gate import WORSE as CANDIDATE_WORSE
-    from openbench.missing_marks import resume_command
+    from openbench.missing_marks import (
+        NO_USE_ASKING_AGAIN,
+        asking_again_can_help,
+        resume_command,
+    )
     from openbench.verdict import NO_RESULT, decide, outcomes_from_arms
 
     baseline = test.suite.baseline
@@ -1170,6 +1180,12 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     elif outcome != PASS:
         problems += gaps
         for arm_id in (arm.arm_id for arm in arms.values() if gaps and details.answers[arm.arm_id]["no_mark"]):
+            if not asking_again_can_help(manager, arm_id):
+                problems.append(
+                    f"{NO_USE_ASKING_AGAIN[0].lower()}{NO_USE_ASKING_AGAIN[1:].rstrip('.')}. Name another judge in the "
+                    "test file and run the test again (it asks the models again too)"
+                )
+                continue
             command = resume_command(manager, arm_id, marks=True)
             if command:
                 problems.append(f"to ask the judge again, only for the missing marks: {command}")

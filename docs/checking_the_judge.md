@@ -244,10 +244,11 @@ settle it.
 model-a." These may be the answers that the model got wrong. So the corrected rates are worked out twice, with all open
 answers solved and with none, and the page shows both ends:
 
-> model-b: 65.0% solved by the judge's marks, 52.0% to 61.0% after the correction (95% interval 43.0% to 70.5%).
+> model-b: 65.0% solved by the judge's marks, 52.0% to 61.0% after the correction (95% interval 44.5% to 67.5%).
 
 If the two ends put different models ahead, the page doesn't say who is ahead. `openbench review report` names the
-answers that one more person should mark. Do that before you read the report.
+answers that one more person should mark. Do that before you read the report. The interval goes beyond
+both ends, by less than for a single number: it has to hold the true rate, which can't be at both ends at once.
 
 In Python, with one result per model and task (1 solved, 0 not solved, `None` for no result):
 

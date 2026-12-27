@@ -402,6 +402,23 @@ def test_the_prompt_shows_the_points_and_nothing_that_could_sway_the_judge(tmp_p
         ("42.", "The answer is 42.", True),
         ("", "Anything", False),
         ("   ", "Anything at all", False),
+        # " / " stands for the end of a line, because a quote has to be on one line
+        ("Unplug it / Restart the router", "Steps:\n- Unplug it\n- **Restart** the router", True),
+        ("unplug it / 2) restart", "1. Unplug it\n2) Restart the router", True),
+        ("Next steps / - Unplug it / - Wait", "## Next steps\n\n* Unplug it\n\n* Wait\n* Restart it", False),  # other marks
+        ("Next steps / Unplug it / Wait", "## Next steps\n\n* Unplug it\n\n* Wait\n* Restart it", True),
+        ("Unplug it / Wait ... start it", "- Unplug it\r\n- Wait\r\n- Then start it", True),
+        ("and / or", "Use this and / or that.", True),
+        # ... and both sides have to be there, whole, one straight after the other
+        ("Unplug it / Restart the router", "- Unplug it\n- Wait\n- Restart the router", False),
+        ("Restart the router / Unplug it", "- Unplug it\n- Restart the router", False),
+        ("Unplug it / Replace the router", "- Unplug it\n- Restart the router", False),
+        ("Unplug it / no", "- Unplug it\n- Restart the router", False),
+        ("Unplug it / Restart the router", "Unplug it. Restart the router.", False),
+        ("Unplug it / Restart the router", "Unplug it Restart the router", False),
+        ("Unplug / Restart the router", "- Unplug it\n- Restart the router", False),
+        ("/ Restart the router", "- Unplug it", False),
+        ("Unplug it / ", "- Unplug the router", False),
     ],
 )
 def test_quote_in_answer(quote, answer, expected) -> None:
@@ -577,14 +594,15 @@ WITH_WORDS = [
     ("5 to 7", "In 5 to 7 days."), ("in 5", "In 5-7 days."), ("in 2024", "In 2024 300 people came."),
     ("within 24 hours", "Within 24 hours."), ("at 10:30", "Opens at 10:30."), ("by 2024-05-01", "Send it by 2024-05-01."),
     ("a4 paper", "On A4 paper."), ("total: 12", "Total: 12\n100 people came"), ("costs $49 ... $99", "It costs $49 or $99."),
-    ("no refunds", "No refunds after 30 days."), ("500mg", "Take 500mg."), ("\u970049", "\u970049\u5143\u3002"),
+    ("the price / 10 dollars", "The price\n10 dollars"), ("no refunds", "No refunds after 30 days."), ("500mg", "Take 500mg."), ("\u970049", "\u970049\u5143\u3002"),
 ]
 CUT_NUMBERS = [
     ("costs $49", "It costs $499."), ("costs $49", "It costs $49.99."), ("costs $49", "It costs $49,000."),
     ("costs $49", "It costs $49k."), ("costs $49", "It costs $49 000."), ("100 dollars", "It is 1,100 dollars."),
     ("100 dollars", "It is 1 100 dollars."), ("100 dollars", "It is -100 dollars."), ("$49 back", "You get -$49 back."),
     ("within 2", "Within 24 hours."), ("opens at 10", "Opens at 10:30."), ("50 off", "Take $.50 off."), ("10:3", "At 10:30 sharp."),
-    ("024-05-01", "Due 2024-05-01."), ("costs $49 ... $99", "It costs $49 or $999."), ("\u970049", "\u970049\u4e07\u5143\u3002"),
+    ("the price / 10 dollars", "The price\n100 dollars"), ("up to 10 / dollars", "Up to 110\ndollars"),
+    ("the price / 10", "The price\n10,000 dollars"), ("024-05-01", "Due 2024-05-01."), ("costs $49 ... $99", "It costs $49 or $999."), ("\u970049", "\u970049\u4e07\u5143\u3002"),
 ]
 
 
@@ -609,6 +627,11 @@ def test_only_a_line_break_starts_a_new_line_of_the_reply(sign) -> None:
     decisions = read_reply(f"1 | YES | We return the payment{sign}2 | YES | We return\r\n2 | NO |", _points("p", "q"), answer)
     assert decisions["p"].found is True and decisions["p"].quote == "We return the payment 2 | YES | We return"
     assert decisions["q"].found is False and decisions["q"].reason == "ok"
+
+
+def test_the_judge_is_told_to_quote_the_answer_and_not_the_task() -> None:
+    prompt = ChecklistJudge(judge=FakeJudge()).build_prompt(_record(), _points("p"), ANSWER_A)
+    assert "copied word for word from between the two ANSWER lines, never from the task" in prompt
 
 
 def test_the_judge_is_told_how_long_a_quote_has_to_be() -> None:
@@ -699,7 +722,7 @@ def test_provenance_and_prompt_hash(tmp_path) -> None:
     judge = metric.config_summary()["judge"]
     json.dumps(judge)
     assert (judge["prompt_version"], judge["model_name"], judge["pass_mark"]) == (JUDGE_PROMPT_VERSION, "judge-x", 0.6)
-    assert JUDGE_PROMPT_VERSION == "checklist-v2" and re.fullmatch("[0-9a-f]{64}", judge["prompt_sha256"])
+    assert JUDGE_PROMPT_VERSION == "checklist-v3" and re.fullmatch("[0-9a-f]{64}", judge["prompt_sha256"])
     assert ChecklistMetric(judge=FakeJudge(), pass_mark=0.9).checklist_judge.prompt_sha256() == judge["prompt_sha256"]
     assert ChecklistMetric(judge=FakeJudge(), per_point=True).checklist_judge.prompt_sha256() != judge["prompt_sha256"]
 
@@ -797,7 +820,7 @@ def test_a_mock_run_stores_points_that_score_checklist_reproduces(tmp_path, monk
         assert again == details
     assert details["points"][0]["quote"] == "return the second payment"
     assert (tmp_path / ".openbench_judge_cache").is_dir()
-    assert result.metrics_used[0]["judge"]["prompt_version"] == "checklist-v2"
+    assert result.metrics_used[0]["judge"]["prompt_version"] == "checklist-v3"
 
 
 def test_the_dataset_audit_knows_that_checklist_solved_takes_the_options_of_checklist(tmp_path) -> None:

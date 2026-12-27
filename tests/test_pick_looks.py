@@ -540,6 +540,20 @@ def test_a_judge_marks_every_answer_once_also_when_its_replies_are_deleted(capsy
 
 
 @pytest.mark.usefixtures("_checklists")
+def test_a_test_goes_on_only_under_the_instructions_that_its_judge_had(capsys, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr("openbench.metrics.checklist_judge.NO_QUOTE_LABEL", "(older words)")
+        patch.setattr(Fake, "on_ask", staticmethod(_stop_after(130)))
+        assert _judged("--yes", models=("strong", "twin")) == 130
+    asked = list(Fake.asked)
+    capsys.readouterr()
+    assert _judged("--yes", models=("strong", "twin")) != 0
+    assert "The instructions for the judge of 'checklist_solved' have changed" in "".join(capsys.readouterr())
+    assert Fake.asked == asked
+    assert _judged("--yes", "--fresh", models=("strong", "twin")) == 0
+
+
+@pytest.mark.usefixtures("_checklists")
 def test_a_judge_that_never_answers_stops_the_test_and_the_answers_are_kept(capsys):
     Fake.fails = {("judge", f"t{i}") for i in range(TASKS)}
     assert _judged("--yes") == 1

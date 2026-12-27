@@ -43,6 +43,14 @@ model-a most often missed: Gives the time as 5 to 7 working days (4 of the 6 tas
 | support_009 | Order 1009 came with a broken lamp. What do I have to do? | solved | not solved. Missed: Gives the time as 5 to 7 working days |
 | support_012 | I was charged twice for order 1012. When do I get the second payment back? | not solved. Missed: Gives the time as 5 to 7 working days; Polite and easy to read | solved |
 
+## Failed only because of a "must not"
+
+1 answer failed for this reason alone. If the judge misread the words below, such an answer hasn't failed.
+
+| Task | Model | Must not | The judge's quote from the answer |
+|---|---|---|---|
+| support_014 | model-a | Promises something the policy doesn't allow | you will have it back tomorrow |
+
 ## How the judge was checked
 
 Judge: example/judge-1. This judge hasn't been checked against people. To check it, mark some of the answers yourself:

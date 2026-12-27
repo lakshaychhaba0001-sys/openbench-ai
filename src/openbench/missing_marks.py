@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import signal
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -59,6 +59,8 @@ if TYPE_CHECKING:
 
 #: What a judge's calls add up to over all times it was asked.
 _SUMS = ("judge_calls", "cached_judge_calls", "judge_failed_calls", "judge_prompt_tokens", "judge_completion_tokens")
+#: Why a point has no mark although the judge's reply could be read.
+_SAME_REPLY_AGAIN = frozenset({"quote_not_found", "quote_too_short", "no_line"})
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,35 @@ def answers_without_mark(evaluation: EvaluationResult) -> dict[str, list[str]]:
     return {name: ids for name, ids in found.items() if ids}
 
 
+def asking_again_can_help(manager: ExperimentManager, run_or_group_id: str) -> bool:
+    """Whether the judge might mark an answer that has no mark, if it is asked the same once more.
+
+    A failed request can work the next time. A judge that did reply is asked at temperature 0, so it most
+    likely says the same again: a quote that isn't in the answer, or no line for a point. ``True`` if
+    a run doesn't say why a mark is missing.
+    """
+    return judge_may_say_more(manager.load_evaluation(r.run_id) for r in _members(manager, run_or_group_id))
+
+
+def judge_may_say_more(evaluations: Iterable[EvaluationResult]) -> bool:
+    """:func:`asking_again_can_help` for runs that are already loaded."""
+    for evaluation in evaluations:
+        for name, ids in answers_without_mark(evaluation).items():
+            unscored = evaluation.aggregate_results[name].details.get("unscored_results") or {}
+            for item_id in ids:
+                points = [p for p in unscored.get(item_id, {}).get("points", []) if p.get("found") is None]
+                if not points or any(p.get("reason") not in _SAME_REPLY_AGAIN for p in points):
+                    return True
+    return False
+
+
+#: What to say when :func:`asking_again_can_help` is false.
+NO_USE_ASKING_AGAIN = (
+    "The judge did reply, but its quotes aren't in these answers word for word, or it left a point out. Asked "
+    "again, it would most likely say the same."
+)
+
+
 def resume_command(manager: ExperimentManager, run_or_group_id: str, *, marks: bool) -> str | None:
     """The command that gets a run's missing marks, or its missing answers. ``None`` if none can.
 
@@ -131,9 +162,14 @@ def resume_command(manager: ExperimentManager, run_or_group_id: str, *, marks: b
         command += ["--judge-api-key-env", "NAME"]
     except ConfigurationError:
         pass  # the command itself says what is wrong
-    if manager.root.absolute() != Path.cwd() / "experiments":
-        command += ["--experiments-dir", "FOLDER" if manager.root.is_absolute() else str(manager.root)]
-    return command_line(command)
+    return command_line([*command, *folder_option(manager)])
+
+
+def folder_option(manager: ExperimentManager) -> list[str]:
+    """``--experiments-dir`` for a command on a page, if it is needed. A page shows no full path."""
+    if manager.root.absolute() == Path.cwd() / "experiments":
+        return []
+    return ["--experiments-dir", "FOLDER" if manager.root.is_absolute() else str(manager.root)]
 
 
 def what_to_fill_in(commands: Sequence[str]) -> list[str]:
@@ -380,16 +416,7 @@ class _OpenRun:
         self.metrics = [m for m in every if m.name in JUDGE_METRICS and m.name in self.evaluation.aggregate_results]
         for metric in self.metrics:
             metric.check_records(dataset.records)
-            self._check_judge(metric)
-
-    def _check_judge(self, metric: BaseMetric) -> None:
-        entries = [e for e in self.evaluation.metrics_used if isinstance(e, dict) and e.get("name") == metric.name]
-        then = (entries[0].get("judge") or {}).get("prompt_sha256") if entries else None
-        if then is not None and then != metric.config_summary()["judge"]["prompt_sha256"]:
-            raise ConfigurationError(
-                f"The instructions for the judge of '{metric.name}' have changed since run '{self.record.run_id}', "
-                "so new marks wouldn't match the marks that are there. Nothing was sent. Start a new run instead."
-            )
+        check_same_instructions(self.metrics, self.evaluation, self.record.run_id)
 
     def mark(self, guard: SpendGuard | None) -> MarkedRun:
         """Ask the judge, and store the run with the marks that it now has."""
@@ -512,13 +539,27 @@ def _add_up(metric: BaseMetric, old: dict[str, Any], new: dict[str, Any], unscor
         new["judge_estimated_cost"] = prices.estimate_cost(new["judge_prompt_tokens"], new["judge_completion_tokens"])
 
 
-def keep_marks(evaluator: Evaluator, before: EvaluationResult | None, tasks: Dataset) -> None:
+def check_same_instructions(metrics: Sequence[BaseMetric], stored: EvaluationResult, run_id: str) -> None:
+    """Refuse new marks beside a run's own marks if its judge was told something else than it would be told now."""
+    for metric in metrics:
+        entries = [e for e in stored.metrics_used if isinstance(e, dict) and e.get("name") == metric.name]
+        then = (entries[0].get("judge") or {}).get("prompt_sha256") if entries else None
+        if then is not None and metric.name in JUDGE_METRICS and then != metric.config_summary()["judge"]["prompt_sha256"]:
+            raise ConfigurationError(
+                f"The instructions for the judge of '{metric.name}' have changed since run '{run_id}', "
+                "so new marks wouldn't match the marks that are there. Nothing was sent. Start a new run instead."
+            )
+
+
+def keep_marks(evaluator: Evaluator, before: EvaluationResult | None, tasks: Dataset, run_id: str | None = None) -> None:
     """Let a run that grows keep its marks: its judge is only asked about answers without one.
 
     For a test with early looks (:mod:`openbench.looks`). A second opinion on an answer that a look has counted
     would change what that look saw. A judge that fails on every answer is no error here, because
     the answers are paid for and have to be stored.
     """
+    if before is not None:
+        check_same_instructions(evaluator.metrics, before, str(run_id))
     items = [] if before is None else [i for i in before.individual_results if i.status == "evaluated" and i.is_valid_response]
     for metric in evaluator.metrics:
         if metric.name not in JUDGE_METRICS:

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from openbench.experiments import ExperimentManager
+    from openbench.experiments import ExperimentManager, ExperimentRecord
     from openbench.missing_marks import JudgePlan, MarkedRun
 
 
@@ -74,7 +75,7 @@ def handle(args: argparse.Namespace, manager: ExperimentManager) -> int:
               + _command(args, new, "--missing-marks"), file=sys.stderr)
         return EXIT_CODE
     if args.missing_marks:
-        return _tell_again(args, runs)
+        return _tell_again(args, runs, manager)
     missing = sum(run.still_missing for run in runs)
     print(f"{args.judge_model} was given all {sum(run.asked for run in runs):,} answers of {args.run_id}. "
           f"The marks are stored as {new}" + (f", and {missing:,} {_have(missing)} none." if missing else "."))
@@ -119,11 +120,47 @@ def _command(args: argparse.Namespace, run_id: str, *options: str) -> str:
     return command_line(["openbench", "runs", "resume", run_id, *options, *key, *slow, *folder])
 
 
+def other_marks_lines(runs: Sequence[str], experiments_dir: str | None, *, another: str | None = None) -> list[str]:
+    """What gets missing marks when the same judge would only repeat itself. ``another`` names another judge."""
+    from openbench.missing_marks import NO_USE_ASKING_AGAIN
+    from openbench.shell import command_line
+
+    folder = ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
+    if another is None:
+        command = command_line(["openbench", "runs", "resume", runs[0], "--judge-model", "PROVIDER=NAME", *folder])
+        another = f"To let another judge mark all answers, for every run you compare: {command}"
+    people = command_line(["openbench", "review", "create", "--runs", *runs, "--output", "review", *folder])
+    return [NO_USE_ASKING_AGAIN, another, "To mark the answers yourself"
+            + (", name every run you compare" if len(runs) == 1 else "") + f": {people}"]
+
+
+def tell_missing_marks(
+    manager: ExperimentManager, records: Sequence[ExperimentRecord], *, judge_key: str | None, experiments_dir: str | None
+) -> bool:
+    """For answers from elsewhere: say how to get the marks that these stored runs miss. ``False`` if none does."""
+    from openbench.cli import _print_ask_judge_again
+    from openbench.missing_marks import asking_again_can_help
+    from openbench.run_marks import answers_without_marks, scored_answers
+
+    missing = [record.run_id for record in records if answers_without_marks(scored_answers(record)) is not None]
+    again = [run_id for run_id in missing if asking_again_can_help(manager, run_id)]
+    for run_id in again:
+        _print_ask_judge_again(manager, run_id, [], judge_key, experiments_dir)
+    if len(again) < len(missing):
+        print("\n".join(other_marks_lines(
+            [record.run_id for record in records], experiments_dir,
+            another="To let another judge mark all answers, use the same command with another --judge-model.",
+        )), file=sys.stderr)
+    return bool(missing)
+
+
 def _have(count: int) -> str:
     return "has" if count == 1 else "have"
 
 
-def _tell_again(args: argparse.Namespace, runs: list[MarkedRun]) -> int:
+def _tell_again(args: argparse.Namespace, runs: list[MarkedRun], manager: ExperimentManager) -> int:
+    from openbench.missing_marks import asking_again_can_help
+
     run_id = args.run_id
     if not runs:
         print(f"Every answer of {run_id} has its marks, so the judge wasn't asked.")
@@ -136,7 +173,9 @@ def _tell_again(args: argparse.Namespace, runs: list[MarkedRun]) -> int:
     missing = any(run.still_missing for run in runs)
     if _tell_limit(args, runs, run_id):
         return 1
-    if missing:
+    if missing and not asking_again_can_help(manager, run_id):
+        print("\n".join(other_marks_lines([run_id], args.experiments_dir)))
+    elif missing:
         print("Asking once more can help if requests failed. If the judge's replies can't be used, let another judge "
               "mark all answers, for every run you compare: " + _command(args, run_id, "--judge-model", "PROVIDER=NAME"))
     return 1 if missing else 0

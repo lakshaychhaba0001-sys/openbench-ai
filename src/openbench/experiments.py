@@ -320,7 +320,7 @@ class ExperimentManager:
 
             with suppress(KeyError):
                 judged_before = self.load_evaluation(run_id) if run_id else None
-            keep_marks(evaluator, judged_before, active_dataset)
+            keep_marks(evaluator, judged_before, active_dataset, run_id)
 
         resolved_run_id = run_id or self._new_run_id()
         if not resolved_run_id.startswith("run_"):
@@ -1434,6 +1434,7 @@ class ExperimentManager:
         if len(members) < planned or not all(_is_finished(m) for m in members):
             # Checked for all of them first, so a group is never continued halfway.
             _check_resume_settings(members, provider)
+            self._check_judge_instructions(members, judge_api_key_env)
         template = members[0]
         template_config = execution_config_from_record(template, provider)
         if max_cost is None:
@@ -1497,6 +1498,14 @@ class ExperimentManager:
             str(self._group_index_path(repeat_group_id)),
             warnings=list(final_index.get("rebuild_warnings", [])),
         )
+
+    def _check_judge_instructions(self, members: list[ExperimentRecord], judge_api_key_env: str | None) -> None:
+        """Refuse to add to a group whose finished runs were marked under other instructions for the judge."""
+        from openbench.missing_marks import check_same_instructions
+
+        for member in filter(_is_finished, members):
+            config = evaluation_config_from_record(member, judge_api_key_env=judge_api_key_env)
+            check_same_instructions(Evaluator(config=config).metrics, self.load_evaluation(member.run_id), member.run_id)
 
     def verify_group(self, repeat_group_id: str) -> dict[str, Any]:
         """Verify every member run and the group's lineage consistency (read-only)."""

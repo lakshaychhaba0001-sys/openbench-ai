@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -235,6 +236,27 @@ def test_a_text_that_seems_misplaced_is_questioned(tasks, paste, text, question)
     assert saved() == {"one": LONG, "three": "33"}
     paste(f"{text}\n/end\ny\n/stop\n", "--redo", "three")
     assert saved()["three"] == text
+
+
+def test_the_answers_to_several_tasks_in_one_text_are_questioned(tasks, paste) -> None:
+    several = "Task 1\nIt is 11.\n\nTask 2\nIt is 33.\n\nTask 3\nIt is 22."
+    (tasks.parent / "my tasks").mkdir()
+    for path in tasks.iterdir():
+        path.rename(tasks.parent / "my tasks" / path.name)
+    output = paste(f"{several}\n/end\nn\n/stop\n", folder="my tasks")
+    assert 'This has lines for 3 tasks, from "Task 1" to "Task 3".' in output and "0 of 3 tasks done" in output
+    command = next(line for line in output.splitlines() if "openbench import-answers" in line)
+    Path("chat.txt").write_text(several, encoding="utf-8")
+    assert main([word if word != "FILE" else "chat.txt" for word in shlex.split(command)][1:]) == 0
+    ((_, run),) = runs().items()
+    assert run["aggregate_scores"]["accuracy"] == 1.0 and run["model_name"] == "Model A"
+    # Someone whose answer really is such a list can keep it.
+    paste(f"{several}\n/end\ny\n/stop\n", folder="my tasks")
+    assert saved(Path("pasted_answers/my_tasks/model_a.json")) == {"one": several}
+
+
+def test_one_task_line_in_an_answer_raises_no_question(tasks, paste) -> None:
+    assert "This has lines for" not in paste(answers("Task 1\nIt is 11.", "33", "22"))
 
 
 def test_the_text_of_another_model_is_questioned(tasks, paste) -> None:
@@ -679,6 +701,38 @@ def test_a_judge_can_mark_pasted_answers_later(checklist_tasks, paste, monkeypat
     assert main([*command[1:], "--resamples", "100", "--format", "json"]) == 0
     models = json.loads(capsys.readouterr().out)["models"]
     assert {m["label"]: m["solved"] for m in models} == {"Model A": 2, "Model B": 1}
+
+
+@pytest.mark.parametrize("reply", [RuntimeError("the judge is slow"), "1 | YES | words that are nowhere\n2 | NO |"],
+                         ids=["failed-request", "quote-not-found"])
+def test_missing_marks_are_counted_and_the_way_to_get_them_is_named(checklist_tasks, paste, monkeypatch, reply) -> None:
+    class Judge(BaseModelAdapter):
+        provider_name = "fake_judge"
+        trouble = reply
+
+        def generate_one(self, record) -> ResponseItem:
+            if "Sorry 2" in record.prompt and isinstance(self.trouble, Exception):
+                raise self.trouble
+            usual = "1 | YES | Sorry\n2 | NO |"
+            return ResponseItem(record.id, self.trouble if "Sorry 2" in record.prompt and self.trouble else usual)
+
+    monkeypatch.setitem(PROVIDER_REGISTRY, "fake_judge", Judge)
+    options = ("--judge-model", "fake_judge=judge-x", "--experiments-dir", "my runs")
+    output = paste(answers("Sorry 1", "Sorry 2", "Sorry 3"), *options, code=1)
+    assert "1 answered but not scored" in output and "3 of 3 tasks answered." in output
+    folder = ["--experiments-dir", "my runs"]
+    run_id = ExperimentManager("my runs").list_runs()[0].run_id
+    again = command_line(["openbench", "runs", "resume", run_id, "--missing-marks", *folder])
+    if isinstance(reply, str):
+        assert again not in output
+        assert "use the same command with another --judge-model." in output
+        assert command_line(["openbench", "review", "create", "--runs", run_id, "--output", "review", *folder]) in output
+        return
+    assert "First error: the judge is slow" in output and again in output
+    assert "1 answered but not scored" in paste("", *options, code=1)  # also when nothing is new
+    Judge.trouble = None
+    assert main(shlex.split(again)[1:]) == 0
+    assert "answered but not scored" not in paste("", *options)
 
 
 # -- storing answers that OpenBench didn't request ----------------------------------------------

@@ -28,11 +28,18 @@ def press_ctrl_c() -> None:
 
 @contextmanager
 def main_thread_can_be_woken() -> Iterator[None]:
-    """Without a handler, the signal of :func:`wait_until` would wake nobody. For a fixture."""
+    """For a fixture: without a handler, the signal of :func:`wait_until` would wake nobody.
+
+    At the end it waits for the requests that a second Ctrl+C left behind. They would write their
+    answer into whatever folder is the current one by then, such as the repository.
+    """
+    earlier = set(threading.enumerate())
     before = signal.signal(_WAKE, lambda number, frame: None) if _WAKE is not None else None
     try:
         yield
     finally:
+        for thread in set(threading.enumerate()) - earlier:
+            thread.join(30)
         if _WAKE is not None:
             signal.signal(_WAKE, before)
 

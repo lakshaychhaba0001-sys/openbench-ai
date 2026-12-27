@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import signal
 import threading
 from collections.abc import Iterator
@@ -114,7 +115,10 @@ def fakes(monkeypatch, tmp_path) -> Iterator[Fakes]:
     monkeypatch.setitem(PROVIDER_REGISTRY, "fake_model", Model)
     monkeypatch.setitem(PROVIDER_REGISTRY, "fake_judge", Judge)
     with main_thread_can_be_woken():
-        yield state
+        try:
+            yield state
+        finally:
+            state.release.set()
 
 
 def _tasks(count: int, category=lambda i: f"c{i % 2}") -> str:
@@ -366,7 +370,7 @@ def test_answers_that_openbench_did_not_request(fakes, capsys, command) -> None:
     fakes.trouble = {"t02": RuntimeError("down"), "t03": "?"}
     key = ["--judge-api-key-env", "JUDGE_KEY", "--judge-endpoint", "https://judge.example"] if command == "judge-key" else []
     assert main(["import-answers", "answers.jsonl", "--format", "jsonl", "--tasks", "tasks.jsonl", "--judge-model",
-                 "fake_judge=judge-x", *key]) == 0
+                 "fake_judge=judge-x", *key]) == 1  # two answers have no mark
     (run,) = ExperimentManager("experiments").list_runs()
     fakes.trouble, fakes.judged = {}, []
     if key:
@@ -455,9 +459,9 @@ def test_another_judge_has_its_own_limit_and_its_own_key(fakes, capsys) -> None:
     manager = ExperimentManager("experiments")
     assert len(manager.load_group(new)["members"]) == 2
     assert _again(new, "--max-cost", "9", "--judge-api-key-env", "JUDGE_KEY") == 0
-    assert len(fakes.judged) == sent + 1  # both repetitions gave the same answer
+    assert len(fakes.judged) == 6  # both repetitions gave the same answer
     limits = [manager.load_performance(r.run_id)["cost_limit"] for r in manager.load_group(new)["members"]]
-    assert max(limit["used_in_all"] for limit in limits) == pytest.approx(0.1 * (sent + 1))
+    assert max(limit["used_in_all"] for limit in limits) == pytest.approx(0.1 * 6)
     assert main(["runs", "verify", new]) == 0
 
 
@@ -688,3 +692,260 @@ def test_it_says_when_a_judge_gets_no_key(fakes, capsys, monkeypatch) -> None:
     assert _again(new) == 0 and note in capsys.readouterr().err
     assert main([*other, "--judge-api-key-env", "JUDGE_KEY"]) == 0
     assert "gets no API key" not in capsys.readouterr().err
+
+
+# When the judge would only say the same again, the advice names another judge or people.
+
+NOWHERE = "1 | YES | words that are nowhere\n2 | YES | on Friday"
+SAME_AGAIN = "Asked again, it would most likely say the same."
+
+
+@pytest.mark.parametrize("reply, helps", [
+    pytest.param(NOWHERE, False, id="quote-not-found"),
+    pytest.param("1 | YES | a\n2 | NO |", False, id="quote-too-short"),
+    pytest.param("1 | YES | the money comes back", False, id="a-point-without-a-line"),
+    pytest.param("No idea, sorry.", True, id="unreadable"),
+    pytest.param(RuntimeError("down"), True, id="failed-request"),
+])
+@pytest.mark.parametrize("repetitions", [1, 2])
+def test_a_run_says_what_can_get_its_missing_marks(fakes, capsys, reply, helps, repetitions) -> None:
+    _tasks(5)
+    fakes.trouble = {"t01": reply}
+    folder = ["--experiments-dir", "my runs"]
+    run = _run("strong", "--repetitions", str(repetitions), root="my runs")
+    again = command_line(["openbench", "runs", "resume", run, "--missing-marks", *folder])
+    another = command_line(["openbench", "runs", "resume", run, "--judge-model", "PROVIDER=NAME", *folder])
+    people = command_line(["openbench", "review", "create", "--runs", run, "--output", "review", *folder])
+    err = capsys.readouterr().err
+    assert (again in err) == helps
+    assert (SAME_AGAIN in err and another in err and people in err) != helps
+    assert main(["runs", "resume", run, "--missing-marks", *folder]) == 1
+    out = capsys.readouterr().out
+    assert another in out and (SAME_AGAIN in out and people in out) != helps
+
+
+def test_one_failed_request_is_enough_to_ask_the_judge_again(fakes, capsys) -> None:
+    _tasks(5)
+    fakes.trouble = {"t01": NOWHERE, "t02": RuntimeError("down")}
+    run = _run("strong")
+    err = capsys.readouterr().err
+    assert f"openbench runs resume {run} --missing-marks" in err and SAME_AGAIN not in err
+
+
+def test_the_printed_commands_get_marks_from_another_judge_and_from_people(fakes, capsys) -> None:
+    _tasks(5)
+    fakes.trouble = {"t01": NOWHERE}
+    _run("strong", root="my runs")
+    lines = [line.partition(": ")[2] for line in capsys.readouterr().err.splitlines() if ": openbench " in line]
+    another, people = lines
+    assert main(shlex.split(another.replace("PROVIDER=NAME", "fake_judge=judge-y"))[1:]) == 0
+    assert main(shlex.split(people)[1:]) == 0
+    assert Path("review").is_dir()
+
+
+def test_pick_names_another_judge_when_the_same_one_would_repeat_itself(fakes, capsys) -> None:
+    _tasks(30)
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(15)), NOWHERE)
+    pick = ["pick", "--tasks", "tasks.jsonl", "--models", "fake_model=strong", "fake_model=weak", "--judge-model",
+            "fake_judge=judge-x", "--gap", "0.1", "--experiments-dir", "my runs", "--format", "markdown"]
+    main([*pick, "--output", "page.md"])
+    said = "".join(capsys.readouterr())
+    runs = {run.run_id for run in ExperimentManager("my runs").list_runs()}
+    assert "--missing-marks" not in said and said.count(SAME_AGAIN) == 1
+    assert "To let another judge mark all answers, use the same command with another --judge-model." in said
+    (people,) = [line.partition(": ")[2] for line in said.splitlines() if line.startswith("To mark the answers yourself: ")]
+    words = shlex.split(people)
+    assert runs < set(words) and words[-2:] == ["--experiments-dir", "my runs"]
+    asked = len(fakes.asked)
+    main([word if word != "fake_judge=judge-x" else "fake_judge=judge-y" for word in pick])
+    assert len(fakes.asked) == asked  # the models aren't asked again
+    assert "have no mark" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("option", [["--fresh"], ["--repetitions", "2"]], ids=["fresh", "repetitions"])
+def test_pick_names_another_command_when_the_answers_arent_in_the_cache(fakes, capsys, option) -> None:
+    _tasks(10)
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(5)), NOWHERE)
+    main(["pick", "--tasks", "tasks.jsonl", "--models", "fake_model=strong", "fake_model=weak", "--judge-model",
+          "fake_judge=judge-x", "--gap", "0.1", "--format", "markdown", *option])
+    said = "".join(capsys.readouterr())
+    assert SAME_AGAIN in said and "use the same command with another" not in said
+    (another,) = [line.partition("compare: ")[2] for line in said.splitlines() if "for every run you compare: " in line]
+    asked = len(fakes.asked)
+    assert main(shlex.split(another.replace("PROVIDER=NAME", "fake_judge=judge-y"))[1:]) == 0
+    assert len(fakes.asked) == asked
+
+
+@pytest.mark.parametrize("folder", ["experiments", "my runs"])
+def test_the_page_names_another_judge_and_people_when_the_same_one_would_repeat_itself(fakes, capsys, folder) -> None:
+    _tasks(60)
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(20)), NOWHERE)
+    fakes.vary = True
+    strong = _run("strong", root=folder)
+    fakes.trouble = {}
+    fakes.wrong = {f"t{i:02}" for i in range(20)}
+    weak = _run("weak", root=folder)
+    verdict = ["verdict", "--gap", "0.1", "--experiments-dir", folder, "--runs"]
+    capsys.readouterr()
+    assert main([*verdict, strong, weak]) == 0
+    page = capsys.readouterr().out
+    assert "**Not settled yet.**" in page and "--missing-marks" not in page
+    assert "What helps: get the missing marks from another judge or from people. The same judge would most likely say" in page
+    assert SAME_AGAIN in page
+    commands = [line for line in page.splitlines() if line.startswith("openbench runs resume")]
+    option = [] if folder == "experiments" else ["--experiments-dir", folder]
+    assert sorted(commands) == sorted(
+        command_line(["openbench", "runs", "resume", run, "--judge-model", "PROVIDER=NAME", *option]) for run in (strong, weak)
+    )
+    new = []
+    for command in commands:
+        assert main(shlex.split(command.replace("PROVIDER=NAME", "fake_judge=judge-y"))[1:]) == 0
+        new.append(capsys.readouterr().out.split("stored as ")[1].split(".")[0])
+    assert main([*verdict, *new]) == 0
+    assert "have no mark" not in capsys.readouterr().out
+    people = next(line for line in page.splitlines() if line.startswith("openbench review create"))
+    assert main(shlex.split(people)[1:]) == 0
+
+
+def test_failed_requests_and_useless_quotes_get_their_own_advice(fakes, capsys) -> None:
+    _tasks(60)
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(20)), RuntimeError("down"))
+    weak = _run("weak")
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(20)), NOWHERE)
+    fakes.vary = True
+    group = _run("strong", "--repetitions", "2", "--no-cache", judge={"cache_dir": "another"})
+    capsys.readouterr()
+    main(["verdict", "--runs", weak, group, "--gap", "0.1"])
+    page = capsys.readouterr().out
+    commands = [line for line in page.splitlines() if line.startswith("openbench runs resume")]
+    assert f"openbench runs resume {weak} --missing-marks" in commands
+    assert f"openbench runs resume {group} --missing-marks" not in commands and SAME_AGAIN in page
+    assert "What helps: ask the judge for the missing marks again" in page
+
+
+def test_a_suite_names_another_judge_when_the_same_one_would_repeat_itself(fakes, capsys) -> None:
+    _tasks(30)
+    fakes.trouble = dict.fromkeys((f"t{i:02}" for i in range(15)), NOWHERE)
+    suite = {
+        "suite_version": 1, "name": "bot", "tasks": "tasks.jsonl", "gap": 0.1,
+        "models": [{"id": m, "provider": "fake_model", "model": m} for m in ("strong", "weak")],
+        "judge": {"provider": "fake_judge", "model": "judge-x"}, "metrics": ["checklist_solved"], "baseline": "strong",
+    }
+    Path("suite.json").write_text(json.dumps(suite))
+    main(["suite", "run", "suite.json"])
+    said = "".join(capsys.readouterr())
+    assert "--missing-marks" not in said and said.count(SAME_AGAIN) == 1
+    assert "name it in suite.json and run the test again. That asks the models again too." in said and "openbench review create --runs " in said
+    assert main(["suite", "check", "suite.json"]) == 2
+    said = capsys.readouterr().out
+    assert "--missing-marks" not in said and "Name another judge in the test file and run the test again" in said
+    asked = len(fakes.asked)
+    Path("suite.json").write_text(json.dumps({**suite, "judge": {"provider": "fake_judge", "model": "judge-y"}}))
+    main(["suite", "run", "suite.json"])
+    assert len(fakes.asked) == asked + 60
+    capsys.readouterr()
+    main(["suite", "check", "suite.json"])
+    assert "no mark" not in capsys.readouterr().out
+
+
+# A run that was marked with other instructions for the judge.
+
+
+@pytest.fixture
+def old_judge(monkeypatch):
+    """The checklist judge as it was before its instructions changed. ``undo()`` brings today's back."""
+    from openbench.metrics import checklist_judge
+
+    with monkeypatch.context() as patch:
+        new = "from between the two ANSWER lines, never from the task, even where both say the same thing, on one line"
+        assert new in checklist_judge.JUDGE_TEMPLATE
+        patch.setattr(checklist_judge, "JUDGE_TEMPLATE", checklist_judge.JUDGE_TEMPLATE.replace(new, "from the answer, on one line"))
+        patch.setattr(checklist_judge, "JUDGE_PROMPT_VERSION", "checklist-v2")
+        patch.setattr(ChecklistMetric, "version", "0.1.0")
+        yield patch
+
+
+def test_marks_under_the_old_and_the_new_instructions_never_mix(fakes, capsys, old_judge) -> None:
+    _tasks(6)
+    fakes.trouble = {"t01": RuntimeError("down")}
+    old = _run("strong")
+    old_group = _run("strong", "--repetitions", "2", "--no-cache")
+    before = {r.run_id: _evaluation(r.run_id) for r in ExperimentManager("experiments").list_runs()}
+    old_judge.undo()
+
+    # The judge's cache holds the old replies to the same answers. None of them is used.
+    fakes.trouble, fakes.judged = {}, []
+    new = _run("weak")
+    assert sorted(fakes.judged) == [f"t{i:02}" for i in range(6)]
+    versions = [_evaluation(run)["metrics_used"][0] for run in (old, new)]
+    assert [v["version"] for v in versions] == ["0.1.0", "0.2.0"]
+    assert [v["judge"]["prompt_version"] for v in versions] == ["checklist-v2", "checklist-v3"]
+
+    # The two runs are not one comparison.
+    capsys.readouterr()
+    assert main(["verdict", "--runs", old, new, "--gap", "0.1"]) == 1
+    assert "metric_version_differs" in capsys.readouterr().err
+
+    # The old runs get no new marks, neither one by one nor with their missing answers.
+    fakes.judged = []
+    for run in (old, old_group):
+        assert _again(run) == 2
+        assert "The instructions for the judge of 'checklist_solved' have changed" in capsys.readouterr().err
+    assert fakes.judged == []
+    assert before == {run: _evaluation(run) for run in before}
+
+
+def test_a_group_gets_no_repetition_under_other_instructions(fakes, capsys, old_judge) -> None:
+    _tasks(6)
+    group = _run("strong", "--repetitions", "2", "--no-cache")
+    _, second = sorted(ExperimentManager("experiments").list_runs(), key=lambda r: r.repetition_index)
+    shutil.rmtree(second.run_dir)
+    old_judge.undo()
+    fakes.asked, fakes.judged = [], []
+    capsys.readouterr()
+    assert main(["runs", "resume", group]) != 0
+    assert "The instructions for the judge of 'checklist_solved' have changed" in capsys.readouterr().err
+    assert fakes.asked == fakes.judged == []
+
+
+def test_a_run_that_was_cut_short_is_marked_anew_as_a_whole(fakes, capsys, old_judge, monkeypatch) -> None:
+    _tasks(6)
+    model = PROVIDER_REGISTRY["fake_model"]
+    answer = model.generate_one
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "generate_one", lambda self, record: answer(self, record) if record.id != "t03" else 1 / 0)
+        run = _run("strong", "--no-cache")
+    old_judge.undo()
+    fakes.judged = []
+    assert main(["runs", "resume", run]) == 0
+    assert sorted(fakes.judged) == [f"t{i:02}" for i in range(6)]
+    now = _evaluation(run)["metrics_used"][0]
+    assert (now["version"], now["judge"]["prompt_version"]) == ("0.2.0", "checklist-v3")
+
+
+@pytest.mark.parametrize("repetitions, stop_at", [(1, 8), (2, 9)], ids=["the-first-model-is-finished", "one-of-two-repetitions-is"])
+def test_a_stopped_suite_doesnt_go_on_under_other_instructions(fakes, capsys, old_judge, repetitions, stop_at) -> None:
+    _tasks(6)
+    fakes.vary = True
+    fakes.wrong = {f"t{i:02}" for i in range(6)}  # so the second model's answers are new to the judge
+    Path("suite.json").write_text(json.dumps({
+        "suite_version": 1, "name": "bot", "tasks": "tasks.jsonl", "gap": 0.1, "repetitions": repetitions,
+        "models": [{"id": m, "provider": "fake_model", "model": m} for m in ("strong", "weak")],
+        "judge": {"provider": "fake_judge", "model": "judge-x"}, "metrics": ["checklist_solved"],
+    }))
+    _press(fakes, stop_at)
+    assert main(["suite", "run", "suite.json"]) == 130
+    fakes.press_at = None
+    assert any(run.status == "completed" for run in ExperimentManager("experiments").list_runs())
+    old_judge.undo()
+
+    fakes.asked, fakes.judged = [], []
+    capsys.readouterr()
+    for command in (["suite", "run", "suite.json"], ["suite", "run", "suite.json", "--dry-run"]):
+        assert main(command) == 2
+        said = "".join(capsys.readouterr())
+        assert "The instructions for the judge of 'checklist_solved' have changed since run" in said
+        assert "To ask every model everything again, use --restart." in said and "Start a new run" not in said
+    assert fakes.asked == fakes.judged == []
+    assert main(["suite", "run", "suite.json", "--restart"]) == 0
+    assert len(fakes.asked) == 12 * repetitions

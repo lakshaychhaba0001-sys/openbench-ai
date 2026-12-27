@@ -43,6 +43,7 @@
   "more_tasks": null,
   "missing": null,
   "warnings": [],
+  "review_command": "openbench review create --runs run_b1 run_a1 --output review",
   "runs": [
     {
       "arm_id": "run_b1",

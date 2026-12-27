@@ -75,6 +75,8 @@ def register(subparsers: Any) -> None:
 
 def handle(args: argparse.Namespace) -> int:
     from openbench.answer_import import answer_evaluator, judge_calls, store_answers
+    from openbench.cli import _print_unmarked
+    from openbench.commands._missing_marks import tell_missing_marks
     from openbench.commands.import_answers import _judge_addresses, _show_judge_calls
     from openbench.dataset import DatasetLoader
     from openbench.experiments import ExperimentManager
@@ -130,7 +132,7 @@ def handle(args: argparse.Namespace) -> int:
         print(_INTRO.format(model=file.model_name, path=file.path))
         if done:
             print(f"Done so far: {done} of {len(records)} tasks.")
-    session = PasteSession(file, records, read=read, write=print, others=others, end_line=end_line)
+    session = PasteSession(file, records, read=read, write=print, others=others, end_line=end_line, tasks=args.tasks)
     try:
         if not session.ask_all(args.redo):
             _say_where_it_stands(file, dataset)
@@ -176,9 +178,14 @@ def handle(args: argparse.Namespace) -> int:
     skipped = len(records) - len(answers.responses)
     print(f"{'Stored' if is_new else 'Nothing changed. These answers are already stored'} as {run_id}: "
           f"{len(answers.responses)} of {len(records)} tasks answered{f', {skipped} skipped' if skipped else ''}. "
-          "Cost and time: not measured.")
+          "Cost and time: not measured.", flush=True)
+    record = manager.load_run_record(run_id)
+    _print_unmarked(manager, record)
+    unmarked = tell_missing_marks(
+        manager, [record], judge_key=args.judge_api_key_env, experiments_dir=args.experiments_dir
+    )
     print(_next_step(args, file, others, evaluator.metrics, dataset))
-    return 0
+    return 1 if unmarked else 0
 
 
 def _enough_tasks(tasks: int, models: int) -> str | None:

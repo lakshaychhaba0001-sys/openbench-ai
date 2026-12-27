@@ -21,6 +21,7 @@ are left out, because the review file is in random order.
 from __future__ import annotations
 
 import hashlib
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -46,6 +47,9 @@ MANY_SPLIT = 0.2
 UNEVEN_SPLITS = 5
 #: Below that limit, the split answers of the winner or of a tied model are named from this many times as many on.
 MORE_SPLITS = 1.5
+#: With three models or more, one often has that many by chance. So splits this uneven must also come by chance in at
+#: most this share of tests.
+SPLITS_BY_CHANCE = 0.3
 #: How many answers for one more person are named one by one.
 _NAMED_ANSWERS = 40
 
@@ -325,15 +329,31 @@ def open_sentence(people: Mapping[str, Any]) -> str | None:
 def leans_to(people: Mapping[str, Any], candidates: Sequence[str]) -> list[str]:
     """The winner, or the tied models with the most splits, if split tasks were left out and lean that way.
 
-    That is so if clearly more of the splits are about this model than about another one.
+    That is so if clearly more of the splits are about this model than about another one. With three models or
+    more, the splits must also be more uneven than chance alone makes them most of the time.
     """
     splits = people["split_answers"]
     most = max(splits[arm] for arm in candidates)
+    if len(splits) > 2 and most and _chance_of_uneven(list(splits.values())) > SPLITS_BY_CHANCE:
+        return []
     return [
         arm for arm in candidates
         if not people["split_counts_as_open"] and splits[arm] == most
         and most >= max(UNEVEN_SPLITS, MORE_SPLITS * min(count for other, count in splits.items() if other != arm))
     ]
+
+
+def _chance_of_uneven(counts: Sequence[int]) -> float:
+    """How often counts at least this uneven come up if every model is equally likely to be split on.
+
+    The chi-square test for equal counts, as an approximation. The probability has a closed form for
+    each whole number of degrees of freedom, so this needs no other library.
+    """
+    mean, free = sum(counts) / len(counts), len(counts) - 1
+    half = sum((count - mean) ** 2 for count in counts) / mean / 2
+    odd = free % 2
+    tail = math.erfc(math.sqrt(half)) if odd else 0.0
+    return tail + math.exp(-half) * math.fsum(half ** (i + odd / 2) / math.gamma(i + odd / 2 + 1) for i in range(free // 2))
 
 
 def settled_against(
@@ -397,13 +417,15 @@ def people_warnings(people: Mapping[str, Any], *, tied: bool = False) -> list[di
             "message": f"Some tasks couldn't be given to people at all: {', '.join(reasons)}.",
         })
     split = people["tasks_split_evenly"]
-    left_out = people["not_marked"] + people["undecided"] + split
+    partly = people.get("counted_for_some_pairs", {})  # those count for the other models
+    undecided, evenly = people["undecided"] - partly.get("undecided", 0), split - partly.get("split", 0)
+    left_out = people["not_marked"] + undecided + evenly
     if left_out:
         reasons = [
             (f"{count:,} " if count < left_out else "") + f"because {text}" for count, text in (
                 (people["not_marked"], "nobody marked every model's answer"),
-                (people["undecided"], "a point that decides was left open or unsure"),
-                (split, "people were split evenly on them"),
+                (undecided, "a point that decides was left open or unsure"),
+                (evenly, "people were split evenly on them"),
             ) if count
         ]
         out.append({

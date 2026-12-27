@@ -46,10 +46,13 @@ formats hold the same content, from top to bottom:
 3. **What more tasks would settle**, if the result is open and people's marks don't put it in doubt.
 4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed. If one
    point is behind most of the tasks that a model didn't solve, it is named above the table.
-5. **How the judge was checked**, or "This judge hasn't been checked against people", with the
+5. **Failed only because of a "must not":** the answers that failed for that alone, also where no
+   model solved the task, with the words in which the judge saw it. One sentence that the judge misread is enough to fail
+   such an answer, so read them.
+6. **How the judge was checked**, or "This judge hasn't been checked against people", with the
    command that does it.
-6. **Warnings.**
-7. **Details for checking:** the tests, everything the judge check says, and which files the numbers
+7. **Warnings.**
+8. **Details for checking:** the tests, everything the judge check says, and which files the numbers
    came from. On the web page this part is closed until you click it.
 
 The metric is `checklist_solved` unless you choose another one with `--metric`. It must say solved
@@ -157,7 +160,9 @@ The tests and the wording are the same as for any other verdict. What is differe
   rule can see it when two people are fooled by the same answers.
 - **They can have made a tie too.** If one person takes some wrong answers of the weaker model for right, the two
   models look more alike. The page then says the same under the tie, about the tied model with the most splits. With
-  three models or more, it compares with the model that has the fewest splits, so yet another one can have more.
+  three models or more, it compares with the model that has the fewest splits, so yet another one can have more. One
+  of several models often has more splits by chance. So with three or more, the page says this only if chance would
+  make them this uneven in at most 3 of 10 tests.
 - **A judge's marks are never mixed in.** If the runs have some, the report says that they weren't used.
   `--review` is the other way round: the judge decides, and people check it.
 - **Choose the gap before you open the review report**, because that report shows the solved rates.
@@ -170,7 +175,8 @@ In the JSON, `people` holds the number of people, the tasks that were left out, 
 task. In `results`, `left_open` says for a task without a result whether each model's answer was `solved`,
 `not_solved` or `open`. It is `null` if the task isn't open in this sense. `rests_on_splits` is `true` if
 "better" or "tied" wouldn't hold with the split answers settled against the winner, or against one of the tied
-models, and clearly more of the splits are about that model than about another one. `splits_lean_to` names it,
+models, and clearly more of the splits are about that model than about another one (with three models or more, also
+more than chance often makes them). `splits_lean_to` names it,
 and is `null` otherwise. A result from one person rests on that person's reading of the checklist, and the
 report says so.
 
@@ -290,8 +296,11 @@ and more rounds add to that. If you'd rather not ask more tasks than you need, p
 
 ## What is counted
 
-- **Only shared tasks.** A task counts if every model has a result for it. The others are listed
-  under `left_out`, by model and reason.
+- **Only shared tasks.** Two models are compared on the tasks that both have a result for. Tasks without
+  a result are listed under `left_out`, by model and reason.
+- **With three or more models, the pairs can rest on different tasks.** If `model-c` has no marks, `model-a` and `model-b`
+  are still compared on all of theirs. The page then says how many tasks each model is compared on. A task that one of
+  the runs never had counts for no pair.
 - **An empty reply counts as not solved.** So does a reply whose required structure is broken.
 - **A failed request, or an answer that couldn't be marked, has no result.** It isn't counted
   against the model, but the result has to hold without it. See
@@ -315,7 +324,8 @@ if they hold however the missing results would have come out.
 - **They can't change it:** the result stands, with a note such as "3 of model-b's 60 answers have no
   mark. That can't change the result." The solved rates still cover the other tasks only.
 
-Without a result, the report prints the commands that get them, ready to copy:
+Without a result, the report prints the commands that get them, ready to copy. If the runs are in a folder of their own,
+`--experiments-dir` is in each of them.
 
 - **Answers without a mark:** this asks the judge again, and only about these answers.
 
@@ -327,6 +337,9 @@ Without a result, the report prints the commands that get them, ready to copy:
   groups, and also for answers you imported or pasted. The run's cost limit still holds, and
   `--max-cost` sets a new one. If the tasks or the judge's instructions have changed since the run,
   nothing is sent.
+
+  If the judge replied, but its quotes aren't in the answers, it would most likely say the same again.
+  The report then prints the commands for another judge and for people instead, as below.
 
   You can stop it with Ctrl+C. It waits for the replies on their way, and stores them and their cost.
   The same command then asks only for the rest. A second Ctrl+C doesn't wait. The replies on their way
@@ -387,6 +400,17 @@ Every pair is tested, and the error rate is shared among the pairs. A model is o
 other model is better than it. If one model is left, it is the better one. If several are left and
 every pair of them is tied, they are tied. In every other case the result is "not settled yet".
 
+**One model without marks doesn't stop the others.** Say `model-a` solved 55 of 60 tasks and `model-b` 32, and the
+judge could mark no answer of `model-c`:
+
+> Not settled yet. model-b is out: it solved 32 of 60 tasks, against 55 for model-a, which is more than luck would
+> explain. 60 of model-c's 60 answers have no mark, and that could change the result. What helps: ask the judge for the
+> missing marks again, or get them from another judge or from people. This is about these tasks. Other tasks can come
+> out differently.
+
+No model is recommended, because `model-c` could still be the best one. A pair is as hard to settle as with every mark
+there: it still counts as one of three, and it has to hold for every way to fill the gaps of its own two models.
+
 ## Fields
 
 `decide` returns plain data that can be stored as JSON. `describe(verdict)` gives the sentences
@@ -398,19 +422,22 @@ fields:
 
 | Field | Meaning |
 | --- | --- |
-| `pairs[].difference` | Solved rate of `b` minus solved rate of `a` |
+| `tasks_compared`, `pairs[].tasks`, `models[].tasks` | The tasks that count for at least one pair, for this pair (both models have a result), and for this model. All the same if no result is missing |
+| `pairs[].difference` | Solved rate of `b` minus solved rate of `a`, on the tasks of the pair. `null`, like the interval, if the two share no task with a result |
 | `pairs[].interval` | 95% bootstrap [confidence interval](glossary.md#confidence-interval) for that difference. Approximate, for that pair alone, and not used for the decision |
 | `pairs[].p_difference`, `pairs[].p_tie` | p-values of the two tests after [Holm correction](glossary.md#holm-correction), so they can be compared with `alpha` directly. When `p_tie` is well above `alpha`, it can be up to 0.001 too high before the correction, never too low. It is `null` when the tie test wasn't run |
 | `pairs[].open_tasks` | Tasks where at least one of the two models has no result, though both were asked |
 | `pairs[].p_difference_worst` | `p_difference` with every missing result counted against the model that is ahead |
 | `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
 | `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. With `--people` it also has `left_open`, the tasks for which people left the model's answer open, `split`, those on which they were split evenly if that counts as open, and `not_marked`, those for which the model had no answer when the review was made. There, `request_failed` counts tasks too. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
-| `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
+| `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `other_marks` is the command for another judge, for every model, if the same judge would only repeat itself (`missing.judge_would_repeat` is then `true`, if that is so for every missing mark). `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
+| `failed_only_by_must_not` | Only if there are any, and never with `--people`: for each answer that failed only because of "must not" points, the task, the model, and each `text` with the judge's `quote` (cut to 160 characters, or `null`) |
+| `review_command` | How to let people mark the answers of these runs, if a judge marked them |
 | `recommended`, `recommended_because` | The better model (`solved_more`), or of tied models the one that is surely cheaper (`costs_less`), or `null`. Always `null` while people's marks put the result in doubt |
 | `notices` | What the report says about how far to trust the result, before anything else: that people's marks put it in doubt or can't confirm it yet, that marking isn't finished, or that it rests on leaving out split tasks. Empty if there is nothing of that kind |
 | `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes. `null` if the result isn't open, and while people's marks put it in doubt |
 | `looks` | Only for a test with [planned early looks](pick.md#stop-as-soon-as-it-is-settled): how many tasks were planned (`planned_tasks`), asked (`tasks_asked`) and left out (`tasks_not_asked`), after how many tasks each look was planned (`points`), how many were taken (`looks_taken`), whether it `stopped_early`, how many tests of these models came before it (`earlier_tests`), and what each look saw (`steps`). `interval`, `p_difference`, `p_tie`, `p_difference_worst` and `more_tasks` are then `null`, because the usual ones are for a test that looks once |
-| `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |
+| `warnings` | For example `few_tasks`, `tasks_left_out`, `pairs_on_different_tasks`, `model_without_result`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |
 
 The tests, their assumptions and how often they are wrong are described in
 [statistical_methodology.md](statistical_methodology.md), section 23.

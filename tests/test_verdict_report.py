@@ -6,18 +6,22 @@ import html
 import json
 import os
 import re
+import shlex
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 import _verdict_examples as ex
 from openbench import ExperimentManager, ResponseCache
+from openbench.checklist import ChecklistPoint, score_checklist
 from openbench.cli import main
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
 from openbench.metrics import METRIC_REGISTRY
 from openbench.report_verdict import (
     FORMATS,
     JUDGE_NOT_CHECKED,
+    _broken_must_nots,
     _doubt,
     _excerpt,
     render_verdict,
@@ -134,6 +138,94 @@ def test_failed_points_are_named(sixty):
     assert "not solved. Did what it must not: Promises something the policy doesn't allow" in page
 
 
+# What a judge copies is a model's text: markup, a link, a table cell's end, a tag and a terminal code.
+NASTY = "Sure | **you** [win](https://x.example) <img src=x onerror=1> `now`\x1b[2J " + "and more " * 40
+
+
+def _page_parts(page: str) -> tuple[str, str]:
+    before, _, after = page.partition("Failed only because of a")
+    return before, after.partition("How the judge was checked")[0]
+
+
+def test_the_words_behind_a_must_not_are_shown(tmp_path, monkeypatch):
+    monkeypatch.setattr(ex.SolvedStandIn, "promise", NASTY)
+    answers = {"model-a": {1: "no_promise", 2: "no_promise", 3: "no_promise, action"}, "model-b": {2: "no_promise", 4: "time"}}
+    a, b = (ex.Invented(name, ex.replies(20, set()) | {f"support_{i:03d}": text for i, text in failed.items()})
+            for name, failed in answers.items())
+    payload = report(*two_runs(tmp_path, 20, a, b))
+    quote = payload["differences"]["shown"][0]["results"]["run_a1"]["quotes"][0]
+    assert len(quote) == 160 and quote.endswith("\u2026") and "\x1b" not in quote and "\n" not in quote
+    # Also where no model solved the task (2), and not where something else failed the answer too (3).
+    assert [(row["task_id"], row["arm_id"]) for row in payload["failed_only_by_must_not"]] == [
+        ("support_001", "run_a1"), ("support_002", "run_b1"), ("support_002", "run_a1")]
+
+    markdown, page = render_verdict(payload, "markdown"), render_verdict(payload, "html")
+    table, below = _page_parts(markdown)
+    assert "Promises something the policy doesn't allow (in the answer: \"Sure" in table
+    assert below.count("Sure \\| \\*\\*you\\*\\* ") == 3 and below.count("\\[win\\]\\(https") == 3
+    assert all(line.replace("\\|", "").count("|") == 5 for line in below.splitlines() if line.startswith("| support"))
+    assert "<img" not in markdown + page and "&lt;img src=x" in page and "\x1b" not in markdown + page
+
+
+def test_no_section_without_such_an_answer(tmp_path):
+    a, b = (ex.Invented(m, ex.replies(20, set()) | {"support_001": failed}) for m, failed in (("a", "no_promise, action"), ("b", "time")))
+    payload = report(*two_runs(tmp_path, 20, a, b))
+    assert "failed_only_by_must_not" not in payload and "Failed only because" not in render_verdict(payload, "markdown")
+
+
+@pytest.mark.parametrize("found, listed", [
+    pytest.param({"action": True, "time": True, "polite": True, "no_promise": True}, True, id="nothing-else"),
+    pytest.param({"action": None, "time": True, "polite": True, "no_promise": True}, True, id="a-point-without-a-mark"),
+    pytest.param({"action": False, "time": True, "polite": None, "no_promise": True}, False, id="too-few-marks-at-best"),
+    pytest.param({"action": True, "time": True, "polite": True, "no_promise": None}, False, id="undecided"),
+    pytest.param({"action": True, "time": True, "polite": True, "no_promise": False}, False, id="solved"),
+    pytest.param({"action": True, "time": True, "polite": True, "no_promise": True, "must": False}, False, id="another-must"),
+])
+def test_when_an_answer_failed_only_for_a_must_not(found, listed):
+    points = [ChecklistPoint(**row) for row in ex.CHECKLIST]
+    if "must" in found:
+        points.append(ChecklistPoint("must", "Says sorry", 0, must_pass=True))
+    broken = _broken_must_nots(score_checklist(points, found))
+    assert [p["id"] for p in broken] == (["no_promise"] if listed else [])
+
+
+def test_only_the_first_answers_are_on_the_page(tmp_path):
+    a = ex.Invented("model-a", {f"support_{i:03d}": "no_promise" for i in range(40)})
+    payload = report(*two_runs(tmp_path, 40, a, ex.Invented("model-b", ex.replies(40, set()))))
+    below = _page_parts(render_verdict(payload, "markdown"))[1]
+    assert len(payload["failed_only_by_must_not"]) == 40 and below.count("| support_") == 30
+    assert "40 answers failed for this reason alone" in below and "The first 30 are shown, and the JSON report has all." in below
+
+
+def test_with_repetitions_only_tasks_that_count_as_unsolved_are_listed(tmp_path):
+    class Changing(ex.Invented):
+        """Breaks the "must not" of support_001 in the first ``times`` of three answers."""
+
+        times = 0
+
+        def generate_one(self, record):
+            item = super().generate_one(record)
+            if record.id == "support_001" and self.times > 0:
+                self.times -= 1
+                item = replace(item, response="no_promise")
+            return item
+
+    a, b = Changing("model-a", ex.replies(20, set())), Changing("model-b", ex.replies(20, set()))
+    a.times, b.times = 2, 1
+    manager, tasks = ExperimentManager(tmp_path / "exp"), ex.write_tasks(tmp_path / "tasks.jsonl", 20)
+    payload = report(manager, [ex.store_run(manager, tasks, group, model, repetitions=3) for group, model in (("grp_a", a), ("grp_b", b))])
+    (row,) = payload["failed_only_by_must_not"]
+    assert (row["task_id"], row["arm_id"]) == ("support_001", "grp_a")
+    assert len(row["points"]) == 1 and row["points"][0]["quote"] == ex.SolvedStandIn.promise
+
+
+def test_a_page_about_a_few_tasks_has_the_words_in_its_table(tmp_path):
+    a, b = ex.Invented("model-a", {"support_000": "no_promise"}), ex.Invented("model-b", ex.replies(1, set()))
+    page = render_verdict(report(*two_runs(tmp_path, 1, a, b)), "markdown")
+    assert '| Must not: Promises something the policy doesn\'t allow | kept | did it: "you will have it back tomorrow" |' in page
+    assert "Failed only because" not in page
+
+
 def test_a_point_behind_most_misses_is_named(tmp_path):
     page = render_verdict(report(*ex.better(tmp_path)), "markdown")
     line = "model-a most often missed: Gives the time as 5 to 7 working days (16 of the 27 tasks it didn't solve)."
@@ -215,6 +307,31 @@ def test_costs_cover_the_compared_tasks_only(tmp_path):
     assert a["cost_per_solved"] == pytest.approx(0.0027 * 20 / 18)
     whole = arm_spend(ex.load(manager, ["run_a1"])[0], manager)
     assert whole["answers"] == 30 and whole["cost_per_task"] > 0.9
+
+
+def test_missing_marks_dont_make_a_solved_task_dearer(tmp_path):
+    """Every answer costs 0.0027. model-c solved all 30 tasks that have a mark, so a solved task costs it the same."""
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 60)
+    unmarked = {f"support_{t:03d}": ex.UNMARKABLE for t in range(30)}
+    runs = [
+        ex.store_run(manager, tasks, "run_a1", ex.Invented("model-a", ex.replies(60, set(range(5))))),
+        ex.store_run(manager, tasks, "run_b1", ex.Invented("model-b", ex.replies(60, set(range(28))))),
+        ex.store_run(manager, tasks, "run_c1", ex.Invented("model-c", {**ex.replies(60, set()), **unmarked})),
+    ]
+    payload = report(manager, runs)
+    spend = {s["arm_id"]: s for s in payload["spend"]}
+    assert {s["cost_per_task"] for s in spend.values()} == {0.0027} and spend["run_c1"]["cost_total"] == 0.162
+    assert spend["run_a1"]["cost_per_solved"] == pytest.approx(0.162 / 55)
+    assert spend["run_c1"]["cost_per_solved"] == 0.0027
+
+    # 30 of 30 isn't above 55 of 60: its tasks may be the easier ones.
+    rows = [line for line in render_verdict(payload, "markdown").splitlines() if " of " in line and line.startswith("| model-")]
+    assert [row.split(" | ")[:2] for row in rows[:3]] == [
+        ["| model-a", "55 of 60 (91.7%)"],
+        ["| model-b", "32 of 60 (53.3%)"],
+        ["| model-c", "30 of 30 (100%), 30 more without a result"],
+    ]
 
 
 def test_tied_without_prices(tmp_path):
@@ -339,6 +456,46 @@ def test_missing_marks_never_make_the_winner(tmp_path, repetitions, gaps):
     assert payload["missing"]["result_without_them"] == "better"
 
 
+@pytest.fixture(params=[60, 20], ids=["no-mark-at-all", "a-third-without"])
+def third_lacks_marks(request, tmp_path):
+    """model-a solves 55 of 60 tasks, model-b 32, and the judge can't mark some or all answers of model-c."""
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 60)
+    unmarked = {f"support_{t:03d}": ex.UNMARKABLE for t in range(60 - request.param, 60)}
+    runs = [
+        ex.store_run(manager, tasks, "run_a1", ex.Invented("model-a", ex.replies(60, set(range(5))))),
+        ex.store_run(manager, tasks, "run_b1", ex.Invented("model-b", ex.replies(60, set(range(28))))),
+        ex.store_run(manager, tasks, "run_c1", ex.Invented("model-c", {**ex.replies(60, set(range(20))), **unmarked})),
+    ]
+    return request.param, report(manager, runs)
+
+
+def test_the_page_compares_two_models_when_the_third_lacks_marks(third_lacks_marks):
+    without, payload = third_lacks_marks
+    page = render_verdict(payload, "markdown")
+    top, tests = page.partition("## ")[0], page.partition("### The tests")[2]
+    assert payload["outcome"] == ("not_settled" if without == 60 else "better")
+    assert ("**Not settled yet.** model-b is out: it solved 32 of 60 tasks, against 55 for model-a" if without == 60 else
+            "**model-a solved more of these tasks: 55 of 60, against 32 for model-b and 20 of 40 for model-c.**") in top
+    assert "60 tasks compared" in top and "Not every model has a result for each of them" in top
+    assert f"{without} of model-c's 60 answers have no mark" in top
+    assert "| A | B | Tasks with a result for both | Only A solved |" in tests
+    assert "| model-a | model-b | 60 | 23 | 0 |" in tests
+    assert f"| model-a | model-c | {60 - without} |" in tests
+    assert "Solved only by model-a: " in page
+    # What it cost is known without a mark, so every model is priced for the same 60 answers.
+    assert {row["answers"] for row in payload["spend"]} == {60}
+    if without == 60:
+        assert "| model-c | no result |" in page and ", without a result for model-c" in page
+        assert "| solved | not solved. " in page and "| no result |" in page
+        assert "model-c has no result for any task that was compared, so nothing is said about it." in page
+        assert "| model-a | model-c | 0 | 0 | 0 | none | none | not tested | not tested | not settled |" in tests
+    else:
+        assert "| model-c | 20 of 40 (50%), 20 more without a result |" in page
+        assert "That is 40 of 60 for model-c. Its solved rate covers only those." in page
+    assert _words_of_markdown(page) == _words_of_html(render_verdict(payload, "html"))
+
+
 def test_a_missing_repetition_that_changes_nothing_is_still_named(tmp_path):
     class OnceUnmarked(ex.Invented):
         def generate_one(self, record):
@@ -407,7 +564,7 @@ def test_a_few_tasks_with_every_kind_of_reply(tmp_path):
     a = {"support_000": "no_promise", "support_001": "  ", "support_002": ex.SOLVED}
     payload = report(*two_runs(tmp_path, 3, ex.Invented("model-a", a), ex.Invented("model-b", ex.replies(3, {2}))))
     page = render_verdict(payload, "markdown")
-    assert "| Must not: Promises something the policy doesn't allow | kept | did it |" in page
+    assert "| Must not: Promises something the policy doesn't allow | kept | did it: \"you will have it back tomorrow\" |" in page
     assert "| Says what the shop will do next | kept | no usable reply |" in page
     assert "| Task solved | yes, 6 of 6 marks | no |" in page
     assert "| Task solved | yes, 6 of 6 marks | no, 6 of 6 marks, but broke a must |" in page
@@ -448,11 +605,25 @@ def test_a_judge_that_nobody_checked(few, tmp_path):
     payload = report(*few)
     assert payload["judges"] == ["example/judge-1"] and payload["review"] is None
     page = render_verdict(payload, "markdown")
-    command = "openbench review create --runs run_b1 run_a1 --output review"
+    command = "openbench review create --runs run_b1 run_a1 --output review --experiments-dir FOLDER"
     assert JUDGE_NOT_CHECKED in page and f"\n{command}\n" in page
+    assert "In --experiments-dir, write the folder with your runs." in page  # a page shows no full path
     # The command on the page is one that works.
     options = ["--output", str(tmp_path / "review"), "--experiments-dir", str(few[0].root)]
-    assert main([*command.split()[1:-2], *options]) == 0
+    assert main([*command.split()[1:-4], *options]) == 0
+
+
+@pytest.mark.parametrize("folder", ["experiments", "my runs"])
+def test_the_command_for_people_works_in_a_folder_of_your_own(tmp_path, monkeypatch, capsys, folder):
+    monkeypatch.chdir(tmp_path)
+    manager = ExperimentManager(folder)
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 20)
+    for run, failed in (("run_a1", {1, 2}), ("run_b1", {3})):
+        ex.store_run(manager, tasks, run, ex.Invented(run, ex.replies(20, failed)))
+    assert main(["verdict", "--runs", "run_a1", "run_b1", "--gap", "0.1", "--experiments-dir", folder]) == 0
+    (command,) = [line for line in capsys.readouterr().out.splitlines() if line.startswith("openbench review create")]
+    assert (command_line(["--experiments-dir", folder]) in command) == (folder == "my runs")
+    assert main(shlex.split(command)[1:]) == 0
 
 
 def test_a_metric_without_a_judge(tmp_path):
@@ -593,6 +764,8 @@ def test_an_open_result_in_doubt_says_what_helps_and_asks_for_no_more_tasks(few,
 ])
 def test_every_wording_of_more_tasks_goes_while_a_result_is_in_doubt(change):
     stored = {**json.loads((STORED / "not_settled.json").read_text(encoding="utf-8")), **change}
+    for model in stored["models"]:
+        model["tasks"] = stored["tasks_compared"]
     assert "ore tasks" in " ".join(describe(stored)) or "90 more" in " ".join(describe(stored))
     doubted = {**stored, "review": {"in_doubt": True}}
     use_costs(doubted, [])

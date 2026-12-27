@@ -79,9 +79,11 @@ A pasted answer can easily land in the wrong place, so OpenBench asks before it 
 
 - is the task itself, or starts with it;
 - you already pasted for another task;
-- you already pasted as the answer of another model to these tasks.
+- you already pasted as the answer of another model to these tasks;
+- has lines such as `Task 1` and `Task 2`, so that it looks like the answers to several tasks. The command that
+  [reads them all at once](import_answers.md#one-text-from-a-chat) is shown too.
 
-It asks only when the text is long enough (40 characters) that this is unlikely to be chance. After
+For the first three, it asks only when the text is long enough (40 characters) that this is unlikely to be chance. After
 each answer it shows the name of the task and the first and last line it saved.
 
 **If an answer file is damaged**, only that model is affected. The others go on, and the message names
@@ -114,9 +116,8 @@ cost is known. With prices (`--pricing-file`), `--max-cost` stops before the fir
 could cost more. Your answers stay saved.
 
 You can add the judge later. Run the command again for each model with `--judge-model`: your answers
-are already there, so it only marks them. If the judge fails, nothing is lost. If only some of its
-requests failed, delete that run with `openbench runs delete` and run the command again. It then asks
-the judge only about the answers whose requests failed.
+are already there, so it only marks them. If the judge fails, nothing is lost. If some answers got no
+mark, the command says how many and why, prints what gets the missing ones, and ends with exit code 1.
 
 **By hand.** [`openbench review mark`](checking_the_judge.md) shows you one answer at a time without the
 name of the model, and asks about each point. If you add tasks later, `--marks-from` keeps the marks you

@@ -6,10 +6,17 @@ import json
 import random
 from itertools import product
 from pathlib import Path
+from statistics import NormalDist
 
 import pytest
 
-from openbench.judge_check import PointMark, corrected_rates, judge_check, recommended_marked_tasks
+from openbench.judge_check import (
+    PointMark,
+    _tail_beyond_range,
+    corrected_rates,
+    judge_check,
+    recommended_marked_tasks,
+)
 
 FAST = {"resamples": 1_000}
 RANDOM = {"sampling": "simple_random_tasks", "resamples": 1_000}
@@ -352,10 +359,44 @@ def test_open_answers_give_a_range_worked_out_by_hand():
     for end, found in enumerate((0.0, 1.0)):
         full = corrected_rates(judge, {**people, "b": {**people["b"], "t3": found}}, **RANDOM)
         assert full["models"][1]["corrected_rate"] == pytest.approx(b["corrected_range"][end])
-        assert full["models"][1]["interval"][end] == pytest.approx(b["interval"][end])
-        assert full["pairs"][0]["interval"][end] == pytest.approx(pair["interval"][end])
+        # The interval goes beyond the range, but not as far as that of a full set of marks.
+        sign = 1 if end else -1
+        for mine, theirs in ((b, full["models"][1]), (pair, full["pairs"][0])):
+            assert sign * mine["corrected_range"][end] <= sign * mine["interval"][end] <= sign * theirs["interval"][end]
         assert full["models"][0] == {**a, "corrected_range": None, "judge_rate_marked": 0.5, "people_rate_marked": 0.75,
                                      "correction": 0.25, "tasks_with_a_difference": 1}
+
+
+@pytest.mark.parametrize(("width", "tail"), [
+    pytest.param(1e-9, 0.025, id="no-range"), pytest.param(100.0, 0.05, id="wide-range"),
+    pytest.param(0.01, None, id="as-wide-as-the-error"),
+])
+def test_how_far_the_interval_goes_beyond_the_range(width, tail):
+    """Imbens and Manski (2004): the truth is at one end at most, so with a wide range 5% can be cut off at each."""
+    found = _tail_beyond_range(width, 0.01, 0.95)
+    if tail is not None:
+        assert found == pytest.approx(tail, abs=1e-6)
+    c = -NormalDist().inv_cdf(found)
+    assert NormalDist().cdf(c + width / 0.01) - NormalDist().cdf(-c) == pytest.approx(0.95)
+    assert 0.025 - 1e-9 <= found <= 0.05 + 1e-9
+    assert _tail_beyond_range(width, 0.0, 0.95) == pytest.approx(0.05)  # no resample differs, so there is nothing to cut
+
+
+def test_the_interval_is_narrower_only_where_answers_are_open(monkeypatch):
+    judge = {arm: judged(100, k) for k, arm in enumerate("abc")}
+    people = {arm: {t: float(int(t[1:]) % (4 + k) > 0) for t in list(row)[:50]} for k, (arm, row) in enumerate(judge.items())}
+    for i in range(5, 15):
+        people["c"][f"t{i:03d}"] = None
+    now = corrected_rates(judge, people, **RANDOM)
+    monkeypatch.setattr("openbench.judge_check._tail_beyond_range", lambda _width, _error, level: (1.0 - level) / 2)
+    whole = corrected_rates(judge, people, **RANDOM)
+
+    def widths(result):
+        return [row["interval"][1] - row["interval"][0] for row in [*result["models"], *result["pairs"]]]
+
+    a, b, c, ab, ac, bc = zip(widths(now), widths(whole), strict=True)
+    assert all(mine == before for mine, before in (a, b, ab))
+    assert all(mine < before for mine, before in (c, ac, bc))
 
 
 def test_every_way_to_settle_the_open_answers_lies_in_the_range():

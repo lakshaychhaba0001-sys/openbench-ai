@@ -18,18 +18,20 @@ def register(subparsers: Any) -> None:
 
     parser = subparsers.add_parser(
         NAME,
-        help="v0.6.0: Read finished answers from a CSV, a JSONL or a Promptfoo output file and store a run per model.",
+        help="v0.6.0: Read finished answers from a CSV, a JSONL, a text or a Promptfoo output file and store a run per model.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples:\n"
             "  openbench import-answers answers.csv --format csv --tasks my_tasks/ --judge-model ollama=<judge>\n"
             "  openbench import-answers table.csv --format csv --tasks my_tasks/ --answer-field \"Answer A\" \"Answer B\"\n"
+            "  openbench import-answers chat.txt --format text --tasks my_tasks/ --model-name \"Model A\" --dry-run\n"
             "  openbench import-answers results.json --format promptfoo --tasks my_tasks/ --dry-run"
         ),
     )
     parser.add_argument("file", metavar="FILE", help="v0.6.0: The file with the answers. It is only read.")
     parser.add_argument("--format", required=True, choices=FORMATS,
-                        help="v0.6.0: What the file is. promptfoo is Promptfoo's .json or .jsonl output.")
+                        help="v0.6.0: What the file is. text is one text with a line such as \"Task 3\" before each "
+                             "answer, for example from one chat. promptfoo is Promptfoo's .json or .jsonl output.")
     parser.add_argument("--tasks", required=True, metavar="PATH",
                         help="v0.6.0: Your tasks: a folder of text files, or a JSONL file.")
     parser.add_argument("--id-field", default=None, metavar="NAME",
@@ -113,15 +115,22 @@ def _show_what_was_read(imported: Any, file: str, dataset: Any) -> None:
     from pathlib import Path
 
     tasks = [record.id for record in dataset.records]
-    print(f"Read from {Path(file).name}. Rows were matched to your tasks by {imported.matched_by}.")
+    prompts = {record.id: record.prompt for record in dataset.records}
+    what = "Its parts" if imported.task_lines else "Rows"
+    print(f"Read from {Path(file).name}. {what} were matched to your tasks by {imported.matched_by}.")
     for answers in imported.response_sets:
         found = answers.response_map
         missing = [task for task in tasks if task not in found]
         column = answers.inference_config["import"].get("column")
-        first = next(task for task in tasks if task in found)
         print(f"  {answers.model_name}" + (f", from the column {column!r}" if column not in (None, answers.model_name) else ""))
         print(f"    answers to {len(found)} of {len(tasks)} tasks"
               + (f", none to {_some(missing)}" if missing else ""))
+        if imported.task_lines:  # a number can be read in two ways, so every match is shown
+            for line, task in imported.task_lines:
+                print(f"    {on_one_line(line)} is {on_one_line(task)}: {_end_of(prompts[task])}")
+                print(f"      its answer: {_start_of(found[task]) if task in found else 'none'}")
+            continue
+        first = next(task for task in tasks if task in found)
         print(f"    the first, to {on_one_line(first)}: {_start_of(found[first])}")
 
 
@@ -133,6 +142,12 @@ def _start_of(text: str, limit: int = 70) -> str:
     """The start of an answer on one line. ``repr`` keeps a terminal from acting on what is in it."""
     line = " ".join(text.split())
     return repr(line if len(line) <= limit else line[:limit].rstrip() + "...") if line else "(an empty reply)"
+
+
+def _end_of(text: str, limit: int = 70) -> str:
+    """The end of a task, because tasks often start with the same instructions and end with the question."""
+    line = " ".join(text.split())
+    return repr(line if len(line) <= limit else "..." + line[-limit:].lstrip())
 
 
 def _judge_addresses(evaluator: Any) -> dict[str, str]:
@@ -231,9 +246,12 @@ def _own_judge_warnings(response_sets: Any, plans: list[Any]) -> list[str]:
 
 def handle(args: argparse.Namespace) -> int:
     from openbench.answer_import import answer_evaluator, judge_calls, read_answers, store_answers
+    from openbench.cli import _print_unmarked
+    from openbench.commands._missing_marks import tell_missing_marks
     from openbench.dataset import DatasetLoader
     from openbench.experiments import ExperimentManager
     from openbench.judging import JudgeOptionError
+    from openbench.run_marks import scored_answers
 
     if args.max_cost is not None and not (math.isfinite(args.max_cost) and args.max_cost >= 0):
         print("Error: --max-cost must be a number of 0 or more.", file=sys.stderr)
@@ -272,16 +290,24 @@ def handle(args: argparse.Namespace) -> int:
     # Everything is scored before anything is stored, so a judge that fails leaves no half import.
     results = evaluator.evaluate_multiple(dataset, imported.response_sets)
     manager = ExperimentManager(experiments_root=args.experiments_dir)
-    run_ids = []
+    records = []
     for answers, result in zip(imported.response_sets, results, strict=True):
         if config is not None:
             for warning in result.warnings:
                 print(f"Warning [{result.model_name}]: {warning}", file=sys.stderr)
         record = store_answers(manager, dataset, answers, result)
-        run_ids.append(record.run_id)
-        scores = ", ".join(f"{name} {score:.3f}" for name, score in record.aggregate_scores.items())
-        print(f"Stored {record.model_name} as {record.run_id}" + (f": {scores}" if scores else ""))
+        records.append(record)
+        counts = scored_answers(record)
+        scores = ", ".join(
+            f"{name} {counts[name].text(f'{score:.3f}') if name in counts else f'{score:.3f}'}"
+            for name, score in record.aggregate_scores.items()
+        )
+        print(f"Stored {record.model_name} as {record.run_id}" + (f": {scores}" if scores else ""), flush=True)
+        _print_unmarked(manager, record)
     if config is not None and any(result.missing_response_ids for result in results):
         print("These scores count a missing answer as 0. A verdict leaves that task out for every model.")
-    print("\n".join(_next_steps(run_ids, config, dataset, args.experiments_dir)))
-    return 0
+    unmarked = tell_missing_marks(
+        manager, records, judge_key=args.judge_api_key_env, experiments_dir=args.experiments_dir
+    )
+    print("\n".join(_next_steps([record.run_id for record in records], config, dataset, args.experiments_dir)))
+    return 1 if unmarked else 0

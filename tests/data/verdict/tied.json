@@ -41,6 +41,7 @@
     {
       "a": "run_a1",
       "b": "run_b1",
+      "tasks": 200,
       "only_a": 14,
       "only_b": 17,
       "difference": 0.015,
@@ -61,6 +62,7 @@
   "more_tasks": null,
   "missing": null,
   "warnings": [],
+  "review_command": "openbench review create --runs run_b1 run_a1 --output review",
   "runs": [
     {
       "arm_id": "run_b1",
@@ -386,6 +388,9 @@
             "missed": [],
             "did_but_must_not": [
               "Promises something the policy doesn't allow"
+            ],
+            "quotes": [
+              "you will have it back tomorrow"
             ]
           }
         }
@@ -459,6 +464,9 @@
             "missed": [],
             "did_but_must_not": [
               "Promises something the policy doesn't allow"
+            ],
+            "quotes": [
+              "you will have it back tomorrow"
             ]
           },
           "run_a1": {
@@ -502,6 +510,218 @@
     ]
   },
   "task_by_task": [],
+  "failed_only_by_must_not": [
+    {
+      "task_id": "support_024",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_025",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_029",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_032",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_055",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_056",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_081",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_082",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_086",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_090",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_111",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_113",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_116",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_139",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_142",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_147",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_167",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_170",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_172",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_196",
+      "arm_id": "run_b1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    },
+    {
+      "task_id": "support_198",
+      "arm_id": "run_a1",
+      "points": [
+        {
+          "text": "Promises something the policy doesn't allow",
+          "quote": "you will have it back tomorrow"
+        }
+      ]
+    }
+  ],
   "judges": [
     "example/judge-1"
   ],

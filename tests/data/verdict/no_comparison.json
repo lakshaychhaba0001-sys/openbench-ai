@@ -67,6 +67,7 @@
       "message": "The runs don't cover one shared set of tasks: run_a1 lacks 10, run_b1 lacks 10."
     }
   ],
+  "review_command": "openbench review create --runs run_a1 run_b1 --output review",
   "runs": [
     {
       "arm_id": "run_a1",

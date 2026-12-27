@@ -1,6 +1,6 @@
 """Read finished answers that OpenBench didn't make, and store them as runs (v0.6.0).
 
-:func:`read_answers` reads a CSV, a JSONL or a Promptfoo output file and matches its answers to
+:func:`read_answers` reads a CSV, a JSONL, a text or a Promptfoo output file and matches its answers to
 your tasks. :func:`answer_evaluator` scores them, or leaves them unmarked for people to mark, and
 :func:`store_answers` stores one run per model with the origin ``manually_imported``.
 
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager, ExperimentRecord
     from openbench.metrics.base import JudgeCallPlan
 
-FORMATS = ("csv", "jsonl", "promptfoo")
+FORMATS = ("csv", "jsonl", "text", "promptfoo")
 #: The version of Promptfoo's JSON output that is read (``results.version`` in the file).
 PROMPTFOO_OUTPUT_VERSION = 3
 
@@ -96,6 +96,8 @@ class ImportedAnswers:
     matched_by: str
     #: What was left out or looks odd, in words.
     notes: list[str] = field(default_factory=list)
+    #: For a text: each line that starts an answer, such as "Task 3", and the task that it means.
+    task_lines: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _shown(value: Any, limit: int = 60) -> str:
@@ -411,6 +413,73 @@ def _table_rows(
     return rows, f"the column {_shown(id_name)}" + (f", or {by_text}" if by_question else "")
 
 
+# -- one text with all answers --------------------------------------------------------------
+
+
+def _text_rows(path: Path, text: str, dataset: Dataset, model: str) -> tuple[list[_Row], str, list[str]]:
+    """The answers in a text with a line such as "Task 3" before each, how they found their tasks, and notes."""
+    from openbench.answer_text import split_at_tasks, tasks_by_number
+    from openbench.paste import in_reading_order
+
+    # The order in which `openbench paste` numbers the tasks.
+    records = in_reading_order(dataset.records) if Path(dataset.source_path).is_dir() else dataset.records
+    order = [record.id for record in records]
+    split = split_at_tasks(text, order)
+    unused = ", ".join(f"line {line} ({_shown(words)})" for line, words in split.passed_over)
+    if not split.parts:
+        raise ResponseValidationError(
+            f'{path.name} has no line such as "Task 1" before an answer. Write one before each answer, with the number '
+            "or the ID of the task and nothing else in that line."
+            + (f" These lines don't count, because there is more in them: {unused}." if unused else "")
+        )
+    numbers = [part.number for part in split.parts if part.number is not None]
+    readings = tasks_by_number(numbers, order)
+    if not readings:
+        lost = [n for n in numbers if not tasks_by_number([n], order)]
+        if not lost:  # each number has a task, but some are IDs and the others can only be places
+            raise ResponseValidationError(
+                f"{path.name}: some of the numbers after \"Task\" are IDs of your tasks and others aren't, so it isn't clear "
+                f"what they count. The tasks are {_listed(map(_shown, order))}. Put the answers in a CSV or JSONL file with "
+                "the IDs instead."
+            )
+        raise ResponseValidationError(
+            f"{path.name}: your {len(order)} tasks have no {_listed(f'task {n}' for n in lost)}. The number has to be the "
+            f"one in the task's ID, or the task's place in the list. The tasks are {_listed(map(_shown, order))}."
+        )
+    if len(readings) > 1:
+        (first, one), (second, other) = readings
+        number = next(n for n in numbers if one[n] != other[n])
+        raise ResponseValidationError(
+            f'{path.name}: "Task {number}" can mean {_shown(one[number])} ({first}) or {_shown(other[number])} ({second}). '
+            f'Write the ID in place of the number in these lines, for example "Task {one[number]}".'
+        )
+    ((words, by_number),) = readings
+    rows = [
+        _Row(
+            where=f"line {part.line}", model=model, text=part.text or None, raw_id=part.name,
+            task_id=part.name if part.number is None else by_number[part.number],
+        )
+        for part in split.parts
+    ]
+    notes = []
+    if split.before:
+        notes.append(f"The text before the first task line was left out: {_shown(_squeezed(split.before))}")
+    if split.passed_over:
+        notes.append(
+            "Read as part of an answer, and not as the start of one: "
+            + unused
+        )
+    if numbers != sorted(numbers):
+        notes.append("The numbers of the tasks don't go up from line to line. Check that no answer has such a line of its own.")
+    prompts = {record.id: _text_key(record.prompt) for record in records}
+    copied = [str(row.task_id) for row in rows
+              if row.text and len(prompts[str(row.task_id)]) >= 40 and prompts[str(row.task_id)] in _text_key(row.text)]
+    if copied:
+        notes.append(f"{len(copied)} answer(s) have the task itself in them: {_listed(map(_shown, copied))}. "
+                     "The judge would read it as the model's own words.")
+    return rows, f"the line before each answer ({words})" if numbers else "the task's ID in the line before each answer", notes
+
+
 # -- Promptfoo -----------------------------------------------------------------------------
 
 
@@ -605,7 +674,7 @@ def read_answers(
 
     A row finds its task by its ID, or by the question if that is the task's text. ``id_field``,
     ``question_field``, ``model_field`` and ``answer_fields`` name the columns when they aren't the
-    usual ones. Several ``answer_fields`` are one column for each model. ``model_names`` names those
+    usual ones. A text has a line such as "Task 3" before each answer (:mod:`openbench.answer_text`). Several ``answer_fields`` are one column for each model. ``model_names`` names those
     models in the same order, or the one model that the file has. ``prompt_label`` picks one prompt
     of a Promptfoo file. Raises :class:`ResponseValidationError` with the file and the line, and
     never returns a part of a file that has errors.
@@ -616,6 +685,10 @@ def read_answers(
         raise ConfigurationError(
             "A Promptfoo file has fixed fields: --model-field, --answer-field and --question-field don't apply"
         )
+    if fmt == "text" and (id_field or question_field or model_field or answer_fields):
+        raise ConfigurationError("A text has no columns, so the options that name one don't apply")
+    if fmt == "text" and not model_names:
+        raise ConfigurationError("A text doesn't say which model wrote it. Give the name with --model-name")
     if fmt != "promptfoo" and prompt_label is not None:
         raise ConfigurationError("--prompt only applies to a Promptfoo file")
     if model_field is not None and (model_names or len(answer_fields) > 1):
@@ -640,7 +713,10 @@ def read_answers(
     text = _decode(data, target)
     known = {record.id: record.prompt for record in dataset.records}
     problems = _Problems(target)
-    if fmt == "promptfoo":
+    first_notes: list[str] = []
+    if fmt == "text":
+        rows, matched_by, first_notes = _text_rows(target, text, dataset, model_names[0].strip())
+    elif fmt == "promptfoo":
         rows = _promptfoo_rows(
             target, text, known, problems, id_field=id_field,
             model_name=model_names[0] if model_names else None, prompt_label=prompt_label,
@@ -705,12 +781,15 @@ def read_answers(
             if any(row.text is not None for row in answers.values())
         ],
         matched_by=matched_by,
-        notes=_notes(rows, models, known, fmt),
+        notes=[*first_notes, *_notes(rows, models, known, fmt)],
+        task_lines=[(f"Task {row.raw_id}", str(row.task_id)) for row in rows] if fmt == "text" else [],
     )
 
 
 def _twice(row: _Row, earlier: _Row, fmt: str, *, named: bool) -> str:
     message = f"a second answer from {_shown(row.model)} to task {_shown(row.task_id)} (the first is at {earlier.where})"
+    if fmt == "text":
+        return message + ". If this line is part of an answer, change it in the file"
     if named:
         message += ". Leave out --model-name if the file has the answers of several models"
     if fmt != "promptfoo":
