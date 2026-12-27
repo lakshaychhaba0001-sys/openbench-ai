@@ -15,7 +15,7 @@ import math
 import re
 from typing import Any
 
-from openbench.compare_notes import HIGHEST_NOTE, unfair_notes
+from openbench.compare_notes import highest_note
 from openbench.comparison import ComparisonResult, no_result_column
 from openbench.cost_difference import cost_block
 from openbench.gaps import warnings_once
@@ -452,7 +452,7 @@ def render_run_comparison_html(
         "<h2>Tokens and estimated cost</h2>",
         _table(usage_headers, usage_rows, numeric=usage_numeric),
         "<h2>Highest Score by Metric</h2>",
-        f"<p>{esc(HIGHEST_NOTE)}</p>" if unfair_notes(comparison.warnings) else "",
+        f"<p>{esc(beside_highest)}</p>" if (beside_highest := highest_note(comparison.warnings)) else "",
         _table(
             ["Metric", "Highest Score", "Margin Over Runner-Up", "Leading Model(s)"],
             [

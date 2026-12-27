@@ -85,6 +85,9 @@ It also comes when a metric had other settings, such as another judge model, whe
 another way before marking, when tasks were changed in between, or when the runs had other tasks. A judge's
 prices, waiting time and key don't count, and neither does the order of the tasks. No score changes.
 
+Where the results don't say enough, for example because an older entry of the history doesn't hold the versions
+of the metrics, the sentence begins with "This may not be a fair comparison".
+
 In the JSON, the sentences are the first ones in `warnings`. The CSV has them in a last column,
 `comparison_notes`. Without such a difference, the output is as before.
 

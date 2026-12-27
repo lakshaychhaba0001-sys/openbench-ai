@@ -150,6 +150,9 @@ The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a
 - **The LLM judge reads a verdict only when the first line names exactly one of `1`, `2` or `tie`.** A line such as "2, not 1" used to be read as `2` and is now counted as unparsed (#230, #237).
 - **`runs resume` no longer falls back to `OPENAI_API_KEY` for a remote endpoint.** The name of the key variable is not stored with a run, so for an `openai_compatible` run against a remote endpoint other than `api.openai.com`, resume stops and asks for `--api-key-env NAME`. Local endpoints are unchanged (#257).
 - Drop the outdated `"disabled in v0.4.0"` wording from continuous-metric equivalence notes and warnings in reports (`src/openbench/paired.py` and `src/openbench/stats/equivalence.py`), noting that continuous values are descriptive by default and `--continuous-equivalence` can opt in (#393).
+- `runs compare`, `compare` and `history compare` say when scores don't compare fairly, or may not, in every format: other versions or settings of a metric, or changed tasks in between. The CSV has a last column `comparison_notes` in that case only. Results that are alike look as before.
+- The evaluation history notes the version of each metric (`metric_versions`).
+- `analyze` explains missing results once for all metrics that lack them.
 
 ### Performance
 - The dataset audit's near-duplicate search is much faster on templated datasets: about 32 times at 1,000 records and 160 times at 3,000 in the timings on the pull request, with identical DQ003 findings, `max_near_duplicate_similarity` and `max_similarity_pair` (#290, #292).

@@ -4,8 +4,8 @@
 differ because the metric or the tasks changed in between, and not the model. ``analyze``, ``rank`` and
 ``verdict`` refuse such results. These commands still show them, and say so in every format.
 
-Each sentence begins with :data:`UNFAIR`, so that a report can be told apart from its other warnings,
-also when it is made from a saved JSON file.
+Each sentence begins with :data:`UNFAIR`, or with :data:`MAYBE_UNFAIR` where the stored results can't
+settle it. So a report can tell them from its other warnings, also when it is made from a saved JSON file.
 """
 
 from __future__ import annotations
@@ -20,13 +20,17 @@ if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult
     from openbench.history import HistoryEntry
 
-#: How each of these sentences begins.
+#: How a sentence begins when something is known to differ.
 UNFAIR = "Not a fair comparison: "
-#: Stands next to the highest scores when there is such a sentence.
+#: How it begins when something may differ, but the results don't say.
+MAYBE_UNFAIR = "This may not be a fair comparison: "
+#: Stands next to the highest scores when there is a sentence with :data:`UNFAIR`.
 HIGHEST_NOTE = (
     "Some of these scores don't compare fairly, so the highest one may not be from the best model. "
     "The warnings at the top say why."
 )
+#: The same when every sentence begins with :data:`MAYBE_UNFAIR`.
+MAYBE_HIGHEST_NOTE = "Some of these scores may not compare fairly. The warnings at the top say what isn't known."
 #: The CSV column, there only when there is such a sentence.
 CSV_COLUMN = "comparison_notes"
 
@@ -35,8 +39,16 @@ _SHOWN = 5  # tasks named in a sentence
 
 
 def unfair_notes(warnings: Iterable[str]) -> list[str]:
-    """The sentences of a comparison that say its scores don't compare fairly."""
-    return [w for w in warnings if w.startswith(UNFAIR)]
+    """The sentences of a comparison that say its scores don't compare fairly, or may not."""
+    return [w for w in warnings if w.startswith((UNFAIR, MAYBE_UNFAIR))]
+
+
+def highest_note(warnings: Iterable[str]) -> str:
+    """What to say next to the highest scores; empty if nothing keeps them from a fair comparison."""
+    notes = unfair_notes(warnings)
+    if not notes:
+        return ""
+    return HIGHEST_NOTE if any(note.startswith(UNFAIR) for note in notes) else MAYBE_HIGHEST_NOTE
 
 
 def _and(items: Sequence[str]) -> str:
@@ -61,7 +73,7 @@ def _groups(values: Sequence[Any], labels: Sequence[str]) -> list[tuple[Any, str
 
 def _version_notes(versions: Sequence[Mapping[str, str | None]], labels: Sequence[str]) -> list[str]:
     """``versions`` holds, for each run, the version of every metric that it has a score for."""
-    same_split: dict[str, list[str]] = {}
+    same_split: dict[tuple[bool, str], list[str]] = {}
     for metric in dict.fromkeys(m for own in versions for m in own):
         having = [(own[metric], label) for own, label in zip(versions, labels, strict=True) if metric in own]
         groups = _groups([v for v, _ in having], [label for _, label in having])
@@ -70,10 +82,12 @@ def _version_notes(versions: Sequence[Mapping[str, str | None]], labels: Sequenc
         split = "; ".join(f"{'no version noted' if v is None else f'version {v}'} for {who}" for v, who in groups)
         # A version that isn't noted can be the same one.
         sure = len([v for v, _ in groups if v is not None]) > 1
-        same_split.setdefault(f"{_WAS if sure else 'may have been'} marked by different versions of the metric ({split})", []).append(metric)
+        what = f"{_WAS if sure else 'may have been'} marked by different versions of the metric ({split})"
+        same_split.setdefault((sure, what), []).append(metric)
     return [
-        f"{UNFAIR}{_said_of(metrics, what)}. A difference can come from the marking and not from the model."
-        for what, metrics in same_split.items()
+        f"{UNFAIR if sure else MAYBE_UNFAIR}{_said_of(metrics, what)}. "
+        f"A difference {'can' if sure else 'could then'} come from the marking and not from the model."
+        for (sure, what), metrics in same_split.items()
     ]
 
 
@@ -141,8 +155,8 @@ def _task_notes(results: Sequence[EvaluationResult], hashes: Sequence[Mapping[st
         )
     if not notes and not exact and None not in checksums and len({len(own) for own in known}) == 1:
         notes.append(
-            f"{UNFAIR}the task file wasn't the same (its checksum differs). The questions and the expected answers are, "
-            "so something else in it was changed, such as a checklist or the order."
+            f"{MAYBE_UNFAIR}the task file wasn't the same (its checksum differs). The questions and the expected answers "
+            "are, so something else in it was changed, such as a checklist or the order. Another order alone is still fair."
         )
     return notes
 
@@ -173,9 +187,9 @@ def history_notes(baseline: HistoryEntry, latest: HistoryEntry) -> list[str]:
         notes += _version_notes([{m: (e.metric_versions or {}).get(m) for m in shared} for e in entries], labels)
     elif shared and baseline.openbench_version != latest.openbench_version:
         notes.append(
-            f"{UNFAIR}the baseline was marked by OpenBench {baseline.openbench_version} and the latest by "
-            f"{latest.openbench_version}, and the history doesn't say which versions of the metrics that were. "
-            "A change can come from the marking and not from the model."
+            f"{MAYBE_UNFAIR}the baseline was marked by OpenBench {baseline.openbench_version} and the latest by "
+            f"{latest.openbench_version}, and the history doesn't say whether the versions of the metrics were the same. "
+            "If they weren't, a change can come from the marking and not from the model."
         )
     notes += _setting_notes([e.metric_configuration for e in entries], [shared, shared], labels)
     known = "unknown" not in (baseline.dataset_checksum, latest.dataset_checksum)
@@ -190,7 +204,7 @@ def history_notes(baseline: HistoryEntry, latest: HistoryEntry) -> list[str]:
         )
     elif known:
         notes.append(
-            f"{UNFAIR}the tasks of {baseline.dataset_name} weren't the same (the checksum differs). "
-            "The task file was changed in between, or other tasks were picked from it."
+            f"{MAYBE_UNFAIR}the tasks of {baseline.dataset_name} weren't the same or came in another order (the checksum "
+            "differs). Another order alone is still fair."
         )
     return notes

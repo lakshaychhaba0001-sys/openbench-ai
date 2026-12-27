@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from openbench.compare_notes import CSV_COLUMN, HIGHEST_NOTE, unfair_notes
+from openbench.compare_notes import CSV_COLUMN, highest_note, unfair_notes
 from openbench.comparison import ComparisonResult, no_result_column
 from openbench.evaluator import EvaluationResult
 from openbench.filewrite import write_text
@@ -652,7 +652,7 @@ class ReportGenerator:
                 "",
                 "## Highest Score by Metric",
                 "",
-                *([HIGHEST_NOTE, ""] if notes else []),
+                *([highest_note(notes), ""] if notes else []),
                 "| Metric | Highest Score | Percentage | Margin Over Runner-Up | Leading Model(s) |",
                 "| :--- | ---: | ---: | ---: | :--- |",
             ]

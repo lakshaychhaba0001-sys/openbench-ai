@@ -11,7 +11,14 @@ import pytest
 
 from openbench import ModelComparator
 from openbench.cli import main
-from openbench.compare_notes import CSV_COLUMN, HIGHEST_NOTE, UNFAIR, unfair_notes
+from openbench.compare_notes import (
+    CSV_COLUMN,
+    HIGHEST_NOTE,
+    MAYBE_HIGHEST_NOTE,
+    MAYBE_UNFAIR,
+    UNFAIR,
+    unfair_notes,
+)
 from openbench.evaluator import EvaluationResult
 from openbench.history import ResultHistoryStore
 from openbench.reporting import ReportGenerator
@@ -109,8 +116,25 @@ def test_metrics_with_the_same_split_share_a_sentence(tmp_path, capsys, two) -> 
     assert note.startswith(f"{UNFAIR}exact_match and f1 were marked by different versions of the metric (version 0.1.0 for model-a;")
     assert f"version 9.9.9 for model-b ({three[1]}) and model-b ({three[2]})" in note
     _edit(tmp_path, three[0], _set_version("f1", None))
-    assert any("f1 may have been marked by different versions of the metric (no version noted for model-a" in n
-               for n in _notes(capsys, tmp_path, three))
+    assert any(
+        n.startswith(f"{MAYBE_UNFAIR}f1 may have been marked by different versions of the metric (no version noted for model-a")
+        for n in _notes(capsys, tmp_path, three)
+    )
+
+
+def test_a_version_that_is_not_noted_is_only_a_maybe_in_every_format(tmp_path, capsys, two) -> None:
+    _edit(tmp_path, two[0], _set_version("f1", None))
+    (note,) = _notes(capsys, tmp_path, two)
+    assert note.startswith(MAYBE_UNFAIR)
+    for output_format in ("markdown", "html"):
+        out = _compare(capsys, tmp_path, two, output_format).replace("&#x27;", "'")
+        assert out.count(note) == 1 and out.index(note) < out.index("Model Comparison Table")
+        assert MAYBE_HIGHEST_NOTE in out and HIGHEST_NOTE not in out and UNFAIR not in out
+    rows = list(csv.reader(io.StringIO(_compare(capsys, tmp_path, two, "csv"))))
+    assert [row[-1] for row in rows] == [CSV_COLUMN, note, note]
+    _edit(tmp_path, two[1], _set_version("exact_match", "9.9.9"))  # one that is known decides what is said
+    out = _compare(capsys, tmp_path, two, "markdown")
+    assert HIGHEST_NOTE in out and MAYBE_HIGHEST_NOTE not in out
 
 
 def test_a_changed_task_file(tmp_path, capsys) -> None:
@@ -165,10 +189,10 @@ def test_a_run_without_a_readable_config(tmp_path, capsys, two) -> None:
     assert _notes(capsys, tmp_path, two) == []
     _edit(tmp_path, two[1], lambda p: p["dataset"].update(checksum="other"))
     (note,) = _notes(capsys, tmp_path, two)
-    assert "something else in it was changed" in note
+    assert note.startswith(MAYBE_UNFAIR) and "such as a checklist or the order. Another order alone is still fair." in note
     _edit(tmp_path, two[1], lambda p: p["individual_results"][3].update(expected_answer="0"))
     (note,) = _notes(capsys, tmp_path, two)
-    assert "1 task isn't the same in every run (the question or the expected answer)" in note and note.endswith(": t3.")
+    assert note.startswith(UNFAIR) and "1 task isn't the same in every run (the question or the expected answer)" in note and note.endswith(": t3.")
 
 
 def test_compare_and_export_say_it_too(tmp_path, capsys, two) -> None:
@@ -230,19 +254,35 @@ def test_the_history_notes_the_versions_and_every_format_says_when_they_differ(c
         assert out.count(text) == 1 and out.index(text) < out.index(table)
 
 
+@pytest.mark.parametrize("output_format", ["text", "markdown", "json", "html"])
+def test_an_entry_of_0_5_2_against_one_of_0_6_0_is_only_a_maybe(capsys, history, output_format) -> None:
+    """Metrics, tasks and scores are the same, but the older entry doesn't say which versions marked it."""
+    old, new = (json.loads(line) for line in history.path.read_text(encoding="utf-8").splitlines())
+    old.pop("metric_versions")
+    old["openbench_version"] = "0.5.2"
+    history.path.write_text(json.dumps(old) + "\n" + json.dumps(new) + "\n", encoding="utf-8")
+    out = _history(capsys, history, output_format, openbench_version="0.6.0").replace("&#x27;", "'")
+    assert UNFAIR not in out and out.count(
+        f"{MAYBE_UNFAIR}the baseline was marked by OpenBench 0.5.2 and the latest by 0.6.0, and the history doesn't say "
+        "whether the versions of the metrics were the same. If they weren't, a change can come from the marking and not "
+        "from the model."
+    ) == 1
+
+
 @pytest.mark.parametrize(
-    "latest, said",
+    "latest, begins, said",
     [
-        pytest.param({"dataset_checksum": "other"}, "the tasks of files/sums weren't the same", id="tasks"),
-        pytest.param({"total_items": 3, "dataset_checksum": "other"}, "the baseline has 8 tasks of files/sums and the latest 3.", id="fewer"),
-        pytest.param({"dataset_name": "words", "dataset_checksum": "other"}, "from different datasets, files/sums and words", id="dataset"),
-        pytest.param({"metric_configuration": {"metric_options": {"f1": {"model": "x"}}}}, "f1 was marked with different settings (model)", id="settings"),
-        pytest.param({"metric_versions": None, "openbench_version": "0.4.0"}, "the history doesn't say which versions", id="older-entry"),
+        pytest.param({"dataset_checksum": "other"}, MAYBE_UNFAIR, "the tasks of files/sums weren't the same or came in another order", id="tasks"),
+        pytest.param({"total_items": 3, "dataset_checksum": "other"}, UNFAIR, "the baseline has 8 tasks of files/sums and the latest 3.", id="fewer"),
+        pytest.param({"dataset_name": "words", "dataset_checksum": "other"}, UNFAIR, "from different datasets, files/sums and words", id="dataset"),
+        pytest.param({"metric_configuration": {"metric_options": {"f1": {"model": "x"}}}}, UNFAIR, "f1 was marked with different settings (model)", id="settings"),
     ],
 )
-def test_what_else_the_history_can_tell(capsys, history, latest, said) -> None:
+def test_what_else_the_history_can_tell(capsys, history, latest, begins, said) -> None:
     (note,) = json.loads(_history(capsys, history, **latest))["warnings"]
-    assert note.startswith(UNFAIR) and said in note
+    assert note.startswith(begins) and said in note
+    for output_format in ("text", "markdown", "html"):
+        assert said.split("'")[0] in _history(capsys, history, output_format, **latest)
 
 
 def test_older_entries_of_one_release_or_without_a_checksum_say_nothing(capsys, history) -> None:
