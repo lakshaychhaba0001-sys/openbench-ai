@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import OpenBenchError
 from openbench.reuse import _NOT_AN_ANSWER_SETTING
+from openbench.security import sanitize_error_message
 
 if TYPE_CHECKING:
     from openbench.experiments import ExperimentManager, ExperimentRecord
@@ -52,8 +53,8 @@ def _sha256(value: Any) -> str:
 
 
 def question_of(prompt: str) -> str:
-    """A checksum of a task's question."""
-    return _sha256(prompt)
+    """A checksum of a task's question, as it is stored: without what looks like a key or password."""
+    return _sha256(sanitize_error_message(prompt))
 
 
 def model_key(provider: str, name: str, version: str, settings: Mapping[str, Any]) -> str:
@@ -77,8 +78,8 @@ def earlier_answers(
     """Find what both models have answered before.
 
     ``models`` are two :func:`model_key` values and ``questions`` the :func:`question_of` every task of
-    the new test. ``tests`` holds the questions of each test with looks that has a file of its own, by its ID. They
-    are used if its runs are gone. Otherwise only what its runs have answers for is known.
+    the new test. Tests with looks are found by their runs. ``tests`` holds all questions of those whose runs don't
+    show every answer that somebody can have seen, by their ID.
     """
     wanted = Counter(questions)
     looked: dict[str, set[str]] = {}
@@ -94,7 +95,7 @@ def earlier_answers(
             arms.setdefault(record.repeat_group_id or record.run_id, []).append(record)
 
     for test_id, asked in tests.items():
-        looked.setdefault(test_id, set(asked) & wanted.keys())
+        looked.setdefault(test_id, set()).update(set(asked) & wanted.keys())
 
     answered: list[set[str]] = [set(), set()]
     given: list[list[set[tuple[str, str]]]] = [[], []]

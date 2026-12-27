@@ -436,6 +436,41 @@ def test_tasks_that_a_stopped_test_never_asked_are_not_known(monkeypatch):
     assert _plan_of_a_new_test()["known_tasks"] == known, "the same without the file of the test"
 
 
+@pytest.mark.parametrize("damage", ["deleted", "damaged"])
+def test_a_run_that_is_gone_or_damaged_hides_no_task(monkeypatch, damage):
+    """Its answers could be read before. Which ones it had can't be told, so all tasks of the test count."""
+    monkeypatch.setattr(Fake, "on_ask", staticmethod(_stop_after(45)))
+    assert _pick("--yes", models=("strong", "twin")) == 130
+    assert _plan_of_a_new_test(models=("strong", "twin"))["known_tasks"] == 25, "20 at the first look, and 5 more of one model"
+    run = Path("experiments", _runs()[0])
+    if damage == "deleted":
+        shutil.rmtree(run)
+    else:
+        (run / "evaluation.json").write_text("{", encoding="utf-8")
+    looks = _plan_of_a_new_test(models=("strong", "twin"))
+    assert (looks["known_tasks"], looks["earlier_tests"]) == (TASKS, 1)
+
+
+def test_questions_with_something_like_a_key_are_known_and_the_key_is_stored_nowhere(capsys, monkeypatch):
+    rows = [{"id": f"t{i}", "category": "geo", "prompt": f"Question {i}? api_key=sk-abcdefghijklmnopqrstuvwx{i:04}", "expected_answer": "Paris"}
+            for i in range(TASKS)]
+    Path("tasks.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    monkeypatch.setattr(Fake, "on_ask", staticmethod(_stop_after(45)))
+    models = ("strong", "twin")
+    assert _pick("--yes", models=models) == 130
+    monkeypatch.setattr(Fake, "on_ask", staticmethod(lambda count: None))
+    assert _pick("--yes", models=models) == 0
+    assert _usual(models=models) == 0
+    looks = _plan_of_a_new_test(models=models)
+    assert (looks["known_tasks"], looks["earlier_tests"], looks["earlier_comparisons"]) == (TASKS, 1, 1)
+    assert _pick("--yes", "--fresh", "--output", "verdict.html", models=models) == 0
+    shown = "".join(capsys.readouterr())
+    assert f"all of these {TASKS} tasks" in shown and "sk-abcdef" not in shown
+    files = [path for path in Path().rglob("*") if path.is_file() and path.name != "tasks.jsonl"]
+    assert len(files) > 10
+    assert not [path for path in files if b"sk-abcdef" in path.read_bytes()]
+
+
 def test_a_known_question_counts_for_every_task_that_has_it():
     assert _usual(tasks=_file("once.jsonl", 0, 50)) == 0
     row = {"category": "geo", "prompt": "Question 0?", "expected_answer": "Paris"}
@@ -641,8 +676,9 @@ t._pick("--yes", models=("strong", "twin"))
     assert done.returncode == 1 and len(before) == 50, done.stderr
     assert _pick("--yes", models=("strong", "twin")) == 2
     assert "--go-on" in capsys.readouterr().err
+    # Its last answers are only in the test's own folder. They can be read there, so all tasks of the test count.
     assert _pick("--dry-run", "--fresh", models=("strong", "twin")) == 0
-    assert "in 1 test with early looks" in capsys.readouterr().out
+    assert f"asked all of these {TASKS} tasks in 1 test with early looks" in capsys.readouterr().out
     assert _pick("--yes", "--go-on", "--max-cost", "100", models=("strong", "twin")) == 0
     shown = capsys.readouterr()
     assert "isn't counted in the cost limit" in shown.err and "look 2 of 3 settled it" in shown.out
