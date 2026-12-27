@@ -505,7 +505,7 @@ def test_the_shared_prompt_asks_for_points_that_fit_every_task() -> None:
     assert "Each task stands between" in drafting.build_shared_prompt([("a.md", "A"), ("b.md", "B")])
     example = drafting.read_draft_reply(drafting.SHARED_EXAMPLE)
     assert len(example.points) == 5 and not example.unread
-    assert len(example.checks) == 5 and all("example in the instructions" in note for note in example.checks)
+    assert len(example.checks) == 6 and all("example in the instructions" in note for note in example.checks)
 
 
 # -- the prompt ------------------------------------------------------------------------------
@@ -519,7 +519,7 @@ def test_the_prompt_teaches_the_format_that_is_read() -> None:
 
     example = drafting.read_draft_reply(drafting.EXAMPLE)
     assert len(example.points) == 5 and not example.unread
-    assert all("example in the instructions" in note for note in example.checks) and len(example.checks) == 5
+    assert all("example in the instructions" in note for note in example.checks) and len(example.checks) == 6
     assert drafting.EXAMPLE in drafting.build_draft_prompt(TASK)
 
 
@@ -574,6 +574,15 @@ def test_points_worth_a_second_look_are_marked_and_kept(line, note) -> None:
     written = draft.text.splitlines()
     assert written[-1] == line and written[-2].startswith("# Check: ") and note in written[-2]
     assert parse_checklist_text(draft.text) == draft.points  # a comment changes no point
+
+
+def test_a_question_copied_from_the_example_is_marked_and_kept() -> None:
+    copied = drafting.EXAMPLE.splitlines()[-1]
+    draft = drafting.read_draft_reply(f"- [3] Names the refund\n{copied}\n# Question: Which day was it?")
+    assert len(draft.checks) == 1 and "example in the instructions" in draft.checks[0]
+    written = draft.text.splitlines()
+    assert written[1].startswith("# Check: ") and written[2:] == [copied, "# Question: Which day was it?"]
+    assert draft.usable and len(draft.points) == 1
 
 
 @pytest.mark.parametrize(

@@ -225,6 +225,10 @@ _EXAMPLE_TEXTS = {
     for line in f"{EXAMPLE}\n{SHARED_EXAMPLE}".split("\n")
     if line.startswith("-")
 }
+_EXAMPLE_QUESTIONS = {
+    line.casefold() for line in f"{EXAMPLE}\n{SHARED_EXAMPLE}".split("\n") if line.startswith("#")
+}
+_FROM_EXAMPLE = "this comes from the example in the instructions, not from your task"
 
 
 def _look_at(line: str, point: ChecklistPoint, seen: set[str]) -> list[str]:
@@ -241,7 +245,7 @@ def _look_at(line: str, point: ChecklistPoint, seen: set[str]) -> list[str]:
                 "Write the bad thing itself, with 'not' or 'must not' in the brackets"
             )
     if point.text.casefold() in _EXAMPLE_TEXTS:
-        found.append("this comes from the example in the instructions, not from your task")
+        found.append(_FROM_EXAMPLE)
     if point.text.casefold() in seen:
         found.append("this point is in the list twice")
     return found
@@ -287,6 +291,9 @@ def read_draft_reply(reply: str, *, cut_short: bool = False) -> ChecklistDraft:
                 checks.append(f"'{_shortened(by_line[i].text)}': {note}")
                 written.append(f"# Check: {note}.")
             seen.add(by_line[i].text.casefold())
+        elif line.casefold() in _EXAMPLE_QUESTIONS:
+            checks.append(f"'{_shortened(line)}': {_FROM_EXAMPLE}")
+            written.append(f"# Check: {_FROM_EXAMPLE}.")
         written.append(line)
     if cut_short:
         note = "the reply was cut at its token limit, so the last point may be incomplete and others may be missing"

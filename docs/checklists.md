@@ -133,7 +133,8 @@ provider. A `refund.answer.md` in the folder isn't sent unless you name it here.
 **What to look for.** The draft is one model's idea of a good answer. The command points out some
 things that often go wrong, on the screen and as `# Check:` lines in the file: a "not" point that
 says "not" twice, a point that no words from an answer could prove, too many must points, a point
-without marks in brackets, or a reply that was cut off. It can't tell whether a point is true, or
+without marks in brackets, a line copied from the example in the instructions, or a reply that was
+cut off. It can't tell whether a point is true, or
 whether you care about it. A line that starts with `# Question:` asks for something that the model
 didn't find in the task.
 
