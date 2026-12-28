@@ -13,6 +13,7 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -89,7 +90,7 @@ from openbench.judging import (
     with_judge_pace,
     with_judge_timeout,
 )
-from openbench.lineage import validate_variant
+from openbench.lineage import asked_settings, validate_variant
 from openbench.looks import planned_tasks, run_notes, side_by_side_note
 from openbench.metrics import create_metric
 from openbench.metrics.base import JudgeCallPlan
@@ -2977,6 +2978,7 @@ def _handle_run(args: argparse.Namespace) -> int:
             f"(provider={rec.model_provider}, model={rec.model_label}, scores={scores_text(rec)}) -> {rec.run_dir}"
         )
         _print_first_error(rec)
+        _print_cut_off(manager, rec)
         unmarked.append(_print_unmarked(manager, rec))
 
     guard = SpendGuard(max_cost, exec_cfg.pricing.currency) if exec_cfg.pricing is not None else None
@@ -3044,6 +3046,18 @@ def _pace_of_resume(args: argparse.Namespace, provider: Any) -> dict[str, Any] |
         return None
     provider.timeout_seconds = float(args.timeout)
     return {"timeout_seconds": float(args.timeout)}
+
+
+def _print_cut_off(manager: ExperimentManager, record: Any) -> None:
+    """Say on standard error how many answers of a run reached the limit of output tokens."""
+    from openbench.evaluator import cut_off_note
+
+    with suppress(OpenBenchError):
+        note = cut_off_note(
+            manager.load_evaluation(record.run_id).individual_results, (record.generation_configuration or {}).get("max_tokens")
+        )
+        if note:
+            print(f"  {note}", file=sys.stderr)
 
 
 def _print_first_error(record: Any) -> None:
@@ -3470,6 +3484,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             f"({rec.completed_items}/{rec.total_items} completed, scores={scores_text(rec)})"
         )
         _print_first_error(rec)
+        _print_cut_off(manager, rec)
         unmarked = _print_unmarked(manager, rec)
         if stop.requested and _print_interrupted(
             [rec], 1, None, args.experiments_dir, args.timeout
@@ -3623,6 +3638,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
 
 def _generation_config_from_stored(gen: dict[str, Any]) -> GenerationConfig:
     """Rebuild a GenerationConfig from a stored (redacted) generation configuration."""
+    gen = asked_settings(gen)  # what the model didn't take is left out again before the first request
     stops = gen.get("stop_sequences")
     seed = gen.get("seed")
     effort = gen.get("reasoning_effort")
@@ -3667,7 +3683,8 @@ def _resume_key_variable(info: dict[str, Any], key_env_name: str | None) -> str 
     raise _ResumeKeyVariableError(
         f"this run used the remote endpoint host '{host}', and the name of its API key variable "
         "is not stored with a run. Pass --api-key-env NAME (for example --api-key-env "
-        f"{default_var} if that is the variable you used) so the right key is sent."
+        f"{default_var} if that is the variable you used) so the right key is sent. "
+        "If the server needs no key, any name that isn't set will do."
     )
 
 
@@ -3805,6 +3822,7 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     for rec in result.records:
         print(f"  - #{rec.repetition_index} {rec.run_id} [{rec.status}] scores={scores_text(rec)}")
         _print_first_error(rec)
+        _print_cut_off(manager, rec)
         unmarked.append(_print_unmarked(manager, rec))
     print(
         f"Resumed repeat group '{group_id}': {result.completed_repetitions}/{result.planned_repetitions} "

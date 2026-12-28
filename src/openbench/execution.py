@@ -250,7 +250,7 @@ class ExecutionEngine:
             )
 
     def _from_cache(self, dataset: Dataset, record: DatasetRecord) -> CacheRecord | None:
-        return self.cache.get(
+        cached = self.cache.get(
             provider_name=self.provider.provider_name,
             model_name=self.provider.model_name,
             model_version=self.provider.model_version,
@@ -261,6 +261,22 @@ class ExecutionEngine:
             generation_config=self.provider.inference_config,
             repetition_context=self.repetition_context,
         )
+        if cached is not None and not set(self.provider.generation_config.left_out) <= set(cached.left_out):
+            return None  # given with a setting that the model no longer takes
+        return cached
+
+    def _settle_settings(self, dataset: Dataset) -> None:
+        """Ask in the way in which the cached answers of this dataset were asked, so a run never mixes two."""
+        if not self.cache.enabled or not self.provider.can_leave_out:
+            return
+        hits, misses = self.cache.hits, self.cache.misses
+        found = [cached for record in dataset.records if (cached := self._from_cache(dataset, record)) is not None]
+        self.cache.hits, self.cache.misses = hits, misses
+        left_out = {name for cached in found for name in cached.left_out}
+        if left_out:
+            self.provider.leave_out(sorted(left_out))
+        elif found:
+            self.provider.keep_settings()
 
     def cached_answers(self, dataset: Dataset) -> dict[str, str]:
         """The answers that :meth:`execute_dataset` would take from the cache, by record ID (v0.6.0).
@@ -341,6 +357,7 @@ class ExecutionEngine:
                 self.provider.provider_name, self.provider.model_name, self.provider.inference_config
             )
 
+        self._settle_settings(dataset)
         guard = self.spend_guard
         #: v0.6.0: the error of the first request whose API key wasn't accepted. No more are sent.
         key_error: list[BaseException] = []
@@ -400,6 +417,7 @@ class ExecutionEngine:
                         latency_ms=0.0,
                         token_usage=cached_rec.token_usage,
                         token_source=cached_rec.token_source,
+                        cut_off=cached_rec.cut_off,
                     )
                     tok_src = token_source_of(cached_rec.token_usage, cached_rec.token_source)
                     p_tok = cached_rec.token_usage.get("prompt_tokens") if cached_rec.token_usage else None
@@ -460,7 +478,7 @@ class ExecutionEngine:
                     sent = attempt
                     call_start = time.perf_counter()
                     try:
-                        resp_item = self.provider.generate_one(record)
+                        resp_item = self.provider.ask(record, limiter.acquire if limiter is not None else None)
                         if ticket is not None:
                             ticket.answered(resp_item.token_usage)
                         measured_ms = (time.perf_counter() - call_start) * 1000.0
@@ -501,6 +519,7 @@ class ExecutionEngine:
                             latency_ms=latency_val,
                             token_usage=tok_usage,
                             token_source="locally_estimated" if tok_source == "locally_estimated" else None,
+                            cut_off=resp_item.cut_off,
                         )
 
                         # Store in cache

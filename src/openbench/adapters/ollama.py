@@ -12,7 +12,7 @@ from typing import Any
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
-from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.security import sanitize_error_message, validate_endpoint_url
 
 DEFAULT_OLLAMA_ENDPOINT = "http://localhost:11434"
@@ -205,6 +205,9 @@ class OllamaAdapter(BaseModelAdapter):
                 f"Unexpected response format from Ollama endpoint: {type(raw_resp).__name__}"
             )
 
+        cut_off = meta_obj.get("done_reason") == "length"
+        if cut_off and not response_text.strip():
+            raise NoRoomForAnswerError(self.generation_config.max_tokens)
         token_usage: dict[str, int] | None = None
         prompt_eval = meta_obj.get("prompt_eval_count")
         eval_count = meta_obj.get("eval_count")
@@ -220,4 +223,5 @@ class OllamaAdapter(BaseModelAdapter):
             response=response_text,
             latency_ms=round(elapsed_ms, 3),
             token_usage=token_usage,
+            cut_off=cut_off,
         )

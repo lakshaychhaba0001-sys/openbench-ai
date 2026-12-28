@@ -35,7 +35,7 @@ from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.filewrite import is_link, write_text
 from openbench.interrupt import stop_requested
 from openbench.judging import comparable_options
-from openbench.lineage import RunLineage, new_repeat_group_id, record_content_hashes
+from openbench.lineage import RunLineage, asked_settings, new_repeat_group_id, record_content_hashes
 from openbench.look_history import earlier_answers, model_key, pair_key, question_of
 from openbench.looks import (
     SCHEMA_VERSION,
@@ -205,7 +205,7 @@ def _sha256(value: Any) -> str:
 
 def _model_settings(model: PickModel) -> dict[str, Any]:
     provider = model.provider
-    settings = _plain(provider.reproducibility_metadata())
+    settings = asked_settings(_plain(provider.reproducibility_metadata()))
     masked = _masked(settings)
     if masked:
         raise ConfigurationError(
@@ -462,6 +462,8 @@ def run_with_looks(
                 if problems or stop_requested():
                     break
                 tell(f"  {result.label}: {result.answered} of {result.expected} answered -> {result.identifier}")
+                if result.cut_off:
+                    tell(f"  {result.cut_off}")
                 if result.answered < result.expected:
                     tell(f"  {result.expected - result.answered} not answered. First error: {result.error}")
             if problems or stop_requested():
@@ -554,7 +556,7 @@ def _ask_part(
     second value is an error that would hit the next model too. The third says that nothing came of
     the tasks that are new in this part: the model answered none, or the judge marked none.
     """
-    from openbench.evaluator import ResponseLoader
+    from openbench.evaluator import ResponseLoader, cut_off_note
     from openbench.experiments import _is_finished, first_run_error, judge_failure
     from openbench.pick import ModelRun, _key_was_refused
 
@@ -628,6 +630,10 @@ def _ask_part(
         step.model.label, (group or stored[0].run_id) if stored else None, answered, expected,
         (None if judged else failure) or next((e for e in map(first_run_error, stored) if e), None), cut, unmarked,
         key_refused=any(map(_key_was_refused, stored)), judge_failed=judged is not None,
+        cut_off=cut_off_note(
+            (item for evaluation in evaluations for item in evaluation.individual_results),
+            step.model.provider.generation_config.max_tokens,
+        ),
     ), failure, (larger or not marked_before) and answered - unmarked <= marked_before
 
 

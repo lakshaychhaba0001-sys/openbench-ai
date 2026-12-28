@@ -9,9 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.0:`. Existing commands, public Python names, run directories and scores work as before, with a few exceptions for safety, all listed below:
 - A judge, or a model in a `run --config` profile, at another company's address no longer gets a provider's usual API key by itself.
 - `run --config` and `evaluate --config` ask once at a terminal before they send a key to such an address. Scripts go on.
-- Run folders, reports and the history file no longer hold full folder paths. 0.5.1 can show such a run, but can't resume it if the tasks were named by a full path.
+- Run folders, reports and the history file no longer hold full folder paths. 0.5.1 and 0.5.2 can show such a run, but can't resume it if the tasks were named by a full path.
+- An empty answer that used up the limit of output tokens counts as missing. Before, it counted as wrong.
+- A task's `expected_schema` can no longer make OpenBench fetch a schema from the web or from another file.
 - `preferences create` uses a random seed unless you give one.
 - If `--output` names a link, the report replaces the link, and the file behind it stays as it was.
+- A dataset doesn't load if its records have a `metadata.checklist` or `metadata.accepted_answers` of another shape than described below. Earlier versions ignored these fields.
+- `--output NAME.html` now writes a web page in `runs compare`, `judge`, `preferences analyze` and `validate-dataset --quality-checks`. Before, such a file held Markdown or JSON.
 
 The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a run over the whole `datasets/mathematics` folder now has 35 items; safety gains `refusal.jsonl`, bringing its category total to 32; multilingual gains Hindi, Gujarati and Telugu items in `indian_languages.jsonl`, bringing its category total to 50.
 
@@ -137,7 +141,7 @@ The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a
 - **`rank` no longer calls models "tied" that it can't tell apart.** The column is now "Not told apart from the top". The names in JSON and CSV stay (#532).
 - **Clearer messages:** a judge's server that can't be reached names `--judge-endpoint`, a provider that works only from Python says so, names after `--metrics` with a comma between them are explained, and the hints for add-ons work without a copy of the source (#532).
 - `run --dry-run` is refused where the real run would be, for example when a metric can't score the tasks (#480).
-- A dataset whose `metadata.checklist` has another shape no longer loads, and `precision`, `recall` and `f1` refuse a yes/no record with an empty expected answer instead of counting it as "no" (#469).
+- A dataset whose `metadata.checklist` or `metadata.accepted_answers` has another shape than the new metrics expect no longer loads. Earlier versions ignored both fields. Rename the field if you use it for something else. Also, `precision`, `recall` and `f1` refuse a yes/no record with an empty expected answer instead of counting it as "no" (#469).
 - **`openbench preferences create` uses a random seed** that only the key file holds. It was 0, so the order of the answers could be worked out without the key. `--seed N` works as before, and `--overwrite` keeps the seed of the key it replaces. It no longer replaces tasks that people have made choices about with `preferences mark` (#524).
 - **An address in a profile needs its own key:** up to 0.5.1, `run --config` with an `endpoint` and no `api_key_env` sent the key in `OPENAI_API_KEY` there. Now that key only goes to OpenAI and to servers on your computer. Name the right variable with `api_key_env` in the profile, or with `--api-key-env`. Without it no key is sent, and a note says so (#525).
 - **`run` says who gets the tasks and which key goes along,** before its first request. If a profile names both another address and a key for it, `run` asks once at a terminal. `--yes` skips the question, and scripts are never asked. `evaluate` does the same for a judge (#525).
@@ -162,8 +166,10 @@ The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a
 ### Fixed
 - **A server that reports 0 tokens doesn't make a model look free:** an answer with text and 0 output tokens now counts as one without token counts, so its cost is estimated or unknown. Reports treat answers stored earlier the same way, and when two models tie they say that the cost isn't known instead of asking for prices (#534).
 - `--output /dev/stdout > report.md` no longer writes the last message over the start of the report (#527).
+- **Models that refuse a temperature of 0 work, also as the judge:** OpenBench asks once more without it and says so. The run stores that no temperature was sent, and comparisons name the difference. A temperature that you set yourself is never left out. OpenAI's reasoning models get their limit as `max_completion_tokens`.
+- **Answers that reach the limit of output tokens are named:** `run`, `pick`, `suite` and the reports say how many were cut off. An answer with no text at all counts as missing instead of wrong and isn't asked for again, and the message says how to raise the limit.
 - **An answer is never paid for again because it couldn't be saved:** when the cache can't be written, the answer still counts in the run and the command says so once. When the disk is full, nothing more is asked, and what was kept before stays readable. Before, every such answer was asked for up to three times and then lost.
-- **The cache never gives one setting the answers of another:** two system prompts, options or endpoints that differed only in text that looks like a secret shared their cached answers, so the second run silently got the answers of the first. 0.5.1 has this fault too. Such settings are no longer cached, and the run says so. If you compared settings like that, run them again. A custom adapter that puts its API key in `inference_config` is no longer cached either; leave the key out of there (#498).
+- **The cache never gives one setting the answers of another:** two system prompts, options or endpoints that differed only in text that looks like a secret shared their cached answers, so the second run silently got the answers of the first. 0.5.2 and earlier have this fault too. Such settings are no longer cached, and the run says so. If you compared settings like that, run them again. A custom adapter that puts its API key in `inference_config` is no longer cached either; leave the key out of there (#498).
 - **A resumed run keeps all its model settings:** `runs resume` left out the profile's `generation.extra_options`. A run with a setting that could be a secret isn't continued: the command names the setting and stops before any request. From Python, `resume_run` and `resume_group` refuse a provider with other options than the stored run (#494).
 - `runs resume` on a run with a hosted judge asks for `--judge-api-key-env` before any request, instead of paying for the model and then failing (#480). It also refuses a judge's rubric from which a possible secret was cut (#498).
 - When a possible secret was cut from two runs' settings, comparisons say that a difference there can't be seen (#498).
@@ -221,8 +227,10 @@ The ten v0.3.1 dataset files are unchanged; mathematics gains `hard.jsonl`, so a
 - An optional pre-commit hook runs the Ruff lint check on each commit, and CI pins Ruff 0.17.6 so local and CI results agree (#84, #233).
 
 ### Security
-- **Keys in model options are never stored:** names such as `hfToken` and `accesstoken` in `extra_options` now count as secrets, as `hf_token` already did. 0.5.1 stored their values with the run, so look at such runs before you share them (#494).
-- An API key that a server repeats in an error message is never shown or stored, whatever the key looks like (#512).
+- **Keys in model options are never stored:** names such as `hfToken` and `accesstoken` in `extra_options` now count as secrets, as `hf_token` already did. 0.5.2 and earlier stored their values with the run, so look at such runs before you share them (#494).
+- An API key that a server repeats in an error message is never shown or stored, whatever the key looks like (#512). A key that can't be sent, for example because it has a line break in it, is named without being shown, and a line break at its end is cut off.
+- `structured_output` never fetches a schema that a task only points to. Such a schema counts as an error that says so.
+- A link inside a test file's task folder that leads out of it stops `suite`, as a path does. `--allow-outside` lets it through.
 - An API key is no longer sent on when a server redirects to another address (#502).
 - **Text from files and models can't steer your terminal:** control characters in names, answers and error messages show as codes. Files and pipes get the text as it is (#528).
 - Names in a test file, a profile or a command are one line each (#528).

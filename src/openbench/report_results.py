@@ -299,6 +299,7 @@ def _run(arm: ComparisonArm) -> dict[str, Any]:
         "is_mock_provider": arm.is_mock,
         "dataset": _dataset(arm),
         "settings": {k: view.get(k) for k in SETTINGS},
+        **({"left_out": sorted(left_out)} if (left_out := (evaluation.inference_config or {}).get("left_out")) else {}),
         "has_system_prompt": bool((evaluation.inference_config or {}).get("system_prompt")),
         "metrics": {m: metric_version_of(evaluation, m) for m in _computed(arm)},
         "members": [
@@ -586,6 +587,7 @@ def _model_page(
     for r in own:
         out.append(f'<h2 id="{_esc(_anchor(r["arm_id"]))}">Run {_esc(r["arm_id"])}</h2>')
         settings = [f"{k} {v}" for k, v in r["settings"].items() if v is not None]
+        settings += [f"no {name}, because the model takes none" for name in r.get("left_out", ())]
         if r["has_system_prompt"]:
             settings.append("a system prompt (its text isn't shown here)")
         out.append(_table(["Field", "Value"], [

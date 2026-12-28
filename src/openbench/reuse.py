@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import OpenBenchError
 from openbench.judging import comparable_options
-from openbench.lineage import record_content_hashes
+from openbench.lineage import asked_settings, record_content_hashes
 from openbench.security import hidden_setting_names, redact_sensitive_data
 from openbench.spend import arm_spend
 
@@ -237,11 +237,11 @@ def _what_differs(
     if any(member.lineage.get("looks") for member in members):
         return ["they are from a test with early looks, and those answers only count in that test"]
     found: list[str] = []
-    wanted = _plain(provider.reproducibility_metadata())
+    wanted = asked_settings(_plain(provider.reproducibility_metadata()))
     settings: set[str] = set()
     changed = 0
     for member in members:
-        stored = member.generation_configuration
+        stored = asked_settings(member.generation_configuration)
         settings |= {key for key in wanted.keys() | stored.keys() if wanted.get(key) != stored.get(key)}
         known = member.lineage.get("record_content_sha256") or {}
         changed = max(changed, sum(known.get(task) != digest for task, digest in hashes.items()))
@@ -287,7 +287,8 @@ def _what_is_marked_differently(
             options_now = comparable_options(_plain((now.get("metric_options") or {}).get(name)))
             options_then = comparable_options((then.get("metric_options") or {}).get(name))
             # The summary names the judge, its settings, the pass mark and a hash of its prompt.
-            if _plain(metric.config_summary()) != _plain(used[metric.name]) or options_now != options_then:
+            now_used, then_used = (asked_settings(_plain(s)) for s in (metric.config_summary(), used[metric.name]))
+            if now_used != then_used or options_now != options_then:
                 return ["it was scored in another way (the metric, its options or the judge)"]
             unscored = evaluation.aggregate_results[name].details.get("unscored_results") or {}
             masked = _masked(options_now) + _masked(_plain(metric.config_summary()))

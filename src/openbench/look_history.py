@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import OpenBenchError
+from openbench.lineage import asked_settings
 from openbench.reuse import _NOT_AN_ANSWER_SETTING
 from openbench.security import sanitize_error_message
 
@@ -59,7 +60,7 @@ def question_of(prompt: str) -> str:
 
 def model_key(provider: str, name: str, version: str, settings: Mapping[str, Any]) -> str:
     """The same for every run of a model with the same settings. A variant's name changes no answer."""
-    kept = {k: v for k, v in settings.items() if k not in _NOT_AN_ANSWER_SETTING}
+    kept = {k: v for k, v in asked_settings(dict(settings)).items() if k not in _NOT_AN_ANSWER_SETTING}
     return _sha256([provider, name, version, kept])
 
 

@@ -23,7 +23,7 @@ from openbench.adapters._http import TransportFn, request_json
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
-from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.security import sanitize_error_message, validate_endpoint_url
 
 DEFAULT_GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta"
@@ -166,9 +166,10 @@ class GeminiAdapter(BaseModelAdapter):
         """Return the Gemini ``generateContent`` JSON request body for ``record`` (no credentials)."""
         cfg = self.generation_config
         gen_config: dict[str, Any] = {
-            "temperature": cfg.temperature,
             "maxOutputTokens": cfg.max_tokens,
         }
+        if "temperature" not in cfg.left_out:
+            gen_config["temperature"] = cfg.temperature
         if cfg.top_p != 1.0:
             gen_config["topP"] = cfg.top_p
         if cfg.stop_sequences:
@@ -210,6 +211,8 @@ class GeminiAdapter(BaseModelAdapter):
             if isinstance(parts, list)
             else []
         )
+        if finish_reason == "MAX_TOKENS" and not "".join(text_parts).strip():
+            raise NoRoomForAnswerError(self.generation_config.max_tokens)
         if not text_parts:
             if finish_reason and finish_reason != "STOP":
                 raise GeminiConnectionError(
@@ -239,4 +242,7 @@ class GeminiAdapter(BaseModelAdapter):
                 }
                 if reasoning_tokens is not None:
                     token_usage["reasoning_tokens"] = reasoning_tokens
-        return ResponseItem(id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage)
+        return ResponseItem(
+            id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage,
+            cut_off=finish_reason == "MAX_TOKENS",
+        )

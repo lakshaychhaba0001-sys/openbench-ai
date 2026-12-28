@@ -5,6 +5,7 @@ from __future__ import annotations
 import email.utils
 import json
 import os
+import re
 import socket
 import time
 import urllib.error
@@ -14,7 +15,7 @@ from collections.abc import Callable
 from datetime import timezone
 from typing import Any
 
-from openbench.exceptions import OpenBenchError, ProviderRateLimitError
+from openbench.exceptions import ConfigurationError, OpenBenchError, ProviderRateLimitError
 from openbench.security import sanitize_error_message
 
 #: Transport signature for tests: ``(method, url, payload, headers, timeout) -> (status, headers, body_text)``.
@@ -70,10 +71,62 @@ def extract_error_detail(body: str) -> str:
 _REFUSED_STATUSES = frozenset({400, 401, 402, 403, 404, 405, 413, 415, 422})
 
 
+_SETTING_NAMES = {"temperature": r"temperature", "top_p": r"top_?p", "max_tokens": r"max_tokens"}
+#: How providers say that a model doesn't take a setting. A value out of range is something else.
+_NOT_TAKEN = re.compile(
+    r"deprecated|unsupported|not supported|(?:does not|doesn't|do not|don't|cannot|can't) support|not permitted|not allowed"
+    r"|no longer|removed|only the default|may only be set to 1|can only be 1|only (?:a value of )?1(?:\.0)? is"
+    r"|must be (?:set to |equal to )?1(?:\.0)?(?=[.,;]?(?:\s*$|\s+(?:for|when|on|with|in)\b))"
+    r"|cannot both be|can't both be|unrecognized|unknown (?:parameter|argument|field|name)|unexpected keyword",
+    re.IGNORECASE,
+)
+
+
+def refused_settings(body: str) -> tuple[str, ...]:
+    """The settings that the model doesn't take, by the error of the provider (v0.6.0).
+
+    ``max_tokens`` is only named if the error also says that ``max_completion_tokens`` takes its place.
+    """
+    text = str(body)
+    try:
+        error = json.loads(text)
+        error = error.get("error", error) if isinstance(error, dict) else error
+    except ValueError:
+        error = None
+    param = None
+    if isinstance(error, dict):
+        param, text = error.get("param"), str(error.get("message") or text)
+        if error.get("code") not in ("unsupported_parameter", "unsupported_value"):
+            param = None
+    found = []
+    for name, spelled in _SETTING_NAMES.items():
+        named = re.search(rf"(?<![A-Za-z_]){spelled}(?![A-Za-z_])", text, re.IGNORECASE) and _NOT_TAKEN.search(text)
+        if (param == name or named) and (name != "max_tokens" or "max_completion_tokens" in text):
+            found.append(name)
+    return tuple(found)
+
+
 def _refused(error: OpenBenchError) -> OpenBenchError:
     """Mark an error of a request that no answer was written for (v0.6.0)."""
     error.request_refused = True
     return error
+
+
+def _without_key(text: str, key: str) -> str:
+    """Take an API key out of a text, also where the text has it as JSON would write it."""
+    if len(key) >= 4:
+        for form in dict.fromkeys((key, json.dumps(key)[1:-1], json.dumps(key, ensure_ascii=False)[1:-1])):
+            text = text.replace(form, "[REDACTED]")
+    return text
+
+
+def _check_header(name: str, value: str) -> None:
+    """Refuse a key that can't be sent, without repeating it as Python's own message does."""
+    if any(sign in "\r\n" or ord(sign) > 255 for sign in value):
+        raise ConfigurationError(
+            f"The API key can't be sent in the {name} header: it holds a line break or a character that a header "
+            "can't hold. Copy the key again into its environment variable."
+        )
 
 
 def handle_json_response(
@@ -88,13 +141,14 @@ def handle_json_response(
     """Decode a JSON HTTP response or raise the appropriate OpenBench error."""
     lower = {str(k).lower(): v for k, v in headers.items()}
     key = os.environ.get(api_key_env, "").strip() if api_key_env else ""
-    if status >= 400 and len(key) >= 4:
-        # Some servers repeat the key in their answer, and it isn't always one that looks like a key.
-        body = body.replace(key, "[REDACTED]")
+    # Some servers repeat the key in their answer, and it isn't always one that looks like a key.
+    error_body = _without_key(body, key)
+    if status >= 400:
+        body = error_body
     if status == 429:
         retry_after = parse_retry_after(lower.get("retry-after"))
         raise ProviderRateLimitError(
-            f"Rate limited by {url} (HTTP 429): {extract_error_detail(body)}",
+            f"Rate limited by {url} (HTTP 429): {_without_key(extract_error_detail(body), key)}",
             retry_after_seconds=retry_after,
         )
     if status in (401, 403):
@@ -104,18 +158,20 @@ def handle_json_response(
             else ""
         )
         error = _refused(
-            connection_error_cls(f"Request to {url} was rejected (HTTP {status}): {extract_error_detail(body)}.{hint}")
+            connection_error_cls(f"Request to {url} was rejected (HTTP {status}): {_without_key(extract_error_detail(body), key)}.{hint}")
         )
         error.key_refused = status == 401  # a 403 can be about one request
         raise error
     if status >= 400:
-        error = connection_error_cls(f"Request to {url} failed with HTTP {status}: {extract_error_detail(body)}")
+        error = connection_error_cls(f"Request to {url} failed with HTTP {status}: {_without_key(extract_error_detail(body), key)}")
+        if status in (400, 422):
+            error.refused_settings = refused_settings(body)
         raise _refused(error) if status in _REFUSED_STATUSES else error
     try:
         return json.loads(body)
     except json.JSONDecodeError as exc:
         raise connection_error_cls(
-            f"Response from {url} was not valid JSON: {sanitize_error_message(str(body)[:200])}"
+            f"Response from {url} was not valid JSON: {sanitize_error_message(str(error_body)[:200])}"
         ) from exc
 
 
@@ -133,6 +189,7 @@ def _open(method: str, url: str, headers: dict[str, str], data: bytes | None, ti
     )
     for name, value in headers.items():
         if _is_key_header(name):
+            _check_header(name, value)
             req.add_unredirected_header(name, value)
     return urllib.request.urlopen(req, timeout=timeout_seconds)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,50 @@ def test_bare_auth_scheme_words_in_prose_are_not_redacted() -> None:
     assert "[REDACTED]" in sanitize_error_message("Authorization: Bearer abcdef")
     assert "[REDACTED]" in sanitize_error_message("Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig")
     assert "[REDACTED]" in sanitize_error_message("header was Basic dXNlcjpwYXNz")
+
+
+def test_a_key_is_taken_out_of_every_error(monkeypatch):
+    from openbench.adapters._http import handle_json_response
+    from openbench.adapters.openai_compatible import OpenAICompatibleConnectionError
+
+    key = 'made up "key" with spaces'
+    monkeypatch.setenv("SOME_KEY", key)
+    for status, body in (
+        (200, f"not JSON {key}"),
+        (500, json.dumps({"error": {"message": f"key {key}"}})),
+        (401, json.dumps({"error": {"message": json.dumps({"key": key})}})),
+        (400, key),
+    ):
+        with pytest.raises(OpenAICompatibleConnectionError) as error:
+            handle_json_response(
+                "https://example.com", status, {}, body,
+                connection_error_cls=OpenAICompatibleConnectionError, api_key_env="SOME_KEY",
+            )
+        assert "made up" not in str(error.value)
+
+
+def test_a_key_with_a_line_break_isnt_repeated(monkeypatch):
+    from openbench.adapters.openai_compatible import OpenAICompatibleAdapter
+    from openbench.exceptions import ConfigurationError
+
+    monkeypatch.setenv("SOME_KEY", "plain\nword")
+    adapter = OpenAICompatibleAdapter("m", endpoint="http://127.0.0.1:1/v1", api_key_env="SOME_KEY")
+    with pytest.raises(ConfigurationError) as error:
+        adapter._request("GET", "/models")
+    assert "plain\nword" not in str(error.value) and "word'" not in str(error.value)
+
+
+def test_a_schema_cant_make_openbench_fetch_anything(monkeypatch):
+    pytest.importorskip("jsonschema")
+    import urllib.request
+
+    from openbench.dataset import DatasetRecord
+    from openbench.metrics.structured_output import StructuredOutputMetric
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_, **__: pytest.fail("something was fetched"))
+    for place in ("https://example.com/schema.json", "file:///etc/hosts"):
+        record = DatasetRecord(
+            id="a", category="c", prompt="p", expected_answer="{}", metadata={"expected_schema": {"$ref": place}}
+        )
+        result = StructuredOutputMetric().compute_item(record, "{}")
+        assert "isn't fetched" in str(result)

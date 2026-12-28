@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import inspect
+import sys
+import threading
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
-from openbench.exceptions import ConfigurationError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.security import redact_request_options, redact_sensitive_data
 from openbench.terminal import is_one_line
 
 #: Levels that ``run --reasoning-effort`` accepts (v0.6.0). A server may take more of them.
 REASONING_EFFORTS = ("low", "medium", "high")
+
+#: The longest reply in ``pick`` and in a test file, if nothing else is said (v0.6.0). Most newer models think before
+#: they answer, and that counts. ``run`` keeps the 256 of :class:`GenerationConfig`, so older runs stay comparable.
+ROOM_TO_THINK = 2048
 
 
 @dataclass(frozen=True)
@@ -30,6 +37,9 @@ class GenerationConfig:
     extra_options: dict[str, Any] = field(default_factory=dict)
     #: v0.6.0: how much a reasoning model should think, in the provider's own word for it.
     reasoning_effort: str | None = None
+    #: v0.6.0: settings that the model doesn't take, so they aren't sent and it uses its own. Only
+    #: "temperature" and "top_p" can be left out.
+    left_out: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -47,6 +57,10 @@ class GenerationConfig:
             payload["reasoning_effort"] = self.reasoning_effort
         if self.extra_options:
             payload["extra_options"] = redact_request_options(self.extra_options)
+        if self.left_out:
+            # What was wanted stays beside it, so the same question finds its answer in the cache again.
+            payload["left_out"] = {name: payload[name] for name in self.left_out}
+            payload.update(dict.fromkeys(self.left_out))
         return payload
 
 
@@ -98,6 +112,8 @@ class BaseModelAdapter(ABC):
     supports_reasoning_effort: bool = False
     #: The option that gives this server's address, for messages (v0.6.0). A judge has one of its own.
     endpoint_option: str = "--endpoint"
+    #: Settings that :meth:`ask` may leave out when the model refuses OpenBench's own value for them (v0.6.0).
+    can_leave_out: tuple[str, ...] = ()
 
     def __init__(
         self,
@@ -124,6 +140,69 @@ class BaseModelAdapter(ABC):
         self.inference_config = base_inf
         #: Number of provider requests into which this adapter placed a generation seed.
         self.seed_forward_count = 0
+        #: Settings that this model has answered with, so they can't be left out any more.
+        self._settled: set[str] = set()
+        self._settings_lock = threading.Lock()
+
+    def leave_out(self, names: Iterable[str]) -> None:
+        """Don't send these settings any more, so that the model uses its own (v0.6.0)."""
+        new = [name for name in names if name not in self.generation_config.left_out]
+        if not new:
+            return
+        self.generation_config = replace(self.generation_config, left_out=(*self.generation_config.left_out, *new))
+        settings = self.generation_config.to_dict()
+        self.inference_config = {
+            **self.inference_config, **{name: settings[name] for name in (*self.generation_config.left_out, "left_out")},
+        }
+        if "temperature" in new:
+            print(
+                f"Note: {self.provider_name}/{self.model_name} takes no temperature of 0, so none is sent and it uses its "
+                "own. Its answers can differ more from one time to the next.",
+                file=sys.stderr,
+            )
+
+    def ask(self, record: DatasetRecord, before_asking_again: Callable[[], object] | None = None) -> ResponseItem:
+        """:meth:`generate_one`, once more without a setting that the model refuses (v0.6.0).
+
+        Newer models answer a temperature of 0 with an error. Only OpenBench's own defaults are left out, a
+        temperature of 0 and a top-p of 1. For another value, which somebody chose, the error stands. It also
+        stands if this model has answered with the setting before, because one run would mix both.
+        """
+        if not self.can_leave_out:
+            return self.generate_one(record)
+        tried: set[str] = set()
+        while True:
+            sent = set(self.can_leave_out) - set(self.generation_config.left_out)
+            try:
+                item = self.generate_one(record)
+            except OpenBenchError as exc:
+                if not self._goes_without(exc, sent, tried):
+                    raise
+            else:
+                self.keep_settings(sent)
+                return item
+            if before_asking_again is not None:
+                before_asking_again()
+
+    def keep_settings(self, names: Iterable[str] | None = None) -> None:
+        """Say that there are answers with these settings already, so they can't be left out any more (v0.6.0)."""
+        self._settled |= set(self.can_leave_out if names is None else names)
+
+    def _goes_without(self, exc: OpenBenchError, sent: set[str], tried: set[str]) -> bool:
+        config = self.generation_config
+        own = {"top_p": 1.0, "temperature": 0.0}
+        for name, value in own.items():  # a top-p of 1 changes nothing, so it goes first
+            if name not in exc.refused_settings or name not in sent or name in tried or name in config.extra_options:
+                continue
+            if getattr(config, name) != value:
+                continue
+            with self._settings_lock:
+                if name in self._settled:
+                    return False
+                tried.add(name)
+                self.leave_out([name])
+            return True
+        return False
 
     def with_generation_seed(self, seed: int | None) -> BaseModelAdapter:
         """Return a shallow copy of this adapter whose generation seed is ``seed`` (v0.4.0).
@@ -133,7 +212,6 @@ class BaseModelAdapter(ABC):
         are replaced.
         """
         import copy
-        from dataclasses import replace
 
         clone = copy.copy(self)
         clone.generation_config = replace(self.generation_config, seed=seed)
@@ -144,6 +222,7 @@ class BaseModelAdapter(ABC):
             inference["seed"] = seed
         clone.inference_config = inference
         clone.seed_forward_count = 0
+        clone._settled = set(self._settled)
         return clone
 
     @abstractmethod
@@ -152,7 +231,7 @@ class BaseModelAdapter(ABC):
 
     def generate_responses(self, dataset: Dataset) -> ModelResponseSet:
         """Run inference across all records in a Dataset and return a ModelResponseSet."""
-        items = [self.generate_one(record) for record in dataset.records]
+        items = [self.ask(record) for record in dataset.records]
         return ModelResponseSet(
             model_name=self.model_name,
             model_version=self.model_version,

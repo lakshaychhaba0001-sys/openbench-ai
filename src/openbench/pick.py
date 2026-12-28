@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlparse
 
-from openbench.evaluator import EvaluationConfig, EvaluationResult, Evaluator
+from openbench.evaluator import EvaluationConfig, EvaluationResult, Evaluator, cut_off_note
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig
 from openbench.interrupt import stop_requested
@@ -777,6 +777,8 @@ class ModelRun:
     key_refused: bool = False
     #: The judge as a whole failed, so answers have no mark. The same command asks it again.
     judge_failed: bool = False
+    #: How many answers reached the limit of output tokens, in a sentence, if any did.
+    cut_off: str | None = None
 
     @property
     def how_far(self) -> str:
@@ -995,6 +997,7 @@ def _ask(
     unmarked = 0
     judge_failed = False
     judge_error: str | None = None
+    cut_off: str | None = None
     try:
         if step.started:
             stored, evaluations = _finish(step.started, step, plan, manager, cache, guard)
@@ -1016,6 +1019,10 @@ def _ask(
             item.status == "evaluated" and item.is_valid_response and plan.metric not in item.metrics
             for evaluation in evaluations for item in evaluation.individual_results
         )
+        cut_off = cut_off_note(
+            (item for evaluation in evaluations for item in evaluation.individual_results),
+            step.model.provider.generation_config.max_tokens,
+        )
         found = next((text for text in map(judge_failure, evaluations) if text), None)
         if found is not None:
             judge_failed, failure = True, found.rstrip(".") + "."
@@ -1035,12 +1042,14 @@ def _ask(
         answered = unmarked = len(_in_cache(records, step.model.provider, cache, plan.generation_base_seed))
     run = ModelRun(
         step.model.label, identifier, answered, step.answers, error, cut_short, unmarked,
-        key_refused=any(map(_key_was_refused, stored)), judge_failed=judge_failed,
+        key_refused=any(map(_key_was_refused, stored)), judge_failed=judge_failed, cut_off=cut_off,
     )
     if (failure is None or judge_failed) and not stop_requested():
         tell(f"  {answered} of {step.answers} answered -> {identifier}")
         if error and not run.is_complete:
             tell(f"  {step.answers - answered} not answered. First error: {error}")
+        if cut_off:
+            tell(f"  {cut_off}")
         why = f" First error of the judge: {judge_error}" if judge_error else ""
         if judge_failed:
             pass  # the caller says how

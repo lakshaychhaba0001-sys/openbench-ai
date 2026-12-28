@@ -18,6 +18,7 @@ from openbench.evaluator import ResponseItem
 from openbench.exceptions import OpenBenchError
 from openbench.filelock import FileLock
 from openbench.filewrite import is_link, write_text
+from openbench.lineage import asked_settings
 from openbench.security import hidden_setting_names, redact_sensitive_data, sanitize_error_message
 
 
@@ -42,6 +43,10 @@ class CacheRecord:
     repetition_index: int | None = None
     #: v0.6.0: ``"locally_estimated"`` when ``token_usage`` is an estimate, else ``None``.
     token_source: str | None = None
+    #: v0.6.0: settings that weren't sent, because the model doesn't take them.
+    left_out: tuple[str, ...] = ()
+    #: v0.6.0: the answer reached the limit of output tokens.
+    cut_off: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
@@ -67,6 +72,10 @@ class CacheRecord:
         # v0.6.0: written only for estimated token counts; other entries are unchanged.
         if self.token_source is not None:
             payload["token_source"] = self.token_source
+        if self.left_out:
+            payload["left_out"] = list(self.left_out)
+        if self.cut_off:
+            payload["cut_off"] = True
         return payload
 
 
@@ -181,7 +190,8 @@ class ResponseCache:
         runs and ``None`` (v0.3.1 key) otherwise.
         """
         prompt_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-        safe_gen_cfg = redact_sensitive_data(generation_config or {})
+        # By what was wanted: a setting that the model doesn't take is only known after asking (v0.6.0).
+        safe_gen_cfg = redact_sensitive_data(asked_settings(generation_config or {}))
         gen_canonical = json.dumps(safe_gen_cfg, sort_keys=True, ensure_ascii=False)
         gen_hash = hashlib.sha256(gen_canonical.encode("utf-8")).hexdigest()
 
@@ -291,6 +301,8 @@ class ResponseCache:
             repeat_group_id=data.get("repeat_group_id"),
             repetition_index=data.get("repetition_index"),
             token_source=data.get("token_source"),
+            left_out=tuple(str(name) for name in data.get("left_out") or ()),
+            cut_off=data.get("cut_off") is True,
         )
 
     def get(
@@ -378,6 +390,8 @@ class ResponseCache:
             repeat_group_id=repetition_context[0] if repetition_context else None,
             repetition_index=repetition_context[1] if repetition_context else None,
             token_source=response_item.token_source,
+            left_out=tuple((generation_config or {}).get("left_out") or ()),
+            cut_off=response_item.cut_off,
         )
         if not self.enabled or self.uncacheable_settings(generation_config):
             return rec

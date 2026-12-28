@@ -21,7 +21,7 @@ from openbench.adapters._http import TransportFn, request_json
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
-from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.security import sanitize_error_message, validate_endpoint_url
 
 DEFAULT_ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1"
@@ -42,6 +42,7 @@ class AnthropicAdapter(BaseModelAdapter):
     is_experimental = False
     is_mock = False
     supports_generation_seed = False
+    can_leave_out = ("temperature",)
 
     def __init__(
         self,
@@ -170,9 +171,10 @@ class AnthropicAdapter(BaseModelAdapter):
         payload: dict[str, Any] = {
             "model": self.model_name,
             "max_tokens": cfg.max_tokens,
-            "temperature": cfg.temperature,
             "messages": [{"role": "user", "content": record.prompt}],
         }
+        if "temperature" not in cfg.left_out:
+            payload["temperature"] = cfg.temperature
         if self.system_prompt:
             payload["system"] = self.system_prompt
         if cfg.stop_sequences:
@@ -196,6 +198,8 @@ class AnthropicAdapter(BaseModelAdapter):
             for block in content
             if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
         ]
+        if raw.get("stop_reason") == "max_tokens" and not "".join(text_parts).strip():
+            raise NoRoomForAnswerError(self.generation_config.max_tokens)
         if not text_parts:
             raise AnthropicConnectionError("Response contained no text blocks")
         text = "".join(text_parts)
@@ -211,4 +215,7 @@ class AnthropicAdapter(BaseModelAdapter):
                     "completion_tokens": out,
                     "total_tokens": inp + out,
                 }
-        return ResponseItem(id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage)
+        return ResponseItem(
+            id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage,
+            cut_off=raw.get("stop_reason") == "max_tokens",
+        )

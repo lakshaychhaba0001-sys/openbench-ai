@@ -27,7 +27,7 @@ from openbench.adapters._http import (
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
-from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.security import sanitize_error_message, validate_endpoint_url
 
 DEFAULT_OPENAI_COMPATIBLE_ENDPOINT = "http://localhost:8000/v1"
@@ -74,6 +74,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
     is_mock = False
     supports_generation_seed = True
     supports_reasoning_effort = True
+    can_leave_out = ("temperature", "top_p")
 
     def __init__(
         self,
@@ -106,13 +107,15 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         # Only the variable *name* is kept; the value is read per request and never stored.
         self._api_key_env = api_key_env.strip() if api_key_env else None
         self.system_prompt = system_prompt
+        #: v0.6.0: OpenAI's reasoning models take the same limit only as ``max_completion_tokens``.
+        self._limit_name = "max_tokens"
         self._transport_fn = transport_fn
 
     # -- HTTP ---------------------------------------------------------------------------------
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._api_key_env:
-            key = os.environ.get(self._api_key_env)
+            key = os.environ.get(self._api_key_env, "").strip()
             if key:
                 headers["Authorization"] = f"Bearer {key}"
         return headers
@@ -183,10 +186,12 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             "model": self.model_name,
             "messages": messages,
             "temperature": cfg.temperature,
-            "max_tokens": cfg.max_tokens,
+            self._limit_name: cfg.max_tokens,
             "top_p": cfg.top_p,
             "stream": False,
         }
+        for name in cfg.left_out:
+            payload.pop(name, None)
         if cfg.seed is not None:
             payload["seed"] = cfg.seed
         if cfg.stop_sequences:
@@ -201,7 +206,14 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         if "seed" in payload:
             self.seed_forward_count += 1
         start = time.perf_counter()
-        raw = self._request("POST", "/chat/completions", payload)
+        try:
+            raw = self._request("POST", "/chat/completions", payload)
+        except OpenAICompatibleConnectionError as exc:
+            if "max_tokens" not in exc.refused_settings or "max_tokens" not in payload or "max_tokens" in self.generation_config.extra_options:
+                raise
+            self._limit_name = "max_completion_tokens"  # the same limit under its new name
+            payload = self.build_payload(record)
+            raw = self._request("POST", "/chat/completions", payload)
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         if not isinstance(raw, dict):
             raise ConfigurationError(f"Unexpected response format: {type(raw).__name__}")
@@ -215,6 +227,9 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         else:
             content = first.get("text")
         text = "" if content is None else str(content)
+        cut_off = first.get("finish_reason") == "length"
+        if cut_off and not text.strip():
+            raise NoRoomForAnswerError(self.generation_config.max_tokens)
 
         token_usage: dict[str, int] | None = None
         usage = raw.get("usage")
@@ -237,5 +252,8 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
                         and reasoning >= 0
                     ):
                         token_usage["reasoning_tokens"] = reasoning
-        return ResponseItem(id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage)
+        return ResponseItem(
+            id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage,
+            cut_off=cut_off,
+        )
 

@@ -43,7 +43,7 @@ support/
 | `metrics` | no | How answers are scored. The first one that says solved or not solved decides, such as `checklist_solved` or `accuracy`. Without this field it is the checklist metrics if every task has a [checklist](checklists.md), and `accuracy` if none has |
 | `judge` | for the checklist metrics | The model that marks the answers. It takes the options of the [checklist judge](checklists.md), such as `provider`, `model`, `endpoint`, `api_key_env`, `pass_mark` and `per_point` |
 | `repetitions` | no | How often each task is asked (default 1). More tasks teach more than more repetitions |
-| `temperature`, `max_tokens`, `seed` | no | The same for every model. Defaults: 0, 256 and none |
+| `temperature`, `max_tokens`, `seed` | no | The same for every model. Defaults: 0, 2048 and none |
 | `system_prompt_file` | no | A text file with a system prompt for every model |
 | `pricing_file` | no | [Your prices](performance_monitoring.md), with an entry for every model, and one for the judge if there is one |
 | `max_cost` | no | The most that one run may cost, for all models and the judge together. It needs prices |

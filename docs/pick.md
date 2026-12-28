@@ -51,8 +51,8 @@ openbench pick --tasks my_tasks/ --models ollama=llama3.2:3b openai_compatible=M
 
 Every model gets the same tasks, the same settings and the same scoring. Two settings to know:
 
-- A reply is cut off after `--max-tokens`, which is 256 unless you change it. Raise it for long
-  answers, and for models that reason before they answer.
+- A reply is cut off after `--max-tokens`, which is 2,048 unless you change it. Thinking counts,
+  so raise it for long answers and for models that think a lot. `pick` says how many answers reached the limit.
 - Each task is asked once. `--repetitions 3` asks three times, but the same money spent on more
   tasks usually teaches you more.
 

@@ -87,8 +87,22 @@ openbench run --dataset questions.jsonl --provider openai_compatible --endpoint 
 - The flag wins over `reasoning_effort` in a profile's `generation.extra_options`. Use the profile for a level that the flag doesn't have, such as `none` or `xhigh`, if your server takes it.
 - Every other provider refuses the flag with exit code 2 before any request. So does `https://api.anthropic.com/v1`, because its OpenAI-compatible endpoint ignores the field.
 - **A server can ignore a level without saying so.** What a level does depends on the server and the model: see the documentation of [OpenAI](https://developers.openai.com/api/docs/guides/reasoning), [vLLM](https://docs.vllm.ai/en/latest/features/reasoning_outputs/), [Ollama](https://docs.ollama.com/api/openai-compatibility), [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) and [Gemini's OpenAI endpoint](https://ai.google.dev/gemini-api/docs/openai). Compare the completion tokens of the two runs in `runs show`: if they hardly differ, the setting probably did nothing.
-- Many servers count the thinking in `max_tokens`. With the default of 256 an answer can come back empty, so raise `--max-tokens`.
-- `openai_compatible` sends `max_tokens`, which [OpenAI's own o-series models don't accept](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/).
+- Most providers count the thinking in the limit of `--max-tokens`. `pick` and `suite` allow 2,048 tokens and `run` 256, so raise it for `run`. See [answers that reach the limit](#answers-that-reach-the-limit).
+- `openai_compatible` sends `max_tokens`. If a model takes the limit only as `max_completion_tokens`, as OpenAI's reasoning models do, the same limit is sent under that name.
+
+### Models that don't take a temperature
+
+OpenBench asks for a temperature of 0, so that answers differ as little as possible from one time to the next. Many newer models refuse that, for example [Anthropic's from version 4.7 on](https://platform.claude.com/docs/en/about-claude/model-deprecations) and [OpenAI's reasoning models](https://developers.openai.com/api/docs/guides/reasoning).
+
+- When a model refuses the 0, OpenBench asks once more without it, and leaves it out from then on. The refused request costs nothing. The same goes for OpenBench's top-p of 1, and for a judge.
+- A note says so, and the run stores `"temperature": null`, with what was wanted in `left_out`. Comparisons name the difference.
+- Such a model uses its own temperature, so the same question can get another answer the next time. `--repetitions` shows how much that matters. A judge like that repeats itself less, too.
+- A temperature that you set yourself, other than 0, is never left out. If the model refuses it, the request fails with the provider's message.
+
+### Answers that reach the limit
+
+- **Nothing written yet:** if a model uses up its tokens before it writes anything, usually by thinking, the answer counts as missing, not as wrong. It isn't asked again, because that would only cost the same once more. The message says to raise `--max-tokens`.
+- **Cut off in the middle:** the answer is kept and scored as it is. `run`, `pick`, `suite` and the reports say how many answers were cut off, because what is missing can count against the model.
 
 ### Hosted APIs and routers
 
@@ -125,11 +139,11 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider openai_compat
 ```bash
 export ANTHROPIC_API_KEY=...         # or another env var named with --api-key-env
 openbench run --dataset datasets/reasoning/sample.jsonl --provider anthropic \
-  --model claude-sonnet-4-20250514 --system-prompt "Answer concisely." --max-requests-per-minute 60
+  --model MODEL --system-prompt "Answer concisely." --max-requests-per-minute 60
 ```
 
 - **Authentication:** Reads the key at request time from the variable named by `--api-key-env` (default `ANTHROPIC_API_KEY`) and sends it in the `x-api-key` header along with `anthropic-version: 2023-06-01`.
-- **System prompt & generation config:** Sends `--system-prompt` / `--system-prompt-file` in the top-level `system` field, passes `max_tokens` and `temperature`, joins all returned text blocks, and records `input_tokens` and `output_tokens` for cost estimation.
+- **System prompt & generation config:** Sends `--system-prompt` / `--system-prompt-file` in the top-level `system` field, passes `max_tokens` and, [if the model takes one](#models-that-dont-take-a-temperature), `temperature`, joins all returned text blocks, and records `input_tokens` and `output_tokens` for cost estimation.
 - **Rate limits & retries:** Honours `--max-requests-per-minute` and `Retry-After` on HTTP 429 just like `openai_compatible`. Only text prompts and responses are supported (no streaming, tools, or images).
 
 ---
@@ -141,11 +155,11 @@ openbench run --dataset datasets/reasoning/sample.jsonl --provider anthropic \
 ```bash
 export GEMINI_API_KEY=...            # or another env var named with --api-key-env
 openbench run --dataset datasets/reasoning/sample.jsonl --provider gemini \
-  --model gemini-2.5-flash --system-prompt "Answer concisely." --max-requests-per-minute 60
+  --model MODEL --system-prompt "Answer concisely." --max-requests-per-minute 60
 ```
 
 - **Authentication:** Reads the key at request time from the variable named by `--api-key-env` (default `GEMINI_API_KEY`) and sends it in the `x-goog-api-key` header (never in the URL).
-- **System instruction & generation config:** Sends `--system-prompt` / `--system-prompt-file` in `systemInstruction`, passes `temperature` and `maxOutputTokens` in `generationConfig`, joins the text parts of the first candidate, and records `promptTokenCount` / `candidatesTokenCount` for cost estimation.
+- **System instruction & generation config:** Sends `--system-prompt` / `--system-prompt-file` in `systemInstruction`, passes `maxOutputTokens` and, [if the model takes one](#models-that-dont-take-a-temperature), `temperature` in `generationConfig`, joins the text parts of the first candidate, and records `promptTokenCount` / `candidatesTokenCount` for cost estimation.
 - **Rate limits & retries:** Honours `--max-requests-per-minute` and `Retry-After` on HTTP 429 just like `openai_compatible`. Only text prompts and responses are supported (no streaming, tools, or images).
 
 ---

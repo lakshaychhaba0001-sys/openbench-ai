@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,8 @@ class ResponseItem:
     token_usage: dict[str, int] | None = None
     #: v0.6.0: ``"locally_estimated"`` when ``token_usage`` is OpenBench's own estimate, else ``None``.
     token_source: str | None = None
+    #: v0.6.0: the model reached its limit of output tokens, so the end of the answer is missing.
+    cut_off: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -62,6 +65,8 @@ class ResponseItem:
             # Written only for estimates, so every other response is stored as before.
             if self.token_source == "locally_estimated":
                 payload["token_source"] = self.token_source
+        if self.cut_off:
+            payload["cut_off"] = True
         return payload
 
 
@@ -270,6 +275,7 @@ class ResponseLoader:
                     latency_ms=latency_ms,
                     token_usage=token_usage,
                     token_source="locally_estimated" if estimated else None,
+                    cut_off=raw_item.get("cut_off") is True,
                 )
             )
 
@@ -339,6 +345,20 @@ class EvaluationConfig:
         return payload
 
 
+def cut_off_note(items: Iterable[ItemEvaluationResult], limit: Any = None) -> str | None:
+    """How many answers reached the limit of output tokens, and what that means, if any did (v0.6.0)."""
+    items = list(items)
+    count = sum(item.cut_off for item in items)
+    if not count:
+        return None
+    given = sum(item.status == "evaluated" for item in items)
+    limit_text = f" of {limit}" if isinstance(limit, int) else ""
+    return (
+        f"{count} of {given} answers {'was' if count == 1 else 'were'} cut off at the limit{limit_text} output tokens, so "
+        "what came after that is missing and can count against the model. Set a higher limit with --max-tokens."
+    ).replace("limit output", "limit of output")
+
+
 @dataclass
 class ItemEvaluationResult:
     """Evaluation outcome for a single dataset item."""
@@ -356,6 +376,8 @@ class ItemEvaluationResult:
     is_valid_response: bool = True
     invalid_reason: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    #: v0.6.0: the answer reached the limit of output tokens, so its end is missing.
+    cut_off: bool = False
 
     def __post_init__(self) -> None:
         # Snapshot the dataset fields used for grouping, including on missing responses.
@@ -381,6 +403,8 @@ class ItemEvaluationResult:
         if not self.is_valid_response:
             payload["is_valid_response"] = False
             payload["invalid_reason"] = self.invalid_reason
+        if self.cut_off:
+            payload["cut_off"] = True
         return payload
 
 
@@ -523,6 +547,7 @@ class EvaluationResult:
                     is_valid_response=item_data.get("is_valid_response", True),
                     invalid_reason=item_data.get("invalid_reason"),
                     metadata=item_data.get("metadata", {}),
+                    cut_off=item_data.get("cut_off") is True,
                 )
             )
 
@@ -911,6 +936,7 @@ class Evaluator:
                     is_valid_response=is_valid_resp,
                     invalid_reason=inv_reason,
                     metadata=metadata,
+                    cut_off=resp_item.cut_off,
                 )
             )
 
@@ -1015,6 +1041,9 @@ class Evaluator:
             }
 
         warnings: list[str] = list(id_filter_warnings)
+        cut_off = cut_off_note(individual_results, response_set.inference_config.get("max_tokens"))
+        if cut_off:
+            warnings.append(cut_off)
         if missing_ids:
             warnings.append(
                 f"{len(missing_ids)} dataset item(s) had no matching response from model "

@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from openbench.adapters.base import ROOM_TO_THINK
 from openbench.exceptions import ConfigurationError
 from openbench.filewrite import write_text
 from openbench.jsonread import TOO_DEEP, TOO_LARGE, read_json, read_limited
@@ -122,7 +123,7 @@ class Suite:
     max_cost: float | None = None
     baseline: str | None = None
     temperature: float = 0.0
-    max_tokens: int = 256
+    max_tokens: int = ROOM_TO_THINK
     seed: int | None = None
     system_prompt_file: Path | None = None
     #: A path in it leads out of its folder, and that was allowed.
@@ -222,7 +223,7 @@ def parse_suite(data: Any, path: str | Path, *, allow_outside: bool = False) -> 
         max_cost=None if data.get("max_cost") is None else read.number("max_cost", at_least=0.0),
         baseline=baseline,
         temperature=0.0 if data.get("temperature") is None else read.number("temperature", at_least=0.0),
-        max_tokens=read.whole("max_tokens", 256, at_least=1),
+        max_tokens=read.whole("max_tokens", ROOM_TO_THINK, at_least=1),
         seed=None if data.get("seed") is None else read.whole("seed", 0),
         system_prompt_file=paths.read(read, "system_prompt_file", prompt_file) if prompt_file else None,
         outside=paths.outside,
@@ -476,6 +477,14 @@ def open_suite(suite: Suite | str | Path, *, allow_outside: bool = False) -> Sui
         raise SuiteError(
             f"{suite.path}: tasks not found at {suite.tasks}. Paths are read from the test file's folder."
         )
+    if not suite.outside and not allow_outside and Path(suite.tasks).is_dir():
+        home = Path(suite.tasks).resolve()
+        for part in sorted(home.rglob("*.jsonl")):
+            if not part.resolve().is_relative_to(home):
+                raise SuiteError(
+                    f"{suite.path}: {part.name} in the tasks' folder is a link to a place outside it. Put a copy of the "
+                    "file there. If you know that place and want it used, add --allow-outside"
+                )
     dataset = DatasetLoader.load(suite.tasks)
     if suite.metrics is None:
         metric, metrics = choose_metric(dataset)

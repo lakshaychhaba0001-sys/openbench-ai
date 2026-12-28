@@ -401,7 +401,7 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--dry-run` |  |  |  | v0.6.0: Show the plan and stop. Nothing is sent and no file is written. |
 | `--repetitions` |  | `1` |  | v0.6.0: How often each model gets each task (default: 1). More tasks teach more than more repetitions. |
 | `--temperature` |  |  |  | v0.6.0: Generation temperature for every model (default: 0). |
-| `--max-tokens` |  |  |  | v0.6.0: Longest reply of every model, in tokens (default: 256). Longer replies are cut off. |
+| `--max-tokens` |  |  |  | v0.6.0: Longest reply of every model, in tokens (default: 2048). Longer replies are cut off. |
 | `--system-prompt-file` |  |  |  | v0.6.0: UTF-8 file with a system prompt for every model (openai_compatible, anthropic and gemini only). |
 | `--endpoint` |  |  |  | v0.6.0: Endpoint of the models, if they all use one provider. openai=NAME goes to OpenAI itself without it, and openai_compatible=NAME to a server on this computer. |
 | `--api-key-env` |  |  |  | v0.6.0: Environment variable with the models' API key, if they all use one provider. The key itself is never stored. |

@@ -236,7 +236,7 @@ choose your `gap`:
 | --- | --- |
 | `gap` | The smallest difference that would make you switch. `0.2` is 20 percentage points. Choose it now, before you see a result |
 | `max_cost` | The most that one run may cost, for both models and the judge together |
-| `max_tokens` | Where a reply is cut off. 500 is about 350 English words |
+| `max_tokens` | Where a reply is cut off. 500 is about 350 English words. A model that thinks first needs more, because its thinking counts |
 
 [Tests you can repeat](suites.md) lists all settings, also for two models from different companies.
 

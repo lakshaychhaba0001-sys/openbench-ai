@@ -1794,6 +1794,10 @@ def _check_resume_settings(records: list[ExperimentRecord], provider: BaseModelA
                     f"run '{rec.run_id}' was made with other {label} than it would be continued with. "
                     "It would hold answers from both, so nothing was sent. Start a new run instead."
                 )
+        if stored.get("left_out"):
+            provider.leave_out(stored["left_out"])
+        elif rec.completed_items:
+            provider.keep_settings()
 
 
 class JudgeKeyVariableError(ConfigurationError):

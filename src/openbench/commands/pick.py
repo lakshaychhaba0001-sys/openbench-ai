@@ -80,7 +80,7 @@ def register(subparsers: Any) -> None:
         help="v0.6.0: How often each model gets each task (default: 1). More tasks teach more than more repetitions.")
     add("--temperature", type=float, default=None, help="v0.6.0: Generation temperature for every model (default: 0).")
     add("--max-tokens", type=_positive_int, default=None,
-        help="v0.6.0: Longest reply of every model, in tokens (default: 256). Longer replies are cut off.")
+        help="v0.6.0: Longest reply of every model, in tokens (default: 2048). Longer replies are cut off.")
     add("--system-prompt-file", default=None, metavar="FILE",
         help="v0.6.0: UTF-8 file with a system prompt for every model (openai_compatible, anthropic and gemini only).")
     add("--endpoint", default=None, metavar="URL",
@@ -149,6 +149,7 @@ def _variants(values: list[list[str]] | None) -> list[tuple[str | None, dict[str
 def _models(args: argparse.Namespace) -> list[PickModel]:
     """Make the provider of every model. Nothing is sent."""
     from openbench.adapters import PROVIDER_REGISTRY, GenerationConfig
+    from openbench.adapters.base import ROOM_TO_THINK
     from openbench.cli import (
         _SYSTEM_PROMPT_PROVIDERS,
         _instantiate_provider_from_args_or_profile,
@@ -218,7 +219,7 @@ def _models(args: argparse.Namespace) -> list[PickModel]:
             temperature = settings.get("temperature", args.temperature)
             generation = GenerationConfig(
                 temperature=defaults.temperature if temperature is None else temperature,
-                max_tokens=settings.get("max-tokens") or args.max_tokens or defaults.max_tokens,
+                max_tokens=settings.get("max-tokens") or args.max_tokens or ROOM_TO_THINK,
                 reasoning_effort=settings.get("reasoning-effort"),
             )
             own = dict(account)

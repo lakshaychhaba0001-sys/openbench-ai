@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from openbench.adapters.base import reasoning_effort_of
-from openbench.evaluator import EvaluationResult
+from openbench.evaluator import EvaluationResult, cut_off_note
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError, OpenBenchError
 from openbench.gaps import PairGaps, names_with_ids, pair_gaps, warning, worst_p
 from openbench.itemscores import (
@@ -584,6 +584,11 @@ def check_compatibility(
         report.add("warning", "generation_configuration_hidden", f"Generation settings look the same, but a possible secret was cut from {', '.join(cut)}, so a difference there can't be seen.", settings=cut)
 
     for arm in (baseline, challenger):
+        cut_off = cut_off_note(
+            (item for ev in arm.evaluations for item in ev.individual_results), (arm.evaluations[0].inference_config or {}).get("max_tokens")
+        )
+        if cut_off:
+            report.add("warning", "answers_cut_off", f"Arm '{arm.arm_id}': {cut_off}", arm=arm.arm_id)
         if arm.is_mock:
             report.add("warning", "mock_provider", f"Arm '{arm.arm_id}' uses the mock provider; results do not represent a real model.", arm=arm.arm_id)
         incomplete = [r.get("run_id") for r in arm.run_records if r.get("status") not in (None, "completed")]

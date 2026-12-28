@@ -169,12 +169,18 @@ class StructuredOutputMetric(BaseMetric):
         if expected_schema and self.use_jsonschema:
             try:
                 import jsonschema  # type: ignore[import-not-found]
+                from jsonschema_specifications import REGISTRY
+                from referencing.exceptions import Unresolvable
 
                 schema_validated = True
                 try:
-                    jsonschema.validate(instance=parsed_resp, schema=expected_schema)
+                    # With only the standard's own schemas, a "$ref" to a web address or a file isn't fetched. A
+                    # task file can come from someone else.
+                    jsonschema.validate(instance=parsed_resp, schema=expected_schema, registry=REGISTRY)
                 except jsonschema.ValidationError as exc:
                     schema_errors.append(exc.message)
+                except Unresolvable as exc:
+                    schema_errors.append(f"the schema points to something outside itself, which isn't fetched: {exc}")
             except ImportError:
                 schema_validated = False
 

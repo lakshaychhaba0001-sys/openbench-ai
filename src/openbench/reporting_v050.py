@@ -253,9 +253,9 @@ def render_judge(payload: dict[str, Any], fmt_name: str) -> str:
         "",
         f"> {payload['limitations']}",
         "",
-        f"- Judge: `{j['provider']}:{j['model_name']}` (prompt {j['prompt_version']}, sha256 {j['prompt_sha256'][:12]})",
-        f"- Model A: `{payload['model_a']['source_id']}` ({payload['model_a']['model_name']}); "
-        f"model B: `{payload['model_b']['source_id']}` ({payload['model_b']['model_name']})",
+        f"- Judge: {markdown_code(j['provider'] + ':' + j['model_name'], in_table=False)} (prompt {j['prompt_version']}, sha256 {j['prompt_sha256'][:12]})",
+        f"- Model A: {markdown_code(payload['model_a']['source_id'], in_table=False)} ({escape_markdown_cell(payload['model_a']['model_name'])}); "
+        f"model B: {markdown_code(payload['model_b']['source_id'], in_table=False)} ({escape_markdown_cell(payload['model_b']['model_name'])})",
         f"- Pairs judged: {payload['pairs_judged']} ({payload['judge_calls']} judge calls, {payload['cached_judge_calls']} from cache)",
         "",
     ]
@@ -284,7 +284,7 @@ def render_judge(payload: dict[str, Any], fmt_name: str) -> str:
         )
         lines += ["", agreement["note"], ""]
     if payload.get("warnings"):
-        lines += ["## Warnings", ""] + [f"- `{w['code']}`: {w['message']}" for w in payload["warnings"]] + [""]
+        lines += ["## Warnings", ""] + [f"- `{w['code']}`: {escape_markdown_cell(w['message'])}" for w in payload["warnings"]] + [""]
     lines += ["## Method", "", payload["methodology"], ""]
     lines.append(report_doc_markdown("judge"))
     return "\n".join(lines) + "\n"

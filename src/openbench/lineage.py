@@ -294,6 +294,21 @@ LINEAGE_CROSS_CHECK_FIELDS = (
 )
 
 
+def asked_settings(value: Any) -> Any:
+    """Settings as they were asked for, also those that the model didn't take (v0.6.0).
+
+    A run stores ``temperature: null`` and ``left_out: {temperature: 0.0}`` then. Whether an answer or a mark
+    is the one that is wanted now goes by what is asked for.
+    """
+    if isinstance(value, dict):
+        left_out = value.get("left_out")
+        wanted = left_out if isinstance(left_out, dict) else {}
+        return {k: asked_settings(v) for k, v in {**value, **wanted}.items() if k != "left_out" or not wanted}
+    if isinstance(value, (list, tuple)):
+        return [asked_settings(item) for item in value]
+    return value
+
+
 def generation_config_without_seed(config: dict[str, Any]) -> dict[str, Any]:
     """Copy of a generation configuration without the per-repetition ``seed`` key."""
     return {k: v for k, v in config.items() if k != "seed"}
