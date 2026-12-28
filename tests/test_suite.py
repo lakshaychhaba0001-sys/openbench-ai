@@ -369,7 +369,7 @@ def test_the_same_tasks_as_jsonl_have_the_same_fingerprint(shop, tmp_path):
 def test_the_fingerprint_is_the_same_on_every_system(shop, tmp_path):
     """If this fails, stored runs of every suite stop matching. Change it only on purpose."""
     suite = write_suite(tmp_path, count=2, name="Prüfung")
-    assert open_suite(suite).fingerprint == "45de98dfd5ada5e5"
+    assert open_suite(suite).fingerprint == "c5b8b053d551cffa"
 
 
 def test_the_order_of_metrics_decides_and_so_counts(shop, tmp_path):

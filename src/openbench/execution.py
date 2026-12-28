@@ -261,13 +261,14 @@ class ExecutionEngine:
             generation_config=self.provider.inference_config,
             repetition_context=self.repetition_context,
         )
-        if cached is not None and not set(self.provider.generation_config.left_out) <= set(cached.left_out):
+        left_out = getattr(getattr(self.provider, "generation_config", None), "left_out", ())
+        if cached is not None and not set(left_out) <= set(cached.left_out):
             return None  # given with a setting that the model no longer takes
         return cached
 
     def _settle_settings(self, dataset: Dataset) -> None:
         """Ask in the way in which the cached answers of this dataset were asked, so a run never mixes two."""
-        if not self.cache.enabled or not self.provider.can_leave_out:
+        if not self.cache.enabled or not getattr(self.provider, "can_leave_out", ()):
             return
         hits, misses = self.cache.hits, self.cache.misses
         found = [cached for record in dataset.records if (cached := self._from_cache(dataset, record)) is not None]
@@ -478,7 +479,10 @@ class ExecutionEngine:
                     sent = attempt
                     call_start = time.perf_counter()
                     try:
-                        resp_item = self.provider.ask(record, limiter.acquire if limiter is not None else None)
+                        if getattr(self.provider, "can_leave_out", ()):
+                            resp_item = self.provider.ask(record, limiter.acquire if limiter is not None else None)
+                        else:
+                            resp_item = self.provider.generate_one(record)
                         if ticket is not None:
                             ticket.answered(resp_item.token_usage)
                         measured_ms = (time.perf_counter() - call_start) * 1000.0

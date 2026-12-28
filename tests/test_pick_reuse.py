@@ -323,7 +323,7 @@ def test_the_total_counts_only_what_is_asked_now(capsys):
 def test_a_limit_that_stops_leaves_stored_models_in_the_verdict(capsys):
     folder()
     limit = ("--pricing-file", prices(long={"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}),
-             "--max-cost", "50")
+             "--max-cost", "50", "--max-tokens", "256")
     assert pick(*FAST, *limit) == 0
     capsys.readouterr()
     assert pick(*FAST, *limit, models=("fake=long", "fake=good", "fake=bad")) == 1
@@ -351,8 +351,8 @@ def test_cached_answers_are_not_in_the_ceiling(capsys):
     Path("my_tasks/t0.md").write_text("What is the capital of France?", encoding="utf-8")
     plan = plan_of(capsys, "--pricing-file", file)
     assert [m["requests"] for m in plan["models"]] == [1, 1]
-    # One reply of 256 tokens at 2 and at 4, and one prompt at 1 and at 3, per 1,000.
-    assert plan["cost_ceiling"] == pytest.approx(0.256 * 6 + ceiling_tokens("What is the capital of France?") / 1000 * 4)
+    # One reply of 2,048 tokens at 2 and at 4, and one prompt at 1 and at 3, per 1,000.
+    assert plan["cost_ceiling"] == pytest.approx(2.048 * 6 + ceiling_tokens("What is the capital of France?") / 1000 * 4)
 
 
 def test_new_prices_are_used_for_stored_answers(capsys):

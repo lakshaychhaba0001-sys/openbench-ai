@@ -83,7 +83,7 @@ def _here(monkeypatch, tmp_path):
 def _pick(*options, models=MODELS):
     return main([
         "pick", "--tasks", "tasks.jsonl", "--provider", "fake", "--models", *models, "--gap", "0.2", "--looks", "3",
-        "--pricing-file", "prices.json", "--concurrency", "1", *options,
+        "--pricing-file", "prices.json", "--concurrency", "1", "--max-tokens", "256", *options,
     ])
 
 
@@ -372,8 +372,9 @@ def test_trying_a_part_first_is_no_second_comparison(monkeypatch):
 def test_one_model_alone_shows_nothing_about_who_leads():
     assert _usual(models=("strong", "half")) == 0
     assert _before() == (0, 0)
-    assert main(["run", "--dataset", "tasks.jsonl", "--provider", "fake", "--model", "weak", "--metrics", "accuracy"]) == 0
-    assert _before(more=["--max-tokens", "256"]) == (0, 1), "run and pick make the same kind of run"
+    assert main(["run", "--dataset", "tasks.jsonl", "--provider", "fake", "--model", "weak", "--metrics", "accuracy",
+                 "--max-tokens", "2048"]) == 0
+    assert _before() == (0, 1), "run and pick make the same kind of run"
 
 
 def test_other_settings_are_other_models_but_another_name_is_not():

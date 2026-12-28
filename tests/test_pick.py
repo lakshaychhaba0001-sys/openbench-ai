@@ -187,17 +187,17 @@ def test_settings_reach_every_model_alike():
 
 
 def ceiling_by_hand(judge: bool = False) -> float:
-    """8 tasks, one repetition, replies of at most 256 tokens and judge replies of at most 1024."""
+    """8 tasks, one repetition, replies of at most 2,048 tokens and judge replies of at most 1024."""
     records = list(DatasetLoader.load("my_tasks"))
     prompts = sum(ceiling_tokens(r.prompt) for r in records)
-    total = prompts / 1000 * (1.0 + 3.0) + 8 * 256 / 1000 * (2.0 + 4.0)
+    total = prompts / 1000 * (1.0 + 3.0) + 8 * 2048 / 1000 * (2.0 + 4.0)
     if judge:
         evaluation = with_judge(EvaluationConfig(["checklist_solved"]), model="fake=judge")
         from openbench import Evaluator
 
         [metric] = Evaluator(config=evaluation).metrics
         shell = sum(ceiling_tokens(metric.checklist_judge.build_prompt(r, r.checklist, "")) for r in records)
-        total += 2 * ((shell + 8 * 256) / 1000 * 5.0 + 8 * 1024 / 1000 * 6.0)
+        total += 2 * ((shell + 8 * 2048) / 1000 * 5.0 + 8 * 1024 / 1000 * 6.0)
     return total
 
 
@@ -217,11 +217,11 @@ def test_the_limit_covers_all_models_and_the_judge(judge, capsys):
 
 
 def limited(*words: str, limit: float, models, **more_prices) -> int:
-    """`pick` with a price for each model named, 1 for every 1,000 tokens unless told otherwise."""
+    """`pick` with replies of up to 256 tokens and a price for each model, 1 for every 1,000 tokens unless told otherwise."""
     each = {name.removeprefix("fake="): {"prompt_cost_per_1k_tokens": 1.0, "completion_cost_per_1k_tokens": 1.0}
             for name in models}
     Path("prices.json").write_text(json.dumps({**each, **more_prices}), encoding="utf-8")
-    return pick("--pricing-file", "prices.json", "--max-cost", str(limit), "--resamples", "200", *words, models=models)
+    return pick("--pricing-file", "prices.json", "--max-cost", str(limit), "--max-tokens", "256", "--resamples", "200", *words, models=models)
 
 
 def used() -> list[dict]:
@@ -322,7 +322,7 @@ def test_the_ceiling_is_the_sum_of_two_dry_runs(capsys):
     amounts = []
     for model in ("good", "bad"):
         assert main(["run", "--dataset", "my_tasks", "--provider", "fake", "--model", model, "--repetitions", "3",
-                     "--metrics", "accuracy", "--pricing-file", file, "--dry-run"]) == 0
+                     "--metrics", "accuracy", "--pricing-file", file, "--max-tokens", "2048", "--dry-run"]) == 0
         amounts.append(float(re.search(r"Estimated cost ceiling: ([\d.]+) USD", capsys.readouterr().out).group(1)))
     assert [m["cost_ceiling"] for m in plan["models"]] == amounts
     assert plan["cost_ceiling"] == pytest.approx(sum(amounts))
