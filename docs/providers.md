@@ -101,7 +101,7 @@ OpenBench asks for a temperature of 0, so that answers differ as little as possi
 
 ### Answers that reach the limit
 
-- **Nothing written yet:** if a model uses up its tokens before it writes anything, usually by thinking, the answer counts as missing, not as wrong. It isn't asked again, because that would only cost the same once more. The message says to raise `--max-tokens`, or for a judge `--judge-max-tokens` (`--max-tokens` in `openbench judge`).
+- **Nothing written yet:** if a model uses up its tokens before it writes anything, usually by thinking, the answer counts as missing, not as wrong. Within one run it isn't asked again, because that would only cost the same once more. The same command later does ask again, so raise the limit first. The message says to raise `--max-tokens`, or for a judge `--judge-max-tokens` (`--max-tokens` in `openbench judge`).
 - **Cut off in the middle:** the answer is kept and scored as it is. `run`, `pick`, `suite` and the reports say how many answers were cut off, because what is missing can count against the model.
 
 ### Hosted APIs and routers
