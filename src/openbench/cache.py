@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,7 +18,7 @@ from openbench.evaluator import ResponseItem
 from openbench.exceptions import OpenBenchError
 from openbench.filelock import FileLock
 from openbench.filewrite import is_link, write_text
-from openbench.security import hidden_setting_names, redact_sensitive_data
+from openbench.security import hidden_setting_names, redact_sensitive_data, sanitize_error_message
 
 
 @dataclass(frozen=True)
@@ -152,6 +154,8 @@ class ResponseCache:
         self.hits = 0
         self.misses = 0
         self._noted: set[tuple[str, str]] = set()
+        #: v0.6.0: whether an answer couldn't be written to the cache, for example because the disk is full.
+        self.not_stored = False
         self._index_path = self.cache_dir / "cache_entries.jsonl"
         self._memory_map: dict[str, CacheRecord] | None = None
         # Serialises loads, lookups and appends when the execution engine runs concurrently.
@@ -214,6 +218,19 @@ class ResponseCache:
             print(
                 f"Note: the cache isn't used for {provider_name}/{model_name}, because {', '.join(names)} may "
                 "hold a secret, and settings that differ only in a secret can't be told apart.",
+                file=sys.stderr,
+            )
+
+    def note_not_stored(self, error: Exception, *, stopped: bool = False) -> None:
+        """Say once on standard error that new answers can't be written to the cache (v0.6.0)."""
+        if not self.not_stored:
+            self.not_stored = True
+            then = (
+                "No more are asked for now, because they couldn't be kept either." if stopped else
+                "They still count in this run, but the same command would ask and pay for them again."
+            )
+            print(
+                f"Warning: new answers can't be kept in the cache ({sanitize_error_message(str(error))}). {then}",
                 file=sys.stderr,
             )
 
@@ -370,9 +387,18 @@ class ResponseCache:
             store[key] = rec
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             line = json.dumps(rec.to_dict(), ensure_ascii=False) + "\n"
-            with self._file_lock, self._index_path.open("a", encoding="utf-8") as fh:
-                fh.write(line)
-                fh.flush()
+            with self._file_lock:
+                before = self._index_path.stat().st_size if self._index_path.exists() else None
+                try:
+                    with self._index_path.open("a", encoding="utf-8") as fh:
+                        fh.write(line)
+                        fh.flush()
+                except OSError:
+                    # A full disk can leave half a line behind, and then nothing in the file could be read.
+                    if before is not None or self._index_path.is_file():
+                        with suppress(OSError):
+                            os.truncate(self._index_path, before or 0)
+                    raise
         return rec
 
     def clear(self) -> int:

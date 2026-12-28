@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import random
 import threading
 import time
@@ -15,7 +16,7 @@ from openbench.adapters.base import BaseModelAdapter
 from openbench.cache import CacheRecord, ResponseCache
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
-from openbench.exceptions import ConfigurationError, ProviderRateLimitError
+from openbench.exceptions import ConfigurationError, OpenBenchError, ProviderRateLimitError
 from openbench.interrupt import active_event, leave_open_requests
 from openbench.performance import (
     PerformanceMonitor,
@@ -27,6 +28,9 @@ from openbench.performance import (
 )
 from openbench.security import redact_prompt_if_private, sanitize_error_message
 from openbench.spend_guard import Reservation, SpendGuard, SpendLimitError
+
+#: The errors of a disk that takes no more. Whatever is asked after that would be lost, too.
+_DISK_FULL = {errno.ENOSPC, errno.EDQUOT}
 
 
 @dataclass(frozen=True)
@@ -340,6 +344,8 @@ class ExecutionEngine:
         guard = self.spend_guard
         #: v0.6.0: the error of the first request whose API key wasn't accepted. No more are sent.
         key_error: list[BaseException] = []
+        #: v0.6.0: set when an answer couldn't be cached because the disk is full. No more are sent.
+        disk_full: list[BaseException] = []
         gave_up: list[str] = []
         # With only a few requests, giving up would save next to nothing.
         may_give_up = (
@@ -436,8 +442,8 @@ class ExecutionEngine:
                 for attempt in range(1, max_attempts + 1):
                     if _cancelled() or gave_up:
                         break
-                    if key_error:
-                        last_error = key_error[0]
+                    if key_error or disk_full:
+                        last_error = (key_error or disk_full)[0]
                         break
                     ticket: Reservation | None = None
                     if guard is not None:
@@ -500,18 +506,26 @@ class ExecutionEngine:
                         # Store in cache
                         usable = self.is_usable is None or self.is_usable(record.id, final_item.response)
                         if usable:
-                            self.cache.put(
-                                provider_name=self.provider.provider_name,
-                                model_name=self.provider.model_name,
-                                model_version=self.provider.model_version,
-                                dataset_name=dataset.name,
-                                dataset_version=dataset.version,
-                                record_id=record.id,
-                                prompt=record.prompt,
-                                response_item=final_item,
-                                generation_config=self.provider.inference_config,
-                                repetition_context=self.repetition_context,
-                            )
+                            try:
+                                self.cache.put(
+                                    provider_name=self.provider.provider_name,
+                                    model_name=self.provider.model_name,
+                                    model_version=self.provider.model_version,
+                                    dataset_name=dataset.name,
+                                    dataset_version=dataset.version,
+                                    record_id=record.id,
+                                    prompt=record.prompt,
+                                    response_item=final_item,
+                                    generation_config=self.provider.inference_config,
+                                    repetition_context=self.repetition_context,
+                                )
+                            except (OSError, OpenBenchError) as exc:
+                                # The answer came and is paid for, so it counts and isn't asked for again.
+                                if getattr(exc, "errno", None) in _DISK_FULL:
+                                    disk_full.append(OpenBenchError(
+                                        "Not asked, because the disk is full and the answer couldn't be kept"
+                                    ))
+                                self.cache.note_not_stored(exc, stopped=bool(disk_full))
                         _count_for_giving_up(None if usable else "unusable")
 
                         telem = RequestTelemetry(
@@ -572,12 +586,12 @@ class ExecutionEngine:
                             if delay > 0:
                                 self._sleep(delay)
 
-                if not sent and not key_error and (guard is not None or gave_up or _cancelled()):
+                if not sent and not key_error and not disk_full and (guard is not None or gave_up or _cancelled()):
                     return None
                 _count_for_giving_up("failed")
                 clean_err_msg = sanitize_error_message(str(last_error)) if last_error else "Unknown error"
                 attempts = max_attempts if last_error_type != "validation_error" else 1
-                if guard is not None or key_error or gave_up or _cancelled():
+                if guard is not None or key_error or disk_full or gave_up or _cancelled():
                     attempts = sent
                 telem = RequestTelemetry(
                     record_id=record.id,

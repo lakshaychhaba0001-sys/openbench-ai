@@ -374,7 +374,8 @@ def missing_marks_command(
 
 
 def _summary(
-    args: argparse.Namespace, plan: PickPlan, result: PickResult, manager: ExperimentManager | None = None
+    args: argparse.Namespace, plan: PickPlan, result: PickResult, manager: ExperimentManager | None = None,
+    not_stored: bool = False,
 ) -> list[str]:
     """What is worth knowing beside the verdict itself."""
     from openbench.cache import ResponseCache
@@ -403,6 +404,8 @@ def _summary(
         return lines
     if not result.is_complete and not args.fresh:
         again = (
+            "The same command asks again for what is missing and for the answers that couldn't be kept in the cache."
+            if not_stored and plan.repetitions == 1 else
             "Answers are kept in the cache, so the same command asks only for those that are missing."
             if plan.repetitions == 1 else "The same command asks only the models that aren't complete."
         )
@@ -557,7 +560,7 @@ def handle(args: argparse.Namespace) -> int:
         for line in _how_to_go_on(args, plan, result):
             _tell(line)
         return EXIT_CODE
-    for line in _summary(args, plan, result, manager):
+    for line in _summary(args, plan, result, manager, cache.not_stored):
         _tell(line)
     if result.report is not None:
         if args.output or args.format:

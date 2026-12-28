@@ -118,3 +118,61 @@ def test_execution_engine_cancellation_support() -> None:
 
     assert outcome.was_cancelled is True
     assert len(outcome.completed_record_ids) == 0
+
+
+def test_an_answer_that_cant_be_cached_is_kept_and_not_asked_again(tmp_path: Path, capsys) -> None:
+    """A full disk or a folder that can't be written to isn't a failed request: the answer is paid for."""
+    blocked = tmp_path / "cache"
+    blocked.write_text("a file where the cache folder should be", encoding="utf-8")
+    mock = MockModelProvider(model_name="paid")
+    engine = ExecutionEngine(provider=mock, config=ExecutionConfig(concurrency=2), cache=ResponseCache(cache_dir=blocked))
+    outcome = engine.execute_dataset(_three_item_dataset())
+
+    assert outcome.failed_record_ids == [] and len(outcome.response_set.responses) == 3
+    assert mock.call_counts == {"e1": 1, "e2": 1, "e3": 1}
+    said = capsys.readouterr().err
+    assert said.count("new answers can't be kept in the cache") == 1 and "pay for them again" in said
+
+
+def test_a_full_disk_stops_the_asking_and_leaves_no_half_line_in_the_cache(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Half a line would make every answer kept before it unreadable."""
+    ds = _three_item_dataset()
+    mock = MockModelProvider(model_name="paid")
+    ExecutionEngine(provider=mock, cache=ResponseCache(cache_dir=tmp_path)).execute_dataset(ds)
+    index = tmp_path / "cache_entries.jsonl"
+    kept = index.read_bytes()
+    real_open = Path.open
+
+    def full_disk(self: Path, mode: str = "r", *args, **kwargs):
+        handle = real_open(self, mode, *args, **kwargs)
+        if self != index or "a" not in mode:
+            return handle
+        write = handle.write
+
+        class Full:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                handle.close()
+
+            def write(self, text: str) -> None:
+                write(text[:20])
+                handle.flush()
+                raise OSError(28, "No space left on device")
+
+        return Full()
+
+    monkeypatch.setattr(Path, "open", full_disk)
+    other = MockModelProvider(model_name="other")
+    cache = ResponseCache(cache_dir=tmp_path)
+    outcome = ExecutionEngine(provider=other, cache=cache).execute_dataset(ds)
+    monkeypatch.undo()
+
+    # What was answered counts. The rest isn't asked, because it couldn't be kept.
+    assert cache.not_stored and outcome.completed_record_ids == ["e1"] and other.call_counts == {"e1": 1}
+    said = capsys.readouterr().err
+    assert said.count("No space left on device") == 1 and "No more are asked for now" in said
+    assert index.read_bytes() == kept
+    again = ExecutionEngine(provider=mock, cache=ResponseCache(cache_dir=tmp_path)).execute_dataset(ds)
+    assert sum(mock.call_counts.values()) == 3 and again.failed_record_ids == []
