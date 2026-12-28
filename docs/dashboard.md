@@ -50,7 +50,8 @@ explain, and whose order isn't settled yet.
 The numbers are those of `openbench rank`, and the command that gives them stands under each table.
 Each score leads to its run, with the run ID, date, settings, metric versions and the SHA-256 of the
 dataset. Tasks for which some model has no score are left out for all of them, and the page says how
-many and why. An empty reply is left out too; `openbench verdict` counts it as not solved.
+many and why. If those tasks could turn a result around, a warning says so under the sentence and on
+the models' own pages, in the words of `openbench rank`. An empty reply is left out too; `openbench verdict` counts it as not solved.
 
 The page is about these runs on these tasks. It doesn't say which model is best in general.
 
