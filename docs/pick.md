@@ -86,7 +86,7 @@ numbers, `--metric number_match` compares them by value. Any metric that says so
 can be named with `--metric`.
 
 Tasks with a checklist need a judge. Name one with `--judge-model`, best a model that isn't one of
-those you compare. `--judge-endpoint`, `--judge-api-key-env` and `--pass-mark` work as they do in
+those you compare. `--judge-endpoint`, `--judge-api-key-env`, `--judge-max-tokens` and `--pass-mark` work as they do in
 [`openbench run`](checklists.md#let-a-judge-model-mark-the-points). A judge makes mistakes too, so
 [check it against people](checking_the_judge.md) before you rely on the result.
 
@@ -95,7 +95,8 @@ way of scoring.
 
 ## See the plan first
 
-`--dry-run` shows the plan and stops. Nothing is sent, and no file is written:
+`--dry-run` shows the plan and stops. Nothing is sent, and no file is written. This one is for replies of up to
+256 tokens (`--max-tokens 256`). With the usual 2,048, the highest cost is several times as much:
 
 ```text
 Plan: 2 models on 20 tasks
@@ -242,7 +243,8 @@ the same report again without asking a model.
 ## Add a model later
 
 When a new model comes out, add it to `--models` and run the command again. Only the new model is
-asked. The plan shows what is used again, from which day it is and what it cost then:
+asked. The plan shows what is used again, from which day it is and what it cost then (here again with
+`--max-tokens 256`):
 
 ```text
   openai_compatible/model-a   nothing to ask  20 stored answers from 21 December 2026, paid then: 0.0018 USD

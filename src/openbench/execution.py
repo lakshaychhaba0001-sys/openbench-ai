@@ -692,6 +692,8 @@ class ExecutionEngine:
                     raise
                 was_cancelled, wait = True, False
                 leave_open_requests()
+                if guard is not None:
+                    guard.count_open_requests()  # they may still be billed
                 for fut, rec in future_to_rec.items():
                     if rec.id not in telemetry_by_id and fut.done() and not fut.cancelled():
                         _keep(rec, fut.result())

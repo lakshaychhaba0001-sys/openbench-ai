@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.dataset import Dataset, DatasetLoader
 from openbench.evaluator import EvaluationResult, Evaluator, ItemEvaluationResult, ResponseLoader
-from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.execution import ExecutionConfig
 from openbench.experiments import (
     ExperimentRecord,
@@ -130,6 +130,20 @@ NO_USE_ASKING_AGAIN = (
     "The judge did reply, but its quotes aren't in these answers word for word, or it left a point out. Asked "
     "again, it would most likely say the same."
 )
+
+
+def only_out_of_room(manager: ExperimentManager, run_or_group_id: str) -> bool:
+    """Whether every answer that a run misses used up its limit of output tokens. Asked again, it would again."""
+    try:
+        errors = [
+            str(row.get("error_message"))
+            for record in _members(manager, run_or_group_id)
+            for row in manager.load_performance(record.run_id).get("per_request_telemetry") or []
+            if row.get("status") in ("failed", "timeout")
+        ]
+    except (KeyError, OSError, ValueError, OpenBenchError):
+        return False
+    return bool(errors) and all(error.startswith(NoRoomForAnswerError.START) for error in errors)
 
 
 def resume_command(manager: ExperimentManager, run_or_group_id: str, *, marks: bool) -> str | None:

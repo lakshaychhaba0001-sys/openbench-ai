@@ -318,6 +318,7 @@ def with_judge(
     api_key_env: str | None = None,
     pass_mark: float | None = None,
     pricing_file: str | Path | None = None,
+    max_tokens: int | None = None,
 ) -> EvaluationConfig:
     """Return ``config`` with these judge settings in place of those in its metric options.
 
@@ -328,7 +329,7 @@ def with_judge(
     ``openai=NAME`` without an address is OpenAI itself. Prices come from ``pricing_file`` when it
     has the judge.
     """
-    given = [value for value in (model, endpoint, api_key_env, pass_mark) if value is not None]
+    given = [value for value in (model, endpoint, api_key_env, pass_mark, max_tokens) if value is not None]
     if not given and pricing_file is None:
         return config
     names = judge_metrics(config.metric_names)
@@ -337,7 +338,7 @@ def with_judge(
             if "," in name and _key(name) not in METRIC_REGISTRY:
                 raise JudgeOptionError(comma_message(name))
         raise JudgeOptionError(
-            "--judge-model, --judge-endpoint, --judge-api-key-env and --pass-mark need a metric that "
+            "--judge-model, --judge-endpoint, --judge-api-key-env, --judge-max-tokens and --pass-mark need a metric that "
             f"uses a judge model. Add --metrics with {' or '.join(JUDGE_METRICS)}. The checklist "
             "metrics are chosen for you only when every task has a checklist."
         )
@@ -349,6 +350,8 @@ def with_judge(
             )
         if not 0 <= pass_mark <= 1:
             raise JudgeOptionError("--pass-mark must be a number from 0 to 1, for example 0.7.")
+    if max_tokens is not None and max_tokens < 1:
+        raise JudgeOptionError("--judge-max-tokens must be a whole number above 0.")
     for flag, value in (("--judge-endpoint", endpoint), ("--judge-api-key-env", api_key_env)):
         if value is not None and not value.strip():
             raise JudgeOptionError(f"{flag} must not be empty.")
@@ -380,6 +383,8 @@ def with_judge(
             options["api_key_env"] = api_key_env.strip()
         if pass_mark is not None and _key(name) in CHECKLIST_METRICS:
             options["pass_mark"] = pass_mark
+        if max_tokens is not None:
+            options["max_tokens"] = max_tokens
         if pricing_file is not None and options.get("model"):
             pricing = _price_of(pricing_file, str(options["model"]))
             if pricing is not None:

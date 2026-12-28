@@ -106,10 +106,13 @@ class BaselineSelectionError(ConfigurationError):
 class NoRoomForAnswerError(ConfigurationError):
     """A model used up its output tokens, usually by thinking, before it wrote any answer (v0.6.0)."""
 
+    #: How the message begins, to know such a request again in a stored run.
+    START = "The model used all "
+
     def __init__(self, max_tokens: int) -> None:
         super().__init__(
-            f"The model used all {max_tokens} output tokens before it wrote an answer, probably for thinking. Give it more "
-            "with --max-tokens, or for a judge with its max_tokens option"
+            f"{self.START}{max_tokens} output tokens before it wrote an answer, probably for thinking. Give it more "
+            "with --max-tokens, or a judge with --judge-max-tokens"
         )
 
 

@@ -1102,6 +1102,8 @@ def _describe_help(payload: Mapping[str, Any]) -> str:
         return f"What helps: {'. Also, '.join(steps)}."
     marks, answers = any(c["no_mark"] for c in counts), any(c[REQUEST_FAILED] for c in counts)
     send_again = "for example by sending failed requests again"
+    if payload["missing"].get("needs_more_tokens"):
+        send_again = "with a higher --max-tokens for all models, because the limit was used up before an answer began"
     if marks and payload["missing"].get("judge_would_repeat"):
         first = f"get the missing answers, {send_again}, and " if answers else ""
         return (f"What helps: {first}get the missing marks from another judge or from people. The same judge would most "

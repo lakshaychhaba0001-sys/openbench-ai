@@ -163,6 +163,7 @@ Evaluate one or more pre-generated model response files against a dataset or YAM
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
+| `--judge-max-tokens` |  |  |  | v0.6.0: longest reply of the judge, in tokens. A judge that thinks before it answers needs more than the usual 1024 for a checklist and 16 for llm_judge. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--timeout` |  |  |  | v0.6.0: seconds to wait for each reply of the judge (default: 30). |
 | `--yes` |  |  |  | v0.6.0: don't ask "Go on?" when the profile sends a key to an address that isn't the provider's own. Only a person at a terminal is asked. |
@@ -240,6 +241,7 @@ v0.6.0: Read finished answers from a CSV, a JSONL, a text or a Promptfoo output 
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
+| `--judge-max-tokens` |  |  |  | v0.6.0: longest reply of the judge, in tokens. A judge that thinks before it answers needs more than the usual 1024 for a checklist and 16 for llm_judge. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--timeout` |  |  |  | v0.6.0: seconds to wait for each reply of the judge (default: 30). |
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with token prices, for the cost estimate of the judge. |
@@ -324,6 +326,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--concurrency` |  | `1` |  | Maximum concurrent judge requests (default: 1). |
 | `--max-requests-per-minute` |  |  |  | Rate limit for judge requests per minute (default: no limit). |
 | `--timeout` |  | `60.0` |  | Timeout in seconds for each judge request (default: 60). |
+| `--max-tokens` |  | `8` |  | v0.6.0: longest reply of the judge, in tokens (default: 8). A judge that thinks before it answers needs more. |
 | `--key` |  |  |  | Preference task key for agreement with people. |
 | `--annotations` |  |  |  | Validated human annotation files for that key. |
 | `--seed` |  | `0` |  | Random seed for the analysis (default: 0). |
@@ -371,6 +374,7 @@ v0.6.0: Paste a model's answers from a chat window and store them as a run. Need
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
+| `--judge-max-tokens` |  |  |  | v0.6.0: longest reply of the judge, in tokens. A judge that thinks before it answers needs more than the usual 1024 for a checklist and 16 for llm_judge. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--timeout` |  |  |  | v0.6.0: seconds to wait for each reply of the judge (default: 30). |
 | `--pricing-file` |  |  |  | v0.6.0: Read the judge model's token prices from a JSON file keyed by model name. |
@@ -394,6 +398,7 @@ v0.6.0: Ask two or more models your own tasks and say which one did better, in o
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
+| `--judge-max-tokens` |  |  |  | v0.6.0: longest reply of the judge, in tokens. A judge that thinks before it answers needs more than the usual 1024 for a checklist and 16 for llm_judge. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--pricing-file` |  |  |  | v0.6.0: JSON file with the token prices of every model, and of the judge, keyed by model name. |
 | `--max-cost` |  |  |  | v0.6.0: Start nothing if all models and the judge together could cost more than this, and stop before they would spend more. Needs prices. |
@@ -649,6 +654,7 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--judge-model` |  |  |  | v0.6.0: judge model for llm_judge, checklist_solved and checklist; overrides metric_options. The provider is openai_compatible, or the profile's, unless you write PROVIDER=NAME. |
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
+| `--judge-max-tokens` |  |  |  | v0.6.0: longest reply of the judge, in tokens. A judge that thinks before it answers needs more than the usual 1024 for a checklist and 16 for llm_judge. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
 | `--concurrency` |  |  |  | Number of concurrent model requests (default: 1). |
 | `--max-requests-per-minute` |  |  |  | v0.5.0: limit provider requests per minute across all workers (for hosted APIs). |

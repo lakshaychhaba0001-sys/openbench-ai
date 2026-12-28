@@ -177,6 +177,11 @@ class BaseModelAdapter(ABC):
                 item = self.generate_one(record)
             except OpenBenchError as exc:
                 if not self._goes_without(exc, sent, tried):
+                    if self._settled & sent & set(exc.refused_settings):
+                        exc.args = (
+                            f"{exc}. The model answered with this setting before, and one run never mixes both. Ask everything "
+                            "again with --fresh in pick, or --no-cache in run",
+                        )
                     raise
             else:
                 self.keep_settings(sent)

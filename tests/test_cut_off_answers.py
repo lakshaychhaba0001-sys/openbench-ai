@@ -150,3 +150,63 @@ def test_new_tests_leave_room_to_think():
     from openbench.suite import Suite
 
     assert ROOM_TO_THINK == 2048 == Suite.__dataclass_fields__["max_tokens"].default
+
+
+def _judge_that_only_thinks(monkeypatch) -> list[int]:
+    limits: list[int] = []
+
+    def request(self, method, path, payload=None):
+        if self.model_name != "judge":
+            return _openai("yes" if self.model_name == "good" else "no", False)
+        limits.append(payload["max_tokens"])
+        return _openai("1" if payload["max_tokens"] > 1000 else "", payload["max_tokens"] <= 1000)
+
+    monkeypatch.setattr(OpenAICompatibleAdapter, "_request", request)
+    return limits
+
+
+def _task_file(count: int) -> str:
+    path = Path("t.jsonl")
+    path.write_text("".join(
+        json.dumps({"id": f"a{i:02}", "category": "c", "prompt": f"p{i}", "expected_answer": "yes"}) + "\n" for i in range(count)
+    ), encoding="utf-8")
+    return str(path)
+
+
+def test_openbench_judge_stops_early_and_names_the_option(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    limits = _judge_that_only_thinks(monkeypatch)
+    for model in ("good", "bad"):
+        assert cli.main(["run", "--dataset", _task_file(20), "--provider", "openai_compatible", "--model", model]) == 0
+    runs = [record.run_id for record in ExperimentManager().list_runs()]
+    judge = ["judge", "--runs", *runs, "--judge-provider", "openai_compatible", "--judge-model", "judge", "--resamples", "100"]
+    assert cli.main(judge) != 0
+    said = capsys.readouterr().err
+    assert limits == [8] * 8 and "all 8 output tokens" in said and "--max-tokens" in said
+    assert cli.main([*judge, "--max-tokens", "2000"]) == 0
+    assert limits[8:] == [2000] * 40
+
+
+def test_a_judge_gets_more_room_on_the_command_line(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    limits = _judge_that_only_thinks(monkeypatch)
+    run = ["run", "--dataset", _task_file(2), "--provider", "openai_compatible", "--model", "good", "--metrics", "llm_judge",
+           "--judge-model", "judge"]
+    cli.main(run)
+    assert "--judge-max-tokens" in capsys.readouterr().err and limits == [16, 16]
+    assert cli.main([*run, "--judge-max-tokens", "1500"]) == 0 and limits[2:] == [1500, 1500]
+    assert cli.main([*run, "--judge-max-tokens", "0"]) == 2
+
+
+def test_pick_and_the_verdict_dont_suggest_to_pay_for_the_same_again(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(OpenAICompatibleAdapter, "_request", lambda self, method, path, payload=None: _openai(
+        "" if self.model_name == "thinks" and int(payload["messages"][-1]["content"][1:]) % 2 else "yes",
+        self.model_name == "thinks",
+    ))
+    pick = ["pick", "--tasks", _task_file(12), "--provider", "openai_compatible", "--models", "thinks", "good", "--gap", "0.2",
+            "--yes", "--resamples", "100"]
+    cli.main(pick)
+    out, err = capsys.readouterr()
+    assert "Use a higher --max-tokens" in err and "asks only for those that are missing" not in err
+    assert "sending failed requests again" not in out + err

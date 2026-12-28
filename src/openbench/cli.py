@@ -203,6 +203,14 @@ def _add_judge_arguments(parser: argparse.ArgumentParser) -> None:
         "variable, at the provider's own address or on this computer). The key itself is never stored.",
     )
     parser.add_argument(
+        "--judge-max-tokens",
+        type=int,
+        default=None,
+        metavar="N",
+        help="v0.6.0: longest reply of the judge, in tokens. A judge that thinks before it answers needs more than "
+        "the usual 1024 for a checklist and 16 for llm_judge.",
+    )
+    parser.add_argument(
         "--pass-mark",
         type=float,
         default=None,
@@ -1125,6 +1133,10 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser.add_argument(
         "--timeout", type=float, default=60.0,
         help="Timeout in seconds for each judge request (default: 60).",
+    )
+    judge_parser.add_argument(
+        "--max-tokens", type=_positive_int, default=8, metavar="N",
+        help="v0.6.0: longest reply of the judge, in tokens (default: 8). A judge that thinks before it answers needs more.",
     )
     judge_parser.add_argument("--key", type=str, default=None, help="Preference task key for agreement with people.")
     judge_parser.add_argument("--annotations", nargs="+", default=None, help="Validated human annotation files for that key.")
@@ -2509,6 +2521,7 @@ def _with_judge_arguments(
         endpoint=args.judge_endpoint,
         api_key_env=args.judge_api_key_env,
         pass_mark=args.pass_mark,
+        max_tokens=args.judge_max_tokens,
         pricing_file=args.pricing_file,
     )
     if models_timeout is not None:
@@ -4829,7 +4842,7 @@ def _handle_judge(args: argparse.Namespace) -> int:
             sources[1].source_id += "#2"
     eligible = eligible_record_ids(sources[0], sources[1])
     selected = eligible[:args.limit] if args.limit is not None else eligible
-    generation = GenerationConfig(temperature=0.0, max_tokens=8)
+    generation = GenerationConfig(temperature=0.0, max_tokens=args.max_tokens)
     requests = 2 * len(selected)
     ceiling = None
     if pricing is not None:

@@ -83,7 +83,7 @@ def _here(monkeypatch, tmp_path):
 def _pick(*options, models=MODELS):
     return main([
         "pick", "--tasks", "tasks.jsonl", "--provider", "fake", "--models", *models, "--gap", "0.2", "--looks", "3",
-        "--pricing-file", "prices.json", "--concurrency", "1", "--max-tokens", "256", *options,
+        "--pricing-file", "prices.json", "--concurrency", "1", *options,
     ])
 
 
@@ -680,7 +680,7 @@ t._pick("--yes", models=("strong", "twin"))
     # Its last answers are only in the test's own folder. They can be read there, so all tasks of the test count.
     assert _pick("--dry-run", "--fresh", models=("strong", "twin")) == 0
     assert f"asked all of these {TASKS} tasks in 1 test with early looks" in capsys.readouterr().out
-    assert _pick("--yes", "--go-on", "--max-cost", "100", models=("strong", "twin")) == 0
+    assert _pick("--yes", "--go-on", "--max-cost", "400", models=("strong", "twin")) == 0
     shown = capsys.readouterr()
     assert "isn't counted in the cost limit" in shown.err and "look 2 of 3 settled it" in shown.out
     # The request that was on its way has no answer, so it is the only one that is sent again.

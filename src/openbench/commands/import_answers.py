@@ -99,6 +99,7 @@ def _config(args: argparse.Namespace, dataset: Any) -> Any:
         endpoint=args.judge_endpoint,
         api_key_env=args.judge_api_key_env,
         pass_mark=args.pass_mark,
+        max_tokens=args.judge_max_tokens,
         pricing_file=args.pricing_file,
     )
     config = with_judge_timeout(config, args.timeout)

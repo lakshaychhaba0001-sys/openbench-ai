@@ -77,6 +77,7 @@ _NOT_TAKEN = re.compile(
     r"deprecated|unsupported|not supported|(?:does not|doesn't|do not|don't|cannot|can't) support|not permitted|not allowed"
     r"|no longer|removed|only the default|may only be set to 1|can only be 1|only (?:a value of )?1(?:\.0)? is"
     r"|must be (?:set to |equal to )?1(?:\.0)?(?=[.,;]?(?:\s*$|\s+(?:for|when|on|with|in)\b))"
+    r"|not available|fixed (?:at|to)|strictly positive|must be > 0(?:\.0)?(?: and < 1(?:\.0)?)?(?=\W*$)"
     r"|cannot both be|can't both be|unrecognized|unknown (?:parameter|argument|field|name)|unexpected keyword",
     re.IGNORECASE,
 )

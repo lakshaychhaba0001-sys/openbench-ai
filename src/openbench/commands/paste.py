@@ -247,7 +247,9 @@ def _scoring(args: argparse.Namespace, dataset: Dataset) -> EvaluationConfig | N
 
     with_checklist = sum(bool(r.checklist) for r in dataset.records)
     with_answer = sum(r.has_reference for r in dataset.records)
-    judge = any(v is not None for v in (args.judge_model, args.judge_endpoint, args.judge_api_key_env, args.pass_mark))
+    judge = any(v is not None for v in (
+        args.judge_model, args.judge_endpoint, args.judge_api_key_env, args.pass_mark, args.judge_max_tokens,
+    ))
     if args.metrics:
         names = list(args.metrics)
     elif with_checklist == len(dataset):
@@ -266,7 +268,8 @@ def _scoring(args: argparse.Namespace, dataset: Dataset) -> EvaluationConfig | N
         )
     config = with_judge(
         EvaluationConfig(metric_names=names), model=args.judge_model, endpoint=args.judge_endpoint,
-        api_key_env=args.judge_api_key_env, pass_mark=args.pass_mark, pricing_file=args.pricing_file,
+        api_key_env=args.judge_api_key_env, pass_mark=args.pass_mark, max_tokens=args.judge_max_tokens,
+        pricing_file=args.pricing_file,
     )
     if args.pricing_file is not None and not judge_metrics(config.metric_names):
         raise _UsageError("--pricing-file gives the judge's prices here, and no selected metric uses a judge.")

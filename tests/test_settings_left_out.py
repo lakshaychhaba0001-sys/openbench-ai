@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from openbench.adapters import AnthropicAdapter, GenerationConfig, OpenAICompatibleAdapter
+from openbench.adapters import (
+    AnthropicAdapter,
+    GeminiAdapter,
+    GenerationConfig,
+    OpenAICompatibleAdapter,
+)
 from openbench.adapters._http import refused_settings
 from openbench.cache import ResponseCache
 from openbench.cli import _generation_config_from_stored
@@ -91,6 +96,21 @@ def test_a_refused_temperature_is_left_out_once_and_the_run_says_so(tmp_path, mo
     assert capsys.readouterr().err.count("takes no temperature of 0") == 1
 
 
+def test_gemini_goes_without_a_temperature_too(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    asked = []
+
+    def transport(method, url, payload, headers, timeout):
+        asked.append(payload["generationConfig"])
+        if "temperature" in asked[-1]:
+            return 400, {}, json.dumps({"error": {"code": 400, "message": "temperature is not supported by this model."}})
+        return 200, {}, json.dumps({"candidates": [{"content": {"parts": [{"text": "yes"}]}, "finishReason": "STOP"}]})
+
+    outcome = _run(GeminiAdapter("new", transport_fn=transport), _tasks(), tmp_path)
+    assert outcome.failed_record_ids == [] and len(asked) == 5
+    assert outcome.response_set.inference_config["temperature"] is None
+
+
 def test_everything_that_a_reasoning_model_refuses_at_once(tmp_path):
     server = Server("max_tokens", "temperature", "top_p")
     outcome = _run(_openai(server, max_tokens=700), _tasks(), tmp_path)
@@ -130,6 +150,7 @@ def test_one_run_never_mixes_answers_with_and_without_a_temperature(tmp_path, mo
     server.refuses = ("temperature",)
     outcome = _run(_anthropic(server, monkeypatch), _tasks(3), tmp_path)
     assert outcome.failed_record_ids == ["t2"]
+    assert "--fresh" in outcome.execution_logs[-1]["error_message"]
     assert outcome.response_set.inference_config["temperature"] == 0.0
 
 
@@ -158,6 +179,10 @@ def test_a_refused_request_costs_nothing_and_the_limit_holds(tmp_path):
     ("Unsupported parameter: 'top_p' is not supported with this model.", ("top_p",)),
     ("`temperature` and `top_p` cannot both be specified for this model.", ("temperature", "top_p")),
     ("temperature must be 1 for this model", ("temperature",)),
+    ("`temperature` must be strictly positive", ("temperature",)),
+    ("`top_p` must be > 0.0 and < 1.0", ("top_p",)),
+    ("temperature is not available for this model", ("temperature",)),
+    ("temperature is fixed at 1", ("temperature",)),
     ("temperature: range: 0..1", ()),
     ("temperature must be between 0 and 1", ()),
     ("temperature must be 1 or less", ()),

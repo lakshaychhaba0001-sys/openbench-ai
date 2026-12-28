@@ -215,10 +215,15 @@ def verdict_report(
             by_hand, tied=payload["outcome"] == "tied"
         )
     if payload["missing"] and not by_hand:
+        from openbench.missing_marks import only_out_of_room
+
         # Marks that are missing although the judge did reply. It would say the same again.
         open_marks = [by_id[a] for a, count in payload["missing"]["by_model"].items() if count.get("no_mark")]
         if open_marks and not any(judge_may_say_more(arm.evaluations) for arm in open_marks):
             payload["missing"]["judge_would_repeat"] = True
+        failed = [a for a, count in payload["missing"]["by_model"].items() if count.get("request_failed")]
+        if manager is not None and failed and all(only_out_of_room(manager, a) for a in failed):
+            payload["missing"]["needs_more_tokens"] = True
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload, outcomes)
     # Also writes the sentences: a warning can say why no cost decides a tie.
     use_costs(payload, cost_differences(
@@ -329,7 +334,7 @@ def _commands_for_gaps(
     payload: Mapping[str, Any], arms: Sequence[ComparisonArm], manager: ExperimentManager
 ) -> list[dict[str, str]]:
     """The commands that get the missing results, where these may help."""
-    from openbench.missing_marks import resume_command
+    from openbench.missing_marks import only_out_of_room, resume_command
 
     if not missing_results_help(payload):
         return []
@@ -340,6 +345,8 @@ def _commands_for_gaps(
             if missing["by_model"].get(arm.arm_id, {}).get(count):
                 if gets == "marks" and not judge_may_say_more(arm.evaluations):
                     continue
+                if gets == "answers" and only_out_of_room(manager, arm.arm_id):
+                    continue  # it would be paid for again and come back empty again
                 command = resume_command(manager, arm.arm_id, marks=gets == "marks")
                 if command:
                     found.append({"arm_id": arm.arm_id, "gets": gets, "command": command})

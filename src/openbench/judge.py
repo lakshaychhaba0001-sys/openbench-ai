@@ -32,7 +32,7 @@ from typing import Any
 from openbench.adapters.base import BaseModelAdapter
 from openbench.cache import ResponseCache
 from openbench.dataset import Dataset, DatasetRecord
-from openbench.exceptions import ConfigurationError
+from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, ExecutionEngine
 from openbench.preferences import PreferenceSource
 from openbench.stats.bootstrap import bootstrap_mean_ci
@@ -233,8 +233,12 @@ class PairwiseJudge:
             records=records,
             source_path="judge",
         )
-        engine = ExecutionEngine(self.judge, self.execution_config, self.cache)
+        from openbench.metrics.llm_judge import GIVE_UP_AFTER, first_error
+
+        engine = ExecutionEngine(self.judge, self.execution_config, self.cache, give_up_after=GIVE_UP_AFTER)
         outcome = engine.execute_dataset(dataset)
+        if outcome.gave_up:
+            raise OpenBenchError(f"The judge wasn't asked any further, because {outcome.gave_up}{first_error(outcome)}")
         raw = {item.id: item.response for item in outcome.response_set.responses}
 
         tasks: list[dict[str, Any]] = []
@@ -292,7 +296,7 @@ class PairwiseJudge:
             warnings.append({"code": "low_position_consistency", "message": f"{inconsistent} of {len(tasks)} pairs changed verdict when the order was swapped."})
         failed = sum(1 for t in tasks if t["status"] == "unparsed_or_failed")
         if failed:
-            warnings.append({"code": "unparsed_verdicts", "message": f"{failed} pair(s) had a failed request or a first line that did not name exactly one of 1, 2 or tie."})
+            warnings.append({"code": "unparsed_verdicts", "message": f"{failed} pair(s) had a failed request or a first line that did not name exactly one of 1, 2 or tie{first_error(outcome)}."})
         payload = {
             "analysis": "llm_judge_pairwise",
             "judge": {

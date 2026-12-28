@@ -43,6 +43,7 @@ class GeminiAdapter(BaseModelAdapter):
     is_experimental = False
     is_mock = False
     supports_generation_seed = False
+    can_leave_out = ("temperature",)
 
     def __init__(
         self,
