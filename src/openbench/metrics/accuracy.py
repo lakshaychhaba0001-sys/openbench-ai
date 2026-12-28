@@ -19,7 +19,7 @@ _MINUS = dict.fromkeys((0x2010, 0x2011, 0x2012, 0x2013, 0x2212), "-")
 _GROUPED = re.compile(r"(?<!\d)(?<!\d,)(?!0)\d{1,3}(?:(?:,\d{3})+|(?:,\d{2})+,\d{3})(?!\d)(?!,\d)")
 #: Whether an answer begins or ends with a number, such as "-$5", "5 km" and "GPT-4".
 _STARTS_WITH_NUMBER = re.compile(r"[-\u2010-\u2013\u2212]?[$\u20ac\u00a3\u20b9]?\.?\d")
-_ENDS_WITH_NUMBER = re.compile(r"\d+\Z")
+_ENDS_WITH_NUMBER = re.compile(r"(\d+)\.?\Z")
 #: How much of the text on each side is looked at.
 _AROUND = 40
 #: "0." and " ." before a number make it the decimals of another one.
@@ -63,7 +63,7 @@ def _stands_alone(expected: str, before: str, after: str) -> bool:
         number = re.match(r"\d+", expected)
         return number is not None and number.group() == bottom.group(1)
     if ends and top and not bottom:
-        return ends.group() == top.group(1)
+        return ends.group(1) == top.group(1)
     return True
 
 
@@ -192,7 +192,8 @@ class AccuracyMetric(BaseMetric):
                 for text in (expected, response)
             )
         prefix = r"\b" if expected[0].isalnum() else r"(?<!\d)" if expected[0] == "." else ""
-        suffix = r"\b" if expected[-1].isalnum() else ""
+        # A sample answer such as "5." ends a sentence, so it isn't in "5.5", but it is in "5.0".
+        suffix = r"\b" if expected[-1].isalnum() else r"(?!\d*[1-9]|\d+[.,]\d)" if _ENDS_WITH_NUMBER.search(expected) else ""
         return any(
             _stands_alone(
                 expected,
