@@ -265,6 +265,41 @@ def test_tasks_without_a_score_are_counted_and_explained(tmp_path):
     assert "18 tasks compared: those with a score for every model here. That is few, so expect wide ranges." in page
 
 
+def _with_gaps(manager, tasks: Path, failed_b) -> list[str]:
+    """model-a is right wherever it answered, but its first 20 of 60 requests failed."""
+    odd = ex.Invented("model-a", ex.replies(60, set()), fail_on_ids=[f"support_{i:03}" for i in range(20)])
+    ex.store_run(manager, tasks, "run_a1", odd, metrics=("exact_match",))
+    return ["run_a1", run(manager, tasks, "run_b1", "model-b", failed_b, count=60)]
+
+
+def test_missing_results_that_could_turn_it_around_are_named_on_both_pages(tmp_path, capsys):
+    manager = ExperimentManager(tmp_path / "exp")
+    runs = _with_gaps(manager, ex.write_tasks(tmp_path / "tasks.jsonl", 60), range(20, 35))
+    warning = ("model-a (run_a1) and model-b (run_b1): 20 of 60 items are left out, because model-a (run_a1) has no result "
+               "for them. If those are the ones it got wrong, the result can turn around.")
+    pages = render_results(report(manager, runs))
+    index = words(pages["index.html"])
+    assert f"did better than model-b, by more than luck would explain. {warning}" in index
+    assert "<code>openbench verdict</code> takes that into account." in pages["index.html"]
+    own = {name: words(page) for name, page in pages.items() if name != "index.html"}
+    assert len(own) == 2 and all(f"exact_match: {warning}" in page for page in own.values())
+    for page in pages.values():
+        Page(page)
+    # `openbench rank` says the same about the same runs, and has the same model first.
+    assert main(["rank", "--runs", *runs, "--metric", "exact_match", "--experiments-dir", str(tmp_path / "exp"),
+                 "--resamples", "500"]) == 0
+    assert warning in capsys.readouterr().out
+
+
+def test_no_warning_when_the_missing_results_cant_change_it(tmp_path):
+    manager = ExperimentManager(tmp_path / "exp")
+    runs = _with_gaps(manager, ex.write_tasks(tmp_path / "tasks.jsonl", 60), range(58))
+    pages = render_results(report(manager, runs))
+    assert "did better than model-b" in words(pages["index.html"])
+    assert "Left out because of model-a: 20 tasks with a failed request." in words(pages["index.html"])
+    assert not any("are left out, because" in page for page in pages.values())
+
+
 def test_a_metric_where_lower_is_better(tmp_path, monkeypatch):
     class Slips(BaseMetric):
         name, score_kind, higher_is_better = "slips", "bounded_continuous", False

@@ -25,6 +25,7 @@ from urllib.parse import quote
 
 from openbench.exceptions import ConfigurationError
 from openbench.filewrite import is_link, write_text
+from openbench.gaps import MISSING_COULD_CHANGE
 from openbench.itemscores import (
     INVALID,
     MISSING,
@@ -205,6 +206,7 @@ def _table_data(
         "compared": len(arms) > 1 and len(compared) > 1,
         "groups": [],
         "warnings": [],
+        "missing_results": [],
         "command": None,
     }
     left_out = {a: _left_out(by_task.values()) for a, by_task in seen.items()}
@@ -263,6 +265,7 @@ def _table_data(
         "rows": rows,
         "groups": _groups(everyone, better),
         "warnings": [{"code": code, "message": message} for code, message in warnings],
+        "missing_results": [w for w in ranking["warnings"] if w["code"] == MISSING_COULD_CHANGE],
         "command": shlex.join(command),
     }
 
@@ -416,6 +419,12 @@ def _mock_banner(names: Sequence[str]) -> str:
             "These scores say nothing about real models.</p>")
 
 
+def _missing(warnings: Iterable[Mapping[str, Any]], about: str = "") -> str:
+    """What the tasks that are left out could change, in the words of ``openbench rank``."""
+    texts = [re.sub("`([^`]+)`", r"<code>\1</code>", _esc(f"{about}{w['message']}")) for w in warnings]
+    return "".join(f'<p class="banner">{text}</p>' for text in texts)
+
+
 def _index(
     p: Mapping[str, Any], tables: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]],
     runs: Mapping[str, Mapping[str, Any]],
@@ -481,6 +490,7 @@ def _metric_section(t: Mapping[str, Any], number: int, runs: Mapping[str, Mappin
     if t["compared"]:
         first, *more = _result(t, names)
         out.append("<p>" + " ".join([f"<strong>{_esc(first)}</strong>", *map(_esc, more)]) + "</p>")
+        out.append(_missing(t["missing_results"]))
         rows = []
         for row in t["rows"]:
             model, value, interval, run = cells(row)
@@ -584,6 +594,9 @@ def _model_page(
         out.append("<p>None yet: these runs have no score for the metrics on this page.</p>")
     else:
         out.append(_grid(["Dataset and metric", "Score", "95% interval", "Possible place", "Tasks", "Run"], rows, {1, 2, 4}))
+        for d, t in tables:
+            about = [w for w in t["missing_results"] if ids & set(w["models"])]
+            out.append(_missing(about, f"{d['name']}, {t['metric']}: "))
     for r in own:
         out.append(f'<h2 id="{_esc(_anchor(r["arm_id"]))}">Run {_esc(r["arm_id"])}</h2>')
         settings = [f"{k} {v}" for k, v in r["settings"].items() if v is not None]
