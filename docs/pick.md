@@ -81,8 +81,9 @@ openbench pick --tasks my_tasks/ --models openai_compatible=MODEL-A --gap 0.2 \
 | A checklist | A judge model finds enough of the checklist in the answer | `checklist_solved` |
 | Only a sample answer | The sample answer appears in the reply | `accuracy` |
 
-`accuracy` only looks for the text: "It is not Paris" contains "Paris" too. If all your answers are
-numbers, `--metric number_match` compares them by value. Any metric that says solved or not solved
+`accuracy` only looks for the text: "It is not Paris" contains "Paris" too. A number has to
+[stand on its own](metrics.md#numbers), so 12 isn't in "12.5". If all your answers are numbers,
+`--metric number_match` compares them by value, and the plan reminds you of it. Any metric that says solved or not solved
 can be named with `--metric`.
 
 Tasks with a checklist need a judge. Name one with `--judge-model`, best a model that isn't one of

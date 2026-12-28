@@ -41,6 +41,7 @@ from openbench.judging import (
     takes_key_variable,
 )
 from openbench.lineage import validate_variant, variant_label
+from openbench.metrics.number_match import parse_number
 from openbench.performance import PricingConfig, format_cost_amount
 from openbench.places import file_name
 from openbench.reuse import AnswerDays, StartedRun, StoredAnswers, StoredRuns, days_of
@@ -580,6 +581,11 @@ def plan_pick(
     ]
     missing, warnings = _key_notes(services)
     warnings += unscorable + _size_warnings(len(models), len(records), alpha)
+    if metric == "accuracy" and all(parse_number(record.expected_answer or "") is not None for record in records):
+        warnings.append(
+            "Every sample answer is a number. The metric number_match compares numbers by value, so 12.50 counts for "
+            "12.5. accuracy looks for the number as it is written."
+        )
     for m in plans:
         for selected in evaluator.metrics:
             warnings += selected.evaluation_warnings(m.model.provider.model_name)

@@ -95,15 +95,17 @@ def test_accepted_answers_give_the_metric_another_version(tmp_path, metric):
         assert used == payload["aggregate_results"][metric]["metric_version"]
         return used
 
-    tasks = write_dataset(tmp_path / "ds.jsonl", 8)
-    older = evaluate(tasks, correct_answers(8), "m-a", tmp_path / "older.json", (metric,))
+    # Words, because accuracy has a version of its own for answers with a number at an end.
+    words = {f"item_{i:03d}": f"ans-{'abcdefgh'[i - 1]}" for i in range(1, 9)}
+    tasks = write_dataset(tmp_path / "ds.jsonl", 8, tweak=words)
+    older = evaluate(tasks, words, "m-a", tmp_path / "older.json", (metric,))
     assert version(older) == "0.1.0"  # as in v0.5.1
     lines = [json.loads(line) for line in tasks.read_text(encoding="utf-8").splitlines()]
     lines[2]["metadata"]["accepted_answers"] = ["three"]
     tasks.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
-    new = evaluate(tasks, correct_answers(8), "m-b", tmp_path / "new.json", (metric,))
+    new = evaluate(tasks, words, "m-b", tmp_path / "new.json", (metric,))
     # It goes by the tasks and not by the answers, so two models in one test never differ.
-    silent = evaluate(tasks, correct_answers(8, missing=(3,)), "m-c", tmp_path / "silent.json", (metric,))
+    silent = evaluate(tasks, {**words, "item_003": None}, "m-c", tmp_path / "silent.json", (metric,))
     assert version(new) == version(silent) == "0.2.0"
 
     before = json.loads(new.read_text(encoding="utf-8"))

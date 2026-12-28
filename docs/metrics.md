@@ -51,6 +51,7 @@ Calculates the proportion of evaluation items answered correctly according to a 
    - Marks an item correct (`1.0`) if `normalize_text(response) == normalize_text(expected_answer)`, OR
    - If `record.metadata.get("disallow_substring")` is not `True`, checks whether the normalized expected answer appears inside the normalized response respecting word boundaries (`\b`) on alphanumeric edges.
    - Word boundaries prevent false positive substring matches (for example, expected answer `"18"` will match `"The answer is 18."` but will **not** match `"The answer is 180."`).
+   - A number has to stand on its own, see [Numbers](#numbers) (v0.6.0).
 2. **`"exact_only"`**:
    - Requires the entire normalized response to match an answer.
 3. **`"word_boundary"`**:
@@ -67,7 +68,28 @@ their existing details. Accuracy still requires an `expected_answer`.
 
 Accepted answers are new in v0.6.0. When a task lists any, `accuracy` and `exact_match` store
 version 0.2.0 with their results, so OpenBench doesn't compare them with older ones as if nothing
-had changed. On other tasks both score as before, and the version stays 0.1.0.
+had changed. On other tasks `exact_match` scores as before and its version stays 0.1.0, and so does
+`accuracy` unless an answer begins or ends with a number.
+
+### Numbers
+*v0.6.0.* An expected number, or one at the start or end of an expected answer, has to stand on its own in the reply:
+
+| Expected | Found in | Not found in |
+| --- | --- | --- |
+| `12` | `12.`, `12.0`, `$12`, `12%`, `10-12`, `10,11,12`, `24.12.2024` | `12.5`, `0.12`, `12,000`, `-12`, `12/20` |
+| `1250` | `1,250` | `1,250.5`, `1,250,000`, `11,250` |
+| `100000` | `1,00,000`, `100,000` | `1,00,00,000` |
+| `-5` | `-5`, also with a typographic minus | `5`, `10-5`, `-5.5` |
+
+- The parts of a date, a range or a version such as `3.1.2` each count as a number of their own. The two parts of a
+  fraction don't, so `3/4` has no `3` in it, unless they are the same, as in `5/5`.
+- **What no such rule can tell:** `12` is also found in `12,5`, `12 000`, `12:30` and `Step 12`. And `120,130` without a
+  space is read as one number, so `120` isn't found in it. If all your answers are numbers, use
+  [`number_match`](#number_match): it reads the final number of the reply and compares it by value, so `12.50` counts for `12.5`.
+- **Version 0.3.0** is stored for tasks whose expected or accepted answers begin or end with a number. Older runs on such
+  tasks can have counted `12.5` as right for `12`. `verdict`, `analyze` and `rank` refuse to compare them with new ones, and
+  `compare` and `runs compare` say that the versions differ. To score older answers again, repeat the same `pick` or `run`
+  command: it uses the replies that it has stored. For a file of answers, repeat `openbench evaluate`. With `exact_only` and `disallow_substring: true`, nothing changed.
 
 ### Limitations
 - Does not parse semantic negation (e.g., `"The answer is definitely not 180"` still contains the bounded token `"180"`).
