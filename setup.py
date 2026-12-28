@@ -1,7 +1,8 @@
-"""Build hook to include the root ``datasets/`` JSONL files inside the ``openbench`` wheel."""
+"""Build hooks: the root ``datasets/`` JSONL files go inside the ``openbench`` wheel, and the README gets links that work on PyPI."""
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -25,4 +26,18 @@ class BuildPyWithDatasets(_build_py):
             shutil.copy2(src_file, dest)
 
 
-setup(cmdclass={"build_py": BuildPyWithDatasets})
+def pypi_readme() -> str:
+    """``README.md`` with full addresses at this version's tag: PyPI has no ``docs/pick.md`` next to the text."""
+    root = Path(__file__).resolve().parent
+    version = re.search(r'^version = "([^"]+)"', (root / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
+    repo = "lakshaychhaba0001-sys/openbench-ai"
+    text = (root / "README.md").read_text(encoding="utf-8")
+    text = re.sub(r'src="(?!https?:)([^"]+)"', rf'src="https://raw.githubusercontent.com/{repo}/v{version}/\1"', text)
+    return re.sub(r"\]\((?!https?:|#|mailto:)([^)\s]+)\)", rf"](https://github.com/{repo}/blob/v{version}/\1)", text)
+
+
+setup(
+    cmdclass={"build_py": BuildPyWithDatasets},
+    long_description=pypi_readme(),
+    long_description_content_type="text/markdown",
+)

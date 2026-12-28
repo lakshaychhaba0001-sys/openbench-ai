@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /tmp/build
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md setup.py ./
 COPY src ./src
 
 RUN pip install --no-cache-dir . \

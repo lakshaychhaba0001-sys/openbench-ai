@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "openbench-ai"
 version = "0.5.2"
 description = "A modular, open-source LLM experiment execution, evaluation, statistical comparison, and benchmarking platform."
-readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [
@@ -27,6 +26,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = []
+dynamic = ["readme"]  # setup.py: README.md with full addresses, so that its links work on PyPI
 
 [project.urls]
 Homepage = "https://github.com/lakshaychhaba0001-sys/openbench-ai"
