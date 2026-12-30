@@ -1,6 +1,6 @@
 <div align="center">
 
-# OpenBench AI (v0.5.2)
+# OpenBench AI (v0.6.0)
 
 **Is the difference between two LLMs real, or noise?**
 
@@ -29,7 +29,7 @@ Full documentation: [OpenBench AI docs](https://lakshaychhaba0001-sys.github.io/
 | Compare without a key: paste the answers from a chat window | [`openbench paste`](docs/paste_answers.md) |
 | Keep a test that you repeat: the same tasks every time | [`openbench suite`](docs/suites.md) |
 
-These four are new in v0.6.0 and not yet on PyPI. To use them now, install from a clone, as shown below.
+These four are new in v0.6.0. Install it with `pip install openbench-ai`.
 
 ## Why OpenBench AI?
 
@@ -58,11 +58,9 @@ python examples/v040_workflow.py demo   # writes comparison, variability, prefer
 
 ---
 
-## Coming in v0.6.0
+## What's new in v0.6.0
 
-v0.6.0 is in progress on `main` and not yet on PyPI. It should tell you which model gets your real task done, at what cost and in how much time. You bring examples of your own work and say what a good answer must do. OpenBench runs the models, marks the answers, checks the marks against people, and tells you when it doesn't know yet.
-
-Already on `main` (see "Unreleased" in the [changelog](CHANGELOG.md)):
+v0.6.0 tells you which model gets your real task done, at what cost and in how much time. You bring examples of your own work and say what a good answer must do. OpenBench runs the models, marks the answers, checks the marks against people, and tells you when it doesn't know yet.
 
 - **A verdict in words.** [`pick`](docs/pick.md) and [`verdict`](docs/verdict.md) say which model did better, that they are tied, or that it isn't settled yet and how many more tasks would settle it, with cost and time beside it.
 - **Tasks without an answer key.** You write a [checklist](docs/checklists.md) in a text file. A judge model marks each point with a quote from the answer, or people [mark the answers blind](docs/checking_the_judge.md), and the report says how far the judge agrees with them.
@@ -71,9 +69,10 @@ Already on `main` (see "Unreleased" in the [changelog](CHANGELOG.md)):
 - **Your own way in.** Tasks as plain text files, answers pasted from a [chat window](docs/paste_answers.md), and [answers from other tools](docs/import_answers.md).
 - **More to compare and share.** Named prompts and settings of one model, a [results page](docs/dashboard.md) from your own runs, native `anthropic` and `gemini` providers, HTML for more reports, and 97 more built-in examples, including a customer support starter set and a maths set with marks for each step.
 
-The [roadmap](ROADMAP.md) lists what v0.6.0 will do at least; more can still be added from your ideas in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
+Commands, public Python names, stored runs and scores of v0.5.0 keep working. There are a few exceptions, most of them for safety, and the [changelog](CHANGELOG.md) names each one. The [roadmap](ROADMAP.md) says what is still open. Tell us what you would use in the [ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
 
-## What's new in v0.5.0
+<details>
+<summary>What was new in v0.5.0, v0.5.1 and v0.5.2</summary>
 
 > **v0.5.2** is a security release: it fixes three cases in which an API key could go to the wrong server. Please update. See the [changelog](CHANGELOG.md).
 >
@@ -90,6 +89,8 @@ The [roadmap](ROADMAP.md) lists what v0.6.0 will do at least; more can still be 
 - **A platform others build on**: plugins for metrics, providers and dataset sources ([plugins](docs/plugins.md)); Windows and macOS in CI; cross-process cache locking; a [documentation site](https://lakshaychhaba0001-sys.github.io/openbench-ai/); and a [troubleshooting page](docs/troubleshooting.md).
 
 Every new statistical method has reference tests and a committed calibration study ([methodology](docs/statistical_methodology.md), sections 18–22). v0.4.0 commands, public Python names, run directories, datasets and scores keep working, and the core install still has no runtime dependencies. See the [changelog](CHANGELOG.md).
+
+</details>
 
 <details>
 <summary>What was new in v0.4.0</summary>
@@ -129,7 +130,7 @@ v0.3.1 commands, flags, public Python names, the 200 dataset records and existin
 python -m pip install openbench-ai
 ```
 
-The built-in datasets, example profiles and `examples/` live in the repository rather than the package, so clone it to use them or to develop:
+The built-in datasets come with the package. The example profiles in `configs/` and the scripts in `examples/` live in the repository, so clone it to use them or to develop:
 
 ```bash
 git clone https://github.com/lakshaychhaba0001-sys/openbench-ai.git
@@ -266,8 +267,8 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 
 | Metric Identifier | Version | Kind | Description | Key Methodological Limitation |
 | :--- | :--- | :--- | :--- | :--- |
-| `exact_match` | `0.1.0` | binary | Normalized string equality (`1.0` or `0.0`). | Penalizes conversational framing. |
-| `accuracy` | `0.1.0` | binary | Deterministic correctness via exact or word-bounded answer containment. | Does not parse negation or complex paraphrases. |
+| `exact_match` | `0.1.0`, with accepted answers `0.2.0` | binary | Normalized string equality (`1.0` or `0.0`), also with any of the task's accepted answers. | Penalizes conversational framing. |
+| `accuracy` | `0.1.0`, with accepted answers `0.2.0` | binary | Deterministic correctness via exact or word-bounded answer containment, also of any accepted answer. | Does not parse negation or complex paraphrases. |
 | `number_match` | `0.2.0` | binary | The final number in the answer, compared by value (`8.750` and `35/4` match `8.75`, `1,00,000` matches `100000`), with an optional `tolerance`. | Ignores units and percent signs, so `50%` counts as 50. |
 | `keyword_coverage` | `0.1.0` | continuous | Proportion of expected keywords present in the response. | **Not equivalent to semantic correctness.** |
 | `precision` | `0.2.0` | continuous | $\text{TP} / (\text{TP} + \text{FP})$ for binary decisions or element sets. | Applies to discrete decisions/sets, not free-form prose truth. |
@@ -279,10 +280,12 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | `lexical_similarity` | `0.3.1` | continuous | Cosine similarity of hashed word and character 3-gram features. | Surface wording only; paraphrases score low and negations score high. |
 | `structured_output` | `0.2.0` | continuous | Validates JSON syntax, required keys, field types, and JSON Schema. | Structural validity is separate from factual value accuracy. |
 | `field_match` | `0.2.0` | continuous | Share of the expected fields that are right in a JSON object or `name: value` lines. With `units: ignore`, `$1,250` counts for `1250`. | Compares values, not meaning; other wordings of a value need a judge. |
+| `regex_match` | `0.1.0` | binary | Whether the answer matches the task's own pattern in `metadata.answer_pattern`. | Only as good as the pattern. |
+| `llm_judge` | `0.1.0` | continuous | A judge model scores the answer against a rubric you write, scaled to 0 to 1. | As good as the judge; a failed judge call leaves the answer without a score. |
 | `checklist_solved` | `0.2.0` | binary | A judge model marks each point of the task's checklist; the task is solved or not. | As good as the judge. [Check it](docs/checking_the_judge.md) against people's marks. |
 | `checklist` | `0.2.0` | continuous | The share of the checklist's marks, from the same judge calls as `checklist_solved`. | As good as the judge, as above. |
 
-The **kind** (`score_kind`) selects the statistical procedure in `analyze`. Metric scores and versions are unchanged in v0.4.0 and v0.5.0.
+The **kind** (`score_kind`) selects the statistical procedure in `analyze`. Metric scores and versions are unchanged in v0.4.0 and v0.5.0. In v0.6.0, only `exact_match` and `accuracy` changed, and only on tasks that list accepted answers.
 
 ---
 
@@ -328,8 +331,8 @@ If you use OpenBench AI in your research, please cite it using the following Bib
 @software{chhaba2026openbench,
   author  = {Chhaba, Lakshay},
   title   = {OpenBench AI},
-  version = {0.5.2},
-  date    = {2026-11-30},
+  version = {0.6.0},
+  date    = {2026-12-30},
   url     = {https://github.com/lakshaychhaba0001-sys/openbench-ai},
   license = {MIT}
 }

@@ -2,13 +2,13 @@
 
 ## Supported Versions
 
-OpenBench AI is maintained by its project owner, and its initial development was AI-assisted. Security updates and maintenance fixes are applied to the latest release series (`0.5.x`).
+OpenBench AI is maintained by its project owner, and its initial development was AI-assisted. Security updates and maintenance fixes are applied to the latest release series (`0.6.x`).
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.5.x   | :white_check_mark: |
-| 0.4.x   | :x:                |
-| < 0.4.0 | :x:                |
+| 0.6.x   | :white_check_mark: |
+| 0.5.x   | :x:                |
+| < 0.5.0 | :x:                |
 
 ## Security Model of OpenBench AI
 

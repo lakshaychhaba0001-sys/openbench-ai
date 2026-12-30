@@ -3,8 +3,7 @@
 A workflow that asks two models the same tasks, keeps the report and fails when the candidate is
 worse than the model you use now.
 
-**This needs the first release after 0.5.2.** Until it is out, the install step fails, because
-versions up to 0.5.2 have no `openbench suite`.
+It needs v0.6.0 or newer, because older versions have no `openbench suite`.
 
 1. Copy `openbench-eval.yml` to `.github/workflows/`.
 2. Copy the folder `evals/` to the top of your repository.

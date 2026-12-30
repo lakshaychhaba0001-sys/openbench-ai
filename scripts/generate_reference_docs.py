@@ -41,7 +41,7 @@ def cli_reference() -> str:
         "# CLI reference",
         "",
         "Generated from the argument parser by `scripts/generate_reference_docs.py`; do not edit by hand.",
-        "Commands and flags marked *(v0.4.0)* were added in v0.4.0, and help text starting with `v0.5.0:` marks v0.5.0 additions. Every v0.3.1 command and flag is kept.",
+        "Commands and flags marked *(v0.4.0)* were added in v0.4.0, and help text starting with `v0.5.0:` or `v0.6.0:` marks what those versions added. Every v0.3.1 command and flag is kept.",
         "",
     ]
     for path, parser in _walk(build_parser()):

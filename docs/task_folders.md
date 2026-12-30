@@ -3,7 +3,7 @@
 You can test models on your own work without learning a file format first. Put each task in a text
 file, say in a second file what a good answer is, and give OpenBench the folder.
 
-*New in v0.6.0, not yet on PyPI.*
+*New in v0.6.0.*
 
 ## An example
 

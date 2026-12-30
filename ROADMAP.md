@@ -1,8 +1,8 @@
 # OpenBench AI roadmap: v0.6.0
 
-> **Status: in progress.** v0.5.2 is the current release. Most v0.6.0 pieces are on `main` and listed under "Unreleased" in the [changelog](CHANGELOG.md); the progress table below shows what has landed. This page describes what v0.6.0 will do at least; more can still be added as the work goes on. There are no dates: work lands when it meets its gate. Tell us what you would use in the [v0.6.0 ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
+> **Status: released.** v0.6.0 is out, and the [changelog](CHANGELOG.md) lists every piece. The progress table below shows what it brought and what is still open. There are no dates for what comes next: work lands when it meets its gate. Tell us what you would use in the [ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
 
-**Goal:** OpenBench AI should tell you which model gets your real task done, at what cost and in how much time. You bring examples of your own work and say what a good answer must do. OpenBench runs the models, marks the answers, checks the marks against people, and tells you when it doesn't know yet.
+**Goal:** OpenBench AI tells you which model gets your real task done, at what cost and in how much time. You bring examples of your own work and say what a good answer must do. OpenBench runs the models, marks the answers, checks the marks against people, and tells you when it doesn't know yet.
 
 v0.5.0 answers the questions a team with a benchmark faces: which model to ship, how many questions are enough, and whether a judge or a dataset can be trusted. v0.6.0 adds the questions that come next:
 
@@ -41,10 +41,10 @@ Everything new is opt-in, and v0.5.0 commands, runs, reports and APIs keep worki
 | 6 | **Evaluation as a routine** | One suite file; a baseline check that fails CI when a model gets worse; trends over time; native Anthropic and Gemini adapters; import from the Hugging Face Hub; clustered intervals, Bradley–Terry ratings and ranking against a baseline; HTML for every report; a leaderboard page | [#71](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/71), [#72](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/72), [#73](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/73), [#89](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/89), [#90](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/90), [#91](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/91), [#93](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/93) |
 | 7 | **First five minutes** | The built-in datasets and examples shipped inside the package; setup and self-check commands | [#84](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/84), [#85](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/85), [#86](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/86), [#87](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/87), [#94](https://github.com/lakshaychhaba0001-sys/openbench-ai/issues/94) |
 
-Themes 1–3 are the core of the release. Two items are conditional:
+Themes 1–3 are the core of the release. Two items were conditional:
 
-- Stopping early ships only if its method passes a calibration study, like every statistical method in v0.5.0.
-- Agent and tool-use tasks follow the multi-turn design and may move to a later release.
+- Stopping early had to pass a calibration study first, like every statistical method in v0.5.0. It did, and is in.
+- Agent and tool-use tasks follow the multi-turn design and move to a later release.
 
 **Out of scope:**
 - a hosted service;
@@ -68,7 +68,7 @@ The stages run in order, and each one ends with something usable. There are no f
 
 ## Progress
 
-On `main` so far (not yet released). The [changelog](CHANGELOG.md) has every piece with its details:
+What v0.6.0 brought. The [changelog](CHANGELOG.md) has every piece with its details:
 
 | Theme | Landed |
 | --- | --- |
@@ -86,9 +86,9 @@ Still open: whole conversations ([#70](https://github.com/lakshaychhaba0001-sys/
 
 ## Release gates
 
-v0.6.0 ships only when all of these pass on GitHub Actions:
+A release ships only when all of these hold:
 
-- **No breaking changes:** v0.5.0 commands, public Python names, run directories, datasets and scores keep working. The few exceptions are safety fixes, and the changelog names each one.
+- **No breaking changes:** v0.5.0 commands, public Python names, run directories, datasets and scores keep working. The few exceptions are for safety, or refuse a setting that used to be ignored without a word, and the changelog names each one.
 - **Dependencies:** the core install stays dependency-free; new libraries live in optional extras.
 - **Checked statistics:** every new statistical method has reference tests, a committed calibration or coverage study, and a methodology section.
 - **Determinism:** analysis output is identical across Python 3.10–3.13 and across Linux, Windows and macOS.

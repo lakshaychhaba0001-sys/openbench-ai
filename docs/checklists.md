@@ -4,7 +4,7 @@ Many real tasks have no single right answer. A good reply to a customer can be w
 ways, but you can still say what it must contain. A **checklist** says exactly that: a list of
 points, with marks for each. A task that has one doesn't need an `expected_answer`.
 
-*New in v0.6.0, not yet on PyPI. A [judge model](#let-a-judge-model-mark-the-points) marks each
+*New in v0.6.0. A [judge model](#let-a-judge-model-mark-the-points) marks each
 point, and the rules below turn its decisions into marks and a result.*
 
 ## An example

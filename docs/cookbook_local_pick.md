@@ -7,7 +7,7 @@ no key, and it costs you time and disk space, but no money.
 **The judge is the weak spot.** A judge that fits on an ordinary computer makes mistakes, and its marks decide the
 result. The page says [what it can and can't do](#what-a-small-local-judge-can-and-cant-do) and how to check it.
 
-*New in v0.6.0, not yet on PyPI.* Until it is, [install it from the source](installation.md).
+*New in v0.6.0.* [Install OpenBench](installation.md) first.
 
 Every command here was tried with a stand-in in Ollama's place, not with real models. So this page shows no scores, and
 it can't tell you how good the three models named here are.

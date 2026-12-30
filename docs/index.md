@@ -12,10 +12,9 @@ dependencies.
 pip install openbench-ai
 ```
 
-This site follows the `main` branch. Options whose help text starts with `v0.6.0:`, and the
-other entries under "Unreleased" in the
-[changelog](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/CHANGELOG.md), are
-not in the 0.5.2 release on PyPI yet. To use them now, install from a clone of the repository
+This site follows the `main` branch. Entries under "Unreleased" in the
+[changelog](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/CHANGELOG.md), if there
+are any, aren't on PyPI yet. To use them, install from a clone of the repository
 ([Installation](installation.md)).
 
 ## Start here

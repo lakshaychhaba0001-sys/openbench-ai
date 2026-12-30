@@ -4,7 +4,7 @@ You can use a model through a chat subscription and still test it on your own ta
 shows you one task at a time. You copy it into the chat, paste the answer back, and OpenBench keeps
 the books. When you have done this for two models, `openbench verdict` compares them.
 
-*New in v0.6.0, not yet on PyPI.*
+*New in v0.6.0.*
 
 ## Step by step
 

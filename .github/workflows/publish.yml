@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Release tag to build and publish (for example v0.5.2)"
+        description: "Release tag to build and publish (for example v0.6.0)"
         required: true
-        default: "v0.5.2"
+        default: "v0.6.0"
 
 permissions:
   contents: read

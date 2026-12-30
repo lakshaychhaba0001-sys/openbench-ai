@@ -6,9 +6,7 @@ task, with nothing more than the chat windows you already use.
 
 You don't need an API key or any code. You copy texts between your browser and a terminal.
 
-*New in v0.6.0, not yet on PyPI.*
-
-Until it is, [install it from the source](installation.md).
+*New in v0.6.0.* [Install OpenBench](installation.md) first.
 
 ## What you get, and what you don't
 

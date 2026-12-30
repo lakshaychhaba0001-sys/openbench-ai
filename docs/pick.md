@@ -4,7 +4,7 @@
 model did better, that they are tied, or that it isn't settled yet. It shows what it will do and
 what that could cost before it sends anything.
 
-*New in v0.6.0, not yet on PyPI.*
+*New in v0.6.0.*
 
 ## Try it without a model
 

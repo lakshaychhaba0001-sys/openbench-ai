@@ -1,10 +1,9 @@
 # Compare models on grouped questions with `--cluster-by`
 
-This walkthrough needs `analyze --cluster-by`, which is on the `main` branch and
-will be part of the next release. It is not in 0.5.2, so install from a clone of
-the repository ([Installation](installation.md)). Everything runs offline with
-no GPU or network access. It uses
-`examples/clustered_sample.jsonl`, which contains 32 reasoning
+This walkthrough needs v0.6.0 or newer for `analyze --cluster-by`. Start it in a
+clone of the repository ([Installation](installation.md)), because its questions
+are not in the installed package. Everything runs offline with no GPU or network
+access. It uses `examples/clustered_sample.jsonl`, which contains 32 reasoning
 questions organized into 8 passages of 4 related questions each, tagged with
 `"metadata": {"cluster_id": "passage_01"}` through `"passage_08"`.
 

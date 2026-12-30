@@ -6,10 +6,7 @@ that it isn't settled yet.
 
 You don't need to write code. You edit text files and paste commands into a terminal.
 
-*New in v0.6.0, not yet on PyPI.*
-
-Until it is, [install it from the source](installation.md), and start every command in the folder that you
-installed it from.
+*New in v0.6.0.* [Install OpenBench](installation.md) first, and start every command in one folder of your own.
 
 ## What you get
 
@@ -25,7 +22,9 @@ and which questions went wrong and why. The four possible results are explained 
 
 ## The shortest path
 
-**1. See a whole test, offline.** This needs no key, costs nothing and sends nothing:
+**1. See a whole test, offline.** This needs no key, costs nothing and sends nothing. The script is in the
+[source folder](https://github.com/lakshaychhaba0001-sys/openbench-ai), not in the installed package. If you have only
+the package, read the lines below and go on with step 2, or start with `openbench init`:
 
 ```bash
 python examples/support_test.py demo

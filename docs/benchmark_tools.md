@@ -37,12 +37,12 @@ openbench import-dataset mmlu_math.csv --format mcq-csv --category math \
 
 ### Import from the Hugging Face Hub
 
-*New in v0.6.0.* From a checkout, install the optional `hub` extra and give
+*New in v0.6.0.* Install the optional `hub` extra and give
 `--hub-dataset` and `--split` in place of the file name. For example, to import
 the abstract algebra test questions from MMLU, run
 
 ```bash
-python -m pip install -e ".[hub]"
+python -m pip install "openbench-ai[hub]"
 openbench import-dataset --hub-dataset cais/mmlu --config abstract_algebra --split test \
   --format mcq-jsonl --category math --output algebra.jsonl
 ```

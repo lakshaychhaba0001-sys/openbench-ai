@@ -25,7 +25,7 @@ A separate teaching file, `examples/clustered_sample.jsonl`, holds 32 reasoning 
 
 ### The customer support starter set
 
-*New in v0.6.0, not yet on PyPI.*
+*New in v0.6.0.*
 
 `datasets/customer_support/starter.jsonl` is something to copy when you want to test a model on
 your own support questions. The shop, its rules and its customers are invented.
@@ -96,7 +96,7 @@ model took the 10 months for the fault.
 
 ### Maths with marks for each step
 
-*New in v0.6.0, not yet on PyPI.*
+*New in v0.6.0.*
 
 The other maths tasks have one final answer each. A model that reasons well and slips in the last line gets the same 0
 there as one that guesses. The 20 tasks in `datasets/steps/mathematics/steps.jsonl` ask for the working, and each has a

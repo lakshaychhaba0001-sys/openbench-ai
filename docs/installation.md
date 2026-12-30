@@ -2,6 +2,12 @@
 
 OpenBench AI requires **Python 3.10 or newer** (the test suite is run on Python 3.10, 3.11, 3.12 and 3.13 on Linux) and requires zero third-party runtime dependencies for its core library and CLI.
 
+```bash
+python -m pip install openbench-ai
+```
+
+This installs the current release with the built-in datasets. Go on with [your first test](#your-first-test). The two ways below install from the source, for development or for the scripts in `examples/`.
+
 ## 1. Local Editable Installation (Recommended for Development)
 
 ```bash
@@ -30,15 +36,15 @@ Wheel installs (`pip install openbench-ai`) also bundle the built-in `datasets/`
 ```bash
 openbench --version
 # Expected output (Python version and platform will differ):
-# openbench 0.5.2 (Python 3.12.4, Linux-6.8.0-x86_64-with-glibc2.39)
+# openbench 0.6.0 (Python 3.12.4, Linux-6.8.0-x86_64-with-glibc2.39)
 
 python -c "import openbench; print(openbench.__version__)"
-# Expected output: 0.5.2
+# Expected output: 0.6.0
 ```
 
 ### Your first test
 
-*New in v0.6.0, not yet on PyPI.* `openbench init` writes a small test that runs right away:
+*New in v0.6.0.* `openbench init` writes a small test that runs right away:
 
 ```bash
 openbench init
