@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Documentation
+- The README, the roadmap, the security policy and the docs describe the current version, and no longer say what older versions introduced. The README has a new demo of `openbench init` and `openbench suite`.
+- The roadmap says what v0.6.0 brought, what is still open and where the project could go.
+- Corrected: several processes can share the response cache, the 48 oldest built-in records have no `version`, and the README lists the current versions of `accuracy`, `structured_output` and `semantic_similarity`.
+- `V0_3_1_COMPATIBILITY_REPORT.md` and `V0_4_0_RELEASE_NOTES.md` moved to `docs/history/`.
+
 ## [0.6.0] - 2026-12-30
 
 Help texts mark the new options with `v0.6.0:`. Existing commands, public Python names, run directories and scores work as before, with a few exceptions for safety, all listed below:

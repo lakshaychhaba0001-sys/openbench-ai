@@ -125,7 +125,7 @@ prices and `model_version` are left out, because they belong to its own judge. W
 another provider, so are its endpoint and its key variable. When you name another address, so is
 its key variable.
 
-- **Parsing is `strict`** (the only mode for now): the first non-empty line must contain exactly
+- **Parsing is `strict`**, the only mode: the first non-empty line must contain exactly
   one number, an integer within the scale. `4/5`, `3 or 4` and `4.5` are unparsed.
 - **Judge failures are not zeros.** A failed or unparsed judge call says nothing about the answer.
   That item has no `llm_judge` entry, is left out of the means (overall, category and difficulty),

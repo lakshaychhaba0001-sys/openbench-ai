@@ -4,7 +4,7 @@
 
 **Is the difference between two LLMs real, or noise?**
 
-Statistically sound LLM benchmarking in Python: any model, paired comparison and ranking with confidence intervals and exact tests, sample-size planning, repeated runs, blinded human preferences, an LLM judge you can measure, and dataset audits. No runtime dependencies.
+Give your own tasks to two or more models. OpenBench AI says in plain sentences which one did better, that they are tied, or that it isn't settled yet, with cost and time beside it. Behind the sentence are paired tests with confidence intervals, a judge you can check against people, and no runtime dependencies.
 
 [![Tests](https://github.com/lakshaychhaba0001-sys/openbench-ai/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/lakshaychhaba0001-sys/openbench-ai/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/lakshaychhaba0001-sys/openbench-ai?color=2ea44f)](https://github.com/lakshaychhaba0001-sys/openbench-ai/releases/latest)
@@ -16,7 +16,7 @@ Statistically sound LLM benchmarking in Python: any model, paired comparison and
 
 Full documentation: [OpenBench AI docs](https://lakshaychhaba0001-sys.github.io/openbench-ai/).
 
-<img src="docs/assets/demo.gif" alt="Terminal demo: a read-only dataset audit, then the end-to-end example running repeated runs, a paired comparison with an adjusted p-value and confidence interval, variability, blinded preferences and a group audit" width="860">
+<img src="docs/assets/demo.gif" alt="Terminal demo: openbench init writes a small test, and openbench suite run asks two example models its three tasks and says that the result is not settled yet" width="860">
 
 </div>
 
@@ -29,7 +29,7 @@ Full documentation: [OpenBench AI docs](https://lakshaychhaba0001-sys.github.io/
 | Compare without a key: paste the answers from a chat window | [`openbench paste`](docs/paste_answers.md) |
 | Keep a test that you repeat: the same tasks every time | [`openbench suite`](docs/suites.md) |
 
-These four are new in v0.6.0. Install it with `pip install openbench-ai`.
+Install it with `pip install openbench-ai`. Before `pick` or `suite run` asks a model, it shows what it will send and to whom, and what that could cost if you give the prices.
 
 ## Why OpenBench AI?
 
@@ -46,7 +46,7 @@ Most model comparisons report two averages and pick the higher one. On a benchma
 | Can I trust the dataset and the runs? | `--quality-checks`, `audit-contamination`, `dataset-card`: read-only audits for duplicates (lexical or semantic), overlap with a corpus, broken references, incomplete runs and integrity failures. |
 | Can someone else check my numbers? | JSON, Markdown, CSV and self-contained HTML reports with provenance (input SHA-256s, seeds, parameters, environment), and a read-only local dashboard (`openbench serve`). |
 
-Try the whole workflow in under a minute, with no API keys and no network:
+Try the statistics on example data, with no API keys and no network:
 
 ```bash
 git clone https://github.com/lakshaychhaba0001-sys/openbench-ai.git && cd openbench-ai
@@ -71,55 +71,7 @@ v0.6.0 tells you which model gets your real task done, at what cost and in how m
 
 Commands, public Python names, stored runs and scores of v0.5.0 keep working. There are a few exceptions, most of them for safety, and the [changelog](CHANGELOG.md) names each one. The [roadmap](ROADMAP.md) says what is still open. Tell us what you would use in the [ideas discussion](https://github.com/lakshaychhaba0001-sys/openbench-ai/discussions/153).
 
-<details>
-<summary>What was new in v0.5.0, v0.5.1 and v0.5.2</summary>
-
-> **v0.5.2** is a security release: it fixes three cases in which an API key could go to the wrong server. Please update. See the [changelog](CHANGELOG.md).
->
-> **v0.5.1** adds smaller commands, fixes and documentation from contributors: `history compare`, cache maintenance, run filters, a Docker image, and output formats chosen from the `--output` file name. See the [changelog](CHANGELOG.md).
-
-- **Any model.** `--provider openai_compatible` runs any server with a `/v1/chat/completions` endpoint: vLLM, LM Studio, llama.cpp server or a hosted API. The API key is read from an environment variable and never stored. `--max-requests-per-minute` and `Retry-After` handling keep hosted runs under rate limits. ([providers](docs/providers.md))
-- **Rank several models**: `openbench rank` gives rank intervals from Holm-corrected pairwise tests, so you can see which models the data can tell apart. ([ranking and planning](docs/ranking_and_planning.md))
-- **Plan before you run**: `openbench plan` computes exact sample sizes for the paired McNemar test, from a disagreement rate, a baseline accuracy or two pilot runs.
-- **An LLM judge you can measure**: `openbench judge` judges both display orders and reports position consistency, position and length bias, self-preference risk and agreement with human annotations. `preferences analyze --compare-metric` checks any metric against people. ([LLM judge](docs/llm_judge.md))
-- **Variance components**: repeat-group analyses say how much of the variation comes from re-running and how much from the choice of questions, with a two-level CI.
-- **Equivalence for continuous metrics**: an opt-in bounded test (`--continuous-equivalence empirical_bernstein`) with a finite-sample guarantee.
-- **Benchmarks you can trust**: `import-dataset` converts local QA and multiple-choice files; `audit-contamination` checks overlap with a corpus you supply; `dataset-card` writes a card; `--near-duplicate-method semantic` finds paraphrases. ([benchmark tools](docs/benchmark_tools.md))
-- **Results anyone can read**: `--format html` writes one self-contained, escaped report; `openbench serve` is a read-only local dashboard. ([HTML reports and dashboard](docs/dashboard.md))
-- **A platform others build on**: plugins for metrics, providers and dataset sources ([plugins](docs/plugins.md)); Windows and macOS in CI; cross-process cache locking; a [documentation site](https://lakshaychhaba0001-sys.github.io/openbench-ai/); and a [troubleshooting page](docs/troubleshooting.md).
-
-Every new statistical method has reference tests and a committed calibration study ([methodology](docs/statistical_methodology.md), sections 18–22). v0.4.0 commands, public Python names, run directories, datasets and scores keep working, and the core install still has no runtime dependencies. See the [changelog](CHANGELOG.md).
-
-</details>
-
-<details>
-<summary>What was new in v0.4.0</summary>
-
-- **Repeated-run benchmarking**: `openbench run --repetitions N --seed S` creates a *repeat group*. Each repetition is its own run with recorded lineage: group ID, repetition index, seeds and seed status, the exact record IDs, per-record content hashes, and cache provenance.
-- **Interrupted groups resume** without re-requesting completed items (`openbench runs resume grp_...`).
-- **Fix: repetitions no longer reuse cached responses.** In v0.3.1, repeated runs reused cached responses across repetitions, which understated variability.
-- **Paired model comparison**: `openbench analyze` aligns stored runs, repeat groups or evaluation files on stable record IDs, with no provider calls. It reports the following, with Holm (or BH) correction, an explicit missing-data policy, coverage and failure-rate comparisons, and category and difficulty breakdowns:
-  - percentile bootstrap confidence intervals;
-  - an exact McNemar test (binary metrics) or a paired sign-flip permutation test;
-  - effect sizes;
-  - wins, losses and ties;
-  - optional equivalence testing (TOST) with a pre-specified margin.
-- **Compatibility checks**: incompatible inputs, such as different record content, metric versions or scoring options, are refused unless you request a clearly labelled exploratory comparison.
-- **Repeated-run variability**: generation variability (within items), item-to-item variation and provider failures are reported separately.
-- **Human preference evaluation**: `openbench preferences create|mark|validate|analyze` is a local-first, blinded A/B workflow. The task file contains no model identities; the identity key is a separate file. Analysis covers validated annotation import, task-weighted win rates with task-clustered CIs, tie and neither outcomes, position bias, Cohen's and Fleiss' kappa, and optional Elo with stated limitations.
-- **Quality audits**: `openbench validate-dataset PATH --quality-checks` and `openbench runs verify ID --quality-checks` run read-only checks for:
-  - duplicate IDs, and exact and near-duplicate prompts (a lexical 5-gram heuristic);
-  - malformed or placeholder references, and keyword expectations missing from references;
-  - invalid metric configurations and inconsistent versions;
-  - missing outputs, incomplete runs and groups, integrity failures, and insufficient data.
-
-  Audits never modify data.
-- **Reports**: every new analysis renders to JSON, Markdown and CSV, with provenance (software, environment, input SHA-256s, seeds, parameters). CSV cells are protected against spreadsheet formula injection.
-- **Opt-in evaluation CIs**: `openbench evaluate --confidence-intervals`. Output is unchanged without the flag.
-
-v0.3.1 commands, flags, public Python names, the 200 dataset records and existing scores are preserved, and v0.3.1 run directories can be read without modification. See the [migration guide](V0_4_0_MIGRATION_GUIDE.md) for the details and the few documented behaviour changes.
-
-</details>
+Earlier versions are in the [changelog](CHANGELOG.md), and the few changes that need your attention when you come from v0.3.1 are in the [migration guide](V0_4_0_MIGRATION_GUIDE.md).
 
 ---
 
@@ -136,7 +88,7 @@ The built-in datasets come with the package. The example profiles in `configs/` 
 git clone https://github.com/lakshaychhaba0001-sys/openbench-ai.git
 cd openbench-ai
 
-# Core installation (zero external runtime dependencies)
+# The library and the command, without any other package
 python -m pip install -e .
 
 # Development + YAML config + JSON Schema validation
@@ -151,7 +103,7 @@ python -m pip install -e ".[all]"          # All optional runtime integrations
 python -m pip install -e ".[dev,stats-ref]"
 ```
 
-The Ollama adapter needs no extra packages: it uses the Python standard library HTTP client. All v0.4.0 statistics, preference and audit features use the standard library only.
+The Ollama adapter needs no extra packages: it uses the Python standard library HTTP client. The statistics, preference and audit features need none either.
 
 ---
 
@@ -163,7 +115,7 @@ The Ollama adapter needs no extra packages: it uses the Python standard library 
 openbench evaluate --dataset datasets/reasoning/sample.jsonl --responses examples/sample_responses.json \
   --metrics exact_match accuracy keyword_coverage --output results/
 
-# With percentile bootstrap confidence intervals over items (v0.4.0, opt-in)
+# With percentile bootstrap confidence intervals over items (opt-in)
 openbench evaluate --dataset datasets/reasoning/sample.jsonl --responses examples/sample_responses.json \
   --confidence-intervals --seed 0 --output results/ci/
 ```
@@ -204,7 +156,7 @@ openbench preferences analyze --key private/tasks.key.json --annotations tasks/a
 openbench validate-dataset datasets/ --quality-checks --format markdown --output results/dataset_audit.md
 ```
 
-### 6. Rank, plan and share (v0.5.0)
+### 6. Rank, plan and share
 
 ```bash
 openbench rank --runs run_<a> run_<b> grp_<c> --metric exact_match --format html --output results/ranking.html
@@ -268,7 +220,7 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | Metric Identifier | Version | Kind | Description | Key Methodological Limitation |
 | :--- | :--- | :--- | :--- | :--- |
 | `exact_match` | `0.1.0`, with accepted answers `0.2.0` | binary | Normalized string equality (`1.0` or `0.0`), also with any of the task's accepted answers. | Penalizes conversational framing. |
-| `accuracy` | `0.1.0`, with accepted answers `0.2.0` | binary | Deterministic correctness via exact or word-bounded answer containment, also of any accepted answer. | Does not parse negation or complex paraphrases. |
+| `accuracy` | `0.1.0`, with accepted answers `0.2.0`, with a number at either end of an answer `0.3.0` | binary | Deterministic correctness via exact or word-bounded answer containment, also of any accepted answer. | Does not parse negation or complex paraphrases. |
 | `number_match` | `0.2.0` | binary | The final number in the answer, compared by value (`8.750` and `35/4` match `8.75`, `1,00,000` matches `100000`), with an optional `tolerance`. | Ignores units and percent signs, so `50%` counts as 50. |
 | `keyword_coverage` | `0.1.0` | continuous | Proportion of expected keywords present in the response. | **Not equivalent to semantic correctness.** |
 | `precision` | `0.2.0` | continuous | $\text{TP} / (\text{TP} + \text{FP})$ for binary decisions or element sets. | Applies to discrete decisions/sets, not free-form prose truth. |
@@ -276,22 +228,22 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | `f1` | `0.2.0` | continuous | Harmonic mean of `precision` and `recall`. | Ignores word order outside discrete elements. |
 | `rouge` / `rouge_1` / `rouge_l` | `0.2.0` | continuous | Unigram (`rouge_1`) and LCS (`rouge_l`) overlap F1. | Cannot detect factual hallucinations or antonym flips. |
 | `bleu` | `0.2.0` | continuous | Smoothed clipped $n$-gram precision with brevity penalty. | Penalizes valid synonyms and paraphrases. |
-| `semantic_similarity` | `0.2.0` | continuous | Embedding cosine similarity via configurable `EmbeddingProvider`; with the default `local_ngram_hash` provider it is a legacy alias for `lexical_similarity`. | **Not factual correctness**; opposite statements can have high similarity. |
+| `semantic_similarity` | `0.3.1` | continuous | Embedding cosine similarity via configurable `EmbeddingProvider`; with the default `local_ngram_hash` provider it is a legacy alias for `lexical_similarity`. | **Not factual correctness**; opposite statements can have high similarity. |
 | `lexical_similarity` | `0.3.1` | continuous | Cosine similarity of hashed word and character 3-gram features. | Surface wording only; paraphrases score low and negations score high. |
-| `structured_output` | `0.2.0` | continuous | Validates JSON syntax, required keys, field types, and JSON Schema. | Structural validity is separate from factual value accuracy. |
+| `structured_output` | `0.3.1` | continuous | Validates JSON syntax, required keys, field types, and JSON Schema. | Structural validity is separate from factual value accuracy. |
 | `field_match` | `0.2.0` | continuous | Share of the expected fields that are right in a JSON object or `name: value` lines. With `units: ignore`, `$1,250` counts for `1250`. | Compares values, not meaning; other wordings of a value need a judge. |
 | `regex_match` | `0.1.0` | binary | Whether the answer matches the task's own pattern in `metadata.answer_pattern`. | Only as good as the pattern. |
 | `llm_judge` | `0.1.0` | continuous | A judge model scores the answer against a rubric you write, scaled to 0 to 1. | As good as the judge; a failed judge call leaves the answer without a score. |
 | `checklist_solved` | `0.2.0` | binary | A judge model marks each point of the task's checklist; the task is solved or not. | As good as the judge. [Check it](docs/checking_the_judge.md) against people's marks. |
 | `checklist` | `0.2.0` | continuous | The share of the checklist's marks, from the same judge calls as `checklist_solved`. | As good as the judge, as above. |
 
-The **kind** (`score_kind`) selects the statistical procedure in `analyze`. Metric scores and versions are unchanged in v0.4.0 and v0.5.0. In v0.6.0, only `exact_match` and `accuracy` changed, and only on tasks that list accepted answers.
+The **kind** (`score_kind`) selects the statistical procedure in `analyze`. A metric gets a new version when its scores can change, and OpenBench doesn't compare results of two versions as if nothing had changed. [Core metrics](docs/metrics.md) says what each version changed.
 
 ---
 
 ## Statistical honesty
 
-- A non-significant difference is never reported as "no difference" or "equivalent". Equivalence requires a pre-specified margin and a TOST, and for continuous metrics equivalence is descriptive only unless you opt in to the bounded test (`--continuous-equivalence empirical_bernstein`, v0.5.0).
+- A non-significant difference is never reported as "no difference" or "equivalent". Equivalence requires a pre-specified margin and a TOST, and for continuous metrics equivalence is descriptive only unless you opt in to the bounded test (`--continuous-equivalence empirical_bernstein`).
 - Exact binary equivalence p-values are computed in floating point with a documented, tested error allowance. This is an engineering bound, not a machine-checked proof.
 - Confidence intervals describe uncertainty over items for fixed models, prompts and settings. They are labelled as not adjusted for multiple comparisons.
 - A seed passed to a provider does not guarantee deterministic output.
@@ -307,7 +259,7 @@ See the [statistical methodology](docs/statistical_methodology.md).
 - **Comparison, ranking & reports**: [Repeated runs](docs/repeated_runs.md) | [Model comparison](docs/model_comparison.md) | [Reading a comparison report](docs/reading_a_report.md) | [Ranking & planning](docs/ranking_and_planning.md) | [LLM judge](docs/llm_judge.md) | [Benchmark tools](docs/benchmark_tools.md) | [HTML reports & dashboard](docs/dashboard.md) | [Human preferences](docs/human_preferences.md) | [Quality audits](docs/quality_audits.md) | [Reproducibility & reports](docs/reproducibility.md) | [Statistical methodology](docs/statistical_methodology.md) | [CLI reference](docs/cli_reference.md) | [Python API](docs/api_reference.md) | [Migration from v0.3.1](V0_4_0_MIGRATION_GUIDE.md)
 - **Execution, providers & integrity**: [Model Execution Engine](docs/model_execution.md) | [Providers](docs/providers.md) | [Ollama](docs/ollama.md) | [Hugging Face (experimental)](docs/huggingface.md) | [Custom providers](docs/custom_provider.md) | [Plugins](docs/plugins.md) | [Experiment tracking](docs/experiment_tracking.md) | [Performance monitoring](docs/performance_monitoring.md) | [Reliability & caching](docs/reliability.md) | [Benchmark integrity](docs/benchmark_integrity.md) | [Security & privacy](docs/security_and_privacy.md)
 - **Datasets, metrics & configuration**: [Installation](docs/installation.md) | [Usage](docs/usage.md) | [Architecture](docs/architecture.md) | [Dataset catalog](docs/dataset_catalog.md) | [Core metrics](docs/metrics.md) | [Advanced metrics](docs/advanced_metrics.md) | [YAML profiles](docs/configuration.md) | [Historical tracking](docs/historical_tracking.md) | [v0.3 compatibility](docs/v0_3_compatibility.md)
-- **Project**: [Changelog](CHANGELOG.md) | [Contributing](CONTRIBUTING.md) | [Security policy](SECURITY.md) | [Sponsorship](docs/sponsors.md) | [v0.3.1 compatibility report](V0_3_1_COMPATIBILITY_REPORT.md)
+- **Project**: [Changelog](CHANGELOG.md) | [Contributing](CONTRIBUTING.md) | [Security policy](SECURITY.md) | [Sponsorship](docs/sponsors.md) | [Documents of older releases](docs/history/README.md)
 
 ---
 

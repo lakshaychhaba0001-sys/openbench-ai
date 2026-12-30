@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "openbench-ai"
 version = "0.6.0"
-description = "A modular, open-source LLM experiment execution, evaluation, statistical comparison, and benchmarking platform."
+description = "Compare LLMs on your own tasks: better, tied or not settled yet, with cost, time and statistics you can check."
 requires-python = ">=3.10"
 license = "MIT"
 authors = [

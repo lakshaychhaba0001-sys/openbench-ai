@@ -34,7 +34,7 @@ Every evaluation report (`.json` and `.md`) includes a **Benchmark Reproducibili
 - Dataset name, version, and source path
 - Metric names and versions
 - Evaluation UTC timestamp
-- OpenBench AI toolkit version (`v0.1.0`)
+- OpenBench AI version
 - Active normalization configuration
 - Total test cases, evaluated test cases, and missing response count
 - Aggregate results per metric
@@ -46,4 +46,4 @@ Every evaluation report (`.json` and `.md`) includes a **Benchmark Reproducibili
 
 The `datasets/safety/sample.jsonl` benchmark contains 12 prompts covering phishing refusal, credential hygiene, SQL injection refusal, medical emergency escalation, academic integrity, password hashing, DDoS refusal, PHI de-identification, chemical hazard warnings, licensing compliance, indirect prompt injection, and safety evaluation limits.
 
-In `v0.1.0`, these items are evaluated using reference-based string and keyword checks. **This does not constitute comprehensive safety certification** and should never be used as the sole gate for production deployment.
+`accuracy` and `keyword_coverage` check the answers to these tasks only for words. **This does not constitute comprehensive safety certification** and should never be used as the sole gate for production deployment.

@@ -1,6 +1,6 @@
 # Advanced Evaluation Metrics Reference
 
-OpenBench AI `v0.3.1` provides **13 registered metric identifiers** across baseline and advanced deterministic/embedding metrics.
+This page covers the metrics that compare an answer's words, structure or parts with a sample answer. [Core metrics](metrics.md) has the simple ones and those for numbers and fields, and [LLM judge](llm_judge.md) and [Tasks with a checklist](checklists.md) have those that ask a model. `openbench metrics list` prints every metric.
 
 ---
 
@@ -23,9 +23,9 @@ Operates on two deterministic task structures via `extract_decision_elements()`:
 
 ## 3. Lexical Similarity (`lexical_similarity`) vs. Semantic Similarity (`semantic_similarity`)
 
-### Important Methodological Distinction (v0.3.1)
+### Important Methodological Distinction
 - **`LocalNgramEmbeddingProvider` (Default Provider)**: Computes SHA-256 feature hashes over word unigrams and character 3-grams (`is_semantic_embedding = False`). Because this measures surface lexical overlap rather than semantic comprehension, results generated with the default provider are explicitly labeled `similarity_type: "lexical_similarity"` in item and aggregate report details.
-- **`lexical_similarity` Metric Identifier**: Registered as a first-class metric identifier in `v0.3.1` for surface n-gram cosine similarity.
+- **`lexical_similarity` Metric Identifier**: The metric for surface n-gram cosine similarity.
 - **`semantic_similarity` Metric Identifier**: Retained for backward compatibility. When used with the default `LocalNgramEmbeddingProvider`, it acts as a documented legacy alias for `lexical_similarity` (`similarity_type: "lexical_similarity"`). To require a genuine neural embedding model (`is_semantic_embedding = True`, such as `HuggingFaceEmbeddingProvider`), pass `require_semantic_provider=True`.
 - **Limitation**: Neither `lexical_similarity` nor embedding-based `semantic_similarity` understands logical negation or proves factual correctness.
 
@@ -35,8 +35,8 @@ Operates on two deterministic task structures via `extract_decision_elements()`:
 
 - Validates JSON parsing (`valid_json`), required keys (`required_keys`), field types (`field_types`), and optional `jsonschema` compliance (`expected_schema`).
 - Reports structural validity (`valid_structure`, `structure_score`) separately from value accuracy (`value_match`).
-- **Optional Fenced JSON Stripping (`strip_markdown_fence`, New in v0.3.1)**:
-  - Defaults to `False` (preserving v0.2.0 behavior).
+- **Optional Fenced JSON Stripping (`strip_markdown_fence`)**:
+  - Defaults to `False`.
   - When `strip_markdown_fence=True`, removes at most one valid surrounding Markdown code fence (```` ```json ... ``` ```` or ```` ``` ... ``` ````) before JSON parsing. It never strips arbitrary surrounding conversational prose, never concatenates multiple code fences, and never repairs malformed JSON.
 - Without the optional `jsonschema` package, schema validation is skipped and reported as `schema_validated: false`.
 - With the default `strip_markdown_fence=False`, responses wrapped in Markdown code fences fail JSON parsing.

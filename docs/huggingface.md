@@ -33,4 +33,4 @@ openbench run --config configs/huggingface_local.yaml
 ## 4. Hardware & Compatibility Limitations
 
 - Running multi-billion-parameter weights on CPU can be slow or exceed system RAM. `HuggingFaceAdapter` catches `MemoryError` and surfaces a clear diagnostic message.
-- Marked `is_experimental = True` in `v0.3.0` because local hardware and weight availability vary across environments.
+- Marked `is_experimental = True` because local hardware and weight availability vary across environments.

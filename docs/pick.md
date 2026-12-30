@@ -19,7 +19,7 @@ my_tasks/
 ```
 
 The `mock` provider stands in for a model. It runs on your computer, costs nothing and copies the
-sample answers, so its verdict means nothing. It shows you how the command works:
+sample answers, so its verdict means nothing. It shows you how the command works with the two tasks above:
 
 ```bash
 openbench pick --tasks my_tasks/ --models mock=first mock=second --gap 0.2

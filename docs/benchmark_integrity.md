@@ -1,6 +1,6 @@
 # Benchmark Integrity & Provenance Verification
 
-OpenBench AI `v0.3.0` includes a cryptographic integrity and provenance verification system in `openbench.integrity.RunIntegrityVerifier`.
+Every stored run holds checksums of its own files. `openbench runs verify` (in Python, `openbench.integrity.RunIntegrityVerifier`) checks that nothing changed since.
 
 ---
 

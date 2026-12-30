@@ -1,6 +1,6 @@
 # Security and Privacy Architecture
 
-OpenBench AI `v0.3.1` provides layered security and privacy protections in `openbench.security`.
+This page says how OpenBench protects your API keys and your tasks, and what it can't protect. The functions are in `openbench.security`.
 
 ---
 
@@ -21,8 +21,7 @@ OpenBench AI `v0.3.1` provides layered security and privacy protections in `open
 - `ResponseCache` hashes and stores only the redacted generation configuration, ensuring raw credentials are never written to `.openbench_cache/`. Since v0.6.0, settings from which something was redacted are not cached at all, because two that differ only there would look the same (see [reliability.md](reliability.md#4-configuration-aware-deterministic-response-cache-responsecache)). The built-in adapters keep API keys out of the settings, so changing a key still doesn't invalidate cached responses. A custom adapter that puts its key in `inference_config` is no longer cached; leave the key out of there.
 - **Limitation**: Pattern-based redaction covers common credential formats and key names, but cannot guarantee detection of arbitrary custom unformatted secret strings embedded in free-form text.
 
-
-## v0.5.0 additions
+## Models, plugins and the dashboard
 
 - **API keys for hosted models.** The `openai_compatible` adapter reads the key from an
   environment variable (`--api-key-env`, default `OPENAI_API_KEY`) for each request. The key and

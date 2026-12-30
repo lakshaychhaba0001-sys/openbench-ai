@@ -1,8 +1,6 @@
-# Dashboard design notes and data contracts
+# Data formats for your own dashboard
 
-> **v0.5.0:** a read-only local dashboard now exists: `openbench serve`. See [dashboard.md](dashboard.md). This page keeps the earlier design notes.
-
-OpenBench AI `v0.2.0` deliberately avoids bundling a heavyweight web framework inside the core Python package. Instead, all evaluation, comparison, catalog, and history outputs adhere to strict, versioned JSON data contracts so a future `v1.0.0` web dashboard (or static site generator) can consume them directly.
+OpenBench has a read-only dashboard, `openbench serve`, and makes HTML reports: see [HTML reports and dashboard](dashboard.md). To show results in a page or a tool of your own, read the JSON files described here. Their fields are only added to, so what you build keeps working.
 
 ---
 
@@ -17,9 +15,9 @@ OpenBench AI `v0.2.0` deliberately avoids bundling a heavyweight web framework i
 
 ---
 
-## 2. Recommended Future API Boundaries (`v1.0.0`)
+## 2. If you build your own page
 
-- **Read-Only Artifact Layer**: The future dashboard should treat `results/*.json` and `results/history.jsonl` (or an optional read-only SQLite replica) as its data source without coupling UI rendering to `openbench.evaluator`.
-- **Security Considerations**:
+- **Read only.** Take `results/*.json` and `results/history.jsonl` as your source and leave them as they are.
+- **Keep it safe.**
   - `ReportGenerator.build_reproducibility_card()` automatically redacts any configuration key containing `"key"`, `"token"`, `"secret"`, `"password"`, `"credential"`, or `"auth"`.
-  - When rendering `model_response` or `prompt` strings in a browser dashboard, all text must be HTML-escaped to prevent Cross-Site Scripting (XSS) from untrusted model outputs.
+  - Escape every `model_response` and `prompt` before you put it on a page. A model's answer can hold HTML that would otherwise run in the reader's browser.

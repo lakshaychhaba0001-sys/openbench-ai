@@ -1,6 +1,6 @@
 # YAML Evaluation Configuration Profiles
 
-OpenBench AI `v0.2.0` supports declarative YAML evaluation profiles via `openbench.configuration.ProfileLoader` (requires optional `PyYAML`, included in `pip install -e ".[config]"` or `".[dev]"`).
+A profile is a YAML file that holds the settings of a run or an evaluation, for `openbench run --config` and `openbench evaluate --config`. Reading one needs PyYAML, which comes with the `config` extra: `pip install "openbench-ai[config]"`. In Python, use `openbench.configuration.ProfileLoader`. The profiles named below are in the [`configs/` folder](https://github.com/lakshaychhaba0001-sys/openbench-ai/tree/main/configs) of the repository.
 
 ---
 

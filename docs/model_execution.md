@@ -1,6 +1,6 @@
 # Model Execution Engine
 
-OpenBench AI `v0.3.0` introduces a provider-independent **Model Execution Engine** (`openbench.execution.ExecutionEngine`) that automates prompt dispatch, concurrency, retries, timeouts, deterministic caching, and telemetry collection while keeping evaluation completely decoupled.
+The **Model Execution Engine** (`openbench.execution.ExecutionEngine`) works with every provider. It automates prompt dispatch, concurrency, retries, timeouts, deterministic caching, and telemetry collection while keeping evaluation completely decoupled.
 
 ---
 

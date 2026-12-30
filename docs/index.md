@@ -2,11 +2,11 @@
 
 **Is the difference between two LLMs real, or noise?**
 
-OpenBench AI is statistically sound LLM benchmarking in Python. It runs models on your
-datasets, compares them question by question with confidence intervals and exact tests, ranks
-several models with uncertainty, measures run-to-run variability, collects blinded human
-preferences and checks that datasets and runs can be trusted. The core install has no runtime
-dependencies.
+Give your own tasks to two or more models. OpenBench AI says in plain sentences which one did
+better, that they are tied, or that it isn't settled yet, with cost and time beside it. Behind the
+sentence are paired tests with confidence intervals and a judge that you can check against people.
+It also ranks many models, plans how many tasks you need, and checks that datasets and runs can be
+trusted. The core install has no runtime dependencies.
 
 ```bash
 pip install openbench-ai
@@ -26,7 +26,7 @@ are any, aren't on PyPI yet. To use them, install from a clone of the repository
 | **Compare without a key:** paste the answers from a chat window | `openbench paste` | [Compare models without an API key](paste_answers.md) |
 | **Keep a test that you repeat:** the same tasks every time | `openbench suite` | [Tests you can repeat](suites.md) |
 
-These four are new in v0.6.0. `openbench --help` lists every command, in groups.
+`openbench --help` lists every command, in groups.
 
 ## Everything else
 

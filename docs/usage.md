@@ -21,7 +21,7 @@ Evaluates a JSON response file against a JSONL dataset. Any evaluation warnings 
 openbench evaluate   --dataset datasets/reasoning/sample.jsonl   --responses examples/sample_responses.json   --metrics exact_match accuracy keyword_coverage   --output results/
 ```
 
-### Like-for-Like Subset Evaluation Using `--ids-file` (New in v0.3.1)
+### Like-for-Like Subset Evaluation Using `--ids-file`
 
 When evaluating a response file collected on an earlier subset of a dataset (such as a 12-item `v0.1.0` response file evaluated against a 20-item `v0.2.0+` dataset), pass `--ids-file` so intentionally excluded dataset records are not counted as missing/failed responses:
 

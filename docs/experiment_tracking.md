@@ -1,6 +1,6 @@
 # Experiment Management & Run Storage
 
-OpenBench AI `v0.3.0` introduces `ExperimentManager` (`openbench.experiments`) to organize model execution runs into self-contained, verifiable directories under `experiments/run_<id>/`.
+Every run is stored in a folder of its own, `experiments/run_<id>/`, with all that is needed to read, check and continue it. In Python, `ExperimentManager` (`openbench.experiments`) does this.
 
 ---
 
@@ -64,7 +64,7 @@ scores={'checklist_solved': 1.0 (5 of 60 marked), 'checklist': no marks}
 
 Terminal output from `openbench runs compare` (`--format text` and `--format markdown`) also prints a **Tokens and estimated cost** section per run ID after the comparison (`json`, `csv`, and `--output` files are unchanged).
 
-## v0.4.0: lineage and repeat groups
+## Lineage and repeat groups
 
 New runs record a `lineage` block in `config.json` and `reproducibility.json` (schema `0.4.0`). It holds the experiment and parent IDs, repeat group, repetition index and count, seeds and seed status, selected record IDs, per-record content hashes and cache provenance.
 
@@ -72,4 +72,4 @@ New runs record a `lineage` block in `config.json` and `reproducibility.json` (s
 
 Use `openbench runs delete RUN_ID [RUN_ID ...]` to remove stored runs. It lists the runs and asks for confirmation; use `--yes` for non-interactive deletion. All IDs are checked before deletion, and repeat-group indexes are rebuilt for deleted members.
 
-v0.3.x runs remain readable and are never rewritten. See [repeated_runs.md](repeated_runs.md) and [reproducibility.md](reproducibility.md).
+Runs from older versions, back to v0.3.0, stay readable and are never rewritten. See [repeated_runs.md](repeated_runs.md) and [reproducibility.md](reproducibility.md).

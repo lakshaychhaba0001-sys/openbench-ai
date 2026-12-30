@@ -1,6 +1,6 @@
 # Reliable Execution, Retries, Recovery & Caching
 
-OpenBench AI `v0.3.0` is engineered for resilient execution across flaky local endpoints or long benchmark datasets.
+This page says what happens when a model server is slow, busy or fails, and how a long run goes on without paying twice.
 
 ---
 

@@ -1,5 +1,5 @@
 site_name: OpenBench AI
-site_description: Statistically sound LLM benchmarking in Python.
+site_description: Which model gets your real task done? LLM comparison on your own tasks, with statistics you can check.
 site_url: https://lakshaychhaba0001-sys.github.io/openbench-ai/
 repo_url: https://github.com/lakshaychhaba0001-sys/openbench-ai
 repo_name: openbench-ai
@@ -102,6 +102,6 @@ nav:
       - Security and privacy: security_and_privacy.md
       - Backward compatibility: backward_compatibility.md
       - v0.3 compatibility: v0_3_compatibility.md
-      - Dashboard design notes: dashboard_architecture.md
+      - Data formats for your own dashboard: dashboard_architecture.md
   - Contributing: contributing.md
   - Sponsorship: sponsors.md

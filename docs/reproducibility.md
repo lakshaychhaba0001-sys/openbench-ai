@@ -1,6 +1,6 @@
 # Reproducibility and reporting
 
-## What every v0.4.0 report records
+## What every report records
 
 Every analysis, preference and audit report carries a `provenance` block with:
 
@@ -50,7 +50,7 @@ An unavailable statistic is `null` with a reason, never 0.
 
 ## Integrity
 
-`runs verify` checks the artifact checksums recorded in `reproducibility.json` and, for v0.4.0 runs, that lineage agrees between `config.json`, `reproducibility.json` and `model_metadata.json`. `runs verify grp_<id>` verifies every member and the group's lineage consistency.
+`runs verify` checks the artifact checksums recorded in `reproducibility.json` and, for runs since v0.4.0, that lineage agrees between `config.json`, `reproducibility.json` and `model_metadata.json`. `runs verify grp_<id>` verifies every member and the group's lineage consistency.
 
 > SHA-256 checksums show that files match recorded checksums. They do not prove that results are factually correct, that a model produced them, or who produced them.
 
@@ -58,5 +58,5 @@ An unavailable statistic is `null` with a reason, never 0.
 
 - **v0.3.x run directories** (schema 0.3.0) are read without modification. They appear as single runs with `seed_status: unknown`.
 - **Comparisons** that involve them fall back to the dataset checksum for content compatibility.
-- **Never rewritten:** v0.4.0 never migrates, re-hashes or rewrites old runs.
+- **Never rewritten:** OpenBench never migrates, re-hashes or rewrites old runs.
 - **Analyses** are never written into run directories. The only file written into a run directory after it is created is the legacy `repeated_runs_analysis.json`, at group creation.

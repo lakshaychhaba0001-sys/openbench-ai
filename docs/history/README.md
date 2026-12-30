@@ -16,3 +16,5 @@ Archived release and baseline documentation and manifest files moved from the re
 - [V0_3_0_MIGRATION_GUIDE.md](V0_3_0_MIGRATION_GUIDE.md): Upgrade and migration guide for OpenBench AI v0.3.0.
 - [V0_3_0_SECURITY_REVIEW.md](V0_3_0_SECURITY_REVIEW.md): Security and privacy threat model, mitigations, and boundaries review for v0.3.0.
 - [V0_3_0_VALIDATION_CHECKLIST.md](V0_3_0_VALIDATION_CHECKLIST.md): Pre-release validation checklist for OpenBench AI v0.3.0.
+- [V0_3_1_COMPATIBILITY_REPORT.md](V0_3_1_COMPATIBILITY_REPORT.md): What v0.3.1 kept from earlier versions, and what it changed.
+- [V0_4_0_RELEASE_NOTES.md](V0_4_0_RELEASE_NOTES.md): The release text of OpenBench AI v0.4.0.

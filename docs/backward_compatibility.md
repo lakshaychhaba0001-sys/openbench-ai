@@ -1,6 +1,8 @@
-# Backward Compatibility Contract (v0.1.0 -> v0.2.0)
+# Backward compatibility
 
-OpenBench AI `v0.2.0` is a strictly additive upgrade over `v0.1.0`. Every public class, function signature, CLI command, dataset file path, JSON/JSONL schema, metric calculation, and report field from `v0.1.0` is preserved without breaking changes.
+Commands, public Python names, stored runs, datasets and scores of an older version keep working in the next one. When a release has to make an exception, mostly for safety, the [changelog](https://github.com/lakshaychhaba0001-sys/openbench-ai/blob/main/CHANGELOG.md) names it. Tests check this against lists and outputs kept from the older versions.
+
+This page lists what is kept from the first version, `v0.1.0`. The [v0.3 page](v0_3_compatibility.md) lists what changed in `v0.3.1`.
 
 ---
 
@@ -9,7 +11,7 @@ OpenBench AI `v0.2.0` is a strictly additive upgrade over `v0.1.0`. Every public
 All `v0.1.0` import paths continue to work identically:
 
 - `openbench`:
-  - `__version__` (updated to `"0.2.0"`)
+  - `__version__`
   - `Dataset`, `DatasetLoader`, `DatasetRecord`
   - `Evaluator`, `EvaluationConfig`, `EvaluationResult`, `ItemEvaluationResult`, `ModelResponseSet`, `ResponseItem`, `ResponseLoader`
   - `ModelComparator`, `ComparisonResult`
@@ -51,11 +53,11 @@ Every `v0.1.0` command works with its exact `v0.1.0` syntax and exit code semant
 
 ## 5. Preserved Report Schemas
 
-- `EvaluationResult.from_dict()` deserializes both `v0.1.0` JSON reports and `v0.2.0` JSON reports.
+- `EvaluationResult.from_dict()` reads the JSON reports of every version since `v0.1.0`.
 - All `v0.1.0` top-level JSON report keys (`project_version`, `evaluation_timestamp`, `dataset`, `model`, `configuration`, `metrics_used`, `aggregate_results`, `individual_results`, `missing_responses`, `unknown_response_ids`, `warnings`, `limitations`, `reproducibility_card`) remain intact.
 
 ---
 
-## 6. Deprecations in v0.2.0
+## 6. Deprecations
 
-**None.** Zero `v0.1.0` APIs, CLI flags, or schema fields are deprecated or removed in `v0.2.0`.
+**None.** No API, CLI option or schema field of `v0.1.0` has been removed.

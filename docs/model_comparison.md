@@ -19,7 +19,7 @@ from openbench import ComparisonArm, ComparisonPolicy, ExperimentManager, Paired
 
 manager = ExperimentManager("experiments")
 arms = [ComparisonArm.from_experiments(manager, "grp_..."), ComparisonArm.from_experiments(manager, "run_...")]
-result = PairedComparisonEngine().compare(arms, ["exact_match", "f1"], ComparisonPolicy(analysis_seed=0))
+result = PairedComparisonEngine().compare(arms, ["exact_match", "accuracy"], ComparisonPolicy(analysis_seed=0))
 ```
 
 ## Comparing two prompts or settings of one model (v0.6.0)

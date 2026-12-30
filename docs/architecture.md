@@ -40,7 +40,7 @@ OpenBench AI follows a modular, layered architecture under `src/openbench/` with
 6. **`openbench.reporting`**: Serializes `EvaluationResult` and `ComparisonResult` into JSON and Markdown reports, including the **Benchmark Reproducibility Card**.
 7. **`openbench.cli`**: Thin command-line adapter exposing `validate-dataset`, `evaluate`, `compare`, and `--version`.
 
-## v0.4.0 modules
+## Statistics, preferences and audits (since v0.4.0)
 
 | Module | Responsibility |
 | --- | --- |
@@ -63,7 +63,7 @@ Changes to existing modules:
 - `cli.py`: thin handlers for `analyze`, `preferences` and the new flags.
 
 
-## v0.5.0 modules
+## Providers, plugins, ranking and the judge (since v0.5.0)
 
 | Module | Responsibility |
 | --- | --- |

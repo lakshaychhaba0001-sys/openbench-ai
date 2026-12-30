@@ -41,7 +41,7 @@ result = Evaluator().evaluate(dataset, response_set)
 
 Wraps local Hugging Face `transformers` text-generation pipelines.
 
-- **Optional Dependency**: Install via `python -m pip install -e ".[huggingface]"`.
+- **Optional Dependency**: Install via `python -m pip install "openbench-ai[huggingface]"`.
 - **Offline-First Safety**: Defaults to `local_files_only=True` so model weights are **never** downloaded automatically without explicit `allow_download=True`.
 - **Zero Hardcoded Tokens**: Never uses hardcoded API keys or paid endpoints.
-- **Experimental Status**: Marked `is_experimental = True` in `v0.2.0` because local GPU/CPU weight availability varies across user environments; unit tests validate the adapter deterministically using injected mock pipelines.
+- **Experimental Status**: Marked `is_experimental = True` because local GPU/CPU weight availability varies across user environments; unit tests validate the adapter deterministically using injected mock pipelines.

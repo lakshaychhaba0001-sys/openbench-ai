@@ -1,6 +1,6 @@
 # Repeated-run benchmarking
 
-A single run measures one sample of a model's behaviour. Sampling settings, provider-side nondeterminism and transient failures can change results from run to run. v0.4.0 lets you repeat an experiment, keeps every repetition inspectable, and reports run-to-run variability separately from item-to-item variation.
+A single run measures one sample of a model's behaviour. Sampling settings, provider-side nondeterminism and transient failures can change results from run to run. OpenBench lets you repeat an experiment, keeps every repetition inspectable, and reports run-to-run variability separately from item-to-item variation.
 
 ## Running repetitions
 
@@ -31,7 +31,7 @@ print(group.repeat_group_id, [r.run_id for r in group.records])
 
 ## What is recorded (lineage)
 
-Every run created by v0.4.0 has a `lineage` block in `config.json` and `reproducibility.json`, with run `schema_version` `0.4.0`. A single run has `repeat_group_id: null`, `repetition_index: 0` and `repetition_count: 1`.
+Every run since v0.4.0 has a `lineage` block in `config.json` and `reproducibility.json`, with run `schema_version` `0.4.0`. A single run has `repeat_group_id: null`, `repetition_index: 0` and `repetition_count: 1`.
 
 | Field | Meaning |
 | --- | --- |
@@ -53,7 +53,7 @@ Every run created by v0.4.0 has a `lineage` block in `config.json` and `reproduc
 
 **A seed passed to a provider does not guarantee deterministic output.** The provider may still produce different responses.
 
-Run identity, model and provider, dataset, generation configuration, metric configuration, timestamps, failures, retries, timeouts, latency and tokens are recorded as in v0.3.1 (`config.json`, `model_metadata.json`, `performance.json`, `logs.jsonl`).
+Run identity, model and provider, dataset, generation configuration, metric configuration, timestamps, failures, retries, timeouts, latency and tokens are recorded too (`config.json`, `model_metadata.json`, `performance.json`, `logs.jsonl`).
 
 ## The group index
 
@@ -66,9 +66,9 @@ Run identity, model and provider, dataset, generation configuration, metric conf
 
 It is a rebuildable index. **Per-run lineage is authoritative**: if the index and the lineage disagree, the index is rebuilt from the lineage and a warning is recorded. The index is a file at the experiments root rather than a sub-directory, so tools that list run directories are unaffected.
 
-## Cache isolation (fix)
+## Cache isolation
 
-v0.3.1 reused cached responses across repetitions, so "repeated" runs returned identical answers and understated variability. In v0.4.0 the cache key of a repetition includes `(repeat_group_id, repetition_index)`. As a result:
+The cache key of a repetition includes `(repeat_group_id, repetition_index)`, so every repetition asks the model again. (Up to v0.3.1, repetitions shared cached answers and looked more alike than they were.) As a result:
 
 - Repetitions in one group never share cache entries.
 - Two independent groups with the same configuration never share entries.
@@ -76,7 +76,7 @@ v0.3.1 reused cached responses across repetitions, so "repeated" runs returned i
 - Single runs keep the v0.3.1 key, byte for byte, so v0.3.1 caches and single-run sharing behave as before.
 - `--no-cache` still performs no reads or writes.
 
-The cache is a local file with in-process locking. It is not safe for several processes writing at once, and OpenBench does not provide distributed exactly-once execution.
+The cache is a local file. Several OpenBench processes on one computer can use it at the same time (see [reliability](reliability.md)). OpenBench does not provide distributed exactly-once execution.
 
 ## Your own tasks, and a new model later
 

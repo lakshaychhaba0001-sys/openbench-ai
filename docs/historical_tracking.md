@@ -1,6 +1,6 @@
 # Local Result History & Longitudinal Tracking
 
-OpenBench AI `v0.2.0` includes a lightweight, zero-server evaluation history store (`openbench.history.ResultHistoryStore`) backed by an append-only JSONL file (`results/history.jsonl` by default).
+OpenBench can keep one line for each evaluation in a file on your computer, `results/history.jsonl` by default. Lines are only added. In Python, this is `openbench.history.ResultHistoryStore`.
 
 ---
 
