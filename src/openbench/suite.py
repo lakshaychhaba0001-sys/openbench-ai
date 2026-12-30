@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.adapters.base import ROOM_TO_THINK
-from openbench.exceptions import ConfigurationError
+from openbench.exceptions import ConfigurationError, RunNotWholeError
 from openbench.filewrite import write_text
 from openbench.jsonread import TOO_DEEP, TOO_LARGE, read_json, read_limited
 from openbench.judging import (
@@ -638,6 +638,13 @@ def stopped_suite(test: SuiteTest, manager: ExperimentManager, *, go_on: bool = 
     be going, and the same answers would be paid for twice. ``go_on`` says that it isn't. Then such a
     run is finished like one that was stopped, and it is an error if there is none to finish.
     """
+    try:
+        return _stopped_suite(test, manager, go_on=go_on)
+    except RunNotWholeError as exc:  # v0.6.1
+        raise SuiteError(f"{exc}. This test can't go on with it. To ask every model everything again, use --restart.") from exc
+
+
+def _stopped_suite(test: SuiteTest, manager: ExperimentManager, *, go_on: bool) -> StoppedSuite | None:
     from openbench.experiments import _is_finished
     from openbench.reuse import StartedRun, StoredAnswers, describe_stored
 

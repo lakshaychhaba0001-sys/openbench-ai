@@ -51,6 +51,11 @@ class RunNotice:
     def leaves_this_computer(self) -> bool:
         return any("this computer" not in service.where for service in self.destinations)
 
+    @property
+    def may_cost(self) -> bool:
+        """Whether a model at some address elsewhere is asked. What a plugin does with a prompt isn't known (v0.6.1)."""
+        return any(may_cost(service.where) for service in self.destinations)
+
     def lines(self) -> list[str]:
         found = [*self.stored, "What is sent:", f"  the tasks in {tasks_as_shown(self.tasks)}"]
         if self.prompt:
@@ -83,11 +88,11 @@ def notice_of(
     variable = settings.get("api_key_env") if takes_key_variable(provider) else None
     if takes_key_variable(provider) and "api_key_env" not in settings:
         variable = usual_address(provider)[0]
-    address = endpoint or _default_address(provider)
+    endpoint or _default_address(provider)
     prompt = settings.get("system_prompt") if prompt_from else None
     name = f"{provider}/{model}"
     services = [Destination(
-        name, place_of(provider, address, model), "the tasks and the system prompt" if prompt else "the tasks", provider, variable
+        name, goes_to(provider, endpoint, model), "the tasks and the system prompt" if prompt else "the tasks", provider, variable
     )]
     to_confirm = []
     if key_from_profile and sends_key_elsewhere(provider, endpoint, variable):
@@ -124,7 +129,7 @@ def judges_of(
         key = key_variable_for(judge, judge_endpoint, given) if takes_key_variable(judge) else given
         name = f"{judge}/{options['model']}"
         services.append(Destination(
-            f"{name} (judge)", place_of(judge, judge_endpoint or _default_address(judge), str(options["model"])),
+            f"{name} (judge)", goes_to(judge, judge_endpoint, str(options["model"])),
             "the tasks and every answer", judge, key,
         ))
         if from_profile and given and sends_key_elsewhere(judge, judge_endpoint, key):
@@ -143,6 +148,16 @@ def _own_name(provider: str) -> str:
     """The name that stored replies carry, also when an alias such as ``openai`` was given."""
     found = PROVIDER_REGISTRY.get(provider.strip().lower())
     return str(getattr(found, "provider_name", None) or provider)
+
+
+def may_cost(where: str) -> bool:
+    """Whether a request to this place, as :func:`goes_to` says it, can cost something (v0.6.1)."""
+    return "this computer" not in where and "://" in where
+
+
+def goes_to(provider: str, endpoint: str | None, model: str) -> str:
+    """Where a model gets its prompts, in words. Without an ``endpoint``, at the provider's own address (v0.6.1)."""
+    return place_of(provider, endpoint or _default_address(provider), model)
 
 
 def _default_address(provider: str) -> str | None:

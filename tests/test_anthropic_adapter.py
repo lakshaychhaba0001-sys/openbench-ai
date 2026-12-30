@@ -198,10 +198,9 @@ def test_anthropic_error_responses_and_empty_content(monkeypatch: pytest.MonkeyP
         adapter.generate_one(_record())
     with pytest.raises(AnthropicConnectionError, match="HTTP 500"):
         adapter.generate_one(_record())
-    with pytest.raises(AnthropicConnectionError, match="no text blocks"):
-        adapter.generate_one(_record())
-    with pytest.raises(AnthropicConnectionError, match="no text blocks"):
-        adapter.generate_one(_record())
+    for _ in range(2):  # v0.6.1: an answer without text is an empty answer, as with every other provider
+        answer = adapter.generate_one(_record())
+        assert (answer.response, answer.empty_reason) == ("", "the answer has no text")
     with pytest.raises(AnthropicConnectionError, match="not valid JSON"):
         adapter.generate_one(_record())
 

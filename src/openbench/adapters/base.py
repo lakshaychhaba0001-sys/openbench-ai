@@ -89,6 +89,14 @@ def check_names(**names: str) -> None:
             raise ConfigurationError(f"{what} must be one line, without control characters")
 
 
+def check_timeout(seconds: float, name: str) -> None:
+    """Raise :class:`ConfigurationError` for a time that a request can't wait: 0, NaN or longer than Python can."""
+    if not seconds > 0:
+        raise ConfigurationError(f"{name} must be positive")
+    if seconds > threading.TIMEOUT_MAX:
+        raise ConfigurationError(f"{name} is too long: {seconds:g} seconds")
+
+
 class BaseModelAdapter(ABC):
     """Abstract interface for connecting local or external language models to OpenBench AI.
 
@@ -126,8 +134,7 @@ class BaseModelAdapter(ABC):
         if not model_name or not model_name.strip():
             raise ValueError("model_name must be a non-empty string")
         check_names(model_name=model_name, model_version=model_version)
-        if timeout_seconds <= 0:
-            raise ConfigurationError("timeout_seconds must be positive")
+        check_timeout(timeout_seconds, "timeout_seconds")
         self.model_name = model_name.strip()
         self.model_version = model_version.strip() or "1.0"
         self.generation_config = generation_config or GenerationConfig()
@@ -335,8 +342,8 @@ class _OnlyFromPythonError(ConfigurationError, TypeError):
     """An adapter needs something that only a program can give. Before v0.6.0 this was a ``TypeError``."""
 
 
-def create_provider(provider_name: str, **kwargs: Any) -> BaseModelAdapter:
-    """Instantiate a registered provider adapter by name."""
+def find_provider(provider_name: str) -> type[BaseModelAdapter]:
+    """The adapter class of a registered name. :class:`ConfigurationError` if there is none (v0.6.1)."""
     key = provider_name.strip().lower()
     if key not in PROVIDER_REGISTRY:
         # v0.5.0: an unknown name may come from an installed plugin.
@@ -348,7 +355,12 @@ def create_provider(provider_name: str, **kwargs: Any) -> BaseModelAdapter:
             f"Unknown model provider '{provider_name}'. "
             f"Registered providers: {format_registered_providers()}"
         )
-    adapter_cls = PROVIDER_REGISTRY[key]
+    return PROVIDER_REGISTRY[key]
+
+
+def create_provider(provider_name: str, **kwargs: Any) -> BaseModelAdapter:
+    """Instantiate a registered provider adapter by name."""
+    adapter_cls = find_provider(provider_name)
     sig = inspect.signature(adapter_cls.__init__)
     accepts_var_kw = any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()

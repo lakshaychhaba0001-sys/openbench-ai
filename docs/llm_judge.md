@@ -51,6 +51,8 @@ Answers of the judge that are in the cache cost nothing, so the bill can be lowe
 | Self-preference | Flagged when the judge model has the same name as a judged model. |
 | Agreement with people | With `--key` and `--annotations`: percent agreement and Cohen's kappa against the human majority per item. |
 
+`openbench judge` ends with exit code 1 if every request to the judge failed. The report is still written.
+
 The judge's identity, prompt version (`pairwise-v1`) and prompt SHA-256 are recorded. Use
 `--criteria FILE` to replace the judging criteria and `--show-reference` to show the reference
 answer to the judge.

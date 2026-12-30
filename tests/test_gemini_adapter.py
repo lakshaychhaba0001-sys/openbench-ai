@@ -198,14 +198,13 @@ def test_gemini_error_blocked_and_empty_responses(monkeypatch: pytest.MonkeyPatc
         adapter.generate_one(_record())
     with pytest.raises(GeminiConnectionError, match="HTTP 500"):
         adapter.generate_one(_record())
-    with pytest.raises(GeminiConnectionError, match="blockReason=SAFETY"):
-        adapter.generate_one(_record())
+    # v0.6.1: a blocked prompt and an answer without text are empty answers, as with every other provider.
+    blocked = adapter.generate_one(_record())
+    assert (blocked.response, blocked.empty_reason) == ("", "the provider blocked the prompt (SAFETY)")
     with pytest.raises(GeminiConnectionError, match="no candidates"):
         adapter.generate_one(_record())
-    with pytest.raises(GeminiConnectionError, match="finishReason=SAFETY"):
-        adapter.generate_one(_record())
-    with pytest.raises(GeminiConnectionError, match="no text parts"):
-        adapter.generate_one(_record())
+    assert adapter.generate_one(_record()).empty_reason == "the answer has no text (SAFETY)"
+    assert adapter.generate_one(_record()).empty_reason == "the answer has no text (STOP)"
     with pytest.raises(GeminiConnectionError, match="not valid JSON"):
         adapter.generate_one(_record())
 

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from openbench.adapters.base import reasoning_effort_of
-from openbench.evaluator import EvaluationResult, cut_off_note
+from openbench.evaluator import EvaluationResult, cut_off_note, empty_note, more_tries_note
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError, OpenBenchError
 from openbench.gaps import PairGaps, names_with_ids, pair_gaps, warning, worst_p
 from openbench.itemscores import (
@@ -583,7 +583,13 @@ def check_compatibility(
     if cut:
         report.add("warning", "generation_configuration_hidden", f"Generation settings look the same, but a possible secret was cut from {', '.join(cut)}, so a difference there can't be seen.", settings=cut)
 
-    for arm in (baseline, challenger):
+    for arm, other in ((baseline, challenger), (challenger, baseline)):
+        more_tries = more_tries_note(arm.evaluations, other.evaluations)
+        if more_tries:
+            report.add("warning", "empty_answers_asked_again", f"Arm '{arm.arm_id}': {more_tries}", arm=arm.arm_id)
+        empty = empty_note(item for ev in arm.evaluations for item in ev.individual_results)
+        if empty:
+            report.add("warning", "answers_empty", f"Arm '{arm.arm_id}': {empty}", arm=arm.arm_id)
         cut_off = cut_off_note(
             (item for ev in arm.evaluations for item in ev.individual_results), (arm.evaluations[0].inference_config or {}).get("max_tokens")
         )

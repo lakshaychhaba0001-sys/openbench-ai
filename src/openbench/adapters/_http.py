@@ -107,6 +107,20 @@ def refused_settings(body: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+def empty_reason(words: str, code: object = None) -> str:
+    """Why an answer has no text, in our words, with the provider's own code if it is a plain one (v0.6.1)."""
+    return f"{words} ({code})" if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", code) else words
+
+
+def _prompt_blocked(body: str) -> bool:
+    """Whether a content filter in front of the model kept the prompt from it, as Azure OpenAI says it."""
+    try:
+        error = json.loads(body)["error"]
+        return bool(error["code"] == "content_filter")
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def _refused(error: OpenBenchError) -> OpenBenchError:
     """Mark an error of a request that no answer was written for (v0.6.0)."""
     error.request_refused = True
@@ -167,6 +181,7 @@ def handle_json_response(
         error = connection_error_cls(f"Request to {url} failed with HTTP {status}: {_without_key(extract_error_detail(body), key)}")
         if status in (400, 422):
             error.refused_settings = refused_settings(body)
+        error.prompt_blocked = status == 400 and _prompt_blocked(body)
         raise _refused(error) if status in _REFUSED_STATUSES else error
     try:
         return json.loads(body)

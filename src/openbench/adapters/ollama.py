@@ -9,6 +9,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from openbench.adapters._http import empty_reason
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
@@ -20,6 +21,12 @@ DEFAULT_OLLAMA_ENDPOINT = "http://localhost:11434"
 
 class OllamaConnectionError(OpenBenchError):
     """Raised when the local or configured Ollama server cannot be reached."""
+
+
+def _raise_error_in(part: dict[str, Any]) -> None:
+    """Ollama can report a fault with HTTP 200, when the answer had already begun (v0.6.1)."""
+    if part.get("error"):
+        raise OllamaConnectionError(f"Ollama stopped with an error: {sanitize_error_message(str(part['error']))}")
 
 
 class OllamaAdapter(BaseModelAdapter):
@@ -88,7 +95,13 @@ class OllamaAdapter(BaseModelAdapter):
                 raw_body = resp.read().decode("utf-8")
                 if payload and payload.get("stream"):
                     return raw_body.splitlines()
-                return json.loads(raw_body)
+                try:
+                    return json.loads(raw_body)
+                except ValueError as exc:
+                    raise OllamaConnectionError(
+                        f"The reply from {url} was not valid JSON: {sanitize_error_message(raw_body[:200])!r}. "
+                        f"Is this the address of an Ollama server? Check {self.endpoint_option}."
+                    ) from exc
         except urllib.error.HTTPError as exc:
             err_body = ""
             try:
@@ -192,12 +205,14 @@ class OllamaAdapter(BaseModelAdapter):
                     part = line
                 else:
                     continue
+                _raise_error_in(part)
                 chunks.append(str(part.get("response", "")))
                 if part.get("done"):
                     final_obj = part
             response_text = "".join(chunks)
             meta_obj = final_obj
         elif isinstance(raw_resp, dict):
+            _raise_error_in(raw_resp)
             response_text = str(raw_resp.get("response", ""))
             meta_obj = raw_resp
         else:
@@ -224,4 +239,5 @@ class OllamaAdapter(BaseModelAdapter):
             latency_ms=round(elapsed_ms, 3),
             token_usage=token_usage,
             cut_off=cut_off,
+            empty_reason=None if response_text.strip() else empty_reason("the answer has no text", meta_obj.get("done_reason")),
         )

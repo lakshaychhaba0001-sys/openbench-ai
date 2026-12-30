@@ -7,6 +7,8 @@ character from it. Files and pipes get every text as it is.
 
 from __future__ import annotations
 
+import codecs
+import io
 import re
 import sys
 import threading
@@ -101,3 +103,25 @@ def library_output() -> Iterator[None]:
         yield
     finally:
         _library.writes = before
+
+
+def write_every_character() -> None:
+    """Let the program's output hold every character, also where the terminal takes only some (v0.6.1).
+
+    A character that can't be written becomes a code, ``\\u00e8`` for è, and the program goes on. That
+    is also how JSON writes it.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and stream.errors == "strict":
+            stream.reconfigure(errors=_CODES)
+
+
+def _encode_as_codes(error: UnicodeError) -> tuple[str, int]:
+    if not isinstance(error, UnicodeEncodeError):
+        raise error
+    units = error.object[error.start:error.end].encode("utf-16-be", "surrogatepass")
+    return "".join(f"\\u{units[i]:02x}{units[i + 1]:02x}" for i in range(0, len(units), 2)), error.end
+
+
+_CODES = "openbench.codes"
+codecs.register_error(_CODES, _encode_as_codes)

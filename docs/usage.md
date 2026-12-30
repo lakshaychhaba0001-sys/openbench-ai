@@ -39,6 +39,8 @@ openbench paste --tasks my_tasks/ --model-name "Model A"
 
 ### Execute a Model Provider & Manage Experiment Runs (`run` / `runs`)
 
+A `.yaml` profile needs PyYAML: `pip install "openbench-ai[config]"`.
+
 ```bash
 openbench run --config configs/mock_experiment.yaml
 openbench runs list

@@ -462,6 +462,8 @@ def run_with_looks(
                 if problems or stop_requested():
                     break
                 tell(f"  {result.label}: {result.answered} of {result.expected} answered -> {result.identifier}")
+                if result.empty:
+                    tell(f"  {result.empty}")
                 if result.cut_off:
                     tell(f"  {result.cut_off}")
                 if result.answered < result.expected:
@@ -556,7 +558,7 @@ def _ask_part(
     second value is an error that would hit the next model too. The third says that nothing came of
     the tasks that are new in this part: the model answered none, or the judge marked none.
     """
-    from openbench.evaluator import ResponseLoader, cut_off_note
+    from openbench.evaluator import EMPTY_COUNTS, ResponseLoader, cut_off_note, empty_note
     from openbench.experiments import _is_finished, first_run_error, judge_failure
     from openbench.pick import ModelRun, _key_was_refused
 
@@ -630,6 +632,7 @@ def _ask_part(
         step.model.label, (group or stored[0].run_id) if stored else None, answered, expected,
         (None if judged else failure) or next((e for e in map(first_run_error, stored) if e), None), cut, unmarked,
         key_refused=any(map(_key_was_refused, stored)), judge_failed=judged is not None,
+        empty=empty_note((item for evaluation in evaluations for item in evaluation.individual_results), called=EMPTY_COUNTS),
         cut_off=cut_off_note(
             (item for evaluation in evaluations for item in evaluation.individual_results),
             step.model.provider.generation_config.max_tokens,

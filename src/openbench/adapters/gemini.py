@@ -19,7 +19,7 @@ import time
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from openbench.adapters._http import TransportFn, request_json
+from openbench.adapters._http import TransportFn, empty_reason, request_json
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
@@ -194,16 +194,16 @@ class GeminiAdapter(BaseModelAdapter):
         if not isinstance(raw, dict):
             raise ConfigurationError(f"Unexpected response format: {type(raw).__name__}")
 
+        # v0.6.1: a blocked prompt and an answer without text are answers, as with every other provider.
         prompt_feedback = raw.get("promptFeedback")
-        if isinstance(prompt_feedback, dict) and prompt_feedback.get("blockReason"):
-            raise GeminiConnectionError(
-                f"Gemini blocked the prompt (blockReason={prompt_feedback['blockReason']})"
-            )
-
+        block_reason = prompt_feedback.get("blockReason") if isinstance(prompt_feedback, dict) else None
         candidates = raw.get("candidates")
-        if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+        if block_reason:
+            first: dict[str, Any] = {}
+        elif not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
             raise GeminiConnectionError("Response contained no candidates")
-        first = candidates[0]
+        else:
+            first = candidates[0]
         finish_reason = first.get("finishReason")
         content = first.get("content")
         parts = content.get("parts") if isinstance(content, dict) else None
@@ -214,19 +214,18 @@ class GeminiAdapter(BaseModelAdapter):
         )
         if finish_reason == "MAX_TOKENS" and not "".join(text_parts).strip():
             raise NoRoomForAnswerError(self.generation_config.max_tokens)
-        if not text_parts:
-            if finish_reason and finish_reason != "STOP":
-                raise GeminiConnectionError(
-                    f"Response contained no text (finishReason={finish_reason})"
-                )
-            raise GeminiConnectionError("Response contained no text parts")
         text = "".join(text_parts)
+        why = None
+        if block_reason:
+            why = empty_reason("the provider blocked the prompt", block_reason)
+        elif not text.strip():
+            why = empty_reason("the answer has no text", finish_reason)
 
         token_usage: dict[str, int] | None = None
         usage = raw.get("usageMetadata")
         if isinstance(usage, dict):
             p = usage.get("promptTokenCount")
-            c = usage.get("candidatesTokenCount")
+            c = usage.get("candidatesTokenCount", None if text.strip() else 0)  # Gemini leaves a 0 out
             if isinstance(p, int) and isinstance(c, int) and not isinstance(p, bool) and not isinstance(c, bool):
                 thoughts = usage.get("thoughtsTokenCount")
                 reasoning_tokens = (
@@ -245,5 +244,5 @@ class GeminiAdapter(BaseModelAdapter):
                     token_usage["reasoning_tokens"] = reasoning_tokens
         return ResponseItem(
             id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage,
-            cut_off=finish_reason == "MAX_TOKENS",
+            cut_off=finish_reason == "MAX_TOKENS", empty_reason=why, asked_once=True,
         )

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from openbench.adapters.base import BaseModelAdapter
+from openbench.adapters.base import BaseModelAdapter, check_timeout
 from openbench.cache import CacheRecord, ResponseCache
 from openbench.dataset import Dataset, DatasetRecord
 from openbench.evaluator import ModelResponseSet, ResponseItem
@@ -123,11 +123,11 @@ class ExecutionConfig:
     max_cost: float | None = None
 
     def __post_init__(self) -> None:
-        if self.timeout_seconds <= 0:
-            raise ConfigurationError("ExecutionConfig.timeout_seconds must be positive")
+        check_timeout(self.timeout_seconds, "ExecutionConfig.timeout_seconds")
         if self.concurrency < 1:
             raise ConfigurationError("ExecutionConfig.concurrency must be at least 1")
-        if self.max_requests_per_minute is not None and self.max_requests_per_minute <= 0:
+        # Written so that NaN isn't positive.
+        if self.max_requests_per_minute is not None and not self.max_requests_per_minute > 0:
             raise ConfigurationError("ExecutionConfig.max_requests_per_minute must be positive")
         if self.max_retry_after_seconds < 0:
             raise ConfigurationError("ExecutionConfig.max_retry_after_seconds must not be negative")
@@ -419,6 +419,8 @@ class ExecutionEngine:
                         token_usage=cached_rec.token_usage,
                         token_source=cached_rec.token_source,
                         cut_off=cached_rec.cut_off,
+                        empty_reason=cached_rec.empty_reason,
+                        asked_once=cached_rec.asked_once,
                     )
                     tok_src = token_source_of(cached_rec.token_usage, cached_rec.token_source)
                     p_tok = cached_rec.token_usage.get("prompt_tokens") if cached_rec.token_usage else None
@@ -524,6 +526,8 @@ class ExecutionEngine:
                             token_usage=tok_usage,
                             token_source="locally_estimated" if tok_source == "locally_estimated" else None,
                             cut_off=resp_item.cut_off,
+                            empty_reason=resp_item.empty_reason,
+                            asked_once=resp_item.asked_once,
                         )
 
                         # Store in cache
@@ -573,6 +577,7 @@ class ExecutionEngine:
                             "event": "completed",
                             "attempts": attempt,
                             "latency_ms": latency_val,
+                            **({"empty_reason": resp_item.empty_reason} if resp_item.empty_reason else {}),
                             "prompt": redact_prompt_if_private(record.prompt, self.config.privacy_mode),
                         }
                         return final_item, telem, log_entry

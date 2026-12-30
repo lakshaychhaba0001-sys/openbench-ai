@@ -24,6 +24,8 @@ experiments/
 
 ## 2. CLI Experiment Lifecycle Commands
 
+A `.yaml` profile needs PyYAML: `pip install "openbench-ai[config]"`.
+
 ```bash
 # 1. Create and execute a new run
 openbench run --config configs/mock_experiment.yaml

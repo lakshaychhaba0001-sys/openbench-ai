@@ -24,7 +24,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlparse
 
-from openbench.evaluator import EvaluationConfig, EvaluationResult, Evaluator, cut_off_note
+from openbench.evaluator import (
+    EMPTY_COUNTS,
+    EvaluationConfig,
+    EvaluationResult,
+    Evaluator,
+    cut_off_note,
+    empty_note,
+)
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig
 from openbench.interrupt import stop_requested
@@ -249,8 +256,8 @@ class PickPlan:
             ) if judges > total / 2 else ""
             found.append(
                 f"this could cost up to {self._money(total)}, which is more than the limit of "
-                f"{self._money(self.max_cost)}. {mostly_the_judge}Use fewer tasks, repetitions or models, a lower --max-tokens, "
-                "or a higher limit."
+                f"{self._money(self.max_cost)}. {mostly_the_judge}Use fewer tasks, repetitions or models, fewer output tokens "
+                "(--max-tokens, or max_tokens in a test file), or a higher limit."
             )
         return found
 
@@ -785,6 +792,8 @@ class ModelRun:
     judge_failed: bool = False
     #: How many answers reached the limit of output tokens, in a sentence, if any did.
     cut_off: str | None = None
+    #: How many answers have no text, in a sentence, if any do (v0.6.1).
+    empty: str | None = None
 
     @property
     def how_far(self) -> str:
@@ -1004,6 +1013,7 @@ def _ask(
     judge_failed = False
     judge_error: str | None = None
     cut_off: str | None = None
+    empty: str | None = None
     try:
         if step.started:
             stored, evaluations = _finish(step.started, step, plan, manager, cache, guard)
@@ -1029,6 +1039,7 @@ def _ask(
             (item for evaluation in evaluations for item in evaluation.individual_results),
             step.model.provider.generation_config.max_tokens,
         )
+        empty = empty_note((item for evaluation in evaluations for item in evaluation.individual_results), called=EMPTY_COUNTS)
         found = next((text for text in map(judge_failure, evaluations) if text), None)
         if found is not None:
             judge_failed, failure = True, found.rstrip(".") + "."
@@ -1048,12 +1059,14 @@ def _ask(
         answered = unmarked = len(_in_cache(records, step.model.provider, cache, plan.generation_base_seed))
     run = ModelRun(
         step.model.label, identifier, answered, step.answers, error, cut_short, unmarked,
-        key_refused=any(map(_key_was_refused, stored)), judge_failed=judge_failed, cut_off=cut_off,
+        key_refused=any(map(_key_was_refused, stored)), judge_failed=judge_failed, cut_off=cut_off, empty=empty,
     )
     if (failure is None or judge_failed) and not stop_requested():
         tell(f"  {answered} of {step.answers} answered -> {identifier}")
         if error and not run.is_complete:
             tell(f"  {step.answers - answered} not answered. First error: {error}")
+        if empty:
+            tell(f"  {empty}")
         if cut_off:
             tell(f"  {cut_off}")
         why = f" First error of the judge: {judge_error}" if judge_error else ""

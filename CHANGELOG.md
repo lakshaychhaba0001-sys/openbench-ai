@@ -6,7 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Refused and empty answers count the same with every provider.** A refusal, a blocked prompt or a reply without text is asked once and counts as not solved. With Anthropic and Gemini it was asked up to three times and counted as missing, so a new run or verdict with such answers can come out differently. Stored runs keep their scores. A comparison says so if one model's stored answers are from when it had up to three tries and the other's aren't. `run`, `pick`, `suite`, `verdict` and the reports show how many answers that were, and why. An answer that ran out of tokens before its first word still counts as missing.
+- `openbench judge` ends with exit code 1 if every request to the judge failed. The report is still written.
+- `openbench plan --output NAME` takes the format from the ending, as the other commands do. Before, `plan.html` held Markdown.
+- `run`, `evaluate` and `judge` say so before the first request if they send to a model elsewhere and no prices were given.
+
+### Fixed
+- The printed `openbench runs resume` command also names the key's variable, the cache folder and the experiments folder, if you gave them.
+- After a full disk, `suite run` says which run wasn't stored whole and that `--restart` asks everything again. `runs resume` and `verdict` say it too, in place of an unclear error.
+- A fault that a router or an Ollama server reports inside an answer counts as a failed request, not as an empty or half answer.
+- A file that isn't UTF-8 gives a message with its name and line, in every command that reads one.
+- `--timeout` refuses `nan`, `inf` and times that no computer can wait. `--max-requests-per-minute` refuses `nan`.
+- `compare` and `export` with a file that holds no result, a file in place of the experiments folder, a port above 65535 and an Ollama address that doesn't answer in JSON give a clear message.
+- A terminal that can't show a character gets its code, and the command goes on.
+- `run` with an unknown provider says only that, and no longer where the tasks would go.
+- `pick` no longer says that answers are in the cache if no model gave one, and says when asking the judge again needs a higher `--judge-max-tokens` first.
+- `openbench doctor` lists the `hub` extra.
+- HTML reports: scroll bars follow dark mode, and warnings are easier to read.
+
 ### Documentation
+- The glossary explains checklist, judge, solved and token.
 - The README, the roadmap, the security policy and the docs describe the current version, and no longer say what older versions introduced. The README has a new demo of `openbench init` and `openbench suite`.
 - The roadmap says what v0.6.0 brought, what is still open and where the project could go.
 - Corrected: several processes can share the response cache, the 48 oldest built-in records have no `version`, and the README lists the current versions of `accuracy`, `structured_output` and `semantic_similarity`.

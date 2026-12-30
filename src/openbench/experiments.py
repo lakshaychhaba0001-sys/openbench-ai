@@ -28,7 +28,7 @@ from openbench.evaluator import (
     ResponseItem,
     ResponseLoader,
 )
-from openbench.exceptions import ConfigurationError, OpenBenchError
+from openbench.exceptions import ConfigurationError, OpenBenchError, RunNotWholeError
 from openbench.execution import ExecutionConfig, ExecutionEngine
 from openbench.filewrite import write_text
 from openbench.history import ResultHistoryStore
@@ -213,6 +213,8 @@ class ExperimentManager:
             self.root = Path(experiments_root)
         else:
             self.root = Path.cwd() / "experiments"
+        if self.root.exists() and not self.root.is_dir():
+            raise ConfigurationError(f"the experiments folder {self.root} is a file")
         self.history_store = history_store
 
     def _run_dir(self, run_id: str) -> Path:
@@ -866,10 +868,11 @@ class ExperimentManager:
                 f"Run '{rec.run_id}' has origin '{rec.execution_origin}' and is not eligible for provider resumption"
             )
         if _is_finished(rec):
-            eval_res = EvaluationResult.from_dict(
-                json.loads((run_dir / "evaluation.json").read_text(encoding="utf-8"))
-            )
-            perf_data = json.loads((run_dir / "performance.json").read_text(encoding="utf-8"))
+            eval_res = self.load_evaluation(rec.run_id)
+            try:
+                perf_data = json.loads((run_dir / "performance.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raise RunNotWholeError(rec.run_id, "its performance.json is missing or broken") from None
             perf_rep = PerformanceReport(
                 total_duration_ms=perf_data.get("total_duration_ms"),
                 total_requests=perf_data.get("total_requests", rec.total_items),
@@ -1085,9 +1088,8 @@ class ExperimentManager:
             run_dir = self._run_dir(rid)
             eval_file = run_dir / "evaluation.json"
             if not eval_file.exists():
-                raise KeyError(f"Evaluation artifact not found for run '{rid}' at {eval_file}")
-            payload = json.loads(eval_file.read_text(encoding="utf-8"))
-            result = EvaluationResult.from_dict(payload)
+                raise RunNotWholeError(rid)
+            result = self.load_evaluation(rid)
             # Two named runs of one model would otherwise share a name in every table.
             result.model_name = variant_label(result.model_name, self.run_variant(rid))
             eval_results.append(result)
@@ -1123,17 +1125,17 @@ class ExperimentManager:
         run_dir = self._run_dir(run_id)
         eval_file = run_dir / "evaluation.json"
         if not eval_file.exists():
-            raise KeyError(f"Evaluation artifact not found for run '{run_id}' at {eval_file}")
+            raise RunNotWholeError(run_id)
         try:
             payload = json.loads(eval_file.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise OpenBenchError(f"Malformed evaluation.json in {run_dir}: {exc.msg}") from exc
+        except ValueError as exc:
+            raise RunNotWholeError(run_id, f"Malformed evaluation.json: {getattr(exc, 'msg', 'not UTF-8')}") from exc
         if not isinstance(payload, dict):
-            raise OpenBenchError(f"Malformed evaluation.json in {run_dir}: expected an object")
+            raise RunNotWholeError(run_id, "Malformed evaluation.json: expected an object")
         try:
             return EvaluationResult.from_dict(payload)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
-            raise OpenBenchError(f"Malformed evaluation.json in {run_dir}: {type(exc).__name__}: {exc}") from exc
+            raise RunNotWholeError(run_id, f"Malformed evaluation.json: {type(exc).__name__}: {exc}") from exc
 
     # ------------------------------------------------------------------
     # Repeat groups (v0.4.0)

@@ -13,6 +13,7 @@ Security:
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from typing import Any
@@ -20,6 +21,7 @@ from urllib.parse import urlparse
 
 from openbench.adapters._http import (
     TransportFn,
+    empty_reason,
     extract_error_detail,
     parse_retry_after,
     request_json,
@@ -201,19 +203,30 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             payload["reasoning_effort"] = cfg.reasoning_effort
         return payload
 
+    def _chat(self, record: DatasetRecord, payload: dict[str, Any]) -> Any:
+        try:
+            return self._request("POST", "/chat/completions", payload)
+        except OpenAICompatibleConnectionError as exc:
+            if "max_tokens" not in exc.refused_settings or "max_tokens" not in payload or "max_tokens" in self.generation_config.extra_options:
+                raise
+            self._limit_name = "max_completion_tokens"  # the same limit under its new name
+            return self._request("POST", "/chat/completions", self.build_payload(record))
+
     def generate_one(self, record: DatasetRecord) -> ResponseItem:
         payload = self.build_payload(record)
         if "seed" in payload:
             self.seed_forward_count += 1
         start = time.perf_counter()
         try:
-            raw = self._request("POST", "/chat/completions", payload)
+            raw = self._chat(record, payload)
         except OpenAICompatibleConnectionError as exc:
-            if "max_tokens" not in exc.refused_settings or "max_tokens" not in payload or "max_tokens" in self.generation_config.extra_options:
+            if not exc.prompt_blocked:
                 raise
-            self._limit_name = "max_completion_tokens"  # the same limit under its new name
-            payload = self.build_payload(record)
-            raw = self._request("POST", "/chat/completions", payload)
+            # v0.6.1: an answer without text, as with every other provider.
+            return ResponseItem(
+                id=record.id, response="", latency_ms=round((time.perf_counter() - start) * 1000.0, 3),
+                empty_reason=empty_reason("the provider blocked the prompt", "content_filter"),
+            )
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         if not isinstance(raw, dict):
             raise ConfigurationError(f"Unexpected response format: {type(raw).__name__}")
@@ -221,6 +234,8 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise OpenAICompatibleConnectionError("Response contained no choices")
         first = choices[0]
+        if first.get("finish_reason") == "error":  # v0.6.1: how a router passes on a fault of the server behind it
+            raise OpenAICompatibleConnectionError(f"The server stopped with an error: {extract_error_detail(json.dumps(first))}")
         message = first.get("message")
         if isinstance(message, dict):
             content = message.get("content")
@@ -230,6 +245,10 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         cut_off = first.get("finish_reason") == "length"
         if cut_off and not text.strip():
             raise NoRoomForAnswerError(self.generation_config.max_tokens)
+        why = None
+        if not text.strip():
+            refused = isinstance(message, dict) and bool(message.get("refusal"))
+            why = "the model refused" if refused else empty_reason("the answer has no text", first.get("finish_reason"))
 
         token_usage: dict[str, int] | None = None
         usage = raw.get("usage")
@@ -254,6 +273,6 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
                         token_usage["reasoning_tokens"] = reasoning
         return ResponseItem(
             id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage,
-            cut_off=cut_off,
+            cut_off=cut_off, empty_reason=why,
         )
 

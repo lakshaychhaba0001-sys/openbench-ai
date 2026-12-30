@@ -195,7 +195,7 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     from openbench.cache import ResponseCache
     from openbench.commands.pick import _check_can_write
     from openbench.confirm import go_on
-    from openbench.exceptions import ConfigurationError, OpenBenchError
+    from openbench.exceptions import ConfigurationError, OpenBenchError, RunNotWholeError
     from openbench.experiments import ExperimentManager
     from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
     from openbench.pick import refused_keys
@@ -211,12 +211,12 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
         suite_report,
     )
 
-    manager = ExperimentManager(experiments_root=args.experiments_dir)
     place = [*(["--experiments-dir", args.experiments_dir] if args.experiments_dir else []), *outside_option(test.suite)]
     slow = [] if args.timeout is None else ["--timeout", f"{args.timeout:g}"]
     again = command_line(["openbench", "suite", "run", args.suite_file, *slow, *place])
     try:
         _check_can_write(args.experiments_dir, folder=True, option="--experiments-dir")
+        manager = ExperimentManager(experiments_root=args.experiments_dir)
         stopped = None if args.restart else stopped_suite(test, manager, go_on=args.go_on)
         plan = plan_suite(
             test, concurrency=args.concurrency, timeout_seconds=30.0 if args.timeout is None else args.timeout,
@@ -295,10 +295,16 @@ def _run(args: argparse.Namespace, test: SuiteTest) -> int:
     if result.stopped and any(run.answered and run.identifier for run in result.runs):
         cut = any(run.cut_short for run in result.runs)
         raised = f"raise max_cost in {args.suite_file}, which counts what was used, and use " if cut else ""
-        _tell(f"To go on without paying for these answers again: {raised}{again}")
+        try:
+            stopped_suite(test, manager)
+        except OpenBenchError as exc:  # the same command would say this too
+            _tell(f"{exc}")
+            _tell(f"  {again} --restart")
+        else:
+            _tell(f"To go on without paying for these answers again: {raised}{again}")
     try:
         payload = suite_report(test, manager)
-    except ConfigurationError as exc:
+    except (ConfigurationError, RunNotWholeError) as exc:
         print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
         return 1
     for line in _missing_marks(args, test, manager, result, payload):

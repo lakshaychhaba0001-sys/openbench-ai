@@ -380,11 +380,16 @@ def _summary(
 ) -> list[str]:
     """What is worth knowing beside the verdict itself."""
     from openbench.cache import ResponseCache
+    from openbench.cli import _resume_options
     from openbench.commands._missing_marks import other_marks_lines
+    from openbench.exceptions import NoRoomForAnswerError
     from openbench.missing_marks import asking_again_can_help, only_out_of_room, what_to_fill_in
     from openbench.shell import command_line
 
     lines = list(result.problems)
+    lines += list(dict.fromkeys(
+        w["message"] for w in (result.report or {}).get("warnings") or [] if w.get("code") == "empty_answers_asked_again"
+    ))
     unfinished = [run for run in result.runs if not run.is_complete and run.error != "not asked"]
     if unfinished:
         lines.append("Not complete: " + ", ".join(
@@ -414,11 +419,16 @@ def _summary(
             if out_of_room and len(out_of_room) == len(unfinished) else
             "The same command asks again for what is missing and for the answers that couldn't be kept in the cache."
             if not_stored and plan.repetitions == 1 else
+            "No model gave an answer. The same command asks for all of them again."
+            if not any(run.answered for run in result.runs) else
             "Answers are kept in the cache, so the same command asks only for those that are missing."
             if plan.repetitions == 1 else "The same command asks only the models that aren't complete."
         )
         if any(run.judge_failed for run in result.runs):
-            again += " It asks the judge again too."
+            again += " It asks the judge again too" + (
+                ", which helps only with a higher --judge-max-tokens."
+                if any(NoRoomForAnswerError.START in problem for problem in result.problems) else "."
+            )
         lines.append(again + (" Its limit then counts from 0 again." if cut else ""))
     # A setting that may hold a secret isn't stored in full: no cache for that model, and no resume.
     secret = {
@@ -429,7 +439,9 @@ def _summary(
         lines.append(f"That doesn't hold for {', '.join(from_scratch)}: a setting there looks like a password or key, "
                      "so no answers are kept, and all are asked for again.")
     if cut is not None and cut.label not in secret and (args.fresh or plan.repetitions > 1):
-        folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
+        folder = _resume_options(
+            key=args.api_key_env, judge_key=_judge_key_variable(args), cache_dir=args.cache_dir, experiments_dir=args.experiments_dir
+        )
         lines.append(f"To finish {cut.label} without asking for its answers again, with a limit that includes what was used:")
         resume = ["openbench", "runs", "resume", str(cut.identifier), *folder, "--max-cost", "LIMIT"]
         lines.append(f"  {command_line(resume)}")

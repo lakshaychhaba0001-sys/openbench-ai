@@ -442,7 +442,7 @@ v0.5.0: how many questions are needed to detect a difference (or what n can dete
 | `--alpha` |  | `0.05` |  | Significance level of the planned test (default: 0.05). |
 | `--power` |  | `0.8` |  | Power the plan must reach (default: 0.8). |
 | `--output` |  |  |  | Write the plan to this file instead of stdout. |
-| `--format` |  | `markdown` | `json`, `markdown`, `csv`, `html` | Output format (default: markdown). |
+| `--format` |  |  | `json`, `markdown`, `csv`, `html` | Output format (default: by the ending of --output, else markdown). |
 
 ## `openbench plugins`
 

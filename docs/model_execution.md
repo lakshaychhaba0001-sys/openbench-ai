@@ -47,6 +47,8 @@ print(f"Completed: {len(outcome.completed_record_ids)}, Failed: {len(outcome.fai
 
 ## 3. CLI Execution (`openbench run`)
 
+A `.yaml` profile needs PyYAML: `pip install "openbench-ai[config]"`.
+
 ```bash
 # Execute using a YAML configuration profile
 openbench run --config configs/mock_experiment.yaml

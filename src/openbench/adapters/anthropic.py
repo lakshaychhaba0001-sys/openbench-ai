@@ -17,7 +17,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode
 
-from openbench.adapters._http import TransportFn, request_json
+from openbench.adapters._http import TransportFn, empty_reason, request_json
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
@@ -200,9 +200,12 @@ class AnthropicAdapter(BaseModelAdapter):
         ]
         if raw.get("stop_reason") == "max_tokens" and not "".join(text_parts).strip():
             raise NoRoomForAnswerError(self.generation_config.max_tokens)
-        if not text_parts:
-            raise AnthropicConnectionError("Response contained no text blocks")
         text = "".join(text_parts)
+        # v0.6.1: a refusal and an answer without text are answers, as with every other provider.
+        why = None
+        if not text.strip():
+            stop = raw.get("stop_reason")
+            why = "the model refused" if stop == "refusal" else empty_reason("the answer has no text", stop)
 
         token_usage: dict[str, int] | None = None
         usage = raw.get("usage")
@@ -217,5 +220,5 @@ class AnthropicAdapter(BaseModelAdapter):
                 }
         return ResponseItem(
             id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage,
-            cut_off=raw.get("stop_reason") == "max_tokens",
+            cut_off=raw.get("stop_reason") == "max_tokens", empty_reason=why, asked_once=True,
         )

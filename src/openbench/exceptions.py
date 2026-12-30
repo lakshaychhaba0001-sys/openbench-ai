@@ -16,6 +16,8 @@ class OpenBenchError(Exception):
     #: True when a provider didn't accept the API key (HTTP 401), so no other request with this
     #: key can work either (v0.6.0).
     key_refused: bool = False
+    #: v0.6.1: a content filter in front of the model kept the prompt from it, so asking again changes nothing.
+    prompt_blocked: bool = False
 
 
 class DatasetValidationError(OpenBenchError):
@@ -101,6 +103,19 @@ class IncompatibleComparisonError(ConfigurationError):
 
 class BaselineSelectionError(ConfigurationError):
     """Raised when ``--baseline`` does not match exactly one compared arm (v0.6.0)."""
+
+
+class RunNotWholeError(OpenBenchError, KeyError):
+    """A stored run lacks its scores, or they can't be read, for example after a full disk (v0.6.1).
+
+    Also a ``KeyError``, which a missing file raised before.
+    """
+
+    def __init__(self, run_id: str, problem: str = "it has no evaluation.json") -> None:
+        super().__init__(f"The run '{run_id}' wasn't stored whole ({problem}), for example because the disk was full")
+
+    def __str__(self) -> str:  # a KeyError puts its text in quotes
+        return str(self.args[0])
 
 
 class NoRoomForAnswerError(ConfigurationError):

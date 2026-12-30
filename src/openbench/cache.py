@@ -47,6 +47,10 @@ class CacheRecord:
     left_out: tuple[str, ...] = ()
     #: v0.6.0: the answer reached the limit of output tokens.
     cut_off: bool = False
+    #: v0.6.1: what the provider said about an answer without any text.
+    empty_reason: str | None = None
+    #: v0.6.1: see :class:`openbench.evaluator.ResponseItem`.
+    asked_once: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
@@ -76,6 +80,10 @@ class CacheRecord:
             payload["left_out"] = list(self.left_out)
         if self.cut_off:
             payload["cut_off"] = True
+        if self.empty_reason:
+            payload["empty_reason"] = self.empty_reason
+        if self.asked_once:
+            payload["asked_once"] = True
         return payload
 
 
@@ -303,6 +311,8 @@ class ResponseCache:
             token_source=data.get("token_source"),
             left_out=tuple(str(name) for name in data.get("left_out") or ()),
             cut_off=data.get("cut_off") is True,
+            empty_reason=str(data["empty_reason"]) if data.get("empty_reason") else None,
+            asked_once=data.get("asked_once") is True,
         )
 
     def get(
@@ -392,6 +402,8 @@ class ResponseCache:
             token_source=response_item.token_source,
             left_out=tuple((generation_config or {}).get("left_out") or ()),
             cut_off=response_item.cut_off,
+            empty_reason=response_item.empty_reason,
+            asked_once=response_item.asked_once,
         )
         if not self.enabled or self.uncacheable_settings(generation_config):
             return rec

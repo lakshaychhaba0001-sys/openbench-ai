@@ -8,11 +8,13 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.dataset import Dataset, DatasetLoader, load_ids_file
 from openbench.exceptions import ConfigurationError, ResponseValidationError
+from openbench.fileread import read_text
 from openbench.jsonread import read_json
 from openbench.metrics import (
     AggregateMetricResult,
@@ -22,7 +24,7 @@ from openbench.metrics import (
     create_metric,
     inherited_metric_options,
 )
-from openbench.security import redact_sensitive_data
+from openbench.security import redact_sensitive_data, sanitize_error_message
 
 if TYPE_CHECKING:
     from openbench.spend_guard import SpendGuard
@@ -52,6 +54,10 @@ class ResponseItem:
     token_source: str | None = None
     #: v0.6.0: the model reached its limit of output tokens, so the end of the answer is missing.
     cut_off: bool = False
+    #: v0.6.1: what the provider said about an answer without any text, such as "the model refused".
+    empty_reason: str | None = None
+    #: v0.6.1: asked once, also if it came back empty. Anthropic and Gemini were asked up to three times before.
+    asked_once: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -67,6 +73,10 @@ class ResponseItem:
                 payload["token_source"] = self.token_source
         if self.cut_off:
             payload["cut_off"] = True
+        if self.empty_reason:
+            payload["empty_reason"] = self.empty_reason
+        if self.asked_once:
+            payload["asked_once"] = True
         return payload
 
 
@@ -119,7 +129,7 @@ class ResponseLoader:
                 file_path=target,
             )
 
-        raw_text = target.read_text(encoding="utf-8")
+        raw_text = read_text(target, partial(ResponseValidationError, file_path=target))
         if not raw_text.strip():
             raise ResponseValidationError(
                 "Response JSON file is empty",
@@ -276,6 +286,8 @@ class ResponseLoader:
                     token_usage=token_usage,
                     token_source="locally_estimated" if estimated else None,
                     cut_off=raw_item.get("cut_off") is True,
+                    empty_reason=_empty_reason(raw_item, raw_item["response"]),
+                    asked_once=raw_item.get("asked_once") is True,
                 )
             )
 
@@ -359,6 +371,52 @@ def cut_off_note(items: Iterable[ItemEvaluationResult], limit: Any = None) -> st
     ).replace("limit output", "limit of output")
 
 
+def _empty_reason(stored: dict[str, Any], text: str | None) -> str | None:
+    """The stored reason why an answer has no text, if it has none and the reason is a text."""
+    reason = stored.get("empty_reason")
+    return reason if isinstance(reason, str) and reason and not (text or "").strip() else None
+
+
+#: What an answer without text is called, and what it means where a task is solved or not (v0.6.1).
+EMPTY = "refused or empty"
+EMPTY_COUNTS = f"{EMPTY}, which counts as not solved"
+
+
+def empty_note(items: Iterable[ItemEvaluationResult], *, called: str = EMPTY) -> str | None:
+    """How many answers have no text, and the first reason that a provider gave, if any do (v0.6.1)."""
+    items = [item for item in items if item.status == "evaluated"]
+    empty = [item for item in items if not (item.model_response or "").strip()]
+    if not empty:
+        return None
+    reason = next((item.empty_reason for item in empty if item.empty_reason), None)
+    return (
+        f"{len(empty)} of {len(items)} answers {'was' if len(empty) == 1 else 'were'} {called}."
+        + (f" First reason: {sanitize_error_message(reason)}." if reason else "")
+    )
+
+
+def _more_tries(evaluations: Iterable[EvaluationResult]) -> tuple[int, int]:
+    """How many answers with text may have come on a second or third try after an empty one, and how many have text."""
+    answers = [
+        ev.model_provider in ("anthropic", "gemini") and not item.asked_once
+        for ev in evaluations for item in ev.individual_results if (item.model_response or "").strip()
+    ]
+    return sum(answers), len(answers)
+
+
+def more_tries_note(evaluations: Iterable[EvaluationResult], others: Iterable[EvaluationResult]) -> str | None:
+    """That a model had more tries than another one, because its answers are from before v0.6.1. ``None`` if it hadn't."""
+    before, answered = _more_tries(evaluations)
+    others_before, others_answered = _more_tries(others)
+    if not before or others_before == others_answered:
+        return None
+    return (
+        f"{before} of {answered} answers are from before v0.6.1. When one came back refused or empty, the model was asked "
+        "again, up to three times. The other model had only one try, so this one can look better than it is. Ask both anew "
+        "to treat them alike, in pick with --fresh."
+    )
+
+
 @dataclass
 class ItemEvaluationResult:
     """Evaluation outcome for a single dataset item."""
@@ -378,6 +436,10 @@ class ItemEvaluationResult:
     metadata: dict[str, Any] = field(default_factory=dict)
     #: v0.6.0: the answer reached the limit of output tokens, so its end is missing.
     cut_off: bool = False
+    #: v0.6.1: what the provider said about an answer without any text.
+    empty_reason: str | None = None
+    #: v0.6.1: see :class:`ResponseItem`.
+    asked_once: bool = False
 
     def __post_init__(self) -> None:
         # Snapshot the dataset fields used for grouping, including on missing responses.
@@ -405,6 +467,10 @@ class ItemEvaluationResult:
             payload["invalid_reason"] = self.invalid_reason
         if self.cut_off:
             payload["cut_off"] = True
+        if self.empty_reason:
+            payload["empty_reason"] = self.empty_reason
+        if self.asked_once:
+            payload["asked_once"] = True
         return payload
 
 
@@ -548,6 +614,8 @@ class EvaluationResult:
                     invalid_reason=item_data.get("invalid_reason"),
                     metadata=item_data.get("metadata", {}),
                     cut_off=item_data.get("cut_off") is True,
+                    empty_reason=_empty_reason(item_data, item_data.get("model_response")),
+                    asked_once=item_data.get("asked_once") is True,
                 )
             )
 
@@ -937,6 +1005,8 @@ class Evaluator:
                     invalid_reason=inv_reason,
                     metadata=metadata,
                     cut_off=resp_item.cut_off,
+                    empty_reason=resp_item.empty_reason,
+                    asked_once=resp_item.asked_once,
                 )
             )
 

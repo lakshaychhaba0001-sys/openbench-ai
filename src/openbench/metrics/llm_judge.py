@@ -76,8 +76,12 @@ def parse_score(text: str, scale_min: int, scale_max: int) -> int | None:
 
 
 def first_error(outcome: Any) -> str:
-    """The first error of a judge's requests as a sentence, or nothing."""
-    return "".join(f". First error: {error}" for error in error_to_store(outcome).values())
+    """The first error of a judge's requests as a sentence, else the first reason of an empty reply, or nothing."""
+    errors = error_to_store(outcome)
+    if errors:
+        return "".join(f". First error: {error}" for error in errors.values())
+    empty = [str(log["empty_reason"]) for log in outcome.execution_logs if log.get("empty_reason")]
+    return f". First reason: {empty[0]}" if empty else ""
 
 
 def error_to_store(outcome: Any) -> dict[str, str]:

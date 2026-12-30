@@ -296,7 +296,7 @@ class PairwiseJudge:
             warnings.append({"code": "low_position_consistency", "message": f"{inconsistent} of {len(tasks)} pairs changed verdict when the order was swapped."})
         failed = sum(1 for t in tasks if t["status"] == "unparsed_or_failed")
         if failed:
-            warnings.append({"code": "unparsed_verdicts", "message": f"{failed} pair(s) had a failed request or a first line that did not name exactly one of 1, 2 or tie{first_error(outcome)}."})
+            warnings.append({"code": "unparsed_verdicts", "message": f"{failed} pair(s) had a failed request or a first line that did not name exactly one of 1, 2 or tie{first_error(outcome)}".rstrip(".") + "."})
         payload = {
             "analysis": "llm_judge_pairwise",
             "judge": {
@@ -314,6 +314,7 @@ class PairwiseJudge:
             "model_b": source_b.identity(),
             "pairs_judged": len(tasks),
             "judge_calls": len(records),
+            "failed_judge_calls": len(outcome.failed_record_ids),
             "cached_judge_calls": sum(1 for log in outcome.execution_logs if log.get("event") == "cache_hit"),
             "position_consistency_rate": consistent / len(tasks) if tasks else None,
             "outcome_counts": {k: sum(1 for t in judged if t["verdict"] == k) for k in ("A", "B", "tie")},

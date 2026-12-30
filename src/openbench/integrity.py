@@ -229,6 +229,8 @@ class RunIntegrityVerifier:
                 )
         except json.JSONDecodeError as exc:
             inconsistent_metadata.append(f"Malformed JSON in run artifact: {exc.msg}")
+        except (UnicodeDecodeError, AttributeError, TypeError) as exc:  # JSON of another shape, or no text (v0.6.1)
+            inconsistent_metadata.append(f"Unreadable run artifact: {exc}")
 
         warnings: list[str] = []
         if repro_data.get("is_mock_provider"):

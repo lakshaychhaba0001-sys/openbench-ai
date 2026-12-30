@@ -24,6 +24,8 @@ python -m pip install -e ".[huggingface]"
 
 ## 3. Running a Local Hugging Face Experiment
 
+A `.yaml` profile needs PyYAML: `pip install "openbench-ai[config]"`.
+
 ```bash
 openbench run --config configs/huggingface_local.yaml
 ```

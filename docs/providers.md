@@ -104,6 +104,14 @@ OpenBench asks for a temperature of 0, so that answers differ as little as possi
 - **Nothing written yet:** if a model uses up its tokens before it writes anything, usually by thinking, the answer counts as missing, not as wrong. Within one run it isn't asked again, because that would only cost the same once more. The same command later does ask again, so raise the limit first. The message says to raise `--max-tokens`, or for a judge `--judge-max-tokens` (`--max-tokens` in `openbench judge`).
 - **Cut off in the middle:** the answer is kept and scored as it is. `run`, `pick`, `suite` and the reports say how many answers were cut off, because what is missing can count against the model.
 
+### Answers that are refused or empty
+
+If a model refuses, if the provider blocks the prompt, or if a reply has no text, the answer counts as not solved. This is the same with every provider. The model is asked once, and not again. `run`, `pick`, `suite` and the reports say how many answers that were, with the first reason the provider gave. That also holds for tasks where refusing is right: only a refusal in words can be scored.
+
+Before v0.6.1, `anthropic` and `gemini` were asked up to three times when an answer came back refused or empty. Such stored answers can make a model look better than one with a single try, so a comparison of the two says it. `pick --fresh` asks both anew.
+
+For a judge, such a reply holds no mark, so the answer it was about stays without one. An answer that ran out of tokens before its first word is something else: it counts as missing, see [above](#answers-that-reach-the-limit).
+
 ### Hosted APIs and routers
 
 The same `openai_compatible` provider works with hosted APIs and routers that expose an OpenAI-style `/v1/chat/completions` endpoint. Point `--endpoint` at the provider's base URL, name the key variable with `--api-key-env`, and pass a model id from that provider's own catalogue.

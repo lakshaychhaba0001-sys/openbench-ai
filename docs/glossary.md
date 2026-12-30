@@ -1,5 +1,11 @@
 # Glossary
 
+## Checklist
+
+A checklist is a list of points that an answer to a task must meet, or must not break. A judge model or a person marks each point, and the marks decide whether the task is solved.
+
+See [Tasks with a checklist](checklists.md).
+
 ## Confidence interval
 
 A confidence interval shows the uncertainty around an estimate, such as the average score difference between two models. Over many equivalent studies, a well-calibrated 95% interval procedure would cover the true value about 95% of the time. OpenBench's paired bootstrap resamples whole items so the two scores for an item stay together.
@@ -47,6 +53,12 @@ See [Choose the gap first](verdict.md#choose-the-gap-first).
 Holm correction adjusts a group of p-values to control the chance of at least one false positive across the group. It works through the ordered p-values, starting with the smallest. OpenBench adjusts difference tests and equivalence tests in separate families.
 
 See [Multiple comparisons](statistical_methodology.md#6-multiple-comparisons).
+
+## Judge
+
+A judge is a model that marks the answers of other models, against a checklist or a rubric, or by comparing two answers. Its marks can be wrong, so it helps to have people check some of them.
+
+See [Let a judge model mark the points](checklists.md#let-a-judge-model-mark-the-points).
 
 ## McNemar test
 
@@ -96,11 +108,23 @@ The paired sign-flip permutation test is used for bounded-continuous metrics and
 
 See [Paired sign-flip permutation test](statistical_methodology.md#5-paired-sign-flip-permutation-test-difference-test).
 
+## Solved
+
+A task is solved if the answer reaches the pass mark of the metric. For a checklist, that means every point that must be met is met and none that must not happen is broken, unless you set a pass mark. With repeated runs, more than half of the repetitions must solve it.
+
+See [What is counted](verdict.md#what-is-counted).
+
 ## Tied
 
 Two models are tied if a test confirmed that the difference between them is smaller than the gap. Finding no difference isn't enough for that.
 
 See [The verdict](verdict.md).
+
+## Token
+
+A token is a piece of text, often a short word or part of one. Models read and write in tokens, and providers charge by them. `--max-tokens` limits how many a model may write for one answer, and for many models its thinking counts too.
+
+See [Answers that reach the limit](providers.md#answers-that-reach-the-limit).
 
 ## TOST (two one-sided tests)
 

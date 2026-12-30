@@ -350,7 +350,7 @@ def test_a_limit_that_the_judge_takes_most_of_says_what_brings_it_down(capsys):
         assert pick("--judge-model", f"fake={judge}", "--max-cost", "0.0001",
                     "--pricing-file", "prices.json") == 2
         err = capsys.readouterr().err
-        assert "more than the limit of 0.0001 USD." in err and "a lower --max-tokens" in err
+        assert "more than the limit of 0.0001 USD." in err and "fewer output tokens" in err
         assert (advice in err) == shown
     assert nothing_happened()
 

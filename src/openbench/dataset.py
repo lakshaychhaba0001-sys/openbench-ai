@@ -6,11 +6,13 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from openbench.checklist import ChecklistError, ChecklistPoint, parse_checklist
 from openbench.exceptions import DatasetValidationError, EmptyDatasetError
+from openbench.fileread import read_text
 from openbench.jsonread import read_json
 
 REQUIRED_RECORD_FIELDS = ("id", "category", "prompt", "expected_answer")
@@ -440,7 +442,7 @@ class DatasetLoader:
         seen_ids: dict[str, int] = {}
 
         explain_text_file(target)
-        raw_text = target.read_text(encoding="utf-8-sig")
+        raw_text = read_text(target, partial(DatasetValidationError, file_path=target), encoding="utf-8-sig")
         # splitlines() also splits on valid JSON string content such as U+2028.
         # read_text normalizes CRLF. Keep interior blank records for validation.
         lines = raw_text.removesuffix("\n").split("\n")

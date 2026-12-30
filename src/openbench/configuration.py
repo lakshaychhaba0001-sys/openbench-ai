@@ -16,6 +16,7 @@ from openbench.dataset import ALLOWED_DIFFICULTIES
 from openbench.evaluator import DEFAULT_METRIC_NAMES, EvaluationConfig
 from openbench.exceptions import ConfigurationError
 from openbench.execution import ExecutionConfig, RetryPolicy
+from openbench.fileread import read_text
 from openbench.judging import judge_metrics, with_profile_price_source
 from openbench.metrics import METRIC_REGISTRY
 from openbench.metrics.normalization import NormalizationConfig
@@ -201,7 +202,7 @@ class ProfileLoader:
                 'Install it with `pip install "openbench-ai[config]"`.'
             ) from exc
 
-        raw_text = target.read_text(encoding="utf-8")
+        raw_text = read_text(target, ConfigurationError)
         if not raw_text.strip():
             raise ConfigurationError(f"Configuration file is empty: {target}")
 

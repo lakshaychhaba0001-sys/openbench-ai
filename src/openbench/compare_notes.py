@@ -175,7 +175,19 @@ def result_notes(
         *_version_notes(versions, labels),
         *_setting_notes([r.config or {} for r in results], versions, labels),
         *_task_notes(results, task_hashes or [None] * len(results), labels),
+        *_try_notes(results, labels),
     ]
+
+
+def _try_notes(results: Sequence[EvaluationResult], labels: Sequence[str]) -> list[str]:
+    from openbench.evaluator import more_tries_note
+
+    found = []
+    for i, (result, label) in enumerate(zip(results, labels, strict=True)):
+        note = next((n for j, other in enumerate(results) if j != i and (n := more_tries_note([result], [other]))), None)
+        if note:
+            found.append(f"{MAYBE_UNFAIR}{label}: {note}")
+    return found
 
 
 def history_notes(baseline: HistoryEntry, latest: HistoryEntry) -> list[str]:

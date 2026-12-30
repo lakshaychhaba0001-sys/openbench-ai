@@ -35,6 +35,7 @@ from statistics import NormalDist
 from typing import Any
 
 from openbench.cost_difference import MIN_TASKS, answers_text, cheaper, missing_answers, money
+from openbench.evaluator import EMPTY, EMPTY_COUNTS
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
 from openbench.itemscores import (
     ABSENT,
@@ -174,7 +175,10 @@ def outcomes_from_arms(
             # Different task sets are counted over all models at once in decide().
             if entry["code"] == "record_id_sets_differ":
                 continue
-            warning = {"code": entry["code"], "message": entry["message"]}
+            message = str(entry["message"])
+            if entry["code"] == "answers_empty":
+                message = message.replace(f"{EMPTY}.", f"{EMPTY_COUNTS}.", 1)
+            warning = {"code": entry["code"], "message": message}
             if warning not in warnings:
                 warnings.append(warning)
     if problems:

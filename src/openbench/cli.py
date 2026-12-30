@@ -36,6 +36,7 @@ from openbench.adapters import (
 from openbench.adapters.base import (
     REASONING_EFFORTS,
     check_names,
+    find_provider,
     format_registered_providers,
     no_reasoning_effort_message,
     reasoning_effort_of,
@@ -66,6 +67,7 @@ from openbench.experiments import (
     JudgeNotLimitedError,
     ResumeSettingsError,
 )
+from openbench.fileread import read_text
 from openbench.filewrite import write_text
 from openbench.history import ResultHistoryStore
 from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c, stop_requested
@@ -113,11 +115,11 @@ from openbench.run_marks import (
     scores_text,
     with_counts,
 )
-from openbench.run_notice import RunNotice, judges_of, notice_of
+from openbench.run_notice import RunNotice, goes_to, judges_of, may_cost, notice_of
 from openbench.security import sanitize_error_message
 from openbench.shell import command_line
 from openbench.spend_guard import PAST_MAX_TOKENS, SpendGuard
-from openbench.terminal import on_one_line, safe_terminal
+from openbench.terminal import on_one_line, safe_terminal, write_every_character
 
 
 def _slugify(value: str) -> str:
@@ -167,6 +169,7 @@ _DOCTOR_EXTRAS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("config", ("yaml",), "YAML profiles"),
     ("metrics", ("jsonschema",), "JSON Schema checks in dataset audits"),
     ("huggingface", ("transformers", "torch"), "the Hugging Face adapter"),
+    ("hub", ("datasets", "huggingface_hub"), "import-dataset from the Hugging Face Hub"),
     ("semantic", ("sentence_transformers",), "semantic near-duplicate checks"),
 )
 
@@ -1059,7 +1062,8 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Power the plan must reach (default: 0.8).")
     plan_parser.add_argument("--output", type=str, default=None,
                              help="Write the plan to this file instead of stdout.")
-    plan_parser.add_argument("--format", choices=["json", "markdown", "csv", "html"], default="markdown", help="Output format (default: markdown).")
+    plan_parser.add_argument("--format", choices=["json", "markdown", "csv", "html"], default=None,
+                             help="Output format (default: by the ending of --output, else markdown).")
 
     judge_parser = subparsers.add_parser(
         "judge",
@@ -1340,7 +1344,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--reports-dir", type=str, default=None, help="Directory of saved .json/.html analysis reports.")
     serve_parser.add_argument("--host", type=str, default="127.0.0.1",
                               help="Address to listen on (default: 127.0.0.1, loopback only).")
-    serve_parser.add_argument("--port", type=int, default=8765,
+    serve_parser.add_argument("--port", type=_port, default=8765,
                               help="Port to listen on (default: 8765; 0 picks a free port).")
     serve_parser.add_argument("--allow-remote", action="store_true", help="Allow listening on a non-loopback address (exposes your results).")
     serve_parser.add_argument("--open", action="store_true", help="Open the dashboard in your default browser.")
@@ -1909,8 +1913,13 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
     return report.exit_code
 
 
-def _may_start(notice: RunNotice, *, yes: bool) -> bool:
+_NO_PRICES = "The cost isn't known, because no prices were given (--pricing-file)."
+
+
+def _may_start(notice: RunNotice, *, yes: bool, priced: bool) -> bool:
     """Say on standard error who gets what. ``False`` when someone doesn't want a profile's key to go there."""
+    if notice.may_cost and not priced:
+        print(_NO_PRICES, file=sys.stderr, flush=True)
     for line in notice.lines() if notice.leaves_this_computer else notice.stored:
         print(line, file=sys.stderr, flush=True)
     # A script goes on, because profiles like this worked in one before.
@@ -1967,7 +1976,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         config, from_profile=args.judge_endpoint is None and args.judge_api_key_env is None,
         tasks=str(dataset_path), answers=str(args.responses),
     )
-    if not _may_start(notice, yes=args.yes):
+    if not _may_start(notice, yes=args.yes, priced=has_judge_prices(config)):
         return 2
     evaluator = Evaluator(config=config)
     results = evaluator.evaluate_multiple(dataset, response_sets)
@@ -2079,13 +2088,15 @@ def _handle_compare(results_args: list[list[str]], output_arg: str) -> int:
         target = Path(path_str)
         if not target.exists():
             raise FileNotFoundError(f"Evaluation result file does not exist: {target}")
-        raw_text = target.read_text(encoding="utf-8")
+        raw_text = read_text(target)
         try:
             payload = read_json(raw_text)
         except json.JSONDecodeError as exc:
             raise OpenBenchError(
                 f"Malformed JSON in result file {target}: {exc.msg}"
             ) from exc
+        if not isinstance(payload, dict):
+            raise OpenBenchError(f"{target} holds no evaluation result")
         eval_results.append(EvaluationResult.from_dict(payload))
 
     comparison = ModelComparator.compare(eval_results)
@@ -2405,11 +2416,13 @@ def _handle_export(args: argparse.Namespace) -> int:
     if not in_path.exists():
         raise FileNotFoundError(f"Input result file does not exist: {in_path}")
 
-    raw_text = in_path.read_text(encoding="utf-8")
+    raw_text = read_text(in_path)
     try:
         payload = read_json(raw_text)
     except json.JSONDecodeError as exc:
         raise OpenBenchError(f"Malformed JSON in {in_path}: {exc.msg}") from exc
+    if not isinstance(payload, dict):
+        raise OpenBenchError(f"{in_path} holds no evaluation or comparison result")
 
     out_path = Path(args.output)
     if "models" in payload and "highest_by_metric" in payload:
@@ -2847,6 +2860,7 @@ def _handle_run(args: argparse.Namespace) -> int:
     if limit is not None:
         dataset, eval_cfg = items, limited_cfg
 
+    find_provider(str(provider_name))
     ceiling = CostCeiling(None)
     if dry_run or exec_cfg.pricing is not None or has_judge_prices(eval_cfg):
         model_cost: dict[str, Any] | None = None
@@ -2955,7 +2969,7 @@ def _handle_run(args: argparse.Namespace) -> int:
     # On standard error and before the first request, so nothing is spent or sent before it was shown.
     for line in ceiling.lines():
         print(line, file=sys.stderr, flush=True)
-    if not _may_start(notice, yes=args.yes):
+    if not _may_start(notice, yes=args.yes, priced=exec_cfg.pricing is not None):
         return 2
 
     if max_cost is not None:
@@ -2991,7 +3005,7 @@ def _handle_run(args: argparse.Namespace) -> int:
             f"(provider={rec.model_provider}, model={rec.model_label}, scores={scores_text(rec)}) -> {rec.run_dir}"
         )
         _print_first_error(rec)
-        _print_cut_off(manager, rec)
+        _print_answer_notes(manager, rec)
         unmarked.append(_print_unmarked(manager, rec))
 
     guard = SpendGuard(max_cost, exec_cfg.pricing.currency) if exec_cfg.pricing is not None else None
@@ -3038,19 +3052,29 @@ def _handle_run(args: argparse.Namespace) -> int:
     if guard is not None and not guard.stopped:
         judges = [plan.judge for plan in ceiling.judges if plan.calls and not guard.covers(plan.pricing)]
         print(guard.cost_line(without=list(dict.fromkeys(f"the judge {judge}" for judge in judges))), file=sys.stderr)
-    if stop.requested and _print_interrupted(run_records, repeat_count, group.repeat_group_id, exp_dir):
+    judge_key = args.judge_api_key_env or next(
+        (o["api_key_env"] for o in (eval_cfg.metric_options or {}).values() if o.get("api_key_env")), None
+    )
+    again = _resume_options(
+        key=prov_cfg.get("api_key_env"), judge_key=judge_key, cache_dir=cache_dir if use_cache else None, experiments_dir=exp_dir,
+    )
+    if stop.requested and _print_interrupted(run_records, repeat_count, group.repeat_group_id, again):
         return EXIT_CODE
-    _print_cost_limit(run_records, group.performance_reports, group.repeat_group_id)
+    _print_cost_limit(run_records, group.performance_reports, group.repeat_group_id, again)
     if any(unmarked):
-        judge_key = args.judge_api_key_env or next(
-            (o["api_key_env"] for o in (eval_cfg.metric_options or {}).values() if o.get("api_key_env")), None
-        )
         _print_ask_judge_again(
             manager, group.repeat_group_id or run_records[-1].run_id, group.performance_reports, judge_key, exp_dir,
             rest=len(run_records) < repeat_count,
         )
         return 1
     return 0 if all(r.status == "completed" for r in run_records) else 1
+
+
+def _options_of_resume(args: argparse.Namespace) -> list[str]:
+    return _resume_options(
+        key=args.key_env_name, judge_key=args.judge_api_key_env, timeout=args.timeout, cache_dir=args.cache_dir,
+        experiments_dir=args.experiments_dir,
+    )
 
 
 def _pace_of_resume(args: argparse.Namespace, provider: Any) -> dict[str, Any] | None:
@@ -3061,16 +3085,17 @@ def _pace_of_resume(args: argparse.Namespace, provider: Any) -> dict[str, Any] |
     return {"timeout_seconds": float(args.timeout)}
 
 
-def _print_cut_off(manager: ExperimentManager, record: Any) -> None:
-    """Say on standard error how many answers of a run reached the limit of output tokens."""
-    from openbench.evaluator import cut_off_note
+def _print_answer_notes(manager: ExperimentManager, record: Any) -> None:
+    """Say on standard error how many answers of a run have no text, or reached the limit of output tokens."""
+    from openbench.evaluator import EMPTY_COUNTS, cut_off_note, empty_note
 
     with suppress(OpenBenchError):
-        note = cut_off_note(
-            manager.load_evaluation(record.run_id).individual_results, (record.generation_configuration or {}).get("max_tokens")
-        )
-        if note:
-            print(f"  {note}", file=sys.stderr)
+        items = manager.load_evaluation(record.run_id).individual_results
+        for note in (
+            empty_note(items, called=EMPTY_COUNTS), cut_off_note(items, (record.generation_configuration or {}).get("max_tokens"))
+        ):
+            if note:
+                print(f"  {note}", file=sys.stderr)
 
 
 def _print_first_error(record: Any) -> None:
@@ -3127,28 +3152,37 @@ def _print_ask_judge_again(
     print(f"{what}: {command_line(command)}", file=sys.stderr)
 
 
-def _print_interrupted(
-    records: Sequence[Any], repetitions: int, group_id: str | None, experiments_dir: str | None = None,
+def _resume_options(
+    *, key: str | None, judge_key: str | None, cache_dir: str | Path | None, experiments_dir: str | Path | None,
     timeout: float | None = None,
-) -> bool:
+) -> list[str]:
+    """What ``runs resume`` has to be told again, because a run doesn't store it (v0.6.1)."""
+    return [
+        word for option, value in (
+            ("--api-key-env", key), ("--judge-api-key-env", judge_key),
+            ("--timeout", None if timeout is None else f"{timeout:g}"),
+            ("--cache-dir", cache_dir), ("--experiments-dir", experiments_dir),
+        ) if value for word in (option, str(value))
+    ]
+
+
+def _print_interrupted(records: Sequence[Any], repetitions: int, group_id: str | None, options: Sequence[str]) -> bool:
     """After Ctrl+C, say on standard error what is stored and how to go on. ``False`` if nothing is missing."""
     if len(records) == repetitions and all(record.status == "completed" for record in records):
         return False
     identifier = group_id or records[-1].run_id
     answered = sum(record.completed_items for record in records)
-    folder = ["--timeout", f"{timeout:g}"] if timeout is not None else []
-    folder += ["--experiments-dir", str(experiments_dir)] if experiments_dir else []
     asked = records[0].total_items * repetitions
     marks = ", but not all of them are marked" if answered == asked else ""
     print(f"Stopped. {answered} of {asked} answers are stored in {identifier}{marks}.", file=sys.stderr)
     print(
         ("To go on without paying for them again: " if answered else "To go on: ")
-        + command_line(["openbench", "runs", "resume", identifier, *folder]), file=sys.stderr,
+        + command_line(["openbench", "runs", "resume", identifier, *options]), file=sys.stderr,
     )
     return True
 
 
-def _print_cost_limit(records: Sequence[Any], reports: Sequence[Any], group_id: str | None) -> None:
+def _print_cost_limit(records: Sequence[Any], reports: Sequence[Any], group_id: str | None, options: Sequence[str]) -> None:
     """Say on standard error that the cost limit stopped a run, what was used and how to go on."""
     if not reports or not (reports[-1].cost_limit or {}).get("stopped"):
         return
@@ -3168,10 +3202,8 @@ def _print_cost_limit(records: Sequence[Any], reports: Sequence[Any], group_id: 
             "higher max_tokens for this model, or without --max-cost."
         )
     else:
-        advice = (
-            f"To go on: openbench runs resume {group_id or records[-1].run_id} --max-cost LIMIT, with a limit that "
-            "includes what was used."
-        )
+        command = command_line(["openbench", "runs", "resume", group_id or records[-1].run_id, "--max-cost", "LIMIT", *options])
+        advice = f"To go on: {command}, with a limit that includes what was used."
     print(f"{kept} {advice}", file=sys.stderr)
 
 
@@ -3497,13 +3529,12 @@ def _handle_runs(args: argparse.Namespace) -> int:
             f"({rec.completed_items}/{rec.total_items} completed, scores={scores_text(rec)})"
         )
         _print_first_error(rec)
-        _print_cut_off(manager, rec)
+        _print_answer_notes(manager, rec)
         unmarked = _print_unmarked(manager, rec)
-        if stop.requested and _print_interrupted(
-            [rec], 1, None, args.experiments_dir, args.timeout
-        ):
+        again = _options_of_resume(args)
+        if stop.requested and _print_interrupted([rec], 1, None, again):
             return EXIT_CODE
-        _print_cost_limit([rec], [perf], None)
+        _print_cost_limit([rec], [perf], None, again)
         if unmarked:
             _print_ask_judge_again(
                 manager, rec.run_id, [perf], args.judge_api_key_env, args.experiments_dir, timeout=args.timeout
@@ -3835,17 +3866,16 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
     for rec in result.records:
         print(f"  - #{rec.repetition_index} {rec.run_id} [{rec.status}] scores={scores_text(rec)}")
         _print_first_error(rec)
-        _print_cut_off(manager, rec)
+        _print_answer_notes(manager, rec)
         unmarked.append(_print_unmarked(manager, rec))
     print(
         f"Resumed repeat group '{group_id}': {result.completed_repetitions}/{result.planned_repetitions} "
         "repetitions completed"
     )
-    if stop.requested and _print_interrupted(
-        result.records, result.planned_repetitions, group_id, args.experiments_dir, args.timeout
-    ):
+    again = _options_of_resume(args)
+    if stop.requested and _print_interrupted(result.records, result.planned_repetitions, group_id, again):
         return EXIT_CODE
-    _print_cost_limit(result.records, result.performance_reports, group_id)
+    _print_cost_limit(result.records, result.performance_reports, group_id, again)
     if any(unmarked):
         _print_ask_judge_again(
             manager, group_id, result.performance_reports, args.judge_api_key_env, args.experiments_dir,
@@ -4028,7 +4058,7 @@ def _handle_analyze(args: argparse.Namespace) -> int:
 def _read_roster(path: str | None) -> list[str] | None:
     if not path:
         return None
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    lines = read_text(path).splitlines()
     return [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
 
 
@@ -4482,6 +4512,16 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     return 0 if all_ok else 1
 
 
+def _port(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = -1
+    if not 0 <= number <= 65535:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a port from 0 to 65535")
+    return number
+
+
 def _positive_int(value: str) -> int:
     try:
         number = int(value)
@@ -4787,7 +4827,8 @@ def _handle_plan(args: argparse.Namespace) -> int:
             payload["assumption"] = assumption
         payload["cost"] = _pilot_plan_cost(args, payload.get("items_needed", payload.get("items")))
     payload["provider_calls"] = 0
-    _write_or_print(render_plan(payload, args.format), args.output, f"Plan ({args.format})")
+    output_format = args.format or _format_from_output_extension(args.output, ("markdown", "json", "csv", "html"))
+    _write_or_print(render_plan(payload, output_format), args.output, f"Plan ({output_format})")
     return 0
 
 
@@ -4796,7 +4837,7 @@ def _judge_criteria(args: argparse.Namespace) -> str:
 
     if args.criteria_preset:
         return CRITERIA_PRESETS[args.criteria_preset]
-    return Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
+    return read_text(args.criteria) if args.criteria else DEFAULT_CRITERIA
 
 
 def _handle_judge(args: argparse.Namespace) -> int:
@@ -4874,6 +4915,8 @@ def _handle_judge(args: argparse.Namespace) -> int:
     if ceiling is not None:
         # Before the first request, and on stderr: stdout can be the report.
         print(f"Judge requests: {requests} (two per pair). {ceiling}", file=sys.stderr, flush=True)
+    elif may_cost(goes_to(args.judge_provider, args.judge_endpoint, args.judge_model)):
+        print(f"Judge requests: {requests} (two per pair). {_NO_PRICES}", file=sys.stderr, flush=True)
     judge_adapter = _instantiate_provider_from_args_or_profile(
         provider_name=args.judge_provider, model_name=args.judge_model, model_version="latest",
         endpoint=args.judge_endpoint, gen_cfg=generation,
@@ -4924,6 +4967,9 @@ def _handle_judge(args: argparse.Namespace) -> int:
     _write_or_print(text, args.output, f"Judge report ({output_format})")
     for w in result["warnings"]:
         print(f"Warning [{w['code']}]: {w['message']}", file=sys.stderr)
+    if result["failed_judge_calls"] == result["judge_calls"]:
+        print("Error: every request to the judge failed.", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -5214,6 +5260,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _main(argv: Sequence[str] | None) -> int:
+    if argv is None:
+        write_every_character()
     parser = build_parser()
     args = parser.parse_args(argv)
 
