@@ -122,6 +122,8 @@ Evaluates whether the model response matches a regular expression pattern specif
 - By default uses `re.search` to check whether the pattern matches anywhere in the response; set `fullmatch=True` to require `re.fullmatch`.
 - By default matching is case-sensitive; set `ignore_case=True` to compile patterns with `re.IGNORECASE`.
 - Scores `1.0` (`passed=True`) if the pattern matches, and `0.0` (`passed=False`) otherwise.
+- An answer without text scores `0.0`, whatever the pattern. Otherwise a pattern for what must not be said, such as `^(?!.*idiot)`, would count a refused or empty answer as right.
+- **Version 0.2.0** is stored if a task has a pattern that fits an empty text. Older runs on such tasks can have counted empty answers as right. `verdict`, `analyze` and `rank` refuse to compare them with new ones, and `compare` and `runs compare` say that the versions differ. To score older answers again, repeat the same `pick` or `run` command: it uses the replies that it has stored. For other tasks the version stays `0.1.0`.
 - Compiled patterns are cached and reused; invalid regex patterns raise a `MetricError` naming the item ID.
 - If `metadata.answer_pattern` is absent or empty, `regex_match` falls back to `exact_match` and records `"fallback": "exact_match"` in the result `details`.
 - Matching runs on the raw response text (without text normalization) when a regex pattern is provided.

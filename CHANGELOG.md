@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - **Refused and empty answers count the same with every provider.** A refusal, a blocked prompt or a reply without text is asked once and counts as not solved. With Anthropic and Gemini it was asked up to three times and counted as missing, so a new run or verdict with such answers can come out differently. Stored runs keep their scores. A comparison says so if one model's stored answers are from when it had up to three tries and the other's aren't. `run`, `pick`, `suite`, `verdict` and the reports show how many answers that were, and why. An answer that ran out of tokens before its first word still counts as missing.
+- **`regex_match` no longer counts an empty answer as right.** That happened with a pattern for what must not be said, such as `^(?!.*idiot)`, in the scores of `run`, `runs list` and `runs compare`. `verdict`, `pick` and `suite` already counted it as not solved. Tasks with such a pattern get version 0.2.0 of the metric, so older runs on them aren't compared with new ones. All others keep 0.1.0.
 - `openbench judge` ends with exit code 1 if every request to the judge failed. The report is still written.
 - `openbench plan --output NAME` takes the format from the ending, as the other commands do. Before, `plan.html` held Markdown.
 - `run`, `evaluate` and `judge` say so before the first request if they send to a model elsewhere and no prices were given.

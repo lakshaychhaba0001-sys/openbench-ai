@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from openbench.dataset import DatasetRecord
@@ -43,6 +44,20 @@ class RegexMatchMetric(BaseMetric):
     def has_own_reference(self, record: DatasetRecord) -> bool:
         return bool((record.metadata or {}).get("answer_pattern"))
 
+    def check_records(self, records: Sequence[DatasetRecord]) -> None:
+        super().check_records(records)
+        # v0.6.1: an answer without text fits no pattern. Only tasks whose pattern would let one through
+        # are scored in a new way, so runs on all others can still be compared with older ones.
+        patterns = {str(p) for r in records if (p := (r.metadata or {}).get("answer_pattern"))}
+        self.version = "0.2.0" if any(map(self._fits_no_text, patterns)) else type(self).version
+
+    def _fits_no_text(self, pattern: str) -> bool:
+        try:
+            compiled = self._compile_pattern(pattern, "")
+        except MetricError:
+            return False  # compute_item names the task
+        return any((compiled.fullmatch if self.fullmatch else compiled.search)(text) for text in ("", " ", "\n"))
+
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         metadata = record.metadata or {}
         pattern = metadata.get("answer_pattern")
@@ -65,7 +80,9 @@ class RegexMatchMetric(BaseMetric):
 
         compiled = self._compile_pattern(str(pattern), record.id)
         match_obj = (
-            compiled.fullmatch(response_text)
+            None  # a pattern for what must not be said would fit an answer without text
+            if not response_text.strip()
+            else compiled.fullmatch(response_text)
             if self.fullmatch
             else compiled.search(response_text)
         )

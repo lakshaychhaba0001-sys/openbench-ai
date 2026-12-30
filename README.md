@@ -232,7 +232,7 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | `lexical_similarity` | `0.3.1` | continuous | Cosine similarity of hashed word and character 3-gram features. | Surface wording only; paraphrases score low and negations score high. |
 | `structured_output` | `0.3.1` | continuous | Validates JSON syntax, required keys, field types, and JSON Schema. | Structural validity is separate from factual value accuracy. |
 | `field_match` | `0.2.0` | continuous | Share of the expected fields that are right in a JSON object or `name: value` lines. With `units: ignore`, `$1,250` counts for `1250`. | Compares values, not meaning; other wordings of a value need a judge. |
-| `regex_match` | `0.1.0` | binary | Whether the answer matches the task's own pattern in `metadata.answer_pattern`. | Only as good as the pattern. |
+| `regex_match` | `0.1.0`, with a pattern that fits an empty text `0.2.0` | binary | Whether the answer matches the task's own pattern in `metadata.answer_pattern`. An answer without text never does. | Only as good as the pattern. |
 | `llm_judge` | `0.1.0` | continuous | A judge model scores the answer against a rubric you write, scaled to 0 to 1. | As good as the judge; a failed judge call leaves the answer without a score. |
 | `checklist_solved` | `0.2.0` | binary | A judge model marks each point of the task's checklist; the task is solved or not. | As good as the judge. [Check it](docs/checking_the_judge.md) against people's marks. |
 | `checklist` | `0.2.0` | continuous | The share of the checklist's marks, from the same judge calls as `checklist_solved`. | As good as the judge, as above. |
