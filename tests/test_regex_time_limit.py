@@ -21,8 +21,8 @@ from openbench.exceptions import MetricError
 from openbench.metrics.regex_match import MAX_TIMEOUTS, TIME_LIMIT_SECONDS, RegexMatchMetric
 from openbench.timed_match import PatternTimeoutError, match_span
 
-SLOW = r"^(a+)+$"
-ENDLESS = "a" * 60 + "!"
+SLOW = r"^a*a*a*a*a*a*a*a*$"  # each a* tries every length, so 500 letters take longer than anyone can wait
+ENDLESS = "a" * 500 + "!"
 
 
 def _record(pattern, number=0):
@@ -41,7 +41,7 @@ def fresh_helper():
     ("\ud83d\ude00", 0), ("x(?=\n)", 0), (r"\d{2,}", re.ASCII),
 ])
 @pytest.mark.parametrize("fullmatch", [False, True])
-@pytest.mark.parametrize("text", ["abb\nbb", "É ß", "x\n", "\ud83d\ude00", "😀 ١٢ 12", "\x00\r\n", "b" * 100_000])
+@pytest.mark.parametrize("text", ["abb\nbb", "É ß", "x\n", "\ud83d\ude00", "😀 ١٢ 12", "\x00\r\n", pytest.param("b" * 100_000, id="long")])
 def test_the_same_result_as_re(pattern, flags, fullmatch, text):
     compiled = re.compile(pattern, flags)
     found = (compiled.fullmatch if fullmatch else compiled.search)(text)
