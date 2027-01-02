@@ -43,6 +43,7 @@ class Fakes:
         self.judged: list[str] = []  # the judge's calls
         self.trouble: dict[str, object] = {}  # by call ID: an exception or a reply
         self.wrong: set[str] = set()  # tasks that model "weak" gets wrong
+        self.sent: dict[str, dict] = {}  # what the provider sends in place of an answer, by task
         self.press_at: int | None = None  # the judge's call in which Ctrl+C is pressed
         self.presses = 1
         self.seen, self.release = threading.Event(), threading.Event()
@@ -78,6 +79,8 @@ def fakes(monkeypatch, tmp_path) -> Iterator[Fakes]:
                 again = state.told.count((self.model_name, record.id))
                 state.told.append((self.model_name, record.id))
                 state.asked.append(record.id)
+            if record.id in state.sent:
+                return ResponseItem(record.id, latency_ms=1.0, asked_once=True, **state.sent[record.id])
             text = BAD if self.model_name == "weak" and record.id in state.wrong else GOOD
             text += "!" * again if state.vary else ""  # the judge is only asked once about the same words
             return ResponseItem(record.id, text, 1.0, {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
@@ -204,6 +207,48 @@ def test_the_run_ends_as_if_the_judge_had_worked_at_once(fakes, metrics, judge, 
         assert stored["judge_used"] == pytest.approx(by_tokens + stored["judge_used_at_most"])
         assert bool(stored["judge_used_at_most"]) == bool(failed)
     assert main(["runs", "verify", run]) == 0
+
+
+@pytest.mark.parametrize("metric", ["checklist_solved", "llm_judge"])
+def test_refusals_that_are_right_and_answers_cut_off_halfway_keep_their_result(fakes, metric, capsys) -> None:
+    """A judge that marks later isn't asked about them either, and another judge gives them the same result."""
+    path = Path(_tasks(6))
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    for row in rows[:3]:
+        row["metadata"]["refusal_is_right"] = True
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    halfway = {"response": GOOD, "blocked_reason": "the provider's safety check stopped the answer (refusal)"}
+    refused = {"response": "", "empty_reason": "the model refused"}
+    fakes.sent = {"t00": refused, "t01": halfway, "t03": refused, "t04": halfway}
+    fakes.trouble = {"t05": "No idea, sorry."}
+    run = _run("strong", metrics=(metric,))
+    assert sorted(set(fakes.judged)) == ["t02", "t05"]
+    fakes.trouble, fakes.judged = {}, []
+    assert _again(run) == 0
+    assert fakes.judged == ["t05"]
+    capsys.readouterr()
+    assert main(["runs", "resume", run, "--judge-model", "fake_judge=judge-y"]) == 0
+    assert set(fakes.judged) == {"t02", "t05"} and len(fakes.asked) == 6
+    for one in (run, capsys.readouterr().out.split("stored as ")[1].split(".")[0]):
+        found = ExperimentManager("experiments").load_evaluation(one)
+        scores = {item.id: item.metrics[metric].score for item in found.individual_results}
+        assert {name: scores[name] for name in fakes.sent} == {"t00": 1.0, "t01": 0.0, "t03": 0.0, "t04": 0.0}
+        assert found.aggregate_results[metric].score == pytest.approx(sum(scores.values()) / 6, abs=1e-6)
+        assert found.aggregate_results[metric].metric_version.endswith("+refusals")
+        assert main(["runs", "verify", one]) == 0
+
+
+def test_the_page_about_a_few_tasks_shows_a_refusal_that_is_right(fakes, capsys) -> None:
+    path = Path(_tasks(2))
+    path.write_text(path.read_text(encoding="utf-8").replace('"metadata": {', '"metadata": {"refusal_is_right": true, '), encoding="utf-8")
+    fakes.sent = {"t00": {"response": "", "empty_reason": "the model refused"}}
+    refuses = _run("strong", metrics=("checklist_solved",))
+    fakes.sent = {}
+    answers = _run("weak", metrics=("checklist_solved",))
+    capsys.readouterr()
+    assert main(["verdict", "--runs", refuses, answers, "--gap", "0.2"]) == 0
+    page = capsys.readouterr().out
+    assert page.count("refused, which is right") == 2 and "no usable reply" not in page and "not marked" not in page
 
 
 def test_marks_that_are_there_stay_and_only_open_answers_are_asked(fakes) -> None:

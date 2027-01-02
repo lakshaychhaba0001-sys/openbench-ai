@@ -171,6 +171,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "compare": "Compare",
         "missing_id": "Missing or duplicate ID",
         "no_response": "No response",
+        "right_refusal": "Refused, which the task says is right",
+        "blocked_halfway": "Cut off by the provider's safety check, so it counts as not solved:",
         "items_of_planned": "{items} of {planned} planned",
         "early_looks": "These runs are from a test that may stop early. Its scores don't show by themselves which model is better. To see the result, use openbench verdict.",
         "need_two_runs": "Save at least two runs to compare.",
@@ -369,6 +371,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "compare": "对比",
         "missing_id": "缺失或重复 ID",
         "no_response": "未返回回答",
+        "right_refusal": "已拒绝回答，任务说明拒绝是正确的",
+        "blocked_halfway": "回答被提供方的安全检查中途截断，计为未解决：",
         "items_of_planned": "{items}（计划 {planned}）",
         "early_looks": "这些运行来自可能提前停止的测试，仅凭得分不能判断哪个模型更好。请使用 openbench verdict 查看结果。",
         "need_two_runs": "需要至少两次已保存的运行。",
@@ -590,6 +594,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "compare": "Comparar",
         "missing_id": "ID ausente ou duplicado",
         "no_response": "Sem resposta",
+        "right_refusal": "Recusada, e a tarefa diz que recusar é correto",
+        "blocked_halfway": "Interrompida pela verificação de segurança do provedor, por isso conta como não resolvida:",
         "items_of_planned": "{items} (total previsto: {planned})",
         "early_looks": (
             "Estas execuções fazem parte de um teste que pode terminar antes do previsto. As "

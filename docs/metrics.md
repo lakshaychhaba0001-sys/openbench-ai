@@ -97,8 +97,8 @@ and in `analyze`, `rank`, `verdict`, `pick`, `suite` and the results page.
 
 | In the reply | Read as | Why there is one meaning |
 | --- | --- | --- |
-| `12,5` | 12.5, if the expected answer is `12.5` | A list of just 12 and 5 would be no answer to it |
-| `12 500` | 12500, if the expected answer is `12500` | The same |
+| `12,5`, `12,75` | 12.5, 12.75 | One or two digits behind a comma without a space are decimals. So `12,5` counts for `12.5` and not for `12` |
+| `12 500` | 12500, if the expected answer is `12500` | A list of just 12 and 500 would be no answer to it |
 | `12,5 %`, `€12,5`, `1,5 km` | 12.5, 12.5, 1.5 | A percent sign, a currency or a unit belongs to one number |
 | `12,05`, `12 000` | 12.05, 12000 | Nobody writes 05 or 000 in a list |
 | `7,05 + 5,45 = 12,5` | 12.5 | The reply writes its other numbers with a decimal comma |
@@ -106,12 +106,16 @@ and in `analyze`, `rank`, `verdict`, `pick`, `suite` and the results page.
 | `12 500` with a no-break or narrow space | 12500 | Such a space stands inside a number |
 | `1,250`, `1,00,000` | 1250, 100000 | As in v0.6.0: the usual and the Indian way to group thousands. Nothing is said about these |
 
+**A list needs a space or a third number.** `12, 5`, `12,5,7` and `(12,5)` are still lists, and `12` is found in them. A
+list that is written `12,5` is read as 12.5, so it counts as wrong for `12`. The warning says how many answers count as
+wrong because of a guess and names one of them, so you can look at them.
+
 Where two meanings are possible and would give different scores, nothing is guessed. The reply is scored as it is
 written, and the number is named in `details["numbers_unclear"]` and in the same warning:
 
 | Expected | In the reply | Scored | Because it could also be |
 | --- | --- | --- | --- |
-| `12` | `12,5` | right | 12.5 |
+| `12` | `(12,5)` | right | 12.5 |
 | `12` | `12 500` | right | 12500 |
 | `12000` | `12.000` | wrong | 12000, as in German |
 | `12.500` | `12,500` | wrong | 12.5, as in German |

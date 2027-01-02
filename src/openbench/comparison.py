@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from openbench.compare_notes import result_notes
-from openbench.evaluator import EvaluationResult
+from openbench.evaluator import EvaluationResult, right_refusals_note
 from openbench.exceptions import ConfigurationError
 from openbench.looks import side_by_side_note
 from openbench.points import point_summary
@@ -168,6 +168,7 @@ def _what_is_missing(results: list[EvaluationResult]) -> list[str]:
                 f"{name} has no answer for {r.missing_responses_count} of {total} items. They count as 0 here. "
                 "`openbench analyze` and `openbench rank` leave them out."
             )
+        found += [f"{name}: {note}" for note in right_refusals_note(r.individual_results)]
         for metric, aggregate in r.aggregate_results.items():
             without = int(aggregate.details.get("unscored_items") or 0)
             if without:

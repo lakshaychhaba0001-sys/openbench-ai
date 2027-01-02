@@ -11,7 +11,7 @@ import pytest
 from openbench.adapters.base import PROVIDER_REGISTRY, BaseModelAdapter
 from openbench.cli import main
 from openbench.dataset import DatasetRecord
-from openbench.evaluator import ResponseItem
+from openbench.evaluator import ItemEvaluationResult, ResponseItem, number_notes
 from openbench.experiments import ExperimentManager
 from openbench.metrics import AccuracyMetric, KeywordCoverageMetric
 from openbench.metrics._numbers import Reading, contains, read
@@ -51,7 +51,7 @@ RIGHT = [
     ("1,2,3", "1,2,3"), ("(3,4)", "(3,4)"), ("H2O", "H2O2 is not H2O."),
     # More of the same, one of each kind of text around a number.
     ("12", "12."), ("12", "12.00."), ("-10", "-10"), ("-10", "is -10."), ("12", "10-12"), ("10", "10-12"),
-    ("12", "10\u201312"), ("12", "12, 13"), ("12", "12,13"), ("12", "so it is 12.\nnext"), ("12", "12.5 no, 12"),
+    ("12", "10\u201312"), ("12", "12, 13"), ("12", "(12,13)"), ("12", "so it is 12.\nnext"), ("12", "12.5 no, 12"),
     ("24", "24.12.2024"), ("12", "24.12.2024"), ("2024", "24.12.2024"), ("2024", "2024-12-24"), ("24", "2024-12-24"),
     ("5,000", "5,000"), ("1,50,000", "1,50,000"), ("5,000", "$5,000."), ("0.5", "is 0.5."), ("3.1", "python 3.1.2"),
     ("5", "1.2.5"), ("5", "version 5.0"), ("10", "x-10"), ("12", "10%-12%"), ("12", "well--12"), ("12", "(3,12)"),
@@ -103,7 +103,7 @@ def test_a_number_inside_another_one_is_wrong(expected, reply, rule):
 
 @pytest.mark.parametrize(("expected", "reply"), [
     ("Paris", "It is not Paris"), ("cat", "The cat."), ("carbon dioxide", "Carbon dioxide, CO2"), ("yes", "yes, 12.5"),
-    ("12", "12,5"), ("12", "12 500"), ("12", "12:30"), ("12", "Step 12"),
+    ("12", "(12,5)"), ("12", "12 500"), ("12", "12:30"), ("12", "Step 12"),
 ])
 def test_what_is_found_as_before(expected, reply):
     """Words, and numbers with two meanings, which are named."""
@@ -148,6 +148,10 @@ GUESSED = [
     ("12", "12,05", False, {"12,05": "12.05"}), ("12", "12 000", False, {"12 000": "12000"}), ("12000", "12 000", True, {"12 000": "12000"}),
     # A reply that writes one number with a decimal comma writes them all that way.
     ("12", "7,05 + 5,45 = 12,5", False, {"12,5": "12.5"}),
+    # 12,5 alone is a decimal, and so are several of them. A real list without a space counts as wrong too.
+    ("12", "12,5", False, {"12,5": "12.5"}), ("5", "x = 0,5", False, {"0,5": "0.5"}), ("12", "12,13", False, {"12,13": "12.13"}),
+    ("2", "Sections 1,2", False, {"1,2": "1.2"}), ("12", "12,5 or 12,7", False, {"12,5": "12.5", "12,7": "12.7"}),
+    ("x = 12", "x = 12,5", False, {"12,5": "12.5"}), ("-12", "-12,5", False, {"12,5": "12.5"}),
     # Thousands and decimals in one number, or thousands twice.
     ("1250.5", "1.250,5", True, {"1.250,5": "1250.5"}), ("1250000", "1.250.000", True, {"1.250.000": "1250000"}),
     # No-break and narrow spaces stand inside a number.
@@ -155,7 +159,8 @@ GUESSED = [
 ]
 #: Two meanings, of which one is right. The reply is scored as it is written.
 UNCLEAR = [
-    ("12", "12,5", True, "12,5"), ("5", "x = 0,5", True, "0,5"), ("2", "Sections 1,2", True, "1,2"), ("12.5", "(12,5)", False, "12,5"),
+    ("12", "(12,5)", True, "12,5"), ("12", "[12,5]", True, "12,5"), ("12.5", "(12,5)", False, "12,5"), ("12", "12,5000", True, "12,5000"),
+    ("5", "May 5,2024", True, "5,2024"),
     ("12", "12 500", True, "12 500"), ("424", "424 399", True, "424 399"), ("12000", "12.000", False, "12.000"),
     ("12", "12.000", True, "12.000"), ("12.500", "12,500", False, "12,500"), ("120", "120,130", False, "120,130"),
     ("12", "At 12:30.", True, "12:30"), ("12", "See Step 12.", True, "step 12"),
@@ -163,7 +168,7 @@ UNCLEAR = [
 #: One meaning as it is written, or none that would change anything.
 PLAIN = [
     ("12", "12.", True), ("1250", "1,250", True), ("1250", "$1,250.00", True), ("100000", "1,00,000", True), ("12", "12,0", True),
-    ("12", "Not 12,5 but 12", True), ("12,5", "12,5", True), ("12,5 %", "12,5 %", True), ("12 000", "12 000", True), ("12:30", "12:30", True),
+    ("12", "Not 12,5 but 12", True), ("12", "12, 5", True), ("12", "12,5,7", True), ("12,5", "12,5", True), ("5,7", "3; 5,7", True), ("12,5 %", "12,5 %", True), ("12 000", "12 000", True), ("12:30", "12:30", True),
     ("Step 12", "Step 12", True), ("7", "12,5", False), ("12", "Step 1: 12", True), ("2", "1,2,3", True), ("Paris", "Paris, 12,5", True),
     ("12", "12", True), ("2024", "24.12.2024", True), ("(3,4)", "(3,4)", True), ("13", "12,5", False),
     ("5", "12,5km", False),
@@ -189,6 +194,21 @@ def test_a_number_with_two_meanings_is_named_and_not_guessed(expected, reply, ri
 @pytest.mark.parametrize(("expected", "reply", "right"), PLAIN, ids=range(len(PLAIN)))
 def test_nothing_is_said_where_nothing_is_unclear(expected, reply, right):
     assert details(expected, reply) == (right, None, None)
+
+
+def test_the_note_says_how_many_answers_a_guess_made_wrong():
+    def note(*pairs: tuple[str, str]) -> str:
+        items = [
+            ItemEvaluationResult(f"t{i}", "c", "easy", "Q", expected, reply, "evaluated",
+                                 metrics={"accuracy": AccuracyMetric().compute_item(record(expected), reply)})
+            for i, (expected, reply) in enumerate(pairs)
+        ]
+        return " ".join(number_notes(items))
+
+    both = note(("12.5", "12,5"), ("12", "12,13"), ("12", "12"))
+    assert 'in 2 answers, such as "12,13", read as 12.13 (task t1). 1 of them counts as wrong because of that.' in both
+    assert 'in 1 answer, such as "12,5", read as 12.5 (task t0). That answer counts as wrong because of that.' in note(("12", "12,5"))
+    assert "as wrong" not in note(("12.5", "12,5"))
 
 
 def test_only_the_rules_that_look_inside_a_reply_guess():

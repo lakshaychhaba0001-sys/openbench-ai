@@ -58,6 +58,7 @@ from openbench.evaluator import (
     EvaluationResult,
     Evaluator,
     ResponseLoader,
+    right_refusals_note,
 )
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, RetryPolicy
@@ -1864,7 +1865,14 @@ def _handle_validate_dataset(dataset_path: str) -> int:
         print(f"Dataset valid: '{dataset.name}' ({len(dataset)} records; categories: {categories_str})")
     for line in lines:
         print(line)
+    _print_where_refusing_is_right(dataset)
     return 0
+
+
+def _print_where_refusing_is_right(dataset: Dataset) -> None:
+    """Say how many tasks count a refusal as solved. In a file from somebody else, that is easy to miss (v0.6.1)."""
+    if count := sum(record.refusal_is_right for record in dataset.records):
+        print(f"In {count} of {len(dataset)} tasks, refusing is right: a refusal or a block without words counts as solved.")
 
 
 def _print_audit_summary(report_dict: dict[str, Any], label: str) -> None:
@@ -3496,6 +3504,9 @@ def _handle_runs(args: argparse.Namespace) -> int:
             print(f"  Cost limit    : {used} of {format_cost_amount(spend.get('limit'))} {spend.get('currency')} used{stopped}")
         print(f"  Latency       : {_latency_line(details.get('performance'))}")
         print(f"  Scores        : {scores_text(record)}")
+        with suppress(OpenBenchError):
+            for note in right_refusals_note(manager.load_evaluation(record.run_id).individual_results):
+                print(f"  Refusals      : {note}")
         print(f"  Integrity     : {'VALID' if integ['valid'] else 'INVALID'}")
         print(f"  Run Directory : {exp['run_dir']}")
         return 0

@@ -35,6 +35,7 @@ from openbench.evaluator import (
     broken_note,
     cut_off_note,
     empty_note,
+    halves_before_note,
     more_tries_note,
     number_notes,
     refusals_before_note,
@@ -604,6 +605,9 @@ def check_compatibility(
         more_tries = more_tries_note(arm.evaluations, other.evaluations)
         if more_tries:
             report.add("warning", "empty_answers_asked_again", f"Arm '{arm.arm_id}': {more_tries}", arm=arm.arm_id)
+        halves = halves_before_note(arm.evaluations, other.evaluations)
+        if halves and not any(r.get("execution_origin") not in (None, "provider_executed") for r in arm.run_records):
+            report.add("warning", "halves_stored_as_answers", f"Arm '{arm.arm_id}': {halves}", arm=arm.arm_id)
         for code, text in unusable_answers(arm, counts=all(unsolved_score_of(m) is not None for m in metrics)):
             report.add("warning", code, f"Arm '{arm.arm_id}': {text}", arm=arm.arm_id)
         for text in number_notes((item for ev in arm.evaluations for item in ev.individual_results), metrics):

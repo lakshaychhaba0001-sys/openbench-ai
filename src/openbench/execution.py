@@ -15,7 +15,7 @@ from typing import Any
 from openbench.adapters.base import BaseModelAdapter, check_timeout
 from openbench.cache import CacheRecord, ResponseCache
 from openbench.dataset import Dataset, DatasetRecord
-from openbench.evaluator import ModelResponseSet, ResponseItem
+from openbench.evaluator import SAY_WHEN_BLOCKED, ModelResponseSet, ResponseItem
 from openbench.exceptions import ConfigurationError, OpenBenchError, ProviderRateLimitError
 from openbench.interrupt import active_event, leave_open_requests
 from openbench.performance import (
@@ -264,6 +264,11 @@ class ExecutionEngine:
         left_out = getattr(getattr(self.provider, "generation_config", None), "left_out", ())
         if cached is not None and not set(left_out) <= set(cached.left_out):
             return None  # given with a setting that the model no longer takes
+        if (
+            cached is not None and record.refusal_is_right and not cached.response.strip() and not cached.asked_once
+            and self.provider.provider_name in SAY_WHEN_BLOCKED
+        ):
+            return None  # from before v0.6.1, which didn't store whether it was a refusal: here that decides the score
         return cached
 
     def _settle_settings(self, dataset: Dataset) -> None:
@@ -284,8 +289,12 @@ class ExecutionEngine:
 
         Nothing is sent. Any other record needs a request, unless its answer is given.
         """
+        return {record_id: cached.response for record_id, cached in self.cached_items(dataset).items()}
+
+    def cached_items(self, dataset: Dataset) -> dict[str, CacheRecord]:
+        """The same with what is stored about each answer (v0.6.1)."""
         found = ((record.id, self._from_cache(dataset, record)) for record in dataset.records)
-        return {record_id: cached.response for record_id, cached in found if cached is not None}
+        return {record_id: cached for record_id, cached in found if cached is not None}
 
     def execute_dataset(
         self,
@@ -421,6 +430,7 @@ class ExecutionEngine:
                         cut_off=cached_rec.cut_off,
                         empty_reason=cached_rec.empty_reason,
                         asked_once=cached_rec.asked_once,
+                        blocked_reason=cached_rec.blocked_reason,
                     )
                     tok_src = token_source_of(cached_rec.token_usage, cached_rec.token_source)
                     p_tok = cached_rec.token_usage.get("prompt_tokens") if cached_rec.token_usage else None
@@ -528,6 +538,7 @@ class ExecutionEngine:
                             cut_off=resp_item.cut_off,
                             empty_reason=resp_item.empty_reason,
                             asked_once=resp_item.asked_once,
+                            blocked_reason=resp_item.blocked_reason,
                         )
 
                         # Store in cache
@@ -578,6 +589,7 @@ class ExecutionEngine:
                             "attempts": attempt,
                             "latency_ms": latency_val,
                             **({"empty_reason": resp_item.empty_reason} if resp_item.empty_reason else {}),
+                            **({"blocked_reason": resp_item.blocked_reason} if resp_item.blocked_reason else {}),
                             "prompt": redact_prompt_if_private(record.prompt, self.config.privacy_mode),
                         }
                         return final_item, telem, log_entry

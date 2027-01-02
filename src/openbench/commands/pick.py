@@ -433,7 +433,8 @@ def _summary(
 
     lines = list(result.problems)
     lines += list(dict.fromkeys(
-        w["message"] for w in (result.report or {}).get("warnings") or [] if w.get("code") == "empty_answers_asked_again"
+        w["message"] for w in (result.report or {}).get("warnings") or []
+        if w.get("code") in ("empty_answers_asked_again", "halves_stored_as_answers")
     ))
     unfinished = [run for run in result.runs if not run.is_complete and run.error != "not asked"]
     if unfinished:

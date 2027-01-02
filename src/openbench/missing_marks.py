@@ -23,7 +23,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.dataset import Dataset, DatasetLoader
-from openbench.evaluator import EvaluationResult, Evaluator, ItemEvaluationResult, ResponseLoader
+from openbench.evaluator import (
+    EvaluationResult,
+    Evaluator,
+    ItemEvaluationResult,
+    ResponseLoader,
+    check_records,
+)
 from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.execution import ExecutionConfig
 from openbench.experiments import (
@@ -361,7 +367,7 @@ def mark_with_another_judge(
                     {"timestamp": now, "event": "marked_by_another_judge", "answers_from_run": record.run_id},
                 ],
             )
-            given = sum(i.status == "evaluated" and i.is_valid_response for i in evaluation.individual_results)
+            given = sum(i.status == "evaluated" and i.is_valid_response and i.has_answer for i in evaluation.individual_results)
             done.append(MarkedRun(new, given, len(still), limit))
         if group:
             manager.rebuild_group_index(group)
@@ -434,14 +440,14 @@ class _OpenRun:
         every = Evaluator(config=config).metrics
         self.metrics = [m for m in every if m.name in JUDGE_METRICS and m.name in self.evaluation.aggregate_results]
         for metric in self.metrics:
-            metric.check_records(dataset.records)
+            check_records(metric, dataset.records)
         check_same_instructions(self.metrics, self.evaluation, self.record.run_id)
 
     def mark(self, guard: SpendGuard | None) -> MarkedRun:
         """Ask the judge, and store the run with the marks that it now has."""
         before = set().union(*self.open.values())
         spent_before = guard.spent if guard is not None else 0.0
-        items = [i for i in self.evaluation.individual_results if i.status == "evaluated" and i.is_valid_response]
+        items = [i for i in self.evaluation.individual_results if i.status == "evaluated" and i.is_valid_response and i.has_answer]
         pairs = [(self.tasks[i.id], self.answers[i.id]) for i in items]
         for metric in self.metrics:
             peers = [m.name for m in self.metrics if _judge_of(m) is _judge_of(metric)]
@@ -498,8 +504,12 @@ class _OpenRun:
         name = metric.name
         results: dict[str, MetricResult | None] = {}
         for item in self.evaluation.individual_results:
-            if item.status == "evaluated":
-                results[item.id] = result = metric.compute_item(self.tasks[item.id], self.answers[item.id])
+            if item.right_refusal:  # the judge has nothing to say about it
+                results[item.id] = item.metrics.get(name)
+            elif item.status == "evaluated":
+                results[item.id] = result = metric.compute_item(
+                    self.tasks[item.id], "" if item.blocked_reason else self.answers[item.id]
+                )
                 if result is not None:
                     item.metrics[name] = result
 

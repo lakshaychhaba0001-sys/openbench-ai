@@ -125,7 +125,9 @@ def _response(item: ItemEvaluationResult | None, side: str, metric: str, view: V
     text = item.model_response if item.model_response is not None else view.tr("no_response")
     return (
         f'<div class="response"><div class="row"><b>{side}</b><code>{esc(value)}</code></div>'
-        f'<div class="answer" dir="auto">{esc(text)}</div></div>'
+        + (f"<p><b>{esc(view.tr('blocked_halfway'))}</b></p>" if item.blocked_reason else "")
+        + (f"<p><b>{esc(view.tr('right_refusal'))}</b></p>" if item.right_refusal else "")
+        + f'<div class="answer" dir="auto">{esc(text)}</div></div>'
     )
 
 

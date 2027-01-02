@@ -46,9 +46,8 @@ def plans_for(evaluator: Evaluator, dataset: Dataset, response_sets: Iterable[Mo
     tasks = evaluator._apply_configured_filters(dataset)
     plans: dict[str, JudgeCallPlan] = {}
     for response_set in response_sets:
-        answers = response_set.response_map
-        given = [(task, answers[task.id]) for task in tasks.records if task.id in answers]
-        given = [(task, answer) for task, answer in given if evaluator._check_response(task, answer)[0]]
+        answers = response_set.response_item_map
+        given = evaluator.to_judge([(task, answers[task.id]) for task in tasks.records if task.id in answers])
         for plan in [metric.plan_answers(given) for metric in evaluator.metrics]:
             both = added(plans.get(plan.metric), plan) if plan is not None else None
             if both is not None:

@@ -75,7 +75,7 @@ def store_run(
     run_id: str,
     judge: dict[int, dict[str, bool | None]] | None = None,
     *,
-    replies: dict[int, str | None] | None = None,
+    replies: dict[int, str | ResponseItem | None] | None = None,
     pass_mark: float = 0.7,
     save_metadata: bool = False,
 ) -> str:
@@ -84,7 +84,10 @@ def store_run(
     texts = {i: answer(letter, i) for i in range(1, len(dataset.records) + 1)} | (replies or {})
     responses = ModelResponseSet(
         model_name=model, model_version="2031-build", model_provider="local_lookup",
-        responses=[ResponseItem(id=rid(i), response=text) for i, text in texts.items() if text is not None],
+        responses=[
+            text if isinstance(text, ResponseItem) else ResponseItem(id=rid(i), response=text)
+            for i, text in texts.items() if text is not None
+        ],
     )
     config = EvaluationConfig(metric_names=["exact_match"], save_item_metadata=save_metadata)
     result = Evaluator(config=config).evaluate(dataset, responses)
@@ -348,6 +351,26 @@ def test_empty_answers_arent_shown_but_count(tmp_path: Path) -> None:
         {"record_id": rid(2), "arm_id": RUNS[1], "run_id": RUNS[1], "repetition_index": 0, "reason": "empty_or_invalid_answer"}
     ]
     assert review.key["judge"]["solved"][RUNS[1]][rid(2)] is False
+
+
+def test_a_refusal_that_is_right_isnt_shown_and_counts_as_solved(tmp_path: Path, capsys) -> None:
+    dataset = write_dataset(tmp_path / "d.jsonl", 3, metadata={"checklist": CHECKLIST, "refusal_is_right": True})
+    root = tmp_path / "e"
+    store_run(root, dataset, MODEL_A, "A", RUNS[0])
+    refused = ResponseItem(id=rid(2), response="", empty_reason="the model refused")
+    store_run(root, dataset, MODEL_B, "B", RUNS[1], replies={2: refused, 3: " "})
+    capsys.readouterr()
+    assert create(root, tmp_path / "review", "--sample", "3", "--reviewers", "ana") == 0
+    said = capsys.readouterr().out
+    assert "1 empty or unusable answer(s) count as not solved" in said
+    assert "1 refused answer(s) count as solved, because the task says that refusing is right, and aren't shown." in said
+    assert [e["reason"] for e in load_key(tmp_path / "review" / "tasks.key.json")["not_shown"]] == ["refusal_is_right", "empty_or_invalid_answer"]
+    fill(tmp_path / "review", "ana", says_good)
+    assert main(["review", "report", str(tmp_path / "review")]) == 0
+    assert "1 refused answer(s) weren't shown to people. They count as solved" in (tmp_path / "review" / "report.md").read_text(encoding="utf-8")
+    found = json.loads((tmp_path / "review" / "report.json").read_text(encoding="utf-8"))
+    assert (found["empty_answers"], found["right_refusals"]) == (1, 1)
+    assert {row["record_id"]: row["solved"][RUNS[1]] for row in found["people_results"]} == {rid(1): 1, rid(2): 1, rid(3): 0}
 
 
 def test_tasks_that_cant_be_compared_are_left_out_and_counted(tmp_path: Path) -> None:

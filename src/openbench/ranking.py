@@ -135,7 +135,7 @@ def rank_arms(
     # What the scores themselves rest on. The report in words shows nothing of the compatibility (v0.6.1).
     shown = {
         (w["code"], w["message"]): w["details"].get("arm") for pair in compat for w in pair["warnings"]
-        if w["code"] in ("numbers_easy_to_misread", "refusals_stored_as_missing", "empty_answers_asked_again")
+        if w["code"] in ("numbers_easy_to_misread", "refusals_stored_as_missing", "empty_answers_asked_again", "halves_stored_as_answers")
     }
     result["warnings"] += [{"code": code, "message": message, "model": arm_id} for (code, message), arm_id in shown.items()]
     refused_answers = "left_out" if unsolved is None else "not_solved"

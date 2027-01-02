@@ -1,4 +1,4 @@
-"""Why an answer has no text, in the words that runs store, and sorted into a few cases (v0.6.1).
+"""Why an answer has no text, or only half of one, in the words that runs store, and sorted into a few cases (v0.6.1).
 
 Only what the provider itself reported is used. What it doesn't say is never guessed.
 """
@@ -29,6 +29,11 @@ _SAYS_NOTHING = frozenset({
 def empty_reason(words: str, code: object = None) -> str:
     """Why an answer has no text, in our words, with the provider's own code if it is a plain one (v0.6.1)."""
     return f"{words} ({code})" if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", code) else words
+
+
+def blocked_halfway(code: object) -> str | None:
+    """Why an answer with text counts as blocked: its provider says that a safety check cut it off (v0.6.1)."""
+    return empty_reason(ANSWER_BLOCKED, code) if isinstance(code, str) and code.lower() in _SAFETY_CODES else None
 
 
 def reason_code(reason: str) -> str:

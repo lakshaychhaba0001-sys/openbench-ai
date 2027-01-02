@@ -165,6 +165,7 @@ def _create(args: argparse.Namespace) -> int:
     from openbench.paired import ComparisonArm
     from openbench.review import (
         NO_ANSWER,
+        RIGHT_REFUSAL,
         build_review,
         check_reviewers,
         find_marks,
@@ -234,7 +235,11 @@ def _create(args: argparse.Namespace) -> int:
     if args.seed is not None:
         print("Don't tell them the --seed either: it could help someone to work out the order.")
     if review.key["not_shown"]:
-        print(f"{len(review.key['not_shown'])} empty or unusable answer(s) count as not solved and aren't shown.")
+        refused = sum(entry["reason"] == RIGHT_REFUSAL for entry in review.key["not_shown"])
+        if empty := len(review.key["not_shown"]) - refused:
+            print(f"{empty} empty or unusable answer(s) count as not solved and aren't shown.")
+        if refused:
+            print(f"{refused} refused answer(s) count as solved, because the task says that refusing is right, and aren't shown.")
     for reason, count in review.key["left_out"].items():
         if reason != NO_ANSWER:
             print(f"Warning: {count} task(s) left out ({reason.replace('_', ' ')}).", file=sys.stderr)

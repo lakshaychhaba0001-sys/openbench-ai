@@ -203,13 +203,14 @@ def result_notes(
 
 
 def _try_notes(results: Sequence[EvaluationResult], labels: Sequence[str]) -> list[str]:
-    from openbench.evaluator import more_tries_note
+    from openbench.evaluator import halves_before_note, more_tries_note
 
     found = []
     for i, (result, label) in enumerate(zip(results, labels, strict=True)):
-        note = next((n for j, other in enumerate(results) if j != i and (n := more_tries_note([result], [other]))), None)
-        if note:
-            found.append(f"{MAYBE_UNFAIR}{label}: {note}")
+        for about in (more_tries_note, halves_before_note):
+            note = next((n for j, other in enumerate(results) if j != i and (n := about([result], [other]))), None)
+            if note:
+                found.append(f"{MAYBE_UNFAIR}{label}: {note}")
     return found
 
 

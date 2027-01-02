@@ -12,9 +12,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from openbench.adapters.base import BaseModelAdapter
-from openbench.cache import ResponseCache
+from openbench.cache import CacheRecord, ResponseCache
 from openbench.dataset import Dataset
-from openbench.evaluator import EvaluationConfig, EvaluationResult, Evaluator
+from openbench.evaluator import EvaluationConfig, EvaluationResult, Evaluator, ResponseItem
 from openbench.execution import ExecutionConfig, ExecutionEngine
 from openbench.judging import CostCeiling, judge_plans
 from openbench.lineage import RunLineage
@@ -32,7 +32,7 @@ class OpenRun:
     execution: ExecutionConfig
     lineage: RunLineage
     #: The answers it has, by record ID.
-    answers: Mapping[str, str]
+    answers: Mapping[str, ResponseItem]
     run_id: str | None = None
     #: Its marks so far. Only a test with early looks keeps them. Any other judge has them in its cache.
     marks: EvaluationResult | None = None
@@ -93,12 +93,11 @@ def plan_resume(runs: Sequence[OpenRun], provider: BaseModelAdapter, cache: Resp
             keep_marks(evaluator, run.marks, tasks, run.run_id)
         engine = _engine(run, provider, cache)
         missing = [task for task in tasks.records if task.id not in run.answers]
-        answers = {**engine.cached_answers(replace(tasks, records=missing)), **run.answers} if missing else run.answers
+        answers: Mapping[str, ResponseItem | CacheRecord] = {**engine.cached_items(replace(tasks, records=missing)), **run.answers} if missing else run.answers
         to_ask = [task for task in missing if task.id not in answers]
         requests += len(to_ask)
         prompt_tokens += sum(ceiling_tokens(task.prompt) + in_every_request for task in to_ask)
-        given = [(task, answers[task.id]) for task in tasks.records if task.id in answers]
-        given = [(task, answer) for task, answer in given if evaluator._check_response(task, answer)[0]]
+        given = evaluator.to_judge([(task, answers[task.id]) for task in tasks.records if task.id in answers])
         plans = [metric.plan_answers(given) for metric in evaluator.metrics]
         for plan in [*plans, *(judge_plans(evaluator.metrics, to_ask, max_response_tokens=max_tokens) if to_ask else [])]:
             both = added(judges.get(plan.metric), plan) if plan is not None else None

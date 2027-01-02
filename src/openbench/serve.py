@@ -635,6 +635,10 @@ class Dashboard:
             for value in (item.prompt, item.model_response, item.expected_answer):
                 text = "" if value is None else str(value)
                 cells.append(_long(text) if len(text) > MAX_TEXT else esc(text) or "—")
+            if item.right_refusal:
+                cells[3] = f"<b>{esc(t('right_refusal'))}</b>"
+            if item.blocked_reason:
+                cells[3] = f"<p><b>{esc(t('blocked_halfway'))}</b></p>{cells[3]}"
             cells.append(metrics or "—")
             rows.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
             shown = []

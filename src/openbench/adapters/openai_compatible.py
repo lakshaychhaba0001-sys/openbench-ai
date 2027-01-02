@@ -27,7 +27,7 @@ from openbench.adapters._http import (
 )
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
-from openbench.empty_answers import MODEL_REFUSED, empty_reason
+from openbench.empty_answers import MODEL_REFUSED, blocked_halfway, empty_reason
 from openbench.evaluator import ResponseItem
 from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.security import sanitize_error_message, validate_endpoint_url
@@ -225,7 +225,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             # v0.6.1: an answer without text, as with every other provider.
             return ResponseItem(
                 id=record.id, response="", latency_ms=round((time.perf_counter() - start) * 1000.0, 3),
-                empty_reason=exc.prompt_blocked,
+                empty_reason=exc.prompt_blocked, asked_once=True,
             )
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         if not isinstance(raw, dict):
@@ -273,6 +273,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
                         token_usage["reasoning_tokens"] = reasoning
         return ResponseItem(
             id=record.id, response=text, latency_ms=round(elapsed_ms, 3), token_usage=token_usage,
-            cut_off=cut_off, empty_reason=why,
+            cut_off=cut_off, empty_reason=why, asked_once=True,
+            blocked_reason=blocked_halfway(first.get("finish_reason")) if text.strip() else None,
         )
 

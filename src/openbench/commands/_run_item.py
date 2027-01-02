@@ -115,6 +115,10 @@ def item_text(run_id: str, result: EvaluationResult, item: ItemEvaluationResult)
         lines += _block("Sample answer", item.expected_answer)
     if item.model_response is not None:
         lines += _block("Answer", item.model_response or "(empty)")
+        if item.blocked_reason:
+            lines.append("  (Cut off here by the provider's safety check, so it counts as not solved.)")
+        if item.right_refusal:
+            lines.append(f"  (Refused, which the task says is right: {item.empty_reason}.)")
 
     for names, marks in marks_of_task(marks_by_metric(result), item.id):
         lines += ["", *_marks_lines(names, judge_name(result, names[0]), marks)]

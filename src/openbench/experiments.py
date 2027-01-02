@@ -980,7 +980,7 @@ class ExperimentManager:
                 evaluation=evaluation_config_from_record(record, judge_api_key_env=judge_api_key_env),
                 execution=execution_config_from_record(record, provider) if is_v040 else ExecutionConfig(),
                 lineage=lineage or (RunLineage.from_dict(record.lineage) if is_v040 else RunLineage()),
-                answers={} if lineage is not None else {name: item.response for name, item in _stored_answers(record).items()},
+                answers={} if lineage is not None else _stored_answers(record),
                 run_id=record.run_id if lineage is None else None,
                 marks=marks,
             ))

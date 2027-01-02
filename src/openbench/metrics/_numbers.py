@@ -272,7 +272,17 @@ def read(expected: str, response: str) -> Reading:
         if (swaps or answer != expected) and found(answer, _put(text, swaps)):
             return Reading(True, guessed={text[slice(*span)]: new for span, new in swaps.items()} or {expected: answer})
 
-    # 3. Two meanings: named where the other one would change the score. But 1,250 for the sample answer
+    # 3. 12,5 alone is 12.5 and not a list of 12 and 5. Most lists have a space or more than two numbers.
+    if now:
+        decimals = {
+            m.span(): f"{m.group(1)}.{m.group(2)}" for m in _COMMA.finditer(text)
+            if len(m.group(2)) < 3 and matters(m.group()) and not _in_brackets(text, m)
+        }
+        if decimals and not found(expected, _put(text, decimals)):
+            about = {text[slice(*span)]: new for span, new in decimals.items()}
+            return Reading(False, guessed=dict(list(about.items())[:_NAMED]))
+
+    # 4. Two meanings: named where the other one would change the score. But 1,250 for the sample answer
     # 1250 is how most people write it.
     unclear: list[str] = []
     candidates = ((m, other) for m, other in _other_meanings(text)

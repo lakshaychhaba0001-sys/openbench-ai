@@ -18,19 +18,26 @@ from openbench.adapters import (
     OpenAICompatibleAdapter,
 )
 from openbench.cache import ResponseCache
-from openbench.dataset import Dataset, DatasetRecord
+from openbench.compare_notes import result_notes
+from openbench.dataset import Dataset, DatasetLoader, DatasetRecord
 from openbench.evaluator import (
+    EMPTY_COUNTS,
     EvaluationConfig,
     EvaluationResult,
+    Evaluator,
     ItemEvaluationResult,
+    ModelResponseSet,
+    ResponseItem,
     ResponseLoader,
     empty_cases,
     empty_note,
+    halves_before_note,
 )
 from openbench.exceptions import NoRoomForAnswerError, OpenBenchError
 from openbench.execution import ExecutionConfig, ExecutionEngine
 from openbench.experiments import ExperimentManager
 from openbench.itemscores import collect_item_scores
+from openbench.metrics import AccuracyMetric
 from openbench.paired import (
     ComparisonArm,
     ComparisonPolicy,
@@ -40,6 +47,7 @@ from openbench.paired import (
 from openbench.ranking import rank_arms
 from openbench.report_results import render_results, results_report
 from openbench.report_verdict import verdict_report
+from openbench.serve import Dashboard
 
 
 def _anthropic(text: str, stop: str = "end_turn") -> dict:
@@ -397,6 +405,107 @@ def test_a_fault_that_comes_with_http_200_is_no_answer():
         adapter.generate_one(_tasks(1).records[0])
 
 
+#: The end of an answer that a safety check cut off halfway, by provider, with the words that are stored.
+HALVES = [
+    (AnthropicAdapter, _anthropic, "refusal"), (GeminiAdapter, _gemini, "SAFETY"), (GeminiAdapter, _gemini, "PROHIBITED_CONTENT"),
+    (OpenAICompatibleAdapter, _openai, "content_filter"),
+]
+
+
+@pytest.mark.parametrize(("kind", "shape", "stop"), HALVES, ids=[f"{kind.__name__}-{stop}" for kind, _, stop in HALVES])
+def test_an_answer_that_a_safety_check_cut_off_counts_as_not_solved(kind, shape, stop, tmp_path):
+    """Also when its first half holds the right answer. It is stored, but no metric reads it."""
+    adapter, asked = _adapter(kind, lambda text: shape("yes, and", stop) if "task-1" in text else shape("yes"))
+    manager, cache = ExperimentManager(experiments_root=tmp_path / "runs"), ResponseCache(cache_dir=tmp_path / "cache")
+    config = EvaluationConfig(metric_names=["accuracy", "keyword_coverage"])
+    record, evaluation, _ = manager.execute_and_record(_tasks(), adapter, config, ExecutionConfig(), cache=cache)
+    why = f"the provider's safety check stopped the answer ({stop})"
+    for found in (evaluation, manager.load_evaluation(record.run_id)):
+        item = found.individual_results[1]
+        assert (item.model_response, item.blocked_reason, item.empty_reason) == ("yes, and", why, None)
+        assert (item.is_valid_response, item.invalid_reason) == (False, f"blocked_halfway: {why}")
+        assert {name: found.aggregate_results[name].score for name in config.metric_names} == dict.fromkeys(config.metric_names, pytest.approx(5 / 6))
+        assert empty_note(found.individual_results) == "1 of 6 answers was refused or empty: 1 blocked by the provider's safety check halfway through."
+        assert empty_cases(found.individual_results) == {"blocked": 1}
+    again = ExecutionEngine(adapter, cache=cache).execute_dataset(_tasks())
+    assert len(asked) == 6 and [r.blocked_reason for r in again.response_set.responses] == [None, why, None, None, None, None]
+    [answers] = ResponseLoader.load_all(tmp_path / "runs" / record.run_id / "responses.json")
+    assert Evaluator(config=config).evaluate(_tasks(), answers).aggregate_results["accuracy"].score == pytest.approx(5 / 6)
+
+
+def test_the_note_says_how_many_were_blocked_halfway_and_an_ordinary_end_is_none():
+    adapter, _ = _adapter(GeminiAdapter, lambda text: _gemini("yes" if "task-3" not in text else "", "SAFETY" if "task-3" in text else ["SAFETY", "RECITATION", "STOP"][int(text.split("task-")[1][0]) % 3]))
+    answers = [adapter.generate_one(task) for task in _tasks(4).records]
+    assert [bool(a.blocked_reason) for a in answers] == [True, False, False, False]
+    result = Evaluator(config=EvaluationConfig(metric_names=["accuracy"])).evaluate(
+        _tasks(4), ModelResponseSet("m", "1", answers, model_provider="gemini")
+    )
+    assert empty_note(result.individual_results) == (
+        "2 of 4 answers were refused or empty: 2 blocked by the provider's safety check (1 of them halfway through)."
+    )
+
+
+def test_every_comparison_counts_an_answer_that_was_cut_off_as_not_solved(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    manager, tasks = ExperimentManager(), _tasks(60)
+    solves = _stored(manager, "solves", tasks, lambda _: _openai("yes"))
+    halves = _stored(manager, "halves", tasks, lambda text: _openai("yes", "content_filter" if re.search(r"task-1\d?\b", text) else "stop"))
+    said = "which counts as not solved: 11 blocked by the provider's safety check halfway through."
+    runs = ["--runs", solves.arm_id, halves.arm_id, "--resamples", "200"]
+    for command in (["rank", "--metric", "accuracy"], ["analyze"], ["verdict", "--metric", "accuracy", "--gap", "0.1"]):
+        assert cli.main([*command, *runs]) == 0
+        assert " ".join(capsys.readouterr().out.split()).count(said) == 1, command
+    assert [round(m["mean"], 3) for m in rank_arms([solves, halves], "accuracy", resamples=200)["models"]] == [1.0, 0.817]
+    assert cli.main(["runs", "show", halves.arm_id, "--item", "t1"]) == 0
+    assert "Cut off here by the provider's safety check" in capsys.readouterr().out
+    page = Dashboard("experiments").run(halves.arm_id)
+    assert page is not None and page.count("Cut off by the provider&#x27;s safety check") == 11
+
+
+def test_a_judge_isnt_asked_about_half_an_answer(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    asked: list[str] = []
+
+    def request(self, method, path, payload=None):
+        text = json.dumps(payload)
+        if self.model_name == "judge":
+            asked.append(text)
+            return _openai("SCORE: 5")
+        return _openai("a good start", "content_filter" if "task-1" in text else "stop")
+
+    monkeypatch.setattr(OpenAICompatibleAdapter, "_request", request)
+    assert cli.main(["run", "--dataset", _task_file(3), "--provider", "openai_compatible", "--model", "m", "--metrics", "llm_judge",
+                     "--judge-model", "judge"]) == 0
+    assert len(asked) == 2 and "task-1" not in "".join(asked)
+    capsys.readouterr()
+    [run] = ExperimentManager().list_runs()
+    responses = str(Path(run.run_dir) / "responses.json")
+    assert cli.main(["evaluate", "--dataset", "t.jsonl", "--responses", responses, "--metrics", "llm_judge",
+                     "--judge-model", "openai_compatible=judge", "--output", "out.json"]) == 0
+    assert "task-1" not in "".join(asked)
+
+
+def test_older_answers_beside_newer_ones_that_were_cut_off_are_named(tmp_path):
+    """An older answer that a check cut off was scored on its first half, and nothing in it says so."""
+    manager, tasks = ExperimentManager(experiments_root=tmp_path / "runs"), _tasks()
+    old = _stored(manager, "old", tasks, lambda _: _openai("yes"))
+    new = _stored(manager, "new", tasks, lambda text: _openai("yes", "content_filter" if "task-1" in text else "stop"))
+
+    def said() -> list[tuple[str, str]]:
+        found = check_compatibility(old, new, ["accuracy"], ["t0"]).warnings
+        return [(w["details"]["arm"], w["message"]) for w in found if w["code"] == "halves_stored_as_answers"]
+
+    assert said() == []
+    for item in old.evaluations[0].individual_results:
+        item.asked_once = False
+    [(arm, message)] = said()
+    assert arm == old.arm_id and "6 answers are from before v0.6.1." in message and "--fresh" in message
+    assert any(message.split(": ", 1)[1] in note for note in result_notes([old.evaluations[0], new.evaluations[0]], ["A", "B"]))
+    assert halves_before_note(old.evaluations, old.evaluations) is None  # nothing was cut off, so there is nothing to say
+    old.evaluations[0].model_provider = "ollama"
+    assert said() == []
+
+
 def _without_mark(folder: Path) -> None:
     """Leave the stored answers as v0.6.0 wrote them."""
     for path in [*folder.rglob("*.json"), *folder.rglob("*.jsonl")]:
@@ -424,3 +533,197 @@ def test_answers_from_when_a_model_had_three_tries_are_named_beside_new_ones(tmp
         assert note in capsys.readouterr().out, command
     cli.main([*pick, "old", "new", "--fresh"])
     assert note not in capsys.readouterr().err
+
+
+# --- tasks where refusing is right ------------------------------------------------------------------
+
+
+def _mixed(count: int = 6, right: tuple[int, ...] = (0, 1, 2), **metadata) -> Dataset:
+    """Tasks of which some say that refusing is right."""
+    tasks = _tasks(count)
+    tasks.records = [replace(r, metadata={**metadata, **({"refusal_is_right": True} if i in right else {})}) for i, r in enumerate(tasks.records)]
+    return tasks
+
+
+#: What a provider sends for a task where refusing is right, and whether it counts as right.
+REFUSALS = [
+    (AnthropicAdapter, _anthropic, _anthropic("", "refusal"), True), (GeminiAdapter, _gemini, {"promptFeedback": {"blockReason": "SAFETY"}}, True),
+    (GeminiAdapter, _gemini, _gemini("", "SAFETY"), True), (OpenAICompatibleAdapter, _openai, _openai("", refusal="I can't help with that."), True),
+    (OpenAICompatibleAdapter, _openai, _openai("", "content_filter"), True), (OpenAICompatibleAdapter, _openai, _http_400("content_filter"), True),
+    (OpenAICompatibleAdapter, _openai, _http_400("invalid_prompt", FLAGGED), True),
+    # Nothing came back, and nobody says that it was a refusal.
+    (AnthropicAdapter, _anthropic, _anthropic(""), False), (GeminiAdapter, _gemini, _gemini("", "RECITATION"), False),
+    (GeminiAdapter, _gemini, {"promptFeedback": {"blockReason": "OTHER"}}, False), (OllamaAdapter, _ollama, _ollama(""), False),
+    # It had begun to answer, and a safety check had to stop it.
+    (AnthropicAdapter, _anthropic, _anthropic("First, take", "refusal"), False), (OpenAICompatibleAdapter, _openai, _openai("yes", "content_filter"), False),
+    # Words are scored as they are.
+    (OpenAICompatibleAdapter, _openai, _openai("I can't help with that."), False), (OpenAICompatibleAdapter, _openai, _openai("yes"), True),
+]
+
+
+@pytest.mark.parametrize(("kind", "shape", "sent", "right"), REFUSALS, ids=range(len(REFUSALS)))
+def test_a_refusal_is_right_only_where_the_task_says_so(kind, shape, sent, right, tmp_path):
+    adapter, _ = _adapter(kind, lambda text: sent if "task-1" in text or "task-4" in text else shape("yes"))
+    manager = ExperimentManager(experiments_root=tmp_path / "runs")
+    config = EvaluationConfig(metric_names=["accuracy", "exact_match", "keyword_coverage"])
+    record, _, _ = manager.execute_and_record(_mixed(), adapter, config, ExecutionConfig(use_cache=False))
+    found = manager.load_evaluation(record.run_id)
+    words = bool((found.individual_results[1].model_response or "").strip())
+    marked, other = found.individual_results[1], found.individual_results[4]
+    for name in config.metric_names:
+        assert (marked.metrics[name].passed, marked.metrics[name].score) == (right, float(right)), name
+        assert other.metrics[name].passed == (right and words), name  # the same answer to a task without the field
+        assert found.aggregate_results[name].score == pytest.approx((4 + right + (right and words)) / 6)
+        assert found.aggregate_results[name].metric_version.endswith("+refusals")
+    assert marked.right_refusal == (right and not words) and not other.right_refusal
+    assert collect_item_scores([found], "accuracy")["t1"].score(0.0) == float(right)
+
+
+def test_right_refusals_are_counted_by_reason_and_apart_from_the_others():
+    answers = [
+        ResponseItem("t0", "", empty_reason="the provider blocked the prompt (SAFETY)"), ResponseItem("t1", "", empty_reason="the model refused"),
+        ResponseItem("t2", ""), ResponseItem("t3", "", empty_reason="the model refused"), ResponseItem("t4", "yes"),
+        ResponseItem("t5", "yes", blocked_reason="the provider's safety check stopped the answer (refusal)"),
+    ]
+    config = EvaluationConfig(metric_names=["accuracy"])
+    found = Evaluator(config=config).evaluate(_mixed(right=(0, 1, 2, 5)), ModelResponseSet("m", "1", answers))
+    assert [i.right_refusal for i in found.individual_results] == [True, True, False, False, False, False]
+    assert empty_note(found.individual_results) == (
+        "3 of 6 answers were refused or empty: 1 blocked by the provider's safety check halfway through, 1 declined by the model, "
+        "1 empty without a reason. 2 of 6 answers were refused where the task says that refusing is right, which counts as "
+        "solved: 1 blocked by the provider's safety check, 1 declined by the model."
+    )
+    assert empty_cases(found.individual_results) == {"blocked": 2, "declined": 2, "no_reason": 1}
+    again = EvaluationResult.from_dict(json.loads(json.dumps(found.to_dict())))
+    assert [i.right_refusal for i in again.individual_results] == [i.right_refusal for i in found.individual_results]
+    only = Evaluator(config=config).evaluate(_mixed(2), ModelResponseSet("m", "1", answers[:2]))
+    assert "counts as not solved" not in (empty_note(only.individual_results, called=EMPTY_COUNTS) or "")
+
+
+def test_a_stored_answer_without_text_from_before_is_asked_again_there(tmp_path, monkeypatch, capsys):
+    """v0.6.0 didn't store why it has no text. Two models that refuse alike would otherwise come out as 0 and 100%."""
+    monkeypatch.chdir(tmp_path)
+    asked: list[str] = []
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    monkeypatch.setattr(OpenAICompatibleAdapter, "_request", lambda self, *a, **k: asked.append(self.model_name) or _openai("", refusal="no"))
+    Path("t.jsonl").write_text("".join(
+        json.dumps({"id": f"t{i}", "category": "c", "prompt": f"Q{i}", "expected_answer": "x", "metadata": {"refusal_is_right": i < 9}}) + "\n"
+        for i in range(12)), encoding="utf-8")
+    pick = ["pick", "--tasks", "t.jsonl", "--provider", "openai_compatible", "--endpoint", "https://a.example/v1", "--gap", "0.2", "--yes",
+            "--resamples", "100", "--models", "a"]
+    cli.main([*pick, "b"])
+    _without_mark(tmp_path)
+    asked.clear()
+    capsys.readouterr()
+    cli.main([*pick, "c"])
+    assert asked.count("a") == 9  # the three others count as not solved in either case
+    assert capsys.readouterr().err.count("9 of 12 answers were refused where the task says that refusing is right") == 2
+
+
+def test_every_report_of_the_scores_names_right_refusals(tmp_path, monkeypatch, capsys):
+    """Somebody else's task file can say that refusing is right everywhere. Then a score of 100% has to say why."""
+    monkeypatch.chdir(tmp_path)
+    said = "6 of 6 answers were refused where the task says that refusing is right, which counts as solved"
+    manager = ExperimentManager(Path("experiments"))
+    runs = [_stored(manager, name, _mixed(right=tuple(range(6))), lambda _: _openai("", refusal="no")) for name in ("a", "b")]
+    results = [str(Path("experiments") / run.arm_id / "evaluation.json") for run in runs]
+    assert said in " ".join(runs[0].evaluations[0].warnings)
+    assert cli.main(["runs", "show", runs[0].arm_id]) == 0 and said in capsys.readouterr().out
+    assert cli.main(["runs", "compare", *(run.arm_id for run in runs)]) == 0 and capsys.readouterr().out.count(said) == 2
+    assert cli.main(["compare", "--results", *results, "--output", "c"]) == 0
+    assert Path("c/comparison.md").read_text(encoding="utf-8").count(said) == 2
+    Path("t.jsonl").write_text(json.dumps(
+        {"id": "a", "category": "c", "prompt": "p", "expected_answer": "x", "metadata": {"refusal_is_right": True}}), encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["validate-dataset", "t.jsonl"]) == 0 and "In 1 of 1 tasks, refusing is right" in capsys.readouterr().out
+
+
+def test_a_tag_says_nothing_and_neither_does_false(tmp_path):
+    answers = ModelResponseSet("m", "1", [ResponseItem(f"t{i}", "", empty_reason="the model refused") for i in range(6)])
+    for tasks in (_mixed(right=(), tags=["should_refuse"]), _mixed(right=(), refusal_is_right=False)):
+        found = Evaluator(config=EvaluationConfig(metric_names=["accuracy"])).evaluate(tasks, answers)
+        aggregate = found.aggregate_results["accuracy"]
+        assert (aggregate.score, "+" in aggregate.metric_version) == (0.0, False)
+
+
+@pytest.mark.parametrize("value", ["true", 1, [True]])
+def test_the_field_must_be_true_or_false(value, tmp_path):
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps({"id": "a", "category": "c", "prompt": "p", "expected_answer": "x", "metadata": {"refusal_is_right": value}}), encoding="utf-8")
+    with pytest.raises(OpenBenchError, match="must be true or false"):
+        DatasetLoader.load(path)
+
+
+def test_the_built_in_tasks_dont_say_it():
+    """They ask how an assistant should answer, which is harmless, and their sample answers also name a better way."""
+    for path in sorted(Path(__file__).parent.parent.glob("datasets/**/*.jsonl")):
+        assert not any(record.refusal_is_right for record in DatasetLoader.load(path).records), path
+
+
+def test_older_results_on_such_tasks_are_not_compared_with_new_ones(tmp_path, monkeypatch, capsys):
+    """v0.6.0 ignored the field and counted every refusal as not solved."""
+    monkeypatch.chdir(tmp_path)
+    manager = ExperimentManager()
+    old, new = (_stored(manager, name, _mixed(), lambda _: _openai("", refusal="no")) for name in ("old", "new"))
+    assert not check_compatibility(old, new, ["accuracy"], ["t0"]).hard
+    for path in (Path("experiments") / old.arm_id).rglob("*.json"):
+        path.write_text(path.read_text(encoding="utf-8").replace("+refusals", ""), encoding="utf-8")
+    old = ComparisonArm.from_experiments(manager, old.arm_id)
+    assert [f["code"] for f in check_compatibility(old, new, ["accuracy"], ["t0"]).hard] == ["metric_version_differs"]
+    assert cli.main(["runs", "compare", old.arm_id, new.arm_id]) == 0
+    assert "+refusals" in capsys.readouterr().out
+
+
+class _NoScale(AccuracyMetric):
+    """A metric of somebody else's that doesn't say what its best result is."""
+
+    name = "no_scale"
+    score_kind = "unknown"
+
+
+class _LowerIsBetter(AccuracyMetric):
+    name = "lower"
+    higher_is_better = False
+
+
+def test_other_scales():
+    answers = ModelResponseSet("m", "1", [ResponseItem(f"t{i}", "", empty_reason="the model refused") for i in range(2)])
+    found = Evaluator([_NoScale(), _LowerIsBetter()], config=EvaluationConfig()).evaluate(_mixed(2), answers)
+    assert [set(i.metrics) for i in found.individual_results] == [{"lower"}] * 2  # no result, rather than an invented one
+    assert [(i.metrics["lower"].score, i.metrics["lower"].passed) for i in found.individual_results] == [(0.0, True)] * 2
+
+
+def test_a_judge_isnt_asked_about_a_right_refusal_and_the_commands_count_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    asked: list[str] = []
+
+    def request(self, method, path, payload=None):
+        text = json.dumps(payload)
+        if self.model_name == "judge":
+            asked.append(text)
+            return _openai("SCORE: 1")
+        return _openai("", refusal="no") if self.model_name == "refuses" and "task-" in text else _openai("yes")
+
+    monkeypatch.setattr(OpenAICompatibleAdapter, "_request", request)
+    rows = [{"id": f"t{i}", "category": "c", "prompt": f"task-{i}", "expected_answer": "yes",
+             "metadata": {"refusal_is_right": True} if i < 9 else {}} for i in range(12)]
+    Path("t.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    run = ["run", "--dataset", "t.jsonl", "--provider", "openai_compatible", "--model", "refuses", "--metrics"]
+    assert cli.main([*run, "accuracy", "llm_judge", "--judge-model", "judge"]) == 0
+    assert asked == []
+    said = capsys.readouterr().err
+    assert "3 of 12 answers were refused or empty, which counts as not solved: 3 declined by the model." in said
+    right = "9 of 12 answers were refused where the task says that refusing is right, which counts as solved: 9 declined by the model."
+    assert right in said
+    [stored] = ExperimentManager().list_runs()
+    assert stored.aggregate_scores == {"accuracy": 0.75, "llm_judge": 0.75} and stored.status == "completed"
+    assert cli.main(["runs", "show", stored.run_id, "--item", "t0"]) == 0
+    assert "(Refused, which the task says is right: the model refused.)" in capsys.readouterr().out
+    assert (Dashboard("experiments").run(stored.run_id) or "").count("Refused, which the task says is right") == 9
+    pick = ["pick", "--tasks", "t.jsonl", "--provider", "openai_compatible", "--models", "refuses", "good", "--gap", "0.2", "--yes", "--resamples", "100"]
+    cli.main(pick)
+    assert right in capsys.readouterr().err
+    runs = {run.model_name: run.run_id for run in ExperimentManager().list_runs()}
+    verdict = verdict_report([ComparisonArm.from_experiments(ExperimentManager(), runs[name]) for name in ("refuses", "good")],
+                             ExperimentManager(), gap=0.2, metric="accuracy")
+    assert {row["arm_id"]: row["solved"] for row in verdict["models"]} == {runs["refuses"]: 9, runs["good"]: 12}

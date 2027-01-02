@@ -201,6 +201,11 @@ class DatasetRecord:
         return []
 
     @property
+    def refusal_is_right(self) -> bool:
+        """True when the task itself says that refusing is a right answer to it (v0.6.1). A tag never says that."""
+        return self.metadata.get("refusal_is_right") is True
+
+    @property
     def has_reference(self) -> bool:
         """True when the record has an expected answer (v0.6.0). Tasks with a checklist may not."""
         return bool(self.expected_answer.strip())
@@ -666,6 +671,14 @@ class DatasetLoader:
                     line_number=line_number,
                     record_id=record_id,
                 )
+
+        if metadata.get("refusal_is_right") is not None and not isinstance(metadata["refusal_is_right"], bool):
+            raise DatasetValidationError(
+                "Metadata field 'refusal_is_right' must be true or false, without quotes",
+                file_path=file_path,
+                line_number=line_number,
+                record_id=record_id,
+            )
 
         for str_meta_field in ("language", "source", "version", "rationale"):
             if str_meta_field in metadata and metadata[str_meta_field] is not None:

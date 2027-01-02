@@ -233,7 +233,7 @@ class PreferenceSource:
                 "reference": item.expected_answer,
                 "category": item.category,
                 "difficulty": item.difficulty,
-                "valid": item.status == "evaluated" and item.model_response is not None and item.is_valid_response,
+                "valid": item.status == "evaluated" and item.is_valid_response and item.has_answer,
             }
         return cls(source_id, evaluation.model_name, evaluation.model_version, evaluation.model_provider, items)
 

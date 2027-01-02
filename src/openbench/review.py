@@ -142,6 +142,8 @@ def solved_in_most(results: Iterable[bool | None]) -> bool | None:
 
 #: Some models answered the task and others have no answer, for example after a failed request.
 NO_ANSWER = "no_answer_from_every_model"
+#: Why people aren't shown an answer that counts as solved: a refusal where the task says that refusing is right.
+RIGHT_REFUSAL = "refusal_is_right"
 #: Why a task can't be drawn, in words.
 LEFT_OUT_REASONS = {
     NO_ANSWER: "not answered by every model",
@@ -168,6 +170,8 @@ class _Answer:
     #: The judge's decision per point, or None when no judge marked this answer.
     judge_found: dict[str, bool | None] | None
     judge_points: list[dict[str, Any]]
+    #: Refused, and the task says that this is right (v0.6.1). Nobody has to mark it.
+    right_refusal: bool = False
 
 
 @dataclass
@@ -297,6 +301,7 @@ def _arm_answers(arm: ComparisonArm, pass_marks: set[float]) -> dict[str, list[_
                     valid=item.is_valid_response,
                     judge_found={str(p.get("id")): p.get("found") for p in points} if points else None,
                     judge_points=points,
+                    right_refusal=item.right_refusal,
                 )
             )
     return answers
@@ -363,6 +368,8 @@ class _Checklists:
 def _judged_solved(
     points: Sequence[ChecklistPoint], answer: _Answer, pass_mark: float
 ) -> bool | None:
+    if answer.right_refusal:
+        return True
     if not answer.valid:
         return False
     if answer.judge_found is None:
@@ -465,12 +472,14 @@ def build_review(
     for record_id in sorted([*picked, *also]):
         for arm_id in arm_ids:
             for answer in by_arm[arm_id].get(record_id, []):
-                if answer.valid:
+                if answer.right_refusal:
+                    not_shown.append({**_identity(answer), "reason": RIGHT_REFUSAL})
+                elif answer.valid:
                     answers.append(answer)
                 else:
                     not_shown.append({**_identity(answer), "reason": "empty_or_invalid_answer"})
     if not answers:
-        raise ConfigurationError("Every answer to the tasks drawn is empty, so there is nothing to mark")
+        raise ConfigurationError("Every answer to the tasks drawn is refused or empty, so there is nothing to mark")
     # The order must depend on the answers alone, not on the order in which the runs were named.
     answers.sort(key=lambda a: (a.record_id, a.arm_id, a.repetition_index))
     # The run IDs go in too. People who mark don't have them, so a seed like 0 gives nothing away.
@@ -1175,7 +1184,8 @@ def _people_results(
     shown: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for entry in sorted(key["tasks"], key=lambda entry: entry["repetition_index"]):
         shown.setdefault((entry["record_id"], entry["arm_id"]), []).append(entry)
-    empty = Counter((entry["record_id"], entry["arm_id"]) for entry in key["not_shown"])
+    empty = Counter((entry["record_id"], entry["arm_id"]) for entry in key["not_shown"] if entry.get("reason") != RIGHT_REFUSAL)
+    refused = Counter((entry["record_id"], entry["arm_id"]) for entry in key["not_shown"] if entry.get("reason") == RIGHT_REFUSAL)
     numbers: dict[str, list[int]] = {}
     for number, entry in enumerate(key["tasks"], start=1):
         numbers.setdefault(entry["record_id"], []).append(number)
@@ -1189,7 +1199,7 @@ def _people_results(
     }
 
     def result(reviewer: str, record_id: str, arm_id: str) -> bool | None:
-        results: list[bool | None] = [False] * empty[record_id, arm_id]
+        results: list[bool | None] = [False] * empty[record_id, arm_id] + [True] * refused[record_id, arm_id]
         for entry in shown.get((record_id, arm_id), []):
             one = scored.get((entry["task_id"], reviewer))
             if one is None:
@@ -1429,7 +1439,8 @@ def build_report(
         "pass_mark": pass_mark,
         "sampling": {name: key["sampling"][name] for name in ("method", "tasks_available", "tasks_picked")},
         "answers_to_mark": len(key["tasks"]),
-        "empty_answers": len(key["not_shown"]),
+        "empty_answers": sum(entry.get("reason") != RIGHT_REFUSAL for entry in key["not_shown"]),
+        "right_refusals": sum(entry.get("reason") == RIGHT_REFUSAL for entry in key["not_shown"]),
         "left_out": key["left_out"],
         "reviewers": checked.reviewers(),
         "people_rates": [
@@ -1604,6 +1615,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         )
     if report["empty_answers"]:
         lines += ["", f"{report['empty_answers']} empty or unusable answer(s) weren't shown to people. They count as not solved."]
+    if report.get("right_refusals"):
+        lines += ["", f"{report['right_refusals']} refused answer(s) weren't shown to people. They count as solved, because the task says that refusing is right."]
     if report["notes"]:
         lines += ["", "## Notes", ""]
         lines += [

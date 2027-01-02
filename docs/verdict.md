@@ -308,7 +308,8 @@ and more rounds add to that. If you'd rather not ask more tasks than you need, p
 - **With three or more models, the pairs can rest on different tasks.** If `model-c` has no marks, `model-a` and `model-b`
   are still compared on all of theirs. The page then says how many tasks each model is compared on. A task that one of
   the runs never had counts for no pair.
-- **A refused or empty answer counts as not solved.** So does a reply whose required structure is broken.
+- **A refused or empty answer counts as not solved.** So does one that the provider's safety check cut off halfway, and
+  a reply whose required structure is broken.
   The warnings say how many answers each model refused or left empty. An answer that used up its tokens
   before the first word is missing instead.
 - **A failed request, or an answer that couldn't be marked, has no result.** It isn't counted

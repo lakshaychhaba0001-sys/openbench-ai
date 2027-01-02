@@ -498,6 +498,8 @@ def _task_by_task(
             marks: set[tuple[Any, Any]] = set()
             for evaluation in arm.evaluations[:1] if by_hand else arm.evaluations:
                 for item in evaluation.individual_results:
+                    if item.id == task and item.right_refusal:
+                        results[task][arm.arm_id]["right_refusal"] = True
                     usable = item.id == task and metric in item.metrics and item.is_valid_response
                     details = item.metrics[metric].details if usable else {}
                     found = details.get("all_points", details.get("points"))
@@ -1150,7 +1152,7 @@ def _task_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
 def _point_result(point: Mapping[str, Any], arm_id: str, result: Mapping[str, Any]) -> str:
     kept, decided = point["models"][arm_id]["kept"], point["models"][arm_id]["decided"]
     if not decided:
-        return "no usable reply" if result["unusable_reply"] else "not marked"
+        return "no usable reply" if result["unusable_reply"] else "refused, which is right" if result.get("right_refusal") else "not marked"
     quote = point["models"][arm_id].get("quote")
     says = f': "{quote}"' if quote else ""
     if 0 < kept < decided:

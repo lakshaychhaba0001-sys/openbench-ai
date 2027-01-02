@@ -119,8 +119,13 @@ If a model refuses, if the provider blocks the prompt, or if a reply has no text
 - **A safety check isn't the model.** It stands in front of the model or watches it, and it can block a harmless question. So it's shown apart from what the model declined.
 - **Another message with `invalid_prompt`** stays a failed request, because OpenAI uses that code for faulty requests too.
 - **A refusal in words** is an answer like any other, and the metric scores what it says. Anthropic's models decline that way.
-- **Where refusing is right,** an answer without words still counts as not solved: only a refusal in words can be scored.
-- **An answer that a check stopped halfway** has text, so it is scored as it stands.
+- **Where refusing is right,** the task can say so, and then a block or a refusal counts as solved. See
+  [tasks where refusing is right](dataset_catalog.md#tasks-where-refusing-is-right).
+- **An answer that a safety check cut off halfway** counts as not solved too, also when its first half holds the right
+  answer. Nobody may use that half: Anthropic says to throw it away. It's stored and shown, but no metric and no judge
+  reads it. It's counted as blocked, and the sentence says how many were blocked halfway through.
+- **Stored answers from before v0.6.1** don't say where a check cut one off, so those are still scored on their first
+  half. A comparison with newer answers says so if a check cut off any of the newer ones. `pick --fresh` asks both anew.
 
 Since v0.6.1, `analyze`, `rank` and the results page count such answers as not solved too, as `verdict`, `pick` and `suite` do. Before, they left those tasks out for every model, so a model that refused a lot could look better than it was. In JSON, `refused_answers` says it: reports without that field left them out.
 
