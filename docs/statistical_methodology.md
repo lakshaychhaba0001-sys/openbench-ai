@@ -1216,3 +1216,103 @@ never refuses a test, and the verdict stays the same.
   fixed. It can then be slightly off if cost and quality go together.
 - **Check.** `tests/reference/test_cost_difference_calibration.py` repeats the table with
   `OPENBENCH_RUN_CALIBRATION=1`.
+
+## 27. Is model B worth the extra cost? (`openbench.worth`)
+
+Suppose B solves 20 more of 80 tasks than A and costs $0.90 more per task. At $1 per extra
+solution the net benefit of B is `1 × 20/80 − 0.90 = −$0.65` per task. At $10 it is +$1.60.
+At the second value, an extra $1.60 in B’s mean answer cost per task would erase its
+observed advantage. The worth result is `not_settled` at both values. The quality verdict
+continues to report which model solved more tasks.
+
+- **Input.** `net_benefit` compares one pair at a fixed sample size. Choose the value `v` of
+  one more solved task before seeing the results, in the currency of both models. Use the
+  outcomes from `verdict.outcomes_from_arms` and the answer costs from `spend.task_costs` for
+  the same task IDs. With repetitions, a strict majority decides whether a task was solved
+  and the cost is the mean over its answers. Judge costs are excluded.
+- **What is estimated.** For each task take `v × (solved_B − solved_A) − (cost_B − cost_A)`.
+  `nmb` is the mean of these paired differences, in money per task. A solution always has
+  the same value. Tasks are independent draws from a population of similar tasks. A hard task
+  can be both expensive and unlikely to be solved. Drawing the two differences together keeps
+  that relationship. At `v = 0` the estimate is the negative of the cost difference.
+- **Extra cost that would erase B’s gain.** Holding the observed solve rates and A’s cost fixed,
+  an increase of one currency unit per task in B’s mean cost reduces its NMB by one unit.
+  `extra_cost_per_task_to_erase_gain` is therefore `max(0, nmb)`. Zero means B is already at
+  or below break-even on the observed tasks. This descriptive amount can be reported for small
+  samples. It is `null` when a cost is missing, currencies cannot be compared, or missing marks
+  leave more than one possible mean.
+- **Interval and worth.** For at least 80 tasks, estimate an approximate 95% bootstrap-t
+  interval using the draws and seed rule in section 26. The interval applies to one
+  prespecified pair and value at a fixed sample size. Across multiple comparisons the
+  intervals are unadjusted. The result always reports `decision: "not_settled"`, including
+  when the entire interval falls on one side of zero. Rare costs can be absent from the sample,
+  as the stress check below shows.
+- **Missing costs.** Count and omit tasks without both costs. A failed request or an unknown
+  cost in any repetition precludes a range. Different or unknown currencies preclude an
+  estimate. The range does not cover uncertainty in prices or estimated token counts.
+- **Missing marks.** When `v > 0`, `nmb_bounds` gives the lowest and highest possible sample
+  means instead of a single estimate. For up to four missing marks, take the lowest lower end
+  and highest upper end over every binary completion. A mean is monotone in a mark, but a
+  bootstrap endpoint need not be. If any completion has no range, or more than four marks are
+  missing, give no range. This caps the work at 16 ranges. At `v = 0` the marks do not matter.
+
+### Calibration
+
+Each cell uses 4,000 invented comparisons and 1,000 draws per comparison. The true mean is
+zero or ±2.5 population standard errors (SE), with ±3.5 SE also tested in the normal case.
+
+- **Normal.** The two models solve the same tasks and the net benefit per task is normal
+  with unit variance.
+- **Paired.** Half the tasks are hard in expectation. On hard tasks A and B solve 50% and
+  60% respectively, on easy tasks both solve 80%, independently given difficulty. Length
+  is lognormal with log standard deviation 0.7 and mean 1.5 on hard tasks, 0.5 on easy ones.
+  Costs are 0.025 and 0.075 times that length. At a value of 1, the expected gain in quality
+  and the expected extra cost are both 0.05.
+- **Rare long answers.** As above, with a 1 in 50 chance of multiplying length by 30. Divide
+  lengths by 1.58 to preserve the mean. Both models share the same task length. To move the
+  true mean away from zero, add a fixed charge to A or B.
+
+For calibration only, consider the rule that calls B worth the cost when both interval
+endpoints exceed zero, and calls it too expensive when both endpoints are negative.
+The tables measure how this candidate rule would behave. The method reports the interval
+and keeps worth unsettled for every sample.
+
+The limits were set before simulation. Coverage must reach 90% in each case, 85% for rare
+long answers. At break-even each wrong direction may occur at most 3.5% of the time. For a
+normal mean with known SE the chance of a correct decision is `Φ(2.5 − 1.96) ≈ 70.5%` at 2.5 SE
+and `Φ(3.5 − 1.96) ≈ 93.8%` at 3.5 SE. The 90% power check therefore applies at ±3.5 SE in the
+normal case. The table gives the **lowest coverage** over the shifts in each row. Errors are
+at zero. Power is the share of all comparisons decided correctly at the negative / positive
+shift. A missing range counts as neither coverage nor a correct decision.
+
+| Case | Tasks | Min coverage | Interval above zero at break-even | Interval below zero at break-even | Power at ±2.5 SE | Power at ±3.5 SE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Normal | 80 | 94.6% | 2.23% | 2.25% | 68.2% / 68.2% | 92.6% / 93.3% |
+| Normal | 200 | 95.0% | 2.48% | 2.48% | 68.2% / 69.4% | 93.1% / 93.3% |
+| Paired | 80 | 94.7% | 2.83% | 2.50% | 68.0% / 67.6% | — |
+| Paired | 200 | 94.7% | 2.43% | 2.53% | 69.4% / 70.1% | — |
+| Rare long answers | 80 | 95.0% | 2.53% | 2.05% | 68.6% / 68.2% | — |
+| Rare long answers | 200 | 94.7% | 2.88% | 2.45% | 70.3% / 71.0% | — |
+
+### When only one model has a long tail
+
+An additional stress check **missed the 3.5% target**. Both models always solve the task
+and have the same expected cost. Their log costs start with standard deviation 0.7 and
+correlation 0.5. Only B has a 1 in 50 chance of costing 30 times as much. Dividing B's costs
+by 1.58 keeps the expected costs equal. An interval excluding zero in either direction is a miss. Each row uses 2,000
+comparisons with 1,000 draws each.
+
+| Tasks | Interval entirely above zero | Interval entirely below zero |
+| --- | ---: | ---: |
+| 80 | 525 (26.25%) | 0 (0.00%) |
+| 200 | 228 (11.40%) | 0 (0.00%) |
+| 500 | 89 (4.45%) | 3 (0.15%) |
+
+At 80 tasks the chance of seeing no such answer is `0.98^80`, about one in five.
+Resampling those tasks cannot put the missing cost back. With 10,000 draws on the same
+80-task samples, the interval still fell entirely above zero in 528 of 2,000 (26.40%)
+comparisons. Increasing the number of draws cannot recover costly tasks absent from the
+observations. This is why the interval is descriptive and worth stays unsettled.
+
+To reproduce both tables, run
+`OPENBENCH_RUN_CALIBRATION=1 pytest tests/reference/test_worth_calibration.py`.

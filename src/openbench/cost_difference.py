@@ -79,6 +79,27 @@ def cost_differences(
     return out
 
 
+def _paired_costs(
+    a: Mapping[str, TaskCost], b: Mapping[str, TaskCost], arm_a: str, arm_b: str, task_ids: Collection[str],
+) -> tuple[list[tuple[str, TaskCost, TaskCost]], dict[str, Any]]:
+    """Pair priced tasks and account for every requested task, also for net benefit."""
+    none = TaskCost(None, frozenset(), False, failed=1)
+    pairs = [(task, a.get(task, none), b.get(task, none)) for task in sorted(set(task_ids))]
+    known = [(task, x, y) for task, x, y in pairs if x.amount is not None and y.amount is not None]
+    return known, {
+        "covers": "answers", "tasks": len(known), "tasks_left_out": len(pairs) - len(known),
+        "answers_missing": [
+            {"arm_id": arm, "failed": sum(c.failed for c in costs), "cost_unknown": sum(c.unpriced for c in costs)}
+            for arm, costs in ((arm_a, [x for _, x, _ in pairs]), (arm_b, [y for _, _, y in pairs]))
+            if any(c.failed or c.unpriced for c in costs)
+        ],
+        "estimated_tokens_for": [
+            arm for arm, costs in ((arm_a, [x for _, x, _ in known]), (arm_b, [y for _, _, y in known]))
+            if any(c.estimated for c in costs)
+        ],
+    }
+
+
 def cost_difference(
     a: Mapping[str, TaskCost],
     b: Mapping[str, TaskCost],
@@ -99,23 +120,12 @@ def cost_difference(
     ``unavailable_reason`` says why ``difference`` or ``interval`` is ``None``. Swapping the two
     models gives the same numbers with the opposite sign.
     """
-    none = TaskCost(None, frozenset(), False, failed=1)
-    pairs = [(task, a.get(task, none), b.get(task, none)) for task in sorted(set(task_ids))]
-    known = [(task, x, y) for task, x, y in pairs if x.amount is not None and y.amount is not None]
+    known, counts = _paired_costs(a, b, arm_a, arm_b, task_ids)
     currencies = sorted({name for _, x, y in known for name in x.currencies | y.currencies})
     row: dict[str, Any] = {
         "a": arm_a, "b": arm_b, "difference": None, "interval": None, "confidence_level": confidence_level,
         "unavailable_reason": None, "currency": None, "cost_a": None, "cost_b": None,
-        "covers": "answers", "tasks": len(known), "tasks_left_out": len(pairs) - len(known),
-        "answers_missing": [
-            {"arm_id": arm, "failed": sum(c.failed for c in costs), "cost_unknown": sum(c.unpriced for c in costs)}
-            for arm, costs in ((arm_a, [x for _, x, _ in pairs]), (arm_b, [y for _, _, y in pairs]))
-            if any(c.failed or c.unpriced for c in costs)
-        ],
-        "estimated_tokens_for": [
-            arm for arm, costs in ((arm_a, [x for _, x, _ in known]), (arm_b, [y for _, _, y in known]))
-            if any(c.estimated for c in costs)
-        ],
+        **counts,
         "most_spread_from": None, "method": None, "resamples": None, "analysis_seed": analysis_seed,
     }
     if not known:
@@ -140,7 +150,7 @@ def cost_difference(
         return {**row, "unavailable_reason": no_range_because or FEW_TASKS}
 
     spread = [value - mean for value in differences]
-    count = min(resamples, max(_FEWEST_RESAMPLES, _MOST_DRAWS // len(known)))
+    count = _resample_count(resamples, len(known))
     # Both directions use the same draws, so that the order of the models changes only the sign.
     ends = _range(mean, spread, (min(arm_a, arm_b), max(arm_a, arm_b), analysis_seed), confidence_level, count)
     row.update(method=METHOD, resamples=count)
@@ -166,6 +176,10 @@ def cheaper(row: Mapping[str, Any]) -> str | None:
 
 def _rounded(value: float) -> float:
     return round(value, _DECIMALS) + 0.0  # never -0.0
+
+
+def _resample_count(requested: int, tasks: int) -> int:
+    return min(requested, max(_FEWEST_RESAMPLES, _MOST_DRAWS // tasks))
 
 
 def _range(
