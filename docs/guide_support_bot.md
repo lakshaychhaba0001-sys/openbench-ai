@@ -251,8 +251,8 @@ Solved means: a judge model finds enough of the checklist in the answer (checkli
 Smallest difference that matters to you: 20 percentage points
   openai_compatible/MODEL-A           3 requests  up to 0.0068 USD
   openai_compatible/MODEL-B           3 requests  up to 0.00166 USD
-  openai_compatible/JUDGE (judge)  up to 6 calls  up to 0.063288 USD
-  Together                              12 calls  up to 0.071748 USD
+  openai_compatible/JUDGE (judge)  up to 6 calls  up to 0.210744 USD
+  Together                              12 calls  up to 0.219204 USD
 The amounts are estimates at your own prices: prompts are counted from above, and every reply at its longest. Requests that have to be repeated are not in them.
 The limit of 2.0 USD holds for everything together. It is checked before every request, and requests that have to be repeated count.
 What is sent:

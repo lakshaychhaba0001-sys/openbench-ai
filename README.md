@@ -220,9 +220,9 @@ The built-in quality audit reports 0 errors, 6 warnings and 8 informational find
 | Metric Identifier | Version | Kind | Description | Key Methodological Limitation |
 | :--- | :--- | :--- | :--- | :--- |
 | `exact_match` | `0.1.0`, with accepted answers `0.2.0` | binary | Normalized string equality (`1.0` or `0.0`), also with any of the task's accepted answers. | Penalizes conversational framing. |
-| `accuracy` | `0.1.0`, with accepted answers `0.2.0`, with a number at either end of an answer `0.3.0` | binary | Deterministic correctness via exact or word-bounded answer containment, also of any accepted answer. | Does not parse negation or complex paraphrases. |
+| `accuracy` | `0.1.0`, with accepted answers `0.2.0`, with a number at either end of an answer `0.4.0` | binary | Deterministic correctness via exact or word-bounded answer containment, also of any accepted answer. | Does not parse negation or complex paraphrases. |
 | `number_match` | `0.2.0` | binary | The final number in the answer, compared by value (`8.750` and `35/4` match `8.75`, `1,00,000` matches `100000`), with an optional `tolerance`. | Ignores units and percent signs, so `50%` counts as 50. |
-| `keyword_coverage` | `0.1.0` | continuous | Proportion of expected keywords present in the response. | **Not equivalent to semantic correctness.** |
+| `keyword_coverage` | `0.1.0`, with a number at either end of a keyword `0.2.0` | continuous | Proportion of expected keywords present in the response. | **Not equivalent to semantic correctness.** |
 | `precision` | `0.2.0` | continuous | $\text{TP} / (\text{TP} + \text{FP})$ for binary decisions or element sets. | Applies to discrete decisions/sets, not free-form prose truth. |
 | `recall` | `0.2.0` | continuous | $\text{TP} / (\text{TP} + \text{FN})$ for binary decisions or element sets. | Does not penalize extra false-positive elements alone. |
 | `f1` | `0.2.0` | continuous | Harmonic mean of `precision` and `recall`. | Ignores word order outside discrete elements. |

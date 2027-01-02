@@ -73,21 +73,22 @@ def test_evaluate_output_matches_v031_golden(tmp_path, monkeypatch):
     monkeypatch.chdir(ROOT)
     out = tmp_path / "eval"
     assert main([*GOLDEN["command"], "--output", str(out)]) == 0
-    # Some of these answers are numbers, so accuracy has a new version since v0.6.0. Nothing else is different.
+    # Some of these answers are numbers, so accuracy and keyword_coverage have a new version. Nothing else is different.
     payload = (out / "alphabaseline-7b.json").read_text(encoding="utf-8")
-    assert json.loads(payload)["aggregate_results"]["accuracy"]["metric_version"] == "0.3.0"
+    assert json.loads(payload)["aggregate_results"]["accuracy"]["metric_version"] == "0.4.0"
 
     def with_the_old_version(value):
         if isinstance(value, list):
             return [with_the_old_version(item) for item in value]
         if not isinstance(value, dict):
             return value
-        own = "accuracy" in (value.get("name"), value.get("metric_name"))
+        own = not {"accuracy", "keyword_coverage"}.isdisjoint((value.get("name"), value.get("metric_name")))
         return {k: "0.1.0" if own and k in ("version", "metric_version") else with_the_old_version(v) for k, v in value.items()}
 
     assert masked_json_digest(json.dumps(with_the_old_version(json.loads(payload)))) == GOLDEN["json_sha256"]
     page = (out / "alphabaseline-7b.md").read_text(encoding="utf-8")
-    page = page.replace("`accuracy` | `0.3.0`", "`accuracy` | `0.1.0`").replace("`accuracy` (v0.3.0)", "`accuracy` (v0.1.0)")
+    for name, version in (("accuracy", "0.4.0"), ("keyword_coverage", "0.2.0")):
+        page = page.replace(f"`{name}` | `{version}`", f"`{name}` | `0.1.0`").replace(f"`{name}` (v{version})", f"`{name}` (v0.1.0)")
     assert masked_md_digest(page) == GOLDEN["markdown_sha256"]
     scores = {k: v["score"] for k, v in json.loads(payload)["aggregate_results"].items()}
     assert scores == GOLDEN["aggregate_scores"]

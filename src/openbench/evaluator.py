@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -13,6 +14,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.dataset import Dataset, DatasetLoader, load_ids_file
+from openbench.empty_answers import (
+    BLOCKED,
+    DECLINED,
+    NO_REASON,
+    OPENAI_BLOCKED,
+    STOPPED,
+    empty_case,
+    reason_code,
+)
 from openbench.exceptions import ConfigurationError, ResponseValidationError
 from openbench.fileread import read_text
 from openbench.jsonread import read_json
@@ -24,7 +34,8 @@ from openbench.metrics import (
     create_metric,
     inherited_metric_options,
 )
-from openbench.security import redact_sensitive_data, sanitize_error_message
+from openbench.metrics._numbers import NUMBERS_GUESSED, NUMBERS_INSIDE, NUMBERS_UNCLEAR
+from openbench.security import redact_sensitive_data
 
 if TYPE_CHECKING:
     from openbench.spend_guard import SpendGuard
@@ -382,17 +393,82 @@ EMPTY = "refused or empty"
 EMPTY_COUNTS = f"{EMPTY}, which counts as not solved"
 
 
+def empty_cases(items: Iterable[ItemEvaluationResult]) -> dict[str, int]:
+    """How many answers have no text, for each reason that there is (v0.6.1)."""
+    counts = Counter(
+        empty_case(item.empty_reason) for item in items
+        if item.status == "evaluated" and not (item.model_response or "").strip()
+    )
+    return {case: counts[case] for case in (BLOCKED, DECLINED, STOPPED, NO_REASON) if counts[case]}
+
+
 def empty_note(items: Iterable[ItemEvaluationResult], *, called: str = EMPTY) -> str | None:
-    """How many answers have no text, and the first reason that a provider gave, if any do (v0.6.1)."""
+    """How many answers have no text, and how often for which reason (v0.6.1)."""
     items = [item for item in items if item.status == "evaluated"]
     empty = [item for item in items if not (item.model_response or "").strip()]
     if not empty:
         return None
-    reason = next((item.empty_reason for item in empty if item.empty_reason), None)
+    reasons = [item.empty_reason or "" for item in empty]
+    counts = Counter(map(empty_case, reasons))
+    openai = all(reason.startswith(OPENAI_BLOCKED) for reason in reasons if empty_case(reason) == BLOCKED)
+    codes = ", ".join(sorted({reason_code(reason) for reason in reasons if empty_case(reason) == STOPPED} - {""}))
+    words = {
+        BLOCKED: f"blocked by {'OpenAI' if openai else 'the provider'}'s safety check",
+        DECLINED: "declined by the model",
+        STOPPED: "ended for another reason" + (f" ({codes})" if codes else ""),
+        NO_REASON: "empty without a reason",
+    }
+    said = ", ".join(f"{counts[case]} {text}" for case, text in words.items() if counts[case])
+    return f"{len(empty)} of {len(items)} answers {'was' if len(empty) == 1 else 'were'} {called}: {said}."
+
+
+def broken_note(items: Iterable[ItemEvaluationResult], *, counts: bool = True) -> str | None:
+    """How many answers have text but not the structure that their task asks for (v0.6.1)."""
+    items = [item for item in items if item.status == "evaluated"]
+    broken = sum(not item.is_valid_response and bool((item.model_response or "").strip()) for item in items)
+    if not broken:
+        return None
     return (
-        f"{len(empty)} of {len(items)} answers {'was' if len(empty) == 1 else 'were'} {called}."
-        + (f" First reason: {sanitize_error_message(reason)}." if reason else "")
+        f"{broken} of {len(items)} answers {'is' if broken == 1 else 'are'} not in the JSON that the task asks for"
+        + (", which counts as not solved." if counts else ".")
     )
+
+
+def number_notes(items: Iterable[ItemEvaluationResult], metrics: Iterable[str] | None = None) -> list[str]:
+    """What ``accuracy`` and ``keyword_coverage`` say about numbers that are easy to misread (v0.6.1)."""
+    chosen = None if metrics is None else set(metrics)
+    found: dict[str, dict[str, list[tuple[str, Any]]]] = {}
+    for item in items:
+        for name, result in item.metrics.items():
+            for kind in (NUMBERS_GUESSED, NUMBERS_UNCLEAR, NUMBERS_INSIDE):
+                if result.details.get(kind) and (chosen is None or name in chosen):
+                    found.setdefault(name, {}).setdefault(kind, []).append((item.id, result.details[kind]))
+    notes = []
+    for name, kinds in found.items():
+        said = []
+        for kind, places in kinds.items():
+            answers = f"{len(places)} answer{'' if len(places) == 1 else 's'}"
+            task, what = places[0]
+            if kind == NUMBERS_GUESSED:
+                written, meant = next(iter(what.items()))
+                said.append(f'{name} guessed what a number means in {answers}, such as "{written}", read as {meant} (task {task}).')
+            elif kind == NUMBERS_UNCLEAR:
+                said.append(
+                    f'In {answers}, a number has two meanings that give different scores, such as "{what[0]}" (task {task}). '
+                    f"{name} scored it as it is written."
+                )
+            else:
+                said.append(
+                    f"{name} doesn't count a number that is only a piece of another one, such as 12 in 120. That was so in "
+                    f'{answers}, for example with "{what[0]}" in task {task}.'
+                )
+        if NUMBERS_GUESSED in kinds or NUMBERS_UNCLEAR in kinds:
+            said.append(
+                "To be sure, ask for plain numbers such as 1234.5 in the tasks. If every sample answer is a number, the metric "
+                "number_match then compares them by value."
+            )
+        notes.append(" ".join(said))
+    return notes
 
 
 def _more_tries(evaluations: Iterable[EvaluationResult]) -> tuple[int, int]:
@@ -414,6 +490,24 @@ def more_tries_note(evaluations: Iterable[EvaluationResult], others: Iterable[Ev
         f"{before} of {answered} answers are from before v0.6.1. When one came back refused or empty, the model was asked "
         "again, up to three times. The other model had only one try, so this one can look better than it is. Ask both anew "
         "to treat them alike, in pick with --fresh."
+    )
+
+
+def refusals_before_note(evaluations: Iterable[EvaluationResult]) -> str | None:
+    """That some missing answers can be refusals, because the run is from before v0.6.1. ``None`` if it isn't."""
+    missing = 0
+    for ev in evaluations:
+        if ev.model_provider not in ("anthropic", "gemini"):
+            continue
+        answers = [item for item in ev.individual_results if item.status == "evaluated"]
+        if answers and not all(item.asked_once for item in answers):
+            missing += len(ev.individual_results) - len(answers)
+    if not missing:
+        return None
+    return (
+        f"{missing} {'answer is' if missing == 1 else 'answers are'} missing, and some can be refusals. Before v0.6.1, a "
+        "refusal by this provider was stored as a missing answer, so it isn't counted as not solved here. Ask the model "
+        "anew to count it, in pick with --fresh."
     )
 
 
@@ -1114,6 +1208,7 @@ class Evaluator:
         cut_off = cut_off_note(individual_results, response_set.inference_config.get("max_tokens"))
         if cut_off:
             warnings.append(cut_off)
+        warnings += number_notes(individual_results)
         if missing_ids:
             warnings.append(
                 f"{len(missing_ids)} dataset item(s) had no matching response from model "

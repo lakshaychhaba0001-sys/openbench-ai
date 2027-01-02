@@ -37,7 +37,8 @@ This page says how OpenBench protects your API keys and your tasks, and what it 
 - **HTML reports** contain no scripts or external assets, escape every value, and set a
   Content-Security-Policy that blocks scripts.
 - **The dashboard** (`openbench serve`) is read-only, listens on `127.0.0.1` unless
-  `--allow-remote` is given, answers only `GET`/`HEAD`, escapes all prompts and outputs, sends a
+  `--allow-remote` is given, answers only requests to `localhost` or a loopback address without it, answers
+  only `GET`/`HEAD`, escapes all prompts and outputs, sends a
   script-blocking Content-Security-Policy, and validates names to prevent path traversal.
 - **The cache lock** (`cache_entries.lock`) is advisory and local; it coordinates OpenBench
   processes on one machine.
@@ -77,6 +78,23 @@ openbench suite run their_test.json --dry-run
 A profile for `openbench run --config` can name an address, a key's variable and a cache folder too. Look
 for `endpoint`, `api_key_env` and `cache_dir` in it, and add `--dry-run` first. If the profile sends a key to an
 address that isn't the provider's own, `run` and `evaluate` ask at a terminal. A script isn't asked.
+
+### Before you resume a run
+
+`openbench runs resume` sends tasks to the addresses that the run folder names, and the folder also names the file with
+the tasks. In a folder from somebody else, both are that person's choice. So the command first says which file is sent
+and who gets it (v0.6.1).
+
+- **At a terminal** it asks "Go on? (y/n)" if the run may be from somebody else. That is also so for a run from an older
+  version or from another computer of yours, and for one that was changed by hand.
+- **A script** isn't asked. It goes on if the tasks are the ones that the run began with, because then whoever made the
+  run had them too. If they aren't, or the run doesn't say, it stops with exit code 2, unless it has `--yes`.
+- **Your own run** isn't asked about. If its tasks have changed in between, a note says which.
+- A run whose models and judge are all on your computer isn't asked about either.
+
+To know its own runs, OpenBench makes a random number on your computer, in `~/.openbench/own_runs.key`, and leaves a mark in each run
+that only this number can make. The number is never sent or stored with a run, and the mark says nothing about you. If you
+delete the file, the command asks about your older runs too.
 
 ### Before you use a task folder
 

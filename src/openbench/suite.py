@@ -36,6 +36,7 @@ from openbench.judging import (
     CHECKLIST_METRICS,
     DEFAULT_JUDGE_PROVIDER,
     endpoint_for,
+    help_without_judge,
     judge_metrics,
     key_variable_for,
     pace_with_the_models,
@@ -687,9 +688,13 @@ def _stopped_suite(test: SuiteTest, manager: ExperimentManager, *, go_on: bool) 
 
 
 def _answered(manager: ExperimentManager, record: ExperimentRecord) -> frozenset[str]:
-    return frozenset(
-        item.id for item in manager.load_evaluation(record.run_id).individual_results if item.status == "evaluated"
-    )
+    from openbench.experiments import _stored_answers
+
+    try:
+        results = manager.load_evaluation(record.run_id).individual_results
+    except RunNotWholeError:  # a full disk: the answers may be there without their scores
+        return frozenset(_stored_answers(record))
+    return frozenset(item.id for item in results if item.status == "evaluated")
 
 
 def _runs_of(model: SuiteModel, records: Iterable[ExperimentRecord]) -> list[ExperimentRecord]:
@@ -1196,6 +1201,10 @@ def suite_check(test: SuiteTest, manager: ExperimentManager, *, alpha: float = 0
     elif outcome != PASS:
         problems += gaps
         for arm_id in (arm.arm_id for arm in arms.values() if gaps and details.answers[arm.arm_id]["no_mark"]):
+            by_rule = help_without_judge(test.metric)
+            if by_rule:
+                problems.append(f"to get a result for them, {by_rule}")
+                break  # the same for every model
             if not asking_again_can_help(manager, arm_id):
                 problems.append(
                     f"{NO_USE_ASKING_AGAIN[0].lower()}{NO_USE_ASKING_AGAIN[1:].rstrip('.')}. Name another judge in the "

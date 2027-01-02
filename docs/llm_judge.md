@@ -26,7 +26,42 @@ Add `--pricing-file prices.json` to `--dry-run` to estimate a cost ceiling using
 model's prices, local token counts for both display orders of each selected pair and the
 maximum completion length per request. Without `--dry-run`, the same number of requests and the same ceiling
 go to standard error before the first request, so a report on standard output stays as it is (v0.6.0).
-Answers of the judge that are in the cache cost nothing, so the bill can be lower.
+Answers of the judge that are in the cache cost nothing. A real run leaves them out of the ceiling.
+
+### What the judge may cost
+
+`openbench judge` and `openbench evaluate` have a cost limit, also if you don't give one (v0.6.1). Both print the most
+that the judge can cost and the limit before the first request, and at the end what it did cost:
+
+```text
+Judge requests: 24 (two per pair). Estimated cost ceiling: 0.52 USD (local token counts and user-supplied prices)
+Cost limit: 5.0 USD, the usual one. --max-cost sets another.
+This run cost about 0.031 USD of your limit of 5.0 USD.
+```
+
+- **The usual limit is 5**, in the currency of the judge's prices, if that is USD, EUR or GBP. In other currencies
+  there is none until you set it. It doesn't keep the command from starting. If the judge reaches it, no more is
+  asked, the report is written from the marks so far, and the exit code is 1. The same command again goes on, and the
+  marks that are there come from the cache. `judge --no-cache` has no cache, so give it a higher limit.
+- **With `--max-cost AMOUNT`** the command also stops before the first request if the judge could cost more.
+- **Without prices nobody knows the cost**, so no limit can hold. If the judge isn't on your computer, the command says
+  so and goes on. With `--max-cost` it stops, with exit code 2. Give the prices with `--pricing-file`, as 0 if the judge
+  costs you nothing.
+
+### Room to think
+
+Some judges think before they answer, and providers count and bill that as part of the reply. A reply that ends before
+the thinking does has no mark in it. So a judge gets 4,096 tokens for each reply (v0.6.1). It was 8 in
+`openbench judge`, 16 for `llm_judge` and 1,024 for a checklist.
+
+- **You don't pay for room that isn't used.** But the highest cost counts all of it. At 10 USD for a million tokens, that
+  is up to 0.041 USD for each call. `--judge-max-tokens` (in `openbench judge`: `--max-tokens`) changes it.
+- **If marks are still missing** because the room ran out, the command says so. Give the judge more, such as 16,000.
+- **A model with a small context**, often on your own computer, can refuse a request whose text and room together are
+  more than it can take. Then give less room.
+- **Older results** keep their marks. More room mostly adds marks that were missing. Rarely, a mark goes missing: it was read
+  from a line that was cut short, and the whole line names two. Every comparison of results with different room says so.
+  `runs resume` finishes an older run with the room that it began with.
 
 ## What it does
 

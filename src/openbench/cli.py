@@ -12,7 +12,7 @@ import re
 import sys
 import threading
 import webbrowser
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
@@ -50,8 +50,8 @@ from openbench.commands import _preferences_mark
 from openbench.commands._overview import OverviewFormatter, group_commands
 from openbench.comparison import ComparisonResult, ModelComparator
 from openbench.configuration import ProfileLoader
-from openbench.confirm import RUN_YES_HELP, keys_may_go
-from openbench.dataset import Dataset, DatasetLoader
+from openbench.confirm import RESUME_YES_HELP, RUN_YES_HELP, keys_may_go, run_may_go_on
+from openbench.dataset import Dataset, DatasetLoader, DatasetRecord
 from openbench.evaluator import (
     DEFAULT_METRIC_NAMES,
     EvaluationConfig,
@@ -73,6 +73,7 @@ from openbench.history import ResultHistoryStore
 from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c, stop_requested
 from openbench.jsonread import read_json
 from openbench.judge import CRITERIA_PRESETS
+from openbench.judge_limit import MAX_COST_HELP
 from openbench.judging import (
     CHECKLIST_METRICS,
     CostCeiling,
@@ -92,10 +93,10 @@ from openbench.judging import (
     with_judge_pace,
     with_judge_timeout,
 )
-from openbench.lineage import asked_settings, validate_variant
+from openbench.lineage import asked_settings, validate_run_id, validate_variant
 from openbench.looks import planned_tasks, run_notes, side_by_side_note
 from openbench.metrics import create_metric
-from openbench.metrics.base import JudgeCallPlan
+from openbench.metrics.base import ROOM_FOR_A_JUDGE, JudgeCallPlan
 from openbench.performance import (
     PricingConfig,
     ceiling_tokens,
@@ -210,8 +211,8 @@ def _add_judge_arguments(parser: argparse.ArgumentParser) -> None:
         type=int,
         default=None,
         metavar="N",
-        help="v0.6.0: longest reply of the judge, in tokens. A judge that thinks before it answers needs more than "
-        "the usual 1024 for a checklist and 16 for llm_judge.",
+        help="v0.6.0: longest reply of the judge, in tokens (default: 4096). A judge that thinks before it answers "
+        "can need more, and the highest cost shown goes down with less.",
     )
     parser.add_argument(
         "--pass-mark",
@@ -342,6 +343,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="v0.6.0: read the judge model's token prices from a JSON file keyed by model name, for the "
         "estimate printed before the judge is called.",
     )
+    eval_parser.add_argument("--max-cost", type=float, default=None, metavar="AMOUNT", help=MAX_COST_HELP)
     eval_parser.add_argument(
         "--category",
         nargs="+",
@@ -962,6 +964,7 @@ def build_parser() -> argparse.ArgumentParser:
     runs_resume_p.add_argument(
         "--pricing-file", default=None, help="v0.6.0: with --judge-model, read that judge's token prices from this JSON file."
     )
+    runs_resume_p.add_argument("--yes", action="store_true", help=RESUME_YES_HELP)
 
     runs_compare_p = runs_subparsers.add_parser(
         "compare",
@@ -1116,6 +1119,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="v0.6.0: use the judge model's prices from this JSON file to estimate a cost "
         "ceiling before the first request, or only that with --dry-run.",
     )
+    judge_parser.add_argument("--max-cost", type=float, default=None, metavar="AMOUNT", help=MAX_COST_HELP)
     judge_parser.add_argument("--limit", type=_positive_int, default=None, metavar="N",
                               help="v0.6.0: judge at most N matched pairs in record ID order.")
     judge_parser.add_argument(
@@ -1139,8 +1143,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Timeout in seconds for each judge request (default: 60).",
     )
     judge_parser.add_argument(
-        "--max-tokens", type=_positive_int, default=8, metavar="N",
-        help="v0.6.0: longest reply of the judge, in tokens (default: 8). A judge that thinks before it answers needs more.",
+        "--max-tokens", type=_positive_int, default=ROOM_FOR_A_JUDGE, metavar="N",
+        help="v0.6.0: longest reply of the judge, in tokens (default: %(default)s). A judge that thinks before it answers "
+        "can need more, and the highest cost shown goes down with less.",
     )
     judge_parser.add_argument("--key", type=str, default=None, help="Preference task key for agreement with people.")
     judge_parser.add_argument("--annotations", nargs="+", default=None, help="Validated human annotation files for that key.")
@@ -1346,7 +1351,8 @@ def build_parser() -> argparse.ArgumentParser:
                               help="Address to listen on (default: 127.0.0.1, loopback only).")
     serve_parser.add_argument("--port", type=_port, default=8765,
                               help="Port to listen on (default: 8765; 0 picks a free port).")
-    serve_parser.add_argument("--allow-remote", action="store_true", help="Allow listening on a non-loopback address (exposes your results).")
+    serve_parser.add_argument("--allow-remote", action="store_true", help="Allow listening on a non-loopback address (exposes your results), "
+                              "and answer under any name. Without it, only localhost and 127.0.0.1 or ::1 get an answer.")
     serve_parser.add_argument("--open", action="store_true", help="Open the dashboard in your default browser.")
     # v0.5.0: metrics and plugins listings
     met_parser = subparsers.add_parser("metrics", help="v0.5.0: list built-in and plugin metrics.")
@@ -1552,8 +1558,8 @@ def build_parser() -> argparse.ArgumentParser:
     ana_parser.add_argument("--seed", type=int, default=0, help="Statistical analysis seed (default 0).")
     ana_parser.add_argument(
         "--missing-policy", choices=["complete_case", "missing_as_failure"], default="complete_case",
-        help="Use items valid in both arms (complete_case, default) or score missing and "
-        "invalid outputs as zero (missing_as_failure).",
+        help="Use items that both arms have an answer for (complete_case, default) or score missing "
+        "ones as zero (missing_as_failure). Refused and empty answers count as zero in both.",
     )
     ana_parser.add_argument(
         "--correction", choices=["holm", "bh", "none"], default="holm",
@@ -1914,12 +1920,13 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
 
 
 _NO_PRICES = "The cost isn't known, because no prices were given (--pricing-file)."
+_NO_LIMIT = f"{_NO_PRICES} So no cost limit can hold."
 
 
-def _may_start(notice: RunNotice, *, yes: bool, priced: bool) -> bool:
+def _may_start(notice: RunNotice, *, yes: bool, priced: bool, no_price: str = _NO_PRICES) -> bool:
     """Say on standard error who gets what. ``False`` when someone doesn't want a profile's key to go there."""
     if notice.may_cost and not priced:
-        print(_NO_PRICES, file=sys.stderr, flush=True)
+        print(no_price, file=sys.stderr, flush=True)
     for line in notice.lines() if notice.leaves_this_computer else notice.stored:
         print(line, file=sys.stderr, flush=True)
     # A script goes on, because profiles like this worked in one before.
@@ -1927,6 +1934,8 @@ def _may_start(notice: RunNotice, *, yes: bool, priced: bool) -> bool:
 
 
 def _handle_evaluate(args: argparse.Namespace) -> int:
+    from openbench import judge_limit
+
     profile = None
     output_formats = ["json", "markdown"]
 
@@ -1968,7 +1977,10 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         )
         if args.pricing_file is not None and not judge_metrics(config.metric_names):
             raise JudgeOptionError("--pricing-file gives the judge's prices here, and no selected metric uses a judge.")
-    except JudgeOptionError as exc:
+        if args.max_cost is not None and not judge_metrics(config.metric_names):
+            raise JudgeOptionError("--max-cost limits what a judge can cost, and no selected metric uses one.")
+        judge_limit.check_max_cost(args.max_cost)
+    except (JudgeOptionError, judge_limit.JudgeLimitError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     response_sets = ResponseLoader.load_all(args.responses)
@@ -1976,10 +1988,28 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         config, from_profile=args.judge_endpoint is None and args.judge_api_key_env is None,
         tasks=str(dataset_path), answers=str(args.responses),
     )
-    if not _may_start(notice, yes=args.yes, priced=has_judge_prices(config)):
-        return 2
     evaluator = Evaluator(config=config)
+    guard = None
+    if judge_metrics(config.metric_names):
+        plans = judge_limit.plans_for(evaluator, dataset, response_sets)
+        most, without_price = judge_limit.most_of(plans), [plan.judge for plan in plans if plan.pricing is None]
+        try:
+            guard = judge_limit.guard_for(most, args.max_cost, without_price=without_price)
+        except judge_limit.JudgeLimitError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        said = judge_limit.said_before(guard, most, given=args.max_cost is not None, without_price=without_price)
+        if said is not None:
+            amounts = " and ".join(f"{format_cost_amount(round(amount, 6))} {currency}" for currency, amount in most.items())
+            print(f"The judge can cost up to {amounts} at your prices. {said}", file=sys.stderr, flush=True)
+    if not _may_start(notice, yes=args.yes, priced=has_judge_prices(config), no_price=_NO_LIMIT):
+        return 2
+    if guard is not None:
+        evaluator = Evaluator(config=config, spend_guard=guard)
     results = evaluator.evaluate_multiple(dataset, response_sets)
+    for line in judge_limit.said_after(guard):
+        print(line, file=sys.stderr)
+    exit_code = 1 if guard is not None and guard.stopped else 0
 
     if getattr(args, "confidence_intervals", False):
         from openbench.evalstats import compute_evaluation_statistics
@@ -2031,7 +2061,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
             if history_store:
                 history_store.record(res, report_path=json_companion)
             print(f"Saved evaluation reports: {out_path}, {json_companion}")
-        return 0
+        return exit_code
 
     out_dir = out_path
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2071,7 +2101,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         f"Evaluated {len(results)} model(s) on '{dataset.name}' ({len(results[0].individual_results)} items). "
         f"Reports written to: {', '.join(written_files)}"
     )
-    return 0
+    return exit_code
 
 
 def _handle_compare(results_args: list[list[str]], output_arg: str) -> int:
@@ -3087,12 +3117,13 @@ def _pace_of_resume(args: argparse.Namespace, provider: Any) -> dict[str, Any] |
 
 def _print_answer_notes(manager: ExperimentManager, record: Any) -> None:
     """Say on standard error how many answers of a run have no text, or reached the limit of output tokens."""
-    from openbench.evaluator import EMPTY_COUNTS, cut_off_note, empty_note
+    from openbench.evaluator import EMPTY_COUNTS, cut_off_note, empty_note, number_notes
 
     with suppress(OpenBenchError):
         items = manager.load_evaluation(record.run_id).individual_results
         for note in (
-            empty_note(items, called=EMPTY_COUNTS), cut_off_note(items, (record.generation_configuration or {}).get("max_tokens"))
+            empty_note(items, called=EMPTY_COUNTS), cut_off_note(items, (record.generation_configuration or {}).get("max_tokens")),
+            *number_notes(items),
         ):
             if note:
                 print(f"  {note}", file=sys.stderr)
@@ -3514,6 +3545,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
             return 2
         pace = _pace_of_resume(args, provider)
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
+        if not _may_resume([manager.load_run_record(args.run_id)], provider, args):
+            return 2
         _print_judge_key_notes(info, args)
         try:
             with finish_on_ctrl_c() as stop:
@@ -3748,6 +3781,72 @@ def _provider_from_stored_run(info: dict[str, Any], key_env_name: str | None = N
     )
 
 
+def _may_resume(records: Sequence[Any], provider: Any, args: argparse.Namespace, *, missing: bool = False) -> bool:
+    """Say who gets the tasks of a stored run, and ask first if it may be from somebody else (v0.6.1).
+
+    ``provider`` is the model as it will be asked. ``None`` when only the judge is. ``missing`` says that whole
+    repetitions of a group are still to be asked. They follow its first run. In a folder from somebody else, each
+    run of a group can name another file and another judge, so each is looked at.
+    """
+    from openbench.experiments import evaluation_config_from_record, sends_nothing, tasks_since
+    from openbench.own_runs import started_here
+
+    for record in records:
+        # A group goes on by the IDs of its runs, so the ID has to lead to the folder that is looked at here.
+        # Not by comparing names: run_ab and run_AB are two folders on one computer and the same on another.
+        folder = Path(record.run_dir)
+        try:
+            same = (folder.parent / validate_run_id(record.run_id)).samefile(folder)
+        except (OSError, ConfigurationError):
+            same = False
+        if not same:
+            print(f"Error: the folder {folder.name} says that it is run '{record.run_id}'. Nothing was sent.", file=sys.stderr)
+            return False
+    first = records[0]  # the whole group asks the model of its first run, whatever the others name
+    if provider is not None:
+        records = [record for number, record in enumerate(records) if not sends_nothing(record) or missing and number == 0]
+    own = all(started_here(record.run_dir) for record in (*records, *([first] if records else ())))
+    notices: dict[RunNotice, None] = {}
+    changed: dict[str, None] = {}
+    unknown: dict[str, None] = {}
+    files: dict[str, None] = {}
+    try:
+        for record in records:
+            evaluation = evaluation_config_from_record(record, judge_api_key_env=args.judge_api_key_env)
+            notices[judges_of(evaluation, from_profile=False, tasks=record.dataset_path, answers=args.run_id) if provider is None
+                    else notice_of(
+                tasks=record.dataset_path, provider=first.model_provider, model=first.model_name,
+                endpoint=first.generation_configuration.get("endpoint"),
+                settings={key: getattr(provider, name, None) for key, name in (("system_prompt", "system_prompt"), ("api_key_env", "_api_key_env"))},
+                prompt_from="of the run", evaluation=evaluation, answers_from=None, key_from_profile=False, judge_from_profile=False,
+            )] = None
+            others, not_known = tasks_since(record)
+            changed.update(dict.fromkeys(others))
+            unknown.update(dict.fromkeys(not_known))
+            files.update(dict.fromkeys([record.dataset_path] if others or not_known else []))
+    except (OpenBenchError, OSError) as exc:
+        if own:
+            return True  # the command needs all of this too, so it stops with its own message before it sends anything
+        print(f"Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
+        return False
+    leaves = any(notice.leaves_this_computer for notice in notices)
+    for notice in notices if leaves else ():
+        print("\n".join(notice.lines()), file=sys.stderr, flush=True)
+    unsure = None
+    if changed:
+        unsure = (
+            f"{len(changed)} of the tasks in {' and '.join(files)} {'is' if len(changed) == 1 else 'are'} not what the run "
+            f"began with: {', '.join(list(changed)[:5])}{', ...' if len(changed) > 5 else ''}. Old and new would stand side by side in it."
+        )
+    elif unknown:
+        unsure = f"The tasks in {' and '.join(files)} can't be checked, because the run doesn't say what it began with."
+    if own or not leaves:
+        if changed:
+            print(f"Note: {unsure} A new run keeps them apart.", file=sys.stderr, flush=True)
+        return True
+    return run_may_go_on(unsure, yes=args.yes)
+
+
 def _print_judge_key_notes(info: dict[str, Any], args: argparse.Namespace) -> None:
     """Say before a resumed run which of its judges get no API key, unless one was named now."""
     stored = info.get("metric_configuration") or {}
@@ -3852,6 +3951,8 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         return 2
     pace = _pace_of_resume(args, provider)
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=_stored_use_cache(info))
+    if not _may_resume(group["members"], provider, args, missing=bool(group["index"].get("missing_repetition_indices"))):
+        return 2
     _print_judge_key_notes(info, args)
     try:
         with finish_on_ctrl_c() as stop:
@@ -4651,7 +4752,7 @@ def _pilot_arms(args: argparse.Namespace) -> tuple[ExperimentManager, list[Any]]
 
 
 def _pilot_inputs(args: argparse.Namespace) -> dict[str, Any]:
-    from openbench.itemscores import collect_item_scores, metric_score_kind
+    from openbench.itemscores import collect_item_scores, metric_score_kind, unsolved_score_of
     from openbench.stats._numeric import stdev
 
     manager, arms = _pilot_arms(args)
@@ -4661,10 +4762,13 @@ def _pilot_inputs(args: argparse.Namespace) -> dict[str, Any]:
             "larger than it is, so a plan based on it would ask for too few tasks. Use runs with all their tasks."
         )
     observations = [collect_item_scores(arm.evaluations, args.metric) for arm in arms]
+    unsolved = unsolved_score_of(args.metric)
     pairs = [
-        (observations[0][item_id].mean, observations[1][item_id].mean)
+        (a, b)
         for item_id in sorted(set(observations[0]) & set(observations[1]))
-        if observations[0][item_id].mean is not None and observations[1][item_id].mean is not None
+        # As in the comparison that is planned, a refused, empty or broken answer counts as not solved (v0.6.1).
+        if (a := observations[0][item_id].score(unsolved)) is not None
+        and (b := observations[1][item_id].score(unsolved)) is not None
     ]
     if len(pairs) < 2:
         raise OpenBenchError("The pilot runs share fewer than 2 scored items")
@@ -4842,6 +4946,7 @@ def _judge_criteria(args: argparse.Namespace) -> str:
 
 def _handle_judge(args: argparse.Namespace) -> int:
     """`openbench judge` (v0.5.0): pairwise LLM-as-judge with bias controls."""
+    from openbench import judge_limit
     from openbench import preferences as prefs
     from openbench.agreement import agreement_report
     from openbench.judge import PairwiseJudge, eligible_record_ids, judge_records
@@ -4849,12 +4954,15 @@ def _handle_judge(args: argparse.Namespace) -> int:
     from openbench.security import redact_sensitive_data
 
     pricing = None
-    if args.pricing_file is not None:
-        try:
+    try:
+        judge_limit.check_max_cost(args.max_cost)
+        if args.pricing_file is not None:
             pricing = load_pricing_file(args.pricing_file, args.judge_model)
-        except ConfigurationError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 2
+        elif args.max_cost is not None:
+            judge_limit.guard_for({}, args.max_cost, without_price=[args.judge_model])
+    except ConfigurationError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
     sources = []
     with_looks: list[str] = []
@@ -4885,23 +4993,32 @@ def _handle_judge(args: argparse.Namespace) -> int:
     selected = eligible[:args.limit] if args.limit is not None else eligible
     generation = GenerationConfig(temperature=0.0, max_tokens=args.max_tokens)
     requests = 2 * len(selected)
-    ceiling = None
-    if pricing is not None:
-        records = judge_records(
-            sources[0], sources[1], selected,
-            criteria=_judge_criteria(args), show_reference=args.show_reference,
-        )
-        prompt_tokens = sum(ceiling_tokens(record.prompt) for record in records)
-        cost = pricing.estimate_cost(prompt_tokens, requests * generation.max_tokens)
-        ceiling = (
-            f"Estimated cost ceiling: {format_cost_amount(cost['estimated_total_cost'])} "
-            f"{cost['currency']} (local token counts and user-supplied prices)"
-        )
+
+    def most(records: Iterable[DatasetRecord]) -> dict[str, float]:
+        """The most that these requests can cost, by currency. Empty without prices."""
+        tokens = [ceiling_tokens(record.prompt) for record in records]
+        if pricing is None:
+            return {}
+        cost = pricing.estimate_cost(sum(tokens), len(tokens) * generation.max_tokens)
+        return {pricing.currency: float(cost["estimated_total_cost"])}
+
+    def in_words(cost: dict[str, float]) -> str:
+        ((currency, amount),) = cost.items()
+        return f"Estimated cost ceiling: {format_cost_amount(amount)} {currency} (local token counts and user-supplied prices)"
+
+    given = args.max_cost is not None
     if args.dry_run:
         print(f"Pairs to judge: {len(selected)} of {len(eligible)} matched pairs")
         print(f"Judge requests: {requests} (two per pair)")
-        if ceiling is not None:
-            print(ceiling)
+        if pricing is not None:
+            all_of_it = most(judge_records(
+                sources[0], sources[1], selected, criteria=_judge_criteria(args), show_reference=args.show_reference,
+            ))
+            print(in_words(all_of_it))
+            try:
+                print(judge_limit.said_before(judge_limit.guard_for(all_of_it, args.max_cost), all_of_it, given=given))
+            except judge_limit.JudgeLimitError as exc:
+                print(f"A real run would stop here: {exc}")
         return 0
     if not eligible:
         print("Error: No record has a valid response from both models; nothing to judge", file=sys.stderr)
@@ -4912,11 +5029,6 @@ def _handle_judge(args: argparse.Namespace) -> int:
     )
     if note is not None:
         print(f"Note: {note}", file=sys.stderr)
-    if ceiling is not None:
-        # Before the first request, and on stderr: stdout can be the report.
-        print(f"Judge requests: {requests} (two per pair). {ceiling}", file=sys.stderr, flush=True)
-    elif may_cost(goes_to(args.judge_provider, args.judge_endpoint, args.judge_model)):
-        print(f"Judge requests: {requests} (two per pair). {_NO_PRICES}", file=sys.stderr, flush=True)
     judge_adapter = _instantiate_provider_from_args_or_profile(
         provider_name=args.judge_provider, model_name=args.judge_model, model_version="latest",
         endpoint=args.judge_endpoint, gen_cfg=generation,
@@ -4925,11 +5037,26 @@ def _handle_judge(args: argparse.Namespace) -> int:
     judge_adapter.endpoint_option = "--judge-endpoint"
     criteria = _judge_criteria(args)
     exec_cfg = ExecutionConfig(timeout_seconds=args.timeout, concurrency=args.concurrency, use_cache=not args.no_cache,
-                               max_requests_per_minute=args.max_requests_per_minute)
+                               max_requests_per_minute=args.max_requests_per_minute, pricing=pricing)
     cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.no_cache)
     judge = PairwiseJudge(judge_adapter, criteria=criteria, criteria_preset=args.criteria_preset,
                           show_reference=args.show_reference, execution_config=exec_cfg,
                           cache=cache, analysis_seed=args.seed, resamples=args.resamples)
+    left = judge.requests_left(sources[0], sources[1], selected)
+    how_many = f"Judge requests: {requests} (two per pair)" + (
+        f", {requests - len(left)} of them free from the cache" if len(left) < requests else ""
+    )
+    if pricing is not None:
+        # Before the first request, and on stderr: stdout can be the report.
+        print(f"{how_many}. {in_words(most(left))}", file=sys.stderr, flush=True)
+        try:
+            judge.spend_guard = judge_limit.guard_for(most(left), args.max_cost)
+        except judge_limit.JudgeLimitError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        print(judge_limit.said_before(judge.spend_guard, most(left), given=given), file=sys.stderr, flush=True)
+    elif may_cost(goes_to(args.judge_provider, args.judge_endpoint, args.judge_model)):
+        print(f"{how_many}. {_NO_LIMIT}", file=sys.stderr, flush=True)
     result = judge.judge_sources(sources[0], sources[1], record_ids=selected).to_dict()
     if with_looks:
         result["warnings"].append({"code": "planned_early_looks", "message": side_by_side_note(with_looks)})
@@ -4967,10 +5094,12 @@ def _handle_judge(args: argparse.Namespace) -> int:
     _write_or_print(text, args.output, f"Judge report ({output_format})")
     for w in result["warnings"]:
         print(f"Warning [{w['code']}]: {w['message']}", file=sys.stderr)
-    if result["failed_judge_calls"] == result["judge_calls"]:
+    for line in judge_limit.said_after(judge.spend_guard, stored=not args.no_cache):
+        print(line, file=sys.stderr)
+    if result["judge_calls"] and result["failed_judge_calls"] == result["judge_calls"]:
         print("Error: every request to the judge failed.", file=sys.stderr)
         return 1
-    return 0
+    return 1 if judge.spend_guard is not None and judge.spend_guard.stopped else 0
 
 
 def _handle_import_dataset(args: argparse.Namespace) -> int:

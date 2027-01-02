@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -32,6 +33,12 @@ def handle(args: argparse.Namespace, manager: ExperimentManager) -> int:
         print(f"Error: {problem}", file=sys.stderr)
         return 2
     new = args.run_id
+    if args.missing_marks:
+        from openbench.cli import _may_resume
+
+        with suppress(KeyError):  # said below
+            if not _may_resume(_members(manager, args.run_id), None, args):
+                return 2
     try:
         with finish_on_ctrl_c() as stop:
             if args.missing_marks:

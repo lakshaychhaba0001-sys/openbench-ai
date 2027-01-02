@@ -105,8 +105,8 @@ Solved means: a judge model finds enough of the checklist in the answer (checkli
 Smallest difference that matters to you: 20 percentage points
   openai_compatible/model-a           20 requests  up to 0.0106 USD
   openai_compatible/model-b           20 requests  up to 0.0053 USD
-  openai_compatible/judge (judge)  up to 40 calls  up to 0.68196 USD
-  Together                               80 calls  up to 0.69786 USD
+  openai_compatible/judge (judge)  up to 40 calls  up to 2.52516 USD
+  Together                               80 calls  up to 2.54106 USD
 ...
 What is sent:
   the tasks in my_tasks
@@ -115,8 +115,9 @@ Who gets your tasks:
   ...
 ```
 
-The prices here are invented. Notice the judge: it reads every answer and may write long replies, so
-it often costs more than the models.
+The prices here are invented. Notice the judge: it reads every answer and has room for 4,096 tokens in each reply, so
+that it can think first. The highest cost counts all of that room. A judge that doesn't think uses a small part of it, and
+the bill is then far lower. `--judge-max-tokens 1000` brings the highest cost down.
 
 A real run prints the same plan on standard error before its first request. If a model or judge that
 isn't on your computer has no price, it asks "Go on? (y/n)". It never asks in a script, with prices for
@@ -227,6 +228,10 @@ like the result.
   models with your key, which costs nothing. If a provider shows its list to anyone, the first task tells,
   and nothing more is sent.
 - **The same command again asks only for what is missing.** See the next section.
+- **A second `pick` in the same folder sends nothing (v0.6.1).** While one is running, another one with the same
+  `--experiments-dir` stops with exit code 2, because both would ask and pay for the same answers. Wait for the first and
+  use the command again, or give the second a folder of its own. After a crash or a power cut nothing is blocked: your
+  computer itself frees the file `pick.lock` when a program ends. The file stays, and means nothing by itself.
 - **Ctrl+C stops it and keeps the answers.** Press it once. Answers on their way are waited for, and the
   command says what is stored and how to go on. That is the same command, or with `--repetitions` or
   `--fresh` first an `openbench runs resume` line. A second Ctrl+C doesn't wait.

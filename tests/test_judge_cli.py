@@ -148,7 +148,7 @@ HAND = ("--repetitions", "2", "--max-tokens", "100", *MODEL_PRICES)
 
 
 def test_dry_run_shows_model_judge_and_total(tmp_path, capsys, calls) -> None:
-    config = _profile(tmp_path, metrics=["llm_judge"], metric_options={"llm_judge": _priced({"rubric": "Score it."})})
+    config = _profile(tmp_path, metrics=["llm_judge"], metric_options={"llm_judge": _priced({"rubric": "Score it.", "max_tokens": 16})})
     assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run", "--max-cost", "1.5")) == 0
     out = capsys.readouterr().out
     assert "Judge calls (llm_judge): up to 4 (fake_judge/judge-x)\n" in out
@@ -164,7 +164,7 @@ def test_the_reference_answer_counts_when_the_judge_sees_it(tmp_path, capsys, ca
     # "[Reference answer]" is 7 tokens, with 3 line breaks more, and the answers are " 10" and "4".
     # Those are 2 digits and 1: 109 and 100 tokens for the prompts.
     # (109 + 100 + 100 + 100) * 2 = 818 tokens -> 0.818 + 0.128 = 0.946 USD.
-    options = _priced({"rubric": "Score it.", "show_reference": True})
+    options = _priced({"rubric": "Score it.", "show_reference": True, "max_tokens": 16})
     config = _profile(tmp_path, metrics=["llm_judge"], metric_options={"llm_judge": options})
     assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run")) == 0
     out = capsys.readouterr().out
@@ -172,7 +172,7 @@ def test_the_reference_answer_counts_when_the_judge_sees_it(tmp_path, capsys, ca
 
 
 def test_a_judge_that_breaks_the_limit_stops_the_run_before_any_request(tmp_path, capsys, calls) -> None:
-    config = _profile(tmp_path, metrics=["llm_judge"], metric_options={"llm_judge": _priced({"rubric": "Score it."})})
+    config = _profile(tmp_path, metrics=["llm_judge"], metric_options={"llm_judge": _priced({"rubric": "Score it.", "max_tokens": 16})})
     # The model alone (0.6) is under this limit. With its judge (1.5) it isn't.
     assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--max-cost", "1.4")) == 2
     err = capsys.readouterr().err
@@ -235,7 +235,7 @@ def test_a_limit_refuses_a_named_judge_with_prices_in_another_currency(tmp_path,
 
 def test_other_currencies_are_shown_and_never_added(tmp_path, capsys, calls) -> None:
     config = _profile(tmp_path, metrics=["llm_judge"],
-                      metric_options={"llm_judge": _priced({"rubric": "Score it.", "currency": "EUR"})})
+                      metric_options={"llm_judge": _priced({"rubric": "Score it.", "currency": "EUR", "max_tokens": 16})})
     assert main(_run(tmp_path, PLAIN, "--config", config, *HAND, "--dry-run", "--max-cost", "0.7")) == 0
     captured = capsys.readouterr()
     assert "Estimated judge cost ceiling: 0.9 EUR (" in captured.out and "not added to the USD total" in captured.out
@@ -396,7 +396,7 @@ def test_the_checklist_ceiling_matches_the_metrics_own_plan(tmp_path, capsys, ca
     config = with_judge(EvaluationConfig(metric_names=["checklist"]), model="fake_judge=judge-x")
     judge = Evaluator(config=config).metrics[0].checklist_judge
     prompt = 3 * sum(ceiling_tokens(judge.build_prompt(r, parse_checklist(POINTS), "")) + 50 for r in records)
-    judge_cost = round(prompt / 1000 * 1.0, 6) + round(3 * 2 * 1024 / 1000 * 2.0, 6)
+    judge_cost = round(prompt / 1000 * 1.0, 6) + round(3 * 2 * 4096 / 1000 * 2.0, 6)
     model_cost = 3 * sum(ceiling_tokens(r.prompt) for r in records) / 1000 * 2.5 + 3 * 2 * 50 / 1000 * 1.0
     assert f"Estimated judge cost ceiling: {round(judge_cost, 6)} USD (checklist_solved: up to 6 call(s)" in out
     assert f"Estimated cost ceiling: {round(judge_cost + model_cost, 6)} USD (model and judge;" in out
@@ -422,7 +422,7 @@ def test_evaluate_takes_the_same_judge_options(tmp_path, capsys, calls) -> None:
     assert "--judge-model" in capsys.readouterr().err and calls.log == []
 
     prices = _json(tmp_path / "prices.json", PRICES)
-    assert main([*command, "--judge-model", "fake_judge=judge-x", "--pricing-file", prices]) == 0
+    assert main([*command, "--judge-model", "fake_judge=judge-x", "--pricing-file", prices, "--max-cost", "50"]) == 0
     assert "checklist judge: 2 call(s) planned with fake_judge/judge-x; estimated cost ceiling" in capsys.readouterr().err
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert report["aggregate_results"]["checklist_solved"]["evaluated_items"] == 1  # a made-up quote is unscored
@@ -720,9 +720,10 @@ def test_which_stored_judges_need_a_name(tmp_path, calls, monkeypatch) -> None:
     hidden = {"model": "j", "api_key_env": "[REDACTED]"}
 
     def config(options: dict, names: list[str], name: str | None = None):
-        return evaluation_config_from_record(
+        rebuilt = evaluation_config_from_record(
             _record_with(tmp_path, calls, monkeypatch, options, names), judge_api_key_env=name
         ).metric_options
+        return {metric: {k: v for k, v in own.items() if k != "stored_max_tokens"} for metric, own in rebuilt.items()}
 
     # A judge on this machine may need no key, and one that isn't selected isn't called.
     for fine in ({"llm_judge": hidden}, {"llm_judge": {**hidden, "endpoint": "http://127.0.0.1:9/v1"}},

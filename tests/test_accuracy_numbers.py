@@ -13,7 +13,8 @@ from openbench.cli import main
 from openbench.dataset import DatasetRecord
 from openbench.evaluator import ResponseItem
 from openbench.experiments import ExperimentManager
-from openbench.metrics import AccuracyMetric
+from openbench.metrics import AccuracyMetric, KeywordCoverageMetric
+from openbench.metrics._numbers import Reading, contains, read
 from openbench.metrics.normalization import NormalizationConfig
 
 MINUS, EN_DASH, RUPEE, EURO = "\u2212", "\u2013", "\u20b9", "\u20ac"
@@ -102,10 +103,10 @@ def test_a_number_inside_another_one_is_wrong(expected, reply, rule):
 
 @pytest.mark.parametrize(("expected", "reply"), [
     ("Paris", "It is not Paris"), ("cat", "The cat."), ("carbon dioxide", "Carbon dioxide, CO2"), ("yes", "yes, 12.5"),
-    ("12", "12,5"), ("12", "12 000"), ("12", "12:30"), ("12", "Step 12"),
+    ("12", "12,5"), ("12", "12 500"), ("12", "12:30"), ("12", "Step 12"),
 ])
 def test_what_is_found_as_before(expected, reply):
-    """Words, and the known limits in the docs: no rule can tell what these numbers mean."""
+    """Words, and numbers with two meanings, which are named."""
     assert solved(expected, reply)
 
 
@@ -130,14 +131,140 @@ def test_a_long_reply_takes_no_time(reply):
     assert time.perf_counter() - started < 5
 
 
+# --- numbers that are written in an unclear way --------------------------------------------------
+
+THIN, NO_BREAK = "\u202f", "\u00a0"
+#: What the sample answer is, what the reply says, whether that is right, and how the number was read.
+GUESSED = [
+    # The same digits as in the sample answer: a list of just these two numbers would be no answer to it.
+    ("12.5", "12,5", True, {"12,5": "12.5"}), ("12.5", "Die Antwort ist 12,5.", True, {"12,5": "12.5"}),
+    ("0.5", "x = 0,5", True, {"0,5": "0.5"}), ("-12.5", f"{MINUS}12,5", True, {"12,5": "12.5"}),
+    ("12,5", "12.5", True, {"12,5": "12.5"}), ("12500", "12 500", True, {"12 500": "12500"}),
+    ("12 500", "12500", True, {"12 500": "12500"}), ("5 000", "5,000", True, {"5 000": "5000"}),
+    # A percent sign, a currency or a unit belongs to one number.
+    ("12.5", "12,5 %", True, {"12,5": "12.5"}), ("12", "12,5 %", False, {"12,5": "12.5"}), ("12", f"{EURO}12,5", False, {"12,5": "12.5"}),
+    ("1", "It took 1,5 h.", False, {"1,5": "1.5"}),
+    # Nobody writes the number 05 or 000 in a list.
+    ("12", "12,05", False, {"12,05": "12.05"}), ("12", "12 000", False, {"12 000": "12000"}), ("12000", "12 000", True, {"12 000": "12000"}),
+    # A reply that writes one number with a decimal comma writes them all that way.
+    ("12", "7,05 + 5,45 = 12,5", False, {"12,5": "12.5"}),
+    # Thousands and decimals in one number, or thousands twice.
+    ("1250.5", "1.250,5", True, {"1.250,5": "1250.5"}), ("1250000", "1.250.000", True, {"1.250.000": "1250000"}),
+    # No-break and narrow spaces stand inside a number.
+    ("12500", f"12{THIN}500", True, {"12 500": "12500"}), ("12", f"12{NO_BREAK}500", False, {"12 500": "12500"}),
+]
+#: Two meanings, of which one is right. The reply is scored as it is written.
+UNCLEAR = [
+    ("12", "12,5", True, "12,5"), ("5", "x = 0,5", True, "0,5"), ("2", "Sections 1,2", True, "1,2"), ("12.5", "(12,5)", False, "12,5"),
+    ("12", "12 500", True, "12 500"), ("424", "424 399", True, "424 399"), ("12000", "12.000", False, "12.000"),
+    ("12", "12.000", True, "12.000"), ("12.500", "12,500", False, "12,500"), ("120", "120,130", False, "120,130"),
+    ("12", "At 12:30.", True, "12:30"), ("12", "See Step 12.", True, "step 12"),
+]
+#: One meaning as it is written, or none that would change anything.
+PLAIN = [
+    ("12", "12.", True), ("1250", "1,250", True), ("1250", "$1,250.00", True), ("100000", "1,00,000", True), ("12", "12,0", True),
+    ("12", "Not 12,5 but 12", True), ("12,5", "12,5", True), ("12,5 %", "12,5 %", True), ("12 000", "12 000", True), ("12:30", "12:30", True),
+    ("Step 12", "Step 12", True), ("7", "12,5", False), ("12", "Step 1: 12", True), ("2", "1,2,3", True), ("Paris", "Paris, 12,5", True),
+    ("12", "12", True), ("2024", "24.12.2024", True), ("(3,4)", "(3,4)", True), ("13", "12,5", False),
+    ("5", "12,5km", False),
+]
+
+
+def details(expected: str, reply: str, metric: AccuracyMetric | None = None, **metadata):
+    result = (metric or AccuracyMetric()).compute_item(record(expected, **metadata), reply)
+    return result.passed, result.details.get("numbers_guessed"), result.details.get("numbers_unclear")
+
+
+@pytest.mark.parametrize("rule", ["exact_or_substring", "word_boundary"])
+@pytest.mark.parametrize(("expected", "reply", "right", "read_as"), GUESSED, ids=range(len(GUESSED)))
+def test_a_number_with_one_meaning_is_read_and_the_result_says_so(expected, reply, right, read_as, rule):
+    assert details(expected, reply, AccuracyMetric(rule=rule)) == (right, read_as, None)
+
+
+@pytest.mark.parametrize(("expected", "reply", "right", "named"), UNCLEAR, ids=range(len(UNCLEAR)))
+def test_a_number_with_two_meanings_is_named_and_not_guessed(expected, reply, right, named):
+    assert details(expected, reply) == (right, None, [named])
+
+
+@pytest.mark.parametrize(("expected", "reply", "right"), PLAIN, ids=range(len(PLAIN)))
+def test_nothing_is_said_where_nothing_is_unclear(expected, reply, right):
+    assert details(expected, reply) == (right, None, None)
+
+
+def test_only_the_rules_that_look_inside_a_reply_guess():
+    assert details("12.5", "12,5", AccuracyMetric(rule="exact_only")) == (False, None, None)
+    assert details("12.5", "12,5", disallow_substring=True) == (False, None, None)
+    assert details("a dozen and a half", "12,5", accepted_answers=["12.5"]) == (True, {"12,5": "12.5"}, None)
+
+
+def test_a_guess_rarely_helps_a_wrong_answer_and_takes_more_away():
+    """Each number beside each other one, in each way of writing: a wrong reply counts as right less often than without."""
+    values = [*range(1, 30), 120, 130, 250, 300, 500, 1200, 1250, 12000, 12500, 120000, *(n / 10 for n in range(5, 300, 7)), 0.05, 1.25, 12.05]
+
+    def written(value: float) -> list[str]:
+        whole, _, rest = f"{value:g}".partition(".")
+        if "e" in whole:
+            return []
+        groups = f"{int(whole):,}"
+        return list(dict.fromkeys(
+            [whole + (f".{rest}" if rest else ""), groups + (f".{rest}" if rest else ""), groups.replace(",", ".") + (f",{rest}" if rest else ""),
+             groups.replace(",", " ") + (f",{rest}" if rest else "")]))
+
+    before = after = helped = 0
+    for value in values:
+        expected = written(value)[:1]
+        for other in values:
+            for reply in written(other) if other != value else ():
+                for answer in expected:
+                    was, now = contains(answer, reply, whole_words=True), read(answer, reply).found
+                    before, after, helped = before + was, after + now, helped + (now and not was)
+    assert (helped, after < before) == (0, True)
+    assert all(read(written(v)[0], text).found or read(written(v)[0], text).unclear for v in values for text in written(v))
+
+
+@pytest.mark.parametrize("reply", ["12,5 " * 40_000, "12,5 % " * 30_000, "12 000, " * 25_000, "12 500 " * 30_000, "12:30 " * 30_000,
+                                   "123 " * 50_000, "1.234." * 30_000, "step 12 " * 25_000, f"12{THIN}500 " * 30_000],
+                         ids=["commas", "units", "zeros", "spaces", "times", "triples", "points", "steps", "thin"])
+def test_a_long_reply_of_unclear_numbers_takes_no_time(reply):
+    started = time.perf_counter()
+    for expected in ("12", "12.5", "12500"):
+        solved(expected, reply)
+    assert time.perf_counter() - started < 5
+
+
+# --- keywords --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("keyword", "reply", "found"), [
+    ("12", "It is 12.", True), ("12", "It is 120.", False), ("12", "112", False), ("5", "5,000", False), ("5", "5.5", False), ("5", "-5", False),
+    ("5000", "5,000", True), ("12", "12kg", True), ("12", "v12", True), ("5 km", "5 kms", True), ("5 km", "15 km", False), ("2", "1/2", True),
+    ("GPT-4", "GPT-40", False), ("GPT-4", "GPT-4o", True), ("encrypt", "encryption", True), ("o(1)", "O(1)", True), ("12", "120 or 12", True),
+])
+def test_a_keyword_that_is_a_number_has_to_be_a_whole_one(keyword, reply, found):
+    result = KeywordCoverageMetric().compute_item(record("x", keywords=[keyword]), reply)
+    assert (result.score, result.details["matched_keywords"]) == ((1.0, [keyword]) if found else (0.0, []))
+    inside = not found and keyword in reply
+    assert result.details.get("numbers_inside_others") == ([keyword] if inside else None)
+
+
+def test_keywords_without_a_number_keep_the_version():
+    metric = KeywordCoverageMetric()
+    metric.check_records([record("Paris"), record("x", keywords=["H2O", "salt"])])
+    assert metric.version == "0.1.0"
+    metric.check_records([record("Paris"), record("x", keywords=["12"])])
+    assert metric.version == "0.2.0"
+    metric.check_records([record("Paris")])
+    assert metric.version == "0.1.0"
+
+
 # --- the version -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("version", "expected", "metadata"), [
     ("0.1.0", "Paris", {}), ("0.1.0", "H2O", {}), ("0.2.0", "Paris", {"accepted_answers": ["Lutetia"]}),
-    ("0.3.0", "12", {}), ("0.3.0", "5 km", {}), ("0.3.0", "GPT-4", {}), ("0.3.0", "$5", {}), ("0.3.0", f"{MINUS}5", {}),
-    ("0.3.0", "It costs 5.", {}),
-    ("0.3.0", "a dozen", {"accepted_answers": ["12"]}),
+    ("0.4.0", "12", {}), ("0.4.0", "5 km", {}), ("0.4.0", "GPT-4", {}), ("0.4.0", "$5", {}), ("0.4.0", f"{MINUS}5", {}),
+    ("0.4.0", "It costs 5.", {}),
+    ("0.4.0", "a dozen", {"accepted_answers": ["12"]}),
     ("0.1.0", "12", {"disallow_substring": True}),  # only a full match counts there, as before
 ])
 def test_only_tasks_that_are_scored_differently_get_the_new_version(version, expected, metadata):
@@ -154,7 +281,7 @@ def test_the_version_follows_the_rule_and_the_text_that_is_compared():
     assert exact.version == "0.1.0"
     bare = AccuracyMetric(normalization=NormalizationConfig(strip_punctuation=True))
     bare.check_records([record("(ab 12)")])
-    assert bare.version == "0.3.0"
+    assert bare.version == "0.4.0"
 
 
 # --- the commands ----------------------------------------------------------------------------
@@ -193,8 +320,8 @@ def as_before(monkeypatch) -> None:
     """Score as v0.5.2 did: a plain word boundary, and version 0.1.0."""
     import re
 
-    monkeypatch.setattr(AccuracyMetric, "_bounded_contains", staticmethod(
-        lambda expected, response: re.search(rf"\b{re.escape(expected)}\b", response) is not None))
+    monkeypatch.setattr("openbench.metrics.accuracy.read", lambda expected, response: Reading(
+        re.search(rf"\b{re.escape(expected)}\b", response) is not None))
     monkeypatch.setattr(AccuracyMetric, "check_records", lambda self, records: None)
 
 
@@ -263,7 +390,7 @@ def test_older_results_are_never_compared_without_a_word(tasks, capsys, monkeypa
     newer = run("right")
     for command in (["verdict", "--metric", "accuracy", "--gap", "0.2"], ["analyze"], ["rank", "--metric", "accuracy"]):
         assert main([*command, "--runs", older, newer]) == 1
-        assert "0.1.0" in (said := capsys.readouterr().err) and "0.3.0" in said
+        assert "0.1.0" in (said := capsys.readouterr().err) and "0.4.0" in said
     files = [str(Path("experiments", run_id, "evaluation.json")) for run_id in (older, newer)]
     assert main(["runs", "compare", older, newer]) == 0
     assert "marked by different versions of the metric" in capsys.readouterr().out

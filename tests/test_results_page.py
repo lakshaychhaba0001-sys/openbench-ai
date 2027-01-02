@@ -257,12 +257,12 @@ def test_tasks_without_a_score_are_counted_and_explained(tmp_path):
     ex.store_run(manager, tasks, "run_a1", ex.Invented("model-a", odd, fail_on_ids=["support_002"]), metrics=("exact_match",))
     run(manager, tasks, "run_b1", "model-b", {5}, count=20)
     payload = report(manager, ["run_a1", "run_b1"])
-    assert tables(payload)[0]["tasks_compared"] == 18
+    assert tables(payload)[0]["tasks_compared"] == 19
     page = words(render_results(payload)["index.html"])
-    assert ("Left out because of model-a: 1 task with a failed request and 1 task with an empty or unusable reply. "
-            "No model's score counts them.") in page
+    assert "Left out because of model-a: 1 task with a failed request. No model's score counts them." in page
+    assert page.count("model-a: 1 of 19 answers was refused or empty, which counts as not solved: 1 empty without a reason.") == 1
     assert "Left out because of model-b" not in page
-    assert "18 tasks compared: those with a score for every model here. That is few, so expect wide ranges." in page
+    assert "19 tasks compared: those with a score for every model here. That is few, so expect wide ranges." in page
 
 
 def _with_gaps(manager, tasks: Path, failed_b) -> list[str]:

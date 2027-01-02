@@ -90,10 +90,12 @@ def test_missing_and_invalid_responses_complete_case_vs_failure(tmp_path):
     a = evaluate(ds, correct_answers(8), "model-a", tmp_path / "a.json")
     c = evaluate(ds, correct_answers(8, missing=(4,), empty=(6,)), "model-c", tmp_path / "c.json")
     cc = _comp(_compare([a, c]), "exact_match")
-    assert cc["sample_count"] == 6 and cc["excluded_count"] == 2
+    assert cc["sample_count"] == 7 and cc["excluded_count"] == 1
     assert cc["excluded_breakdown"]["missing_in"]["c"] == 1
-    assert cc["excluded_breakdown"]["invalid_in"]["c"] == 1
-    assert cc["point_estimate"] == 0.0  # missing items are never counted as wrong here
+    assert cc["excluded_breakdown"]["invalid_in"]["c"] == 0
+    # A missing item is never counted as wrong here. An empty answer is, since v0.6.1.
+    assert cc["counted_as_not_solved"] == {"a": 0, "c": 1}
+    assert cc["point_estimate"] == pytest.approx(-1 / 7)
     mf = _comp(_compare([a, c], missing_policy="missing_as_failure"), "exact_match")
     assert mf["sample_count"] == 8
     assert mf["point_estimate"] == pytest.approx(-2 / 8)

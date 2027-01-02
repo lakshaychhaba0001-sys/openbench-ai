@@ -15,6 +15,7 @@ from collections.abc import Callable
 from datetime import timezone
 from typing import Any
 
+from openbench.empty_answers import OPENAI_BLOCKED, PROMPT_BLOCKED, empty_reason
 from openbench.exceptions import ConfigurationError, OpenBenchError, ProviderRateLimitError
 from openbench.security import sanitize_error_message
 
@@ -107,18 +108,28 @@ def refused_settings(body: str) -> tuple[str, ...]:
     return tuple(found)
 
 
-def empty_reason(words: str, code: object = None) -> str:
-    """Why an answer has no text, in our words, with the provider's own code if it is a plain one (v0.6.1)."""
-    return f"{words} ({code})" if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", code) else words
+#: What OpenAI writes when its own safety check blocks a prompt. The code ``invalid_prompt`` alone can also mean
+#: a faulty request, and OpenAI doesn't document these words, so any other wording stays an error.
+_OPENAI_SAFETY_TEXT = re.compile(
+    r"invalid prompt: (?:your prompt was flagged as potentially violating our usage policy"
+    r"|we've limited access to this content for safety reasons)"
+)
 
 
-def _prompt_blocked(body: str) -> bool:
-    """Whether a content filter in front of the model kept the prompt from it, as Azure OpenAI says it."""
+def _prompt_blocked(body: str) -> str | None:
+    """Why a safety check in front of the model kept the prompt from it, if the error says so."""
     try:
         error = json.loads(body)["error"]
-        return bool(error["code"] == "content_filter")
-    except (ValueError, KeyError, TypeError):
-        return False
+        code, message = error["code"], error.get("message")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if code == "content_filter":  # Azure OpenAI
+        return empty_reason(PROMPT_BLOCKED, code)
+    if code == "invalid_prompt" and isinstance(message, str):
+        text = " ".join(message.lower().replace("\u2019", "'").split())
+        if _OPENAI_SAFETY_TEXT.match(text):
+            return empty_reason(OPENAI_BLOCKED, code)
+    return None
 
 
 def _refused(error: OpenBenchError) -> OpenBenchError:
@@ -181,7 +192,7 @@ def handle_json_response(
         error = connection_error_cls(f"Request to {url} failed with HTTP {status}: {_without_key(extract_error_detail(body), key)}")
         if status in (400, 422):
             error.refused_settings = refused_settings(body)
-        error.prompt_blocked = status == 400 and _prompt_blocked(body)
+        error.prompt_blocked = _prompt_blocked(body) if status == 400 else None
         raise _refused(error) if status in _REFUSED_STATUSES else error
     try:
         return json.loads(body)

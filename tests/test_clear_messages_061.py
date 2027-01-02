@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from openbench import cli, interrupt, reporting
-from openbench.adapters import OllamaAdapter, OpenAICompatibleAdapter
+from openbench.adapters import MockModelProvider, OllamaAdapter, OpenAICompatibleAdapter
 from openbench.adapters.ollama import OllamaConnectionError
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError, RunNotWholeError
@@ -100,15 +100,15 @@ def test_after_a_full_disk_the_suite_says_what_helps(full_disk, monkeypatch, cap
     suite = _suite()
     assert cli.main(["suite", "run", suite]) != 0
     said = _said(capsys)
-    assert "wasn't stored whole" in said and f"openbench suite run {suite} --restart" in said
-    assert "without paying for these answers again" not in said
+    assert "wasn't stored whole" in said and "--restart" not in said
+    assert f"To go on without paying for these answers again: openbench suite run {suite}\n" in said
     full_disk.clear()
-    for option in ([], ["--go-on"]):
-        assert cli.main(["suite", "run", suite, *option]) == 2
-        said = _said(capsys)
-        assert "wasn't stored whole" in said and "use --restart" in said
-    assert cli.main(["suite", "run", suite, "--restart"]) in (0, 1)
-    assert "wasn't stored whole" not in _said(capsys)
+    monkeypatch.setattr(MockModelProvider, "generate_one", None)  # nothing is asked again
+    assert cli.main(["suite", "run", suite]) in (0, 1)
+    said = _said(capsys)
+    assert "wasn't stored whole" not in said
+    assert "6 of its 6 answers are stored" in said
+    assert [record.status for record in ExperimentManager().list_runs()] == ["completed"] * len(ExperimentManager().list_runs())
 
 
 @pytest.mark.parametrize("content", [None, "", "{", "[]", b"\xe9"])
@@ -124,10 +124,11 @@ def test_a_run_without_scores_is_named_in_every_command(content, capsys):
         manager.load_evaluation(record.run_id)
     assert isinstance(caught.value, KeyError) and str(caught.value).startswith("The run '")
     capsys.readouterr()
-    for command in (["runs", "resume", record.run_id], ["judge", "--runs", record.run_id, record.run_id, "--judge-provider", "mock",
-                                                                      "--judge-model", "j"]):
-        assert cli.main(command) != 0
-        assert f"The run '{record.run_id}' wasn't stored whole" in _said(capsys)
+    assert cli.main(["judge", "--runs", record.run_id, record.run_id, "--judge-provider", "mock", "--judge-model", "j"]) != 0
+    said = _said(capsys)
+    assert f"The run '{record.run_id}' wasn't stored whole" in said and f"openbench runs resume {record.run_id} scores them" in said
+    assert cli.main(["runs", "resume", record.run_id]) == 0
+    assert manager.load_evaluation(record.run_id).evaluated_items_count == record.total_items
 
 
 def test_a_file_in_another_encoding_is_named_with_its_line(capsys):

@@ -302,6 +302,9 @@ def test_a_limit_that_is_reached_first_doesnt_hide_the_error(service) -> None:
     tasks(12)
     write_prices()
     write_suite(service, pricing_file="prices.json", max_tokens=10)
+    suite = json.loads(Path("suite.json").read_text(encoding="utf-8"))
+    suite["judge"]["max_tokens"] = 1024
+    Path("suite.json").write_text(json.dumps(suite), encoding="utf-8")
     service.judge = None
     plan = plan_suite(open_suite("suite.json"))
     # Lower than what the plan allows, as if other models had used most of it.

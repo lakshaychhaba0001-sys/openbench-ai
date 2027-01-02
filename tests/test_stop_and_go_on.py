@@ -526,8 +526,8 @@ def test_marks_from_the_cache_are_not_money_spent(shop, capsys):
 def test_a_run_says_what_it_cost(shop, capsys):
     assert main(RUN) == 0
     assert "This run cost about 2.4 USD." in capsys.readouterr().err
-    assert main([*RUN, "--max-cost", "50"]) == 0
-    assert "This run cost about 0.0 USD of your limit of 50.0 USD." in capsys.readouterr().err
+    assert main([*RUN, "--max-cost", "500"]) == 0
+    assert "This run cost about 0.0 USD of your limit of 500.0 USD." in capsys.readouterr().err
     limit = json.loads((Path(ExperimentManager().list_runs()[0].run_dir) / "performance.json").read_text(encoding="utf-8"))
     assert ("cost_limit" in limit) == (limit.get("cost_limit") is not None)
 

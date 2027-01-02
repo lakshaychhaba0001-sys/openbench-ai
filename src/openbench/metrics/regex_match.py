@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import time
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
@@ -8,6 +10,14 @@ from openbench.dataset import DatasetRecord
 from openbench.exceptions import MetricError
 from openbench.metrics.base import BaseMetric, MetricResult
 from openbench.metrics.normalization import NormalizationConfig, normalize_text
+from openbench.timed_match import PatternTimeoutError, match_span
+
+#: Seconds that a pattern may take for one answer. A usual pattern needs less than a thousandth of one.
+TIME_LIMIT_SECONDS = 10.0
+#: A pattern that ran out of time this often isn't tried on the other answers, so a run always ends.
+MAX_TIMEOUTS = 3
+#: After this many times the limit, all patterns together have only a second left for each other answer.
+MAX_LIMITS_USED = 10
 
 
 class RegexMatchMetric(BaseMetric):
@@ -16,17 +26,26 @@ class RegexMatchMetric(BaseMetric):
     score_kind = "binary"
     description = "Binary regex match against metadata answer_pattern with exact-match fallback."
     limitation_note = "Falls back to normalized exact match when no answer_pattern is provided in metadata."
+    #: v0.6.1: an answer on which the pattern takes too long has no result. It may or may not fit.
+    allows_missing_item_result = True
 
     def __init__(
         self,
         normalization: NormalizationConfig | None = None,
         fullmatch: bool = False,
         ignore_case: bool = False,
+        time_limit: float = TIME_LIMIT_SECONDS,
     ) -> None:
+        if isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not 0 < time_limit <= 3600:
+            raise MetricError(f"regex_match: time_limit must be a number of seconds from above 0 to 3600, got {time_limit!r}")
         self.normalization = normalization or NormalizationConfig()
         self.fullmatch = fullmatch
         self.ignore_case = ignore_case
+        self.time_limit = time_limit
         self._compiled_cache: dict[str, re.Pattern[str]] = {}
+        self._timeouts: Counter[str] = Counter()
+        self._without_result: list[str] = []
+        self._used = 0.0
 
     def _compile_pattern(self, pattern: str, item_id: str) -> re.Pattern[str]:
         compiled = self._compiled_cache.get(pattern)
@@ -56,9 +75,53 @@ class RegexMatchMetric(BaseMetric):
             compiled = self._compile_pattern(pattern, "")
         except MetricError:
             return False  # compute_item names the task
-        return any((compiled.fullmatch if self.fullmatch else compiled.search)(text) for text in ("", " ", "\n"))
+        try:
+            return any(self._match(compiled, text) is not None for text in ("", " ", "\n"))
+        except PatternTimeoutError:
+            return False  # then no older run can have counted an empty answer as right: it would never have ended
 
-    def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
+    def _seconds(self) -> float:
+        return self.time_limit if self._used < MAX_LIMITS_USED * self.time_limit else min(self.time_limit, 1.0)
+
+    def _match(self, compiled: re.Pattern[str], text: str) -> tuple[int, int] | None:
+        start = time.monotonic()
+        try:
+            return match_span(compiled, text, fullmatch=self.fullmatch, seconds=self._seconds())
+        finally:
+            self._used += time.monotonic() - start
+
+    def _span(self, compiled: re.Pattern[str], record: DatasetRecord, text: str) -> tuple[int, int] | None:
+        """Where the pattern fits, or ``None``. Raises ``PatternTimeoutError`` if it takes too long."""
+        if not text.strip():
+            return None  # a pattern for what must not be said would fit an answer without text
+        try:
+            if self._timeouts[compiled.pattern] >= MAX_TIMEOUTS:
+                raise PatternTimeoutError
+            return self._match(compiled, text)
+        except PatternTimeoutError:
+            self._timeouts[compiled.pattern] += 1
+            self._without_result.append(record.id)
+            raise
+
+    def prepare_items(self, items: list[tuple[DatasetRecord, str]]) -> None:
+        self._timeouts.clear()
+        self._without_result.clear()
+        self._used = 0.0
+
+    def evaluation_warnings(self, model_name: str) -> list[str]:
+        """Name the tasks whose pattern ran out of time (v0.6.1)."""
+        ids = list(dict.fromkeys(self._without_result))
+        if not ids:
+            return []
+        shown = ", ".join(ids[:5]) + (f" and {len(ids) - 5} more" if len(ids) > 5 else "")
+        later = ", or than 1 second after many slow ones," if self._seconds() < self.time_limit else ""
+        return [
+            f"The answer_pattern of {len(ids)} task(s) took longer than {self.time_limit:g} seconds{later} or too much "
+            f"memory on an answer of '{model_name}', so regex_match has no result there: {shown}. Such a pattern often repeats something "
+            "that is itself repeated, such as (a+)+. Write it in a simpler way, then score the answers again."
+        ]
+
+    def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult | None:
         metadata = record.metadata or {}
         pattern = metadata.get("answer_pattern")
 
@@ -79,14 +142,11 @@ class RegexMatchMetric(BaseMetric):
             )
 
         compiled = self._compile_pattern(str(pattern), record.id)
-        match_obj = (
-            None  # a pattern for what must not be said would fit an answer without text
-            if not response_text.strip()
-            else compiled.fullmatch(response_text)
-            if self.fullmatch
-            else compiled.search(response_text)
-        )
-        matched = match_obj is not None
+        try:
+            span = self._span(compiled, record, response_text)
+        except PatternTimeoutError:
+            return None
+        matched = span is not None
         return MetricResult(
             metric_name=self.name,
             score=1.0 if matched else 0.0,
@@ -95,7 +155,7 @@ class RegexMatchMetric(BaseMetric):
                 "pattern": str(pattern),
                 "fullmatch": self.fullmatch,
                 "ignore_case": self.ignore_case,
-                "matched_text": match_obj.group(0) if match_obj is not None else None,
+                "matched_text": response_text[slice(*span)] if span is not None else None,
             },
         )
 

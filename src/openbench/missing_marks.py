@@ -186,6 +186,11 @@ def folder_option(manager: ExperimentManager) -> list[str]:
     return ["--experiments-dir", "FOLDER" if manager.root.is_absolute() else str(manager.root)]
 
 
+def folder_of(manager: ExperimentManager) -> list[str]:
+    """``--experiments-dir`` for a command on the terminal, if it is needed (v0.6.1)."""
+    return [] if manager.root.absolute() == Path.cwd() / "experiments" else ["--experiments-dir", str(manager.root)]
+
+
 def what_to_fill_in(commands: Sequence[str]) -> list[str]:
     """A sentence for each word in these commands of :func:`resume_command` that only the user knows."""
     return [

@@ -15,6 +15,10 @@ if TYPE_CHECKING:
     from openbench.performance import PricingConfig
     from openbench.spend_guard import SpendGuard
 
+#: The longest reply of a judge, if nothing else is said (v0.6.1). One that thinks first can use up a few thousand
+#: tokens before it writes its mark, and then there is none. One that doesn't think never writes that much.
+ROOM_FOR_A_JUDGE = 4096
+
 
 @dataclass(frozen=True)
 class MetricMetadata:

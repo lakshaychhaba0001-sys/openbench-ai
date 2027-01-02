@@ -9,9 +9,9 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from openbench.adapters._http import empty_reason
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
+from openbench.empty_answers import empty_reason
 from openbench.evaluator import ResponseItem
 from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.security import sanitize_error_message, validate_endpoint_url

@@ -48,8 +48,9 @@ prints the text. This list is `settings_differences` in the JSON output.
 - Items are aligned on **stable record IDs** after sorting. File order and response order never change a result. The same holds for arm order: without `--baseline`, pairs are formed in sorted arm-ID order.
 - An arm's value for an item is the mean of its valid repetitions. A single run has one repetition; a [repeat group](glossary.md#repeat-group) has multiple runs.
 - **Missing-data policy** (`--missing-policy`, recorded in the output):
-  - `complete_case` (default): only items with a valid value in both arms are used. Missing outputs are **never counted as wrong answers**.
-  - `missing_as_failure`: missing or invalid outputs score 0.0, as headline scores do.
+  - `complete_case` (default): only items that both arms have an answer with a score for are used. Missing outputs are **never counted as wrong answers**.
+  - `missing_as_failure`: missing outputs score 0.0, as headline scores do.
+- **Refused, empty and broken answers** count as not solved with either policy (v0.6.1): they score 0, and the report says [how many there were and why](providers.md#answers-that-are-refused-or-empty). Only a metric without a fixed worst score leaves them out.
 - Exclusions are counted per arm and reason: missing, invalid, metric unavailable, not in all arms, or filtered out by `--ids-file`.
 
 ### When missing results could change the result
@@ -63,7 +64,7 @@ next to the result, in the terminal and in `warnings` in the JSON, with the code
 > 20 of 60 items are left out, because model-b has no result for them. If those are the ones it got wrong,
 > the result can turn around. `openbench verdict` takes that into account.
 
-No score, interval or p-value changes. An empty or broken reply counts as 0 in this check. To get missing
+No score, interval or p-value changes. An empty or broken reply isn't missing: it counts as 0. To get missing
 marks, see [verdict.md](verdict.md#when-marks-are-missing).
 
 When several metrics lack the same results, as both scores of a checklist do, the terminal has one line for all

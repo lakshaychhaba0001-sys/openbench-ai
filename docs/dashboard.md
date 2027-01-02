@@ -51,7 +51,7 @@ The numbers are those of `openbench rank`, and the command that gives them stand
 Each score leads to its run, with the run ID, date, settings, metric versions and the SHA-256 of the
 dataset. Tasks for which some model has no score are left out for all of them, and the page says how
 many and why. If those tasks could turn a result around, a warning says so under the sentence and on
-the models' own pages, in the words of `openbench rank`. An empty reply is left out too; `openbench verdict` counts it as not solved.
+the models' own pages, in the words of `openbench rank`. A refused or empty answer counts as not solved (v0.6.1), and the page says how many there were and why.
 
 The page is about these runs on these tasks. It doesn't say which model is best in general.
 
@@ -194,6 +194,10 @@ normalization changed. A new price for a judge model doesn't matter. A change ca
 - **Local by default.** It listens on `127.0.0.1`. Listening on another address needs
   `--allow-remote`. Do that only on a network you trust, because anyone who can reach it can read
   your prompts and model outputs.
+- **Only under this computer's own name.** Without `--allow-remote` it answers requests to `localhost`,
+  `127.0.0.1` and `[::1]`, and to no other name. So a website that you visit can't read your runs through
+  your browser. A tunnel such as `ssh -L 8765:localhost:8765` works as before. If you reach the dashboard
+  under a name of your own, for example through a proxy, start it with `--allow-remote`.
 - **Escaped.** Prompts and model outputs are untrusted text and are always escaped. Pages carry a
   Content-Security-Policy that blocks scripts.
 - Only the standard library is used (`http.server`).

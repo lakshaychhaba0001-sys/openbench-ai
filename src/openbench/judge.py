@@ -35,6 +35,7 @@ from openbench.dataset import Dataset, DatasetRecord
 from openbench.exceptions import ConfigurationError, OpenBenchError
 from openbench.execution import ExecutionConfig, ExecutionEngine
 from openbench.preferences import PreferenceSource
+from openbench.spend_guard import SpendGuard
 from openbench.stats.bootstrap import bootstrap_mean_ci
 
 JUDGE_PROMPT_VERSION = "pairwise-v1"
@@ -195,6 +196,7 @@ class PairwiseJudge:
         analysis_seed: int = 0,
         confidence_level: float = 0.95,
         resamples: int = 10_000,
+        spend_guard: SpendGuard | None = None,
     ) -> None:
         if criteria_preset is not None:
             if criteria_preset not in CRITERIA_PRESETS:
@@ -211,10 +213,30 @@ class PairwiseJudge:
         self.seed = analysis_seed
         self.confidence_level = confidence_level
         self.resamples = resamples
+        #: v0.6.1: counts what the judge costs, and stops it at a limit. It needs ``execution_config.pricing``.
+        self.spend_guard = spend_guard
 
     def prompt_sha256(self) -> str:
         template = PAIRWISE_TEMPLATE + "\n" + self.criteria + f"\nreference={self.show_reference}"
         return hashlib.sha256(template.encode("utf-8")).hexdigest()
+
+    def _dataset(self, source_a: PreferenceSource, source_b: PreferenceSource, record_ids: Sequence[str]) -> Dataset:
+        records = list(judge_records(
+            source_a, source_b, record_ids,
+            criteria=self.criteria, show_reference=self.show_reference,
+        ))
+        return Dataset(
+            name=f"openbench-judge/{source_a.source_id}-vs-{source_b.source_id}",
+            version=f"{JUDGE_PROMPT_VERSION}+{self.prompt_sha256()[:12]}",
+            records=records,
+            source_path="judge",
+        )
+
+    def requests_left(self, source_a: PreferenceSource, source_b: PreferenceSource, record_ids: Sequence[str]) -> list[DatasetRecord]:
+        """The requests that :meth:`judge_sources` would send: those whose reply isn't in the cache. Sends nothing (v0.6.1)."""
+        dataset = self._dataset(source_a, source_b, record_ids)
+        cached = ExecutionEngine(self.judge, self.execution_config, self.cache).cached_answers(dataset)
+        return [record for record in dataset.records if record.id not in cached]
 
     def judge_sources(self, source_a: PreferenceSource, source_b: PreferenceSource, record_ids: Sequence[str] | None = None) -> PairwiseJudgeResult:
         eligible = eligible_record_ids(source_a, source_b)
@@ -223,23 +245,19 @@ class PairwiseJudge:
             eligible = [r for r in eligible if r in wanted]
         if not eligible:
             raise ConfigurationError("No record has a valid response from both models; nothing to judge")
-        records = list(judge_records(
-            source_a, source_b, eligible,
-            criteria=self.criteria, show_reference=self.show_reference,
-        ))
-        dataset = Dataset(
-            name=f"openbench-judge/{source_a.source_id}-vs-{source_b.source_id}",
-            version=f"{JUDGE_PROMPT_VERSION}+{self.prompt_sha256()[:12]}",
-            records=records,
-            source_path="judge",
-        )
+        dataset = self._dataset(source_a, source_b, eligible)
         from openbench.metrics.llm_judge import GIVE_UP_AFTER, first_error
 
-        engine = ExecutionEngine(self.judge, self.execution_config, self.cache, give_up_after=GIVE_UP_AFTER)
+        engine = ExecutionEngine(self.judge, self.execution_config, self.cache, spend_guard=self.spend_guard, give_up_after=GIVE_UP_AFTER)
         outcome = engine.execute_dataset(dataset)
         if outcome.gave_up:
             raise OpenBenchError(f"The judge wasn't asked any further, because {outcome.gave_up}{first_error(outcome)}")
         raw = {item.id: item.response for item in outcome.response_set.responses}
+        asked = {str(log.get("record_id")) for log in outcome.execution_logs}
+        failed_calls = [call for call in outcome.failed_record_ids if call in asked]
+        wanted_pairs = len(eligible)
+        if outcome.stopped_by_limit is not None:  # a pair that wasn't asked about in both orders isn't a failed one
+            eligible = [rid for rid in eligible if {f"{rid}|AB", f"{rid}|BA"} <= asked]
 
         tasks: list[dict[str, Any]] = []
         first_shown_wins: list[float] = []
@@ -294,6 +312,8 @@ class PairwiseJudge:
             warnings.append({"code": "length_bias", "message": "The longer response wins more often than half the time, beyond its CI; the judge may favour length."})
         if tasks and inconsistent / len(tasks) > 0.2:
             warnings.append({"code": "low_position_consistency", "message": f"{inconsistent} of {len(tasks)} pairs changed verdict when the order was swapped."})
+        if outcome.stopped_by_limit is not None:
+            warnings.append({"code": "cost_limit", "message": f"The cost limit stopped the judge after {len(tasks)} of {wanted_pairs} pairs, because {outcome.stopped_by_limit}. The numbers here are for those pairs only."})
         failed = sum(1 for t in tasks if t["status"] == "unparsed_or_failed")
         if failed:
             warnings.append({"code": "unparsed_verdicts", "message": f"{failed} pair(s) had a failed request or a first line that did not name exactly one of 1, 2 or tie{first_error(outcome)}".rstrip(".") + "."})
@@ -313,8 +333,8 @@ class PairwiseJudge:
             "model_a": source_a.identity(),
             "model_b": source_b.identity(),
             "pairs_judged": len(tasks),
-            "judge_calls": len(records),
-            "failed_judge_calls": len(outcome.failed_record_ids),
+            "judge_calls": len(dataset.records) if outcome.stopped_by_limit is None else len(asked),
+            "failed_judge_calls": len(failed_calls) if outcome.stopped_by_limit is not None else len(outcome.failed_record_ids),
             "cached_judge_calls": sum(1 for log in outcome.execution_logs if log.get("event") == "cache_hit"),
             "position_consistency_rate": consistent / len(tasks) if tasks else None,
             "outcome_counts": {k: sum(1 for t in judged if t["verdict"] == k) for k in ("A", "B", "tie")},

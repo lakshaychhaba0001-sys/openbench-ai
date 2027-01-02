@@ -23,7 +23,13 @@ from typing import TYPE_CHECKING, Any
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
 from openbench.interrupt import stop_requested
-from openbench.metrics.base import AggregateMetricResult, BaseMetric, JudgeCallPlan, MetricResult
+from openbench.metrics.base import (
+    ROOM_FOR_A_JUDGE,
+    AggregateMetricResult,
+    BaseMetric,
+    JudgeCallPlan,
+    MetricResult,
+)
 
 if TYPE_CHECKING:
     from openbench.dataset import Dataset
@@ -173,13 +179,14 @@ class LLMJudgeMetric(BaseMetric):
         concurrency: int = 1,
         timeout_seconds: float = 30.0,
         max_requests_per_minute: float | None = None,
-        max_tokens: int = 16,
+        max_tokens: int = ROOM_FOR_A_JUDGE,
         prompt_cost_per_1k_tokens: float | None = None,
         completion_cost_per_1k_tokens: float | None = None,
         currency: str = "USD",
         judge: Any = None,
         price_source: str | None = None,
         price_source_file: str | None = None,
+        stored_max_tokens: int | None = None,
     ) -> None:
         if parsing not in _PARSING_MODES:
             raise ConfigurationError(
@@ -231,7 +238,7 @@ class LLMJudgeMetric(BaseMetric):
         if judge is not None:
             self.judge = judge
         else:
-            self.judge = self._build_judge(provider, model, model_version, endpoint, api_key_env, max_tokens)
+            self.judge = self._build_judge(provider, model, model_version, endpoint, api_key_env, stored_max_tokens or max_tokens)
             self.judge.endpoint_option = "--judge-endpoint"  # what a message tells people to use
 
         self._scores: dict[str, int | None] | None = None

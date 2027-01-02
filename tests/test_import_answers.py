@@ -612,12 +612,12 @@ def test_dry_run_and_max_cost_come_before_the_first_call(work, judge, capsys) ->
     assert "needs the judge's prices" in capsys.readouterr().err
     prices = {"judge-x": {"prompt_cost_per_1k_tokens": 0.0, "completion_cost_per_1k_tokens": 1.0}}
     _write(work / "prices.json", json.dumps(prices))
-    # 3 calls of at most 1,024 tokens, at 1 per 1,000 tokens.
+    # 3 calls of at most 4,096 tokens, at 1 per 1,000 tokens.
     priced = [*judge_options, "--pricing-file", "prices.json", "--max-cost"]
-    assert _command(work, *priced, "3.07") == 2
-    assert "could cost 3.072 USD, more than --max-cost" in capsys.readouterr().err
+    assert _command(work, *priced, "12.28") == 2
+    assert "could cost 12.288 USD, more than --max-cost" in capsys.readouterr().err
     assert judge.prompts == [] and not (work / "experiments").exists()
-    assert _command(work, *priced, "3.08") == 0
+    assert _command(work, *priced, "12.29") == 0
     assert len(judge.prompts) == 3
 
 

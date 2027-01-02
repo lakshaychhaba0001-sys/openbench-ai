@@ -28,7 +28,17 @@ from pathlib import Path
 from typing import Any
 
 from openbench.adapters.base import reasoning_effort_of
-from openbench.evaluator import EvaluationResult, cut_off_note, empty_note, more_tries_note
+from openbench.evaluator import (
+    EMPTY,
+    EMPTY_COUNTS,
+    EvaluationResult,
+    broken_note,
+    cut_off_note,
+    empty_note,
+    more_tries_note,
+    number_notes,
+    refusals_before_note,
+)
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError, OpenBenchError
 from openbench.gaps import PairGaps, names_with_ids, pair_gaps, warning, worst_p
 from openbench.itemscores import (
@@ -41,10 +51,12 @@ from openbench.itemscores import (
     metric_higher_is_better,
     metric_score_kind,
     metric_version_of,
+    unsolved_score,
+    unsolved_score_of,
     validate_cluster_by,
 )
 from openbench.jsonread import read_json
-from openbench.judging import comparable_options
+from openbench.judging import comparable_options, judge_rooms, room_note
 from openbench.lineage import is_variant_name, variant_label
 from openbench.places import file_name
 from openbench.provenance import arm_inputs, provenance_block
@@ -559,7 +571,12 @@ def check_compatibility(
         opts_b = (ev_b.config.get("metric_options") or {}).get(metric)
         if comparable_options(opts_a) != comparable_options(opts_b):
             report.add("hard", "metric_options_differ", f"Options of metric '{metric}' differ between arms.", metric=metric, baseline=opts_a, challenger=opts_b)
-        elif isinstance(opts_a, dict) and (
+        else:
+            rooms = [own[metric] for own in (judge_rooms(ev.metrics_used) for ev in (ev_a, ev_b)) if metric in own]
+            note = room_note(rooms, [baseline.arm_id, challenger.arm_id], [metric]) if len(rooms) == 2 else None
+            if note:
+                report.add("warning", "judge_room_differs", note[0].upper() + note[1:], metric=metric)
+        if isinstance(opts_a, dict) and comparable_options(opts_a) == comparable_options(opts_b) and (
             cut := hidden_setting_names({k: v for k, v in opts_a.items() if k != "api_key_env"})
         ):
             report.add("warning", "metric_options_hidden", f"Options of metric '{metric}' look the same, but a possible secret was cut from {', '.join(cut)}, so a difference there can't be seen.", metric=metric, options=cut)
@@ -587,9 +604,13 @@ def check_compatibility(
         more_tries = more_tries_note(arm.evaluations, other.evaluations)
         if more_tries:
             report.add("warning", "empty_answers_asked_again", f"Arm '{arm.arm_id}': {more_tries}", arm=arm.arm_id)
-        empty = empty_note(item for ev in arm.evaluations for item in ev.individual_results)
-        if empty:
-            report.add("warning", "answers_empty", f"Arm '{arm.arm_id}': {empty}", arm=arm.arm_id)
+        for code, text in unusable_answers(arm, counts=all(unsolved_score_of(m) is not None for m in metrics)):
+            report.add("warning", code, f"Arm '{arm.arm_id}': {text}", arm=arm.arm_id)
+        for text in number_notes((item for ev in arm.evaluations for item in ev.individual_results), metrics):
+            report.add("warning", "numbers_easy_to_misread", f"Arm '{arm.arm_id}': {text}", arm=arm.arm_id)
+        before = refusals_before_note(arm.evaluations)
+        if before and not any(r.get("execution_origin") not in (None, "provider_executed") for r in arm.run_records):
+            report.add("warning", "refusals_stored_as_missing", f"Arm '{arm.arm_id}': {before}", arm=arm.arm_id)
         cut_off = cut_off_note(
             (item for ev in arm.evaluations for item in ev.individual_results), (arm.evaluations[0].inference_config or {}).get("max_tokens")
         )
@@ -618,13 +639,23 @@ def check_compatibility(
 # ---------------------------------------------------------------------------
 
 
-def _arm_value(obs: ItemObservation, policy: str) -> float | None:
+def unusable_answers(arm: ComparisonArm, *, counts: bool) -> list[tuple[str, str]]:
+    """What to say about an arm's refused, empty and broken answers, with a code each (v0.6.1)."""
+    items = [item for ev in arm.evaluations for item in ev.individual_results]
+    empty = empty_note(items, called=EMPTY_COUNTS if counts else EMPTY)
+    broken = broken_note(items, counts=counts)
+    return [(code, text) for code, text in (("answers_empty", empty), ("answers_broken", broken)) if text]
+
+
+def _arm_value(obs: ItemObservation, policy: str, unsolved: float | None) -> float | None:
     if policy == "complete_case":
-        return obs.mean
+        return obs.score(unsolved)
     vals = []
-    for v, s in zip(obs.values, obs.statuses, strict=True):
+    for i, (v, s) in enumerate(zip(obs.values, obs.statuses, strict=True)):
         if s == VALID and v is not None:
             vals.append(v)
+        elif unsolved is not None and obs.counts_as_unsolved(i):
+            vals.append(unsolved)
         elif s in {MISSING, INVALID}:
             vals.append(0.0)
     return math.fsum(vals) / len(vals) if vals else None
@@ -918,10 +949,12 @@ class PairedComparisonEngine:
         rows: list[dict[str, Any]] = []
         breakdown = {"missing_in": {base.arm_id: 0, chal.arm_id: 0}, "invalid_in": {base.arm_id: 0, chal.arm_id: 0}, "metric_unavailable_in": {base.arm_id: 0, chal.arm_id: 0}}
         excluded_ids = []
+        unsolved = unsolved_score(kind, metric_higher_is_better(metric))
+        not_solved = {base.arm_id: 0, chal.arm_id: 0}
         for rid in universe:
             oa, ob = obs_a.get(rid), obs_b.get(rid)
-            va = _arm_value(oa, policy.missing_policy) if oa else None
-            vb = _arm_value(ob, policy.missing_policy) if ob else None
+            va = _arm_value(oa, policy.missing_policy, unsolved) if oa else None
+            vb = _arm_value(ob, policy.missing_policy, unsolved) if ob else None
             if va is None or vb is None:
                 for arm, obs, val in ((base, oa, va), (chal, ob, vb)):
                     if val is None:
@@ -930,6 +963,9 @@ class PairedComparisonEngine:
                 excluded_ids.append(rid)
                 continue
             assert oa is not None and ob is not None  # both values came from these observations
+            for arm, obs in ((base, oa), (chal, ob)):
+                if unsolved is not None:
+                    not_solved[arm.arm_id] += any(map(obs.counts_as_unsolved, range(len(obs.statuses))))
             src = oa
             rows.append(
                 {
@@ -972,6 +1008,9 @@ class PairedComparisonEngine:
             "excluded_count": len(excluded_ids),
             "excluded_breakdown": {**breakdown, **universe_info},
             "excluded_ids": excluded_ids,
+            "refused_answers": "left_out" if unsolved is None else "not_solved",  # v0.6.1: reports without it left them out
+            # Only where there are some: items with a refused, empty or broken answer.
+            **({"counted_as_not_solved": not_solved} if any(not_solved.values()) else {}),
             "arm_means": {
                 base.arm_id: (math.fsum(a_vals) / n) if n else None,
                 chal.arm_id: (math.fsum(b_vals) / n) if n else None,

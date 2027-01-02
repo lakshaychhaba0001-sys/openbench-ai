@@ -14,7 +14,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from openbench.itemscores import metric_version_of
-from openbench.judging import comparable_options
+from openbench.judging import (
+    JUDGE_METRICS,
+    comparable_options,
+    judge_rooms,
+    room_note,
+    usual_room_before,
+)
 
 if TYPE_CHECKING:
     from openbench.evaluator import EvaluationResult
@@ -120,6 +126,22 @@ def _setting_notes(
     return said
 
 
+def _room_notes(
+    configs: Sequence[Mapping[str, Any]], rooms: Sequence[Mapping[str, int]], metrics: Sequence[Iterable[str]], labels: Sequence[str]
+) -> list[str]:
+    """Judges that had more room for one result than for another. Where it was set by hand, :func:`_setting_notes` says so."""
+    found: dict[tuple[tuple[int, ...], tuple[str, ...]], list[str]] = {}
+    for metric in dict.fromkeys(m for own in metrics for m in own):
+        having = [
+            (room[metric], label, ((config.get("metric_options") or {}).get(metric) or {}).get("max_tokens"))
+            for config, room, own, label in zip(configs, rooms, metrics, labels, strict=True) if metric in own and metric in room
+        ]
+        if len({by_hand for _, _, by_hand in having}) == 1:
+            found.setdefault((tuple(r for r, _, _ in having), tuple(who for _, who, _ in having)), []).append(metric)
+    notes = [room_note(own, who, names) for (own, who), names in found.items()]
+    return [f"{MAYBE_UNFAIR}{note}" for note in notes if note]
+
+
 def _task_notes(results: Sequence[EvaluationResult], hashes: Sequence[Mapping[str, str] | None], labels: Sequence[str]) -> list[str]:
     """Different states of the tasks. Different dataset names have a warning of their own."""
     if len({str(r.dataset_summary.get("name", "unknown")) for r in results}) > 1:
@@ -174,6 +196,7 @@ def result_notes(
     return [
         *_version_notes(versions, labels),
         *_setting_notes([r.config or {} for r in results], versions, labels),
+        *_room_notes([r.config or {} for r in results], [judge_rooms(r.metrics_used) for r in results], versions, labels),
         *_task_notes(results, task_hashes or [None] * len(results), labels),
         *_try_notes(results, labels),
     ]
@@ -190,6 +213,14 @@ def _try_notes(results: Sequence[EvaluationResult], labels: Sequence[str]) -> li
     return found
 
 
+def _rooms_of(entry: HistoryEntry) -> dict[str, int]:
+    options = entry.metric_configuration.get("metric_options") or {}
+    return entry.judge_max_tokens or {
+        name: (options.get(name) or {}).get("max_tokens") or usual_room_before(name)
+        for name in entry.result_summary if name in JUDGE_METRICS
+    }
+
+
 def history_notes(baseline: HistoryEntry, latest: HistoryEntry) -> list[str]:
     """The same for two entries of the history, which holds no tasks and no answers."""
     entries, labels = (baseline, latest), ("the baseline", "the latest")
@@ -203,7 +234,9 @@ def history_notes(baseline: HistoryEntry, latest: HistoryEntry) -> list[str]:
             f"{latest.openbench_version}, and the history doesn't say whether the versions of the metrics were the same. "
             "If they weren't, a change can come from the marking and not from the model."
         )
-    notes += _setting_notes([e.metric_configuration for e in entries], [shared, shared], labels)
+    configs = [e.metric_configuration for e in entries]
+    notes += _setting_notes(configs, [shared, shared], labels)
+    notes += _room_notes(configs, [_rooms_of(e) for e in entries], [shared, shared], labels)
     known = "unknown" not in (baseline.dataset_checksum, latest.dataset_checksum)
     if known and baseline.dataset_checksum == latest.dataset_checksum:
         return notes  # the same tasks, also from a file with another name

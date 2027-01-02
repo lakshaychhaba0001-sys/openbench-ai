@@ -16,8 +16,8 @@ class OpenBenchError(Exception):
     #: True when a provider didn't accept the API key (HTTP 401), so no other request with this
     #: key can work either (v0.6.0).
     key_refused: bool = False
-    #: v0.6.1: a content filter in front of the model kept the prompt from it, so asking again changes nothing.
-    prompt_blocked: bool = False
+    #: v0.6.1: why a safety check in front of the model kept the prompt from it. Asking again changes nothing.
+    prompt_blocked: str | None = None
 
 
 class DatasetValidationError(OpenBenchError):
@@ -111,8 +111,10 @@ class RunNotWholeError(OpenBenchError, KeyError):
     Also a ``KeyError``, which a missing file raised before.
     """
 
-    def __init__(self, run_id: str, problem: str = "it has no evaluation.json") -> None:
-        super().__init__(f"The run '{run_id}' wasn't stored whole ({problem}), for example because the disk was full")
+    def __init__(self, run_id: str, problem: str = "it has no evaluation.json", *, resume: str | None = None) -> None:
+        """``resume`` is the command that scores the answers it has, if it has any."""
+        helps = f". Its answers are there: {resume} scores them and asks only for what is missing" if resume else ""
+        super().__init__(f"The run '{run_id}' wasn't stored whole ({problem}), for example because the disk was full{helps}")
 
     def __str__(self) -> str:  # a KeyError puts its text in quotes
         return str(self.args[0])

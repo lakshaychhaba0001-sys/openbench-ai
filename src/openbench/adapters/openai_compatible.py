@@ -21,13 +21,13 @@ from urllib.parse import urlparse
 
 from openbench.adapters._http import (
     TransportFn,
-    empty_reason,
     extract_error_detail,
     parse_retry_after,
     request_json,
 )
 from openbench.adapters.base import BaseModelAdapter, GenerationConfig, ProviderHealthStatus
 from openbench.dataset import DatasetRecord
+from openbench.empty_answers import MODEL_REFUSED, empty_reason
 from openbench.evaluator import ResponseItem
 from openbench.exceptions import ConfigurationError, NoRoomForAnswerError, OpenBenchError
 from openbench.security import sanitize_error_message, validate_endpoint_url
@@ -225,7 +225,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             # v0.6.1: an answer without text, as with every other provider.
             return ResponseItem(
                 id=record.id, response="", latency_ms=round((time.perf_counter() - start) * 1000.0, 3),
-                empty_reason=empty_reason("the provider blocked the prompt", "content_filter"),
+                empty_reason=exc.prompt_blocked,
             )
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         if not isinstance(raw, dict):
@@ -248,7 +248,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         why = None
         if not text.strip():
             refused = isinstance(message, dict) and bool(message.get("refusal"))
-            why = "the model refused" if refused else empty_reason("the answer has no text", first.get("finish_reason"))
+            why = MODEL_REFUSED if refused else empty_reason("the answer has no text", first.get("finish_reason"))
 
         token_usage: dict[str, int] | None = None
         usage = raw.get("usage")

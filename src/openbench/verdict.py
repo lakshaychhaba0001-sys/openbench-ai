@@ -35,7 +35,6 @@ from statistics import NormalDist
 from typing import Any
 
 from openbench.cost_difference import MIN_TASKS, answers_text, cheaper, missing_answers, money
-from openbench.evaluator import EMPTY, EMPTY_COUNTS
 from openbench.exceptions import ConfigurationError, IncompatibleComparisonError
 from openbench.itemscores import (
     ABSENT,
@@ -48,6 +47,7 @@ from openbench.itemscores import (
     metric_higher_is_better,
     metric_score_kind,
 )
+from openbench.judging import help_without_judge
 from openbench.paired import ComparisonArm, check_compatibility
 from openbench.shell import command_line
 from openbench.stats import (
@@ -175,10 +175,7 @@ def outcomes_from_arms(
             # Different task sets are counted over all models at once in decide().
             if entry["code"] == "record_id_sets_differ":
                 continue
-            message = str(entry["message"])
-            if entry["code"] == "answers_empty":
-                message = message.replace(f"{EMPTY}.", f"{EMPTY_COUNTS}.", 1)
-            warning = {"code": entry["code"], "message": message}
+            warning = {"code": entry["code"], "message": str(entry["message"])}
             if warning not in warnings:
                 warnings.append(warning)
     if problems:
@@ -1105,9 +1102,12 @@ def _describe_help(payload: Mapping[str, Any]) -> str:
             steps.append("let people mark those answers in a new review")
         return f"What helps: {'. Also, '.join(steps)}."
     marks, answers = any(c["no_mark"] for c in counts), any(c[REQUEST_FAILED] for c in counts)
+    by_rule = help_without_judge(payload.get("metric")) if marks else None
     send_again = "for example by sending failed requests again"
     if payload["missing"].get("needs_more_tokens"):
         send_again = "with a higher --max-tokens for all models, because the limit was used up before an answer began"
+    if by_rule:
+        return f"What helps: {f'get the missing answers, {send_again}. Also, ' if answers else ''}{by_rule}."
     if marks and payload["missing"].get("judge_would_repeat"):
         first = f"get the missing answers, {send_again}, and " if answers else ""
         return (f"What helps: {first}get the missing marks from another judge or from people. The same judge would most "

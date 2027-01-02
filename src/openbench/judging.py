@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -68,6 +68,9 @@ _PRICE_OPTIONS = (
 
 #: How fast a judge is asked and how long to wait for it. They don't change a mark.
 PACE_OPTIONS = ("timeout_seconds", "concurrency", "max_requests_per_minute")
+#: The usual ``max_tokens`` of a judge when a run began. Only ``runs resume`` sets it, so that all marks of a run get the
+#: same room, also after the usual one has changed (v0.6.1).
+STORED_ROOM = "stored_max_tokens"
 #: How long a judge has for a reply when nothing says so.
 JUDGE_TIMEOUT_SECONDS = 30.0
 
@@ -367,7 +370,7 @@ def with_judge(
                 options.pop("endpoint", None)
                 options.pop("api_key_env", None)
             if other_provider or options.get("model") != judge_model:
-                for key in ("model_version", *_PRICE_OPTIONS):
+                for key in ("model_version", STORED_ROOM, *_PRICE_OPTIONS):
                     options.pop(key, None)
             if provider is not None:
                 options["provider"] = provider
@@ -384,6 +387,7 @@ def with_judge(
         if pass_mark is not None and _key(name) in CHECKLIST_METRICS:
             options["pass_mark"] = pass_mark
         if max_tokens is not None:
+            options.pop(STORED_ROOM, None)
             options["max_tokens"] = max_tokens
         if pricing_file is not None and options.get("model"):
             pricing = _price_of(pricing_file, str(options["model"]))
@@ -427,6 +431,18 @@ def require_judge_model(config: EvaluationConfig, *, chosen_by_default: bool = F
             )
 
 
+def help_without_judge(metric: str | None) -> str | None:
+    """What helps when a metric without a judge has no result for an answer. ``None`` for a judge (v0.6.1)."""
+    if metric is None or _key(metric) in JUDGE_METRICS:
+        return None
+    if _key(metric) == "regex_match":
+        return (
+            "write the answer_pattern of these tasks in a simpler way, because it took too long or too much memory "
+            "on these answers, and score the answers again"
+        )
+    return f"check these tasks, because {metric} can't score these answers, and score them again"
+
+
 def comparable_options(options: Any) -> Any:
     """Return metric options without the judge's prices, pace and cache folder, which don't change a score.
 
@@ -435,7 +451,52 @@ def comparable_options(options: Any) -> Any:
     """
     if not isinstance(options, dict):
         return options
-    return {key: value for key, value in options.items() if key not in (*_PRICE_OPTIONS, *PACE_OPTIONS, "cache_dir")}
+    left_out = (*_PRICE_OPTIONS, *PACE_OPTIONS, "cache_dir", STORED_ROOM)
+    return {key: value for key, value in options.items() if key not in left_out}
+
+
+def judge_rooms(metrics_used: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """The longest reply that the judge of each metric was given, from :meth:`BaseMetric.config_summary` (v0.6.1)."""
+    rooms = {}
+    for summary in metrics_used:
+        judge = summary.get("judge")
+        room = (judge.get("generation") or {}).get("max_tokens") if isinstance(judge, dict) else None
+        if isinstance(room, int):
+            rooms[str(summary.get("name"))] = room
+    return rooms
+
+
+def usual_room_before(metric: str) -> int:
+    """The longest reply of a judge in v0.6.0 and earlier, if nothing else was said."""
+    return 16 if _key(metric) == "llm_judge" else 1024
+
+
+def with_stored_rooms(config: EvaluationConfig, rooms: Mapping[str, Any] | None) -> EvaluationConfig:
+    """Return ``config`` with the room that its judges had when the run began (v0.6.1).
+
+    ``rooms`` is what the run stored. One from before v0.6.1 stored nothing: then it was the usual one of that time.
+    """
+    metric_options = dict(config.metric_options)
+    for name, options in config.metric_options.items():
+        if _key(str(name)) in JUDGE_METRICS and options.get("model") and options.get("max_tokens") is None:
+            room = (rooms or {}).get(_key(str(name))) or usual_room_before(str(name))
+            metric_options[name] = {**options, STORED_ROOM: room}
+    return replace(config, metric_options=metric_options)
+
+
+def room_note(rooms: Sequence[int], labels: Sequence[str], metrics: Sequence[str]) -> str | None:
+    """That judges had more room for some of these results than for others. ``None`` if they hadn't (v0.6.1)."""
+    if len(set(rooms)) < 2:
+        return None
+    split = "; ".join(
+        f"{room:,} tokens for {' and '.join(label for own, label in zip(rooms, labels, strict=True) if own == room)}"
+        for room in sorted(set(rooms))
+    )
+    return (
+        f"the judge of {' and '.join(metrics)} had different room for its reply ({split}). A judge that thinks first can "
+        "run out of it, and then an answer has no mark. So with less room, more marks can be missing. To treat them "
+        "alike, have the older answers marked again."
+    )
 
 
 # -- cost -------------------------------------------------------------------------------------

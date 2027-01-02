@@ -919,7 +919,7 @@ def test_cli_judge_dry_run_pricing(tmp_path, capsys, monkeypatch, show_reference
     args = [
         "judge", "--results", str(a), str(b), "--judge-provider", "local_callable",
         "--judge-model", "offline", "--dry-run", "--pricing-file", str(prices),
-        "--criteria", str(criteria),
+        "--criteria", str(criteria), "--max-tokens", "8",
     ]
     if show_reference:
         args.append("--show-reference")
@@ -963,7 +963,8 @@ def test_cli_judge_says_the_most_it_can_cost_before_the_first_request(tmp_path, 
         "prompt_cost_per_1k_tokens": 2, "completion_cost_per_1k_tokens": 5, "currency": "EUR",
     }}))
     args = ["judge", "--results", str(a), str(b), "--judge-provider", "local_callable", "--judge-model", "offline",
-            "--no-cache", "--resamples", "200", "--limit", "2", "--format", "json",
+            "--no-cache", "--resamples", "200", "--limit", "2", "--format", "json", "--max-tokens", "8",
+            *(["--max-cost", "50"] if priced else []),
             *(["--pricing-file", str(prices)] if priced else [])]
     assert main([*args, "--dry-run"]) == 0
     dry = capsys.readouterr()
@@ -979,12 +980,15 @@ def test_cli_judge_says_the_most_it_can_cost_before_the_first_request(tmp_path, 
     assert main(args) == 0
     assert len(before) == 4
     if priced:
-        *_, amount = dry.out.splitlines()
+        *_, amount, limit = dry.out.splitlines()
         assert amount.startswith("Estimated cost ceiling: ")
-        assert before[0] == f"Judge requests: 4 (two per pair). {amount}\n"
+        assert limit == "Cost limit: 50.0 EUR."
+        assert before[0] == f"Judge requests: 4 (two per pair). {amount}\n{limit}\n"
     else:
         assert before[0] == ""
-    json.loads(capsys.readouterr().out)  # the report, and nothing else
+    out, err = capsys.readouterr()
+    json.loads(out)  # the report, and nothing else
+    assert ("This run cost about" in err) == priced
 
 
 @pytest.mark.parametrize("contents", ["{}", "not JSON"])

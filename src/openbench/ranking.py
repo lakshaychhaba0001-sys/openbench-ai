@@ -16,8 +16,18 @@ from openbench.exceptions import (
     IncompatibleComparisonError,
 )
 from openbench.gaps import names_with_ids, pair_gaps, warning, worst_p
-from openbench.itemscores import collect_item_scores, metric_higher_is_better, metric_score_kind
-from openbench.paired import ComparisonArm, check_compatibility, settings_differences
+from openbench.itemscores import (
+    collect_item_scores,
+    metric_higher_is_better,
+    metric_score_kind,
+    unsolved_score_of,
+)
+from openbench.paired import (
+    ComparisonArm,
+    check_compatibility,
+    settings_differences,
+    unusable_answers,
+)
 from openbench.provenance import provenance_block
 from openbench.stats import adjust_p_values
 from openbench.stats.ranking import pair_p_value, rank_models
@@ -81,13 +91,14 @@ def rank_arms(
     if hard and not allow_incompatible:
         raise IncompatibleComparisonError("Inputs are incompatible for ranking:\n" + "\n".join(hard), report=None)
 
+    unsolved = unsolved_score_of(metric)
     table: list[list[float]] = []
     left_out: list[str] = []
     for rid in universe:
         row = []
         for arm in arms:
             obs = observations[arm.arm_id].get(rid)
-            row.append(obs.mean if obs is not None else None)
+            row.append(obs.score(unsolved) if obs is not None else None)
         if any(v is None for v in row):
             left_out.append(rid)
             continue
@@ -117,9 +128,21 @@ def rank_arms(
     result["warnings"] += _gap_warnings(
         result, arms, observations, universe, left_out, kind=kind, permutations=permutations, analysis_seed=analysis_seed
     )
+    result["warnings"] += [
+        {"code": code, "message": f"{arm.arm_id}: {text}", "model": arm.arm_id}
+        for arm in arms for code, text in unusable_answers(arm, counts=unsolved is not None)
+    ]
+    # What the scores themselves rest on. The report in words shows nothing of the compatibility (v0.6.1).
+    shown = {
+        (w["code"], w["message"]): w["details"].get("arm") for pair in compat for w in pair["warnings"]
+        if w["code"] in ("numbers_easy_to_misread", "refusals_stored_as_missing", "empty_answers_asked_again")
+    }
+    result["warnings"] += [{"code": code, "message": message, "model": arm_id} for (code, message), arm_id in shown.items()]
+    refused_answers = "left_out" if unsolved is None else "not_solved"
     parameters = {
         "metric": metric, "alpha": alpha, "confidence_level": confidence_level, "resamples": resamples,
         "permutations": permutations, "missing_policy": "complete_case",
+        "refused_answers": refused_answers,
     }
     if baseline_arm is not None:
         parameters["baseline"] = baseline_arm.arm_id
@@ -133,6 +156,7 @@ def rank_arms(
         **({"settings_differences": settings} if settings else {}),
         "items_shared": len(universe),
         "items_excluded_incomplete": len(left_out),
+        "refused_answers": refused_answers,  # v0.6.1: reports without it left them out
         "compatibility": compat,
         **result,
         "provenance": provenance_block(

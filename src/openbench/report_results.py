@@ -33,8 +33,9 @@ from openbench.itemscores import (
     metric_higher_is_better,
     metric_score_kind,
     metric_version_of,
+    unsolved_score_of,
 )
-from openbench.paired import _generation_view, check_compatibility
+from openbench.paired import _generation_view, check_compatibility, unusable_answers
 from openbench.provenance import provenance_block
 from openbench.ranking import rank_arms
 from openbench.report_verdict import _count, _judges, _percent, _warning_lines
@@ -192,7 +193,10 @@ def _table_data(
     arms: Sequence[ComparisonArm], metric: str, apart: list[str], *, alpha: float, resamples: int, analysis_seed: int
 ) -> dict[str, Any]:
     seen = {a.arm_id: collect_item_scores(a.evaluations, metric) for a in arms}
-    scores = {a: {t: o.mean for t, o in by_task.items() if o.mean is not None} for a, by_task in seen.items()}
+    unsolved = unsolved_score_of(metric)
+    scores = {
+        a: {t: s for t, o in by_task.items() if (s := o.score(unsolved)) is not None} for a, by_task in seen.items()
+    }
     compared = set.intersection(*(set(s) for s in scores.values()))
     higher = metric_higher_is_better(metric)
     table: dict[str, Any] = {
@@ -209,7 +213,9 @@ def _table_data(
         "missing_results": [],
         "command": None,
     }
-    left_out = {a: _left_out(by_task.values()) for a, by_task in seen.items()}
+    left_out = {a: _left_out(by_task.values(), unsolved) for a, by_task in seen.items()}
+    # Refused, empty and broken answers, with the reasons that the provider gave (v0.6.1).
+    not_solved = {a.arm_id: [text for _, text in unusable_answers(a, counts=unsolved is not None)] for a in arms}
     if not table["compared"]:
         rows = []
         for arm_id, by_task in scores.items():
@@ -224,7 +230,7 @@ def _table_data(
                 "score": math.fsum(by_task.values()) / len(by_task) if by_task else None,
                 "interval": None if interval is None or interval.lower is None else [interval.lower, interval.upper],
                 "tasks_scored": len(by_task), "places": None, "did_better_than": [], "not_settled_against": [],
-                "left_out": left_out[arm_id],
+                "left_out": left_out[arm_id], "not_solved": not_solved[arm_id],
             })
         return {**table, "rows": rows}
 
@@ -238,7 +244,7 @@ def _table_data(
         beaten, beaten_by, models = beaten_by, beaten, models[::-1]
     everyone = [m["model"] for m in models]
     better = {m["model"]: set(m[beaten]) for m in models}
-    rows = [
+    rows: list[dict[str, Any]] = [
         {
             "arm_id": m["model"],
             "score": m["mean"],
@@ -250,6 +256,7 @@ def _table_data(
                 a for a in everyone if a != m["model"] and a not in better[m["model"]] and m["model"] not in better[a]
             ],
             "left_out": left_out[m["model"]],
+            "not_solved": not_solved[m["model"]],
         }
         for m in models
     ]
@@ -259,6 +266,7 @@ def _table_data(
             command += [f"--{option}", str(value)]
     warnings = {
         (w["code"], w["message"]): None for pair in ranking["compatibility"] for w in pair["warnings"]
+        if w["code"] not in ("answers_empty", "answers_broken")  # each row has them
     }
     return {
         **table,
@@ -280,11 +288,11 @@ def _groups(order: Sequence[str], better: Mapping[str, set[str]]) -> list[list[s
     return groups
 
 
-def _left_out(observations: Iterable[Any]) -> dict[str, int]:
+def _left_out(observations: Iterable[Any], unsolved: float | None) -> dict[str, int]:
     """Why tasks of one run have no score."""
     counts = dict.fromkeys(_LEFT_OUT, 0)
     for seen in observations:
-        if seen.mean is None:
+        if seen.score(unsolved) is None:
             why = 0 if MISSING in seen.statuses else 1 if INVALID in seen.statuses else 2
             counts[_LEFT_OUT[why]] += 1
     return counts
@@ -549,6 +557,7 @@ def _notes(t: Mapping[str, Any], names: Mapping[str, str], alpha: float) -> list
     else:
         notes.append("Not compared: no other run here answered the same tasks and was scored in the same way.")
     for row in t["rows"]:
+        notes += [f"{names[row['arm_id']]}: {text}" for text in row["not_solved"]]
         why = [
             _count(row["left_out"][key], "task") + text
             for key, text in zip(_LEFT_OUT, (" with a failed request", " with an empty or unusable reply",

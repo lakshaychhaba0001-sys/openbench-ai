@@ -383,6 +383,8 @@ def paired_markdown(p: dict[str, Any]) -> str:
         lines.append(f"- Wins/losses/ties (challenger vs baseline): {wlt['challenger_better']} / {wlt['baseline_better']} / {wlt['ties']}")
         eb = c["excluded_breakdown"]
         lines.append(f"- Exclusions: missing {eb['missing_in']}, invalid {eb['invalid_in']}, metric unavailable {eb['metric_unavailable_in']}, not in all arms {eb['not_in_all_arms']}, filtered out {eb['filtered_out']}")
+        if c.get("counted_as_not_solved"):
+            lines.append(f"- Counted as not solved (refused, empty or broken answers): {c['counted_as_not_solved']}")
         cov = c["coverage"]
         lines.append("- Coverage: " + "; ".join(f"{arm} {fmt(v['coverage_rate'])} ({v['with_valid_value']}/{v['items']})" for arm, v in cov.items()))
         if c.get("practical_classification") is not None:

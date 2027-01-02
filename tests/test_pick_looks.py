@@ -816,9 +816,9 @@ def test_a_resume_counts_only_the_judge_calls_that_it_makes(capsys):
     before = len(Fake.asked)
     assert main(["runs", "resume", _runs()[0]]) == 0
     sent = [model for model, _ in Fake.asked[before:]]
-    first = capsys.readouterr().err.splitlines()[0]
+    err = capsys.readouterr().err
     assert (sent.count("strong"), sent.count("judge")) == (15, 18)
-    assert first.startswith("Still to ask: 15 request(s) to fake/strong, and up to 18 judge call(s).")
+    assert "Still to ask: 15 request(s) to fake/strong, and up to 18 judge call(s)." in err
 
 
 @pytest.mark.usefixtures("_checklists")

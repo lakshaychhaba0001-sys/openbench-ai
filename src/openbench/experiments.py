@@ -43,9 +43,11 @@ from openbench.judging import (
     judge_metrics,
     judge_options,
     judge_plans,
+    judge_rooms,
     no_key_note,
     why_not_limited,
     with_judge_pace,
+    with_stored_rooms,
 )
 from openbench.lineage import (
     GROUP_INDEX_SCHEMA_VERSION,
@@ -64,6 +66,7 @@ from openbench.lineage import (
     validate_variant,
     variant_label,
 )
+from openbench.own_runs import with_mark
 from openbench.performance import (
     PerformanceMonitor,
     PerformanceReport,
@@ -73,7 +76,7 @@ from openbench.performance import (
     stored_price_source,
     token_source_of,
 )
-from openbench.places import file_name, from_stored, map_settings, to_stored
+from openbench.places import file_name, from_stored, map_settings, shown_place, to_stored
 from openbench.reporting import ReportGenerator
 from openbench.security import hidden_setting_names, redact_sensitive_data
 from openbench.spend_guard import SpendGuard, SpendLimitError
@@ -416,7 +419,13 @@ class ExperimentManager:
         env_meta = self._environment_metadata()
         gen_cfg_dict = redact_sensitive_data(provider.reproducibility_metadata())
         eval_cfg_dict = stored_metric_configuration or redact_sensitive_data(eval_cfg.to_dict())
+        rooms = judge_rooms(metric.config_summary() for metric in evaluator.metrics)
+        if rooms and stored_metric_configuration is None:
+            eval_cfg_dict[_JUDGE_ROOMS] = rooms  # for a resume in a version with another usual one
         exec_cfg_dict = redact_sensitive_data(exec_cfg.to_dict())
+        folders = self._cache_folders(run_dir, engine.cache)
+        if folders:
+            exec_cfg_dict[_CACHE_FOLDERS] = folders
 
         record = ExperimentRecord(
             run_id=resolved_run_id,
@@ -458,14 +467,17 @@ class ExperimentManager:
             ),
         )
 
-        self._write_run_artifacts(
-            run_dir=run_dir,
-            record=record,
-            response_set=outcome.response_set,
-            eval_result=eval_result,
-            perf_report=perf_report,
-            logs=logs,
-        )
+        try:
+            self._write_run_artifacts(
+                run_dir=run_dir,
+                record=record,
+                response_set=outcome.response_set,
+                eval_result=eval_result,
+                perf_report=perf_report,
+                logs=logs,
+            )
+        except OSError as exc:
+            raise self._not_whole(resolved_run_id, str(exc)) from exc
 
         if self.history_store is not None:
             self.history_store.record(eval_result, report_path=run_dir / "evaluation.json")
@@ -486,6 +498,19 @@ class ExperimentManager:
     def _logs_of_answers(self, run_dir: Path, answers: dict[str, ResponseItem]) -> list[dict[str, Any]]:
         """The log entries of a stored run that say when these answers were given."""
         return [e for e in self._log_entries(run_dir) if e.get("event") in ("completed", "cache_hit") and e.get("record_id") in answers]
+
+    def _cache_folders(self, run_dir: Path, cache: ResponseCache) -> list[str]:
+        """The folders of stored answers that a run has used, now and before it was resumed (v0.6.1).
+
+        A folder that can't be written down without the names above it is left out, as if it weren't known.
+        """
+        before = []
+        with suppress(OSError, OpenBenchError):
+            before = list(self._load_record_from_dir(run_dir).execution_configuration.get(_CACHE_FOLDERS) or [])
+        now = Path(cache.cache_dir).resolve().as_posix()
+        if cache.enabled and now not in before and to_stored(now, self.root) != now:
+            before.append(now)
+        return before
 
     def _new_run_id(self) -> str:
         while True:
@@ -668,8 +693,13 @@ class ExperimentManager:
             notes = run_notes(block, len(eval_result.individual_results))
             eval_result.limitations = [*notes, *(text for text in eval_result.limitations if text not in notes)]
 
-        config_payload = _stored_record(record, self.root)
-        write_text(config_path, json.dumps(config_payload, indent=2) + "\n")
+        def write_config(status: str) -> None:
+            payload = with_mark({**_stored_record(record, self.root), "status": status})
+            write_text(config_path, json.dumps(payload, indent=2) + "\n")
+
+        # Not "completed" before everything else is there. If the disk fills up on the way, the run can then
+        # be resumed: its answers are kept, and only what is missing is done again.
+        write_config("partial" if record.status == "completed" else record.status)
 
         model_meta_payload = {
             "run_id": record.run_id,
@@ -700,6 +730,8 @@ class ExperimentManager:
 
         log_lines = [json.dumps(entry, ensure_ascii=False) for entry in logs]
         write_text(logs_path, ("\n".join(log_lines) + "\n") if log_lines else "")
+        if record.status == "completed":
+            write_config(record.status)
 
         repro_payload = {
             "schema_version": RUN_SCHEMA_VERSION if record.lineage else "0.3.0",
@@ -869,10 +901,7 @@ class ExperimentManager:
             )
         if _is_finished(rec):
             eval_res = self.load_evaluation(rec.run_id)
-            try:
-                perf_data = json.loads((run_dir / "performance.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                raise RunNotWholeError(rec.run_id, "its performance.json is missing or broken") from None
+            perf_data = self.load_performance(rec.run_id)
             perf_rep = PerformanceReport(
                 total_duration_ms=perf_data.get("total_duration_ms"),
                 total_requests=perf_data.get("total_requests", rec.total_items),
@@ -891,8 +920,7 @@ class ExperimentManager:
 
         _check_resume_settings([rec], provider)
         dataset = DatasetLoader.load(rec.dataset_path)
-        existing_resp_set = ResponseLoader.load_file(run_dir / "responses.json")
-        preserved_items = existing_resp_set.response_item_map
+        preserved_items = _stored_answers(rec)
 
         is_v040 = bool(rec.lineage) and not rec.lineage.get("legacy_run", False)
         eval_cfg = with_judge_pace(
@@ -907,8 +935,7 @@ class ExperimentManager:
         if spend_guard is None and exec_cfg is not None:
             _check_judges_are_limited(rec, eval_cfg, exec_cfg, provider, dataset)
             spend_guard = self._guard_for_resume(rec.run_id, exec_cfg)
-        if on_plan is not None:
-            on_plan(self._plan_resume([rec], provider, cache, judge_api_key_env))
+        self._prepare_resume([rec], provider, cache, judge_api_key_env, on_plan)
 
         return self.execute_and_record(
             dataset=dataset,
@@ -923,17 +950,21 @@ class ExperimentManager:
             stored_metric_configuration=dict(rec.metric_configuration) if is_v040 else None,
         )
 
-    def _plan_resume(
+    def _prepare_resume(
         self,
         records: Sequence[ExperimentRecord],
         provider: BaseModelAdapter,
         cache: ResponseCache | None,
         judge_api_key_env: str | None,
+        on_plan: Callable[[ResumePlan], None] | None,
         template: ExperimentRecord | None = None,
         new: Sequence[RunLineage] = (),
-    ) -> ResumePlan:
-        """What these runs still need, and ``new`` repetitions with the settings of ``template``."""
-        from openbench.resume_plan import OpenRun, plan_resume
+    ) -> None:
+        """Check the folder of stored answers, and tell ``on_plan`` what these runs still need.
+
+        ``new`` are missing repetitions, with the settings of ``template``.
+        """
+        from openbench.resume_plan import OpenRun, plan_resume, stored_elsewhere
 
         runs = []
         every: list[tuple[ExperimentRecord, RunLineage | None]] = [(record, None) for record in records]
@@ -949,12 +980,15 @@ class ExperimentManager:
                 evaluation=evaluation_config_from_record(record, judge_api_key_env=judge_api_key_env),
                 execution=execution_config_from_record(record, provider) if is_v040 else ExecutionConfig(),
                 lineage=lineage or (RunLineage.from_dict(record.lineage) if is_v040 else RunLineage()),
-                answers={} if lineage is not None
-                else ResponseLoader.load_file(self._run_dir(record.run_id) / "responses.json").response_map,
+                answers={} if lineage is not None else {name: item.response for name, item in _stored_answers(record).items()},
                 run_id=record.run_id if lineage is None else None,
                 marks=marks,
             ))
-        return plan_resume(runs, provider, cache)
+            used = record.execution_configuration.get(_CACHE_FOLDERS)
+            if cache is not None and used and (found := stored_elsewhere(runs[-1], provider, cache, used)):
+                raise OtherCacheError(record.run_id, used, cache.cache_dir, found)
+        if on_plan is not None:
+            on_plan(plan_resume(runs, provider, cache))
 
     def _guard_for_resume(self, run_id: str, config: ExecutionConfig) -> SpendGuard | None:
         """A guard for a stored run's limit that knows what was used under it so far.
@@ -1022,7 +1056,14 @@ class ExperimentManager:
         prices = _stored_prices(record)
         if prices is None:
             return 0.0, 0.0
-        rows = [r for r in performance.get("per_request_telemetry") or [] if r.get("status") in ("completed", "cached")]
+        telemetry = performance.get("per_request_telemetry")
+        if telemetry is None and not performance:  # lost with a full disk, and the answers were paid for
+            telemetry = [
+                {"record_id": name, "status": "completed", "latency_ms": item.latency_ms, "token_source": item.token_source,
+                 **(item.token_usage or {})}
+                for name, item in _stored_answers(record).items()
+            ]
+        rows = [r for r in telemetry or [] if r.get("status") in ("completed", "cached")]
         sent = {entry.get("record_id") for entry in self._log_entries(Path(record.run_dir)) if entry.get("event") == "completed"}
         # A resumed run no longer says that an older answer came from the cache. It keeps its 0 ms.
         rows = [r for r in rows if not r.get("cache_hit") and (r.get("latency_ms") != 0 or r.get("record_id") in sent)]
@@ -1048,7 +1089,15 @@ class ExperimentManager:
     def _used_by_judges(self, record: ExperimentRecord) -> dict[str, tuple[float, float]]:
         """The same for the judges of a run, by the metric that holds their numbers."""
         used = {}
-        for name, result in self.load_evaluation(record.run_id).aggregate_results.items():
+        try:
+            results = self.load_evaluation(record.run_id).aggregate_results
+        except RunNotWholeError:
+            # Lost with a full disk. Nobody knows how many calls came through, so each answer counts.
+            for name in judge_metrics(list(record.metric_configuration.get("metric_names") or [])):
+                if at_most := self._most_of_judge(record, name, len(_stored_answers(record))):
+                    used[name] = (at_most, at_most)
+            return used
+        for name, result in results.items():
             found = result.details
             paid = int(found.get("judge_calls") or 0) - int(found.get("cached_judge_calls") or 0)
             if "judge_used" in found:
@@ -1085,10 +1134,6 @@ class ExperimentManager:
         eval_results: list[EvaluationResult] = []
         task_hashes: list[dict[str, str] | None] = []
         for rid in run_ids:
-            run_dir = self._run_dir(rid)
-            eval_file = run_dir / "evaluation.json"
-            if not eval_file.exists():
-                raise RunNotWholeError(rid)
             result = self.load_evaluation(rid)
             # Two named runs of one model would otherwise share a name in every table.
             result.model_name = variant_label(result.model_name, self.run_variant(rid))
@@ -1125,17 +1170,33 @@ class ExperimentManager:
         run_dir = self._run_dir(run_id)
         eval_file = run_dir / "evaluation.json"
         if not eval_file.exists():
-            raise RunNotWholeError(run_id)
+            raise self._not_whole(run_id, "it has no evaluation.json")
         try:
             payload = json.loads(eval_file.read_text(encoding="utf-8"))
         except ValueError as exc:
-            raise RunNotWholeError(run_id, f"Malformed evaluation.json: {getattr(exc, 'msg', 'not UTF-8')}") from exc
+            raise self._not_whole(run_id, f"Malformed evaluation.json: {getattr(exc, 'msg', 'not UTF-8')}") from exc
         if not isinstance(payload, dict):
-            raise RunNotWholeError(run_id, "Malformed evaluation.json: expected an object")
+            raise self._not_whole(run_id, "Malformed evaluation.json: expected an object")
         try:
             return EvaluationResult.from_dict(payload)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
-            raise RunNotWholeError(run_id, f"Malformed evaluation.json: {type(exc).__name__}: {exc}") from exc
+            raise self._not_whole(run_id, f"Malformed evaluation.json: {type(exc).__name__}: {exc}") from exc
+
+    def _not_whole(self, run_id: str, problem: str) -> RunNotWholeError:
+        """The error for a run without readable scores, with the command that helps if it has answers."""
+        from openbench.missing_marks import folder_of
+        from openbench.shell import command_line
+
+        command = None
+        with suppress(KeyError, OSError, OpenBenchError):
+            record = self.load_run_record(run_id)
+            if record.execution_origin == "provider_executed" and _stored_answers(record):
+                used = (record.execution_configuration.get(_CACHE_FOLDERS) or [""])[-1]
+                other = used and Path(used) != (Path.cwd() / ".openbench_cache").resolve()
+                command = command_line([
+                    "openbench", "runs", "resume", record.run_id, *(["--cache-dir", used] if other else []), *folder_of(self)
+                ])
+        return RunNotWholeError(run_id, problem, resume=command)
 
     # ------------------------------------------------------------------
     # Repeat groups (v0.4.0)
@@ -1435,7 +1496,7 @@ class ExperimentManager:
             "evaluation_sha256": run_dir / "evaluation.json",
             "performance_sha256": run_dir / "performance.json",
         }
-        write_text(paths["config_sha256"], json.dumps(_stored_record(record, self.root), indent=2) + "\n")
+        write_text(paths["config_sha256"], json.dumps(with_mark(_stored_record(record, self.root)), indent=2) + "\n")
         ReportGenerator.save_json(evaluation, paths["evaluation_sha256"])
         write_text(paths["performance_sha256"], json.dumps(performance, indent=2) + "\n")
         logs_path = run_dir / "logs.jsonl"
@@ -1522,8 +1583,10 @@ class ExperimentManager:
             for i in range(planned) if not by_index.get(i)
         }
         unfinished = [by_index[i][0] for i in range(planned) if by_index.get(i) and not _is_finished(by_index[i][0])]
-        if on_plan is not None and (unfinished or lineages):
-            on_plan(self._plan_resume(unfinished, provider, cache, judge_api_key_env, template, list(lineages.values())))
+        if unfinished or lineages:
+            self._prepare_resume(
+                unfinished, provider, cache, judge_api_key_env, on_plan, template, list(lineages.values())
+            )
         records: list[ExperimentRecord] = []
         evaluations: list[EvaluationResult] = []
         perfs: list[PerformanceReport] = []
@@ -1687,7 +1750,9 @@ class ExperimentManager:
                 dict(data.get("metric_configuration", {})), lambda path: from_stored(path, run_dir.parent)
             ),
             generation_configuration=dict(data.get("generation_configuration", {})),
-            execution_configuration=dict(data.get("execution_configuration", {})),
+            execution_configuration=_with_folders(
+                dict(data.get("execution_configuration", {})), lambda path: from_stored(path, run_dir.parent)
+            ),
             openbench_version=str(data.get("openbench_version", "0.3.0")),
             environment_metadata=dict(data.get("environment_metadata", {})),
             run_dir=str(run_dir),
@@ -1708,7 +1773,21 @@ def _stored_record(record: ExperimentRecord, root: Path) -> dict[str, Any]:
     payload["metric_configuration"] = map_settings(
         payload["metric_configuration"], lambda path: to_stored(path, root)
     )
+    payload["execution_configuration"] = _with_folders(
+        payload["execution_configuration"], lambda path: to_stored(path, root)
+    )
     return payload
+
+
+#: In a run's ``metric_configuration``: the longest reply that each judge was given (v0.6.1).
+_JUDGE_ROOMS = "judge_max_tokens"
+#: In a run's ``execution_configuration``: the folders of stored answers that it has used (v0.6.1).
+_CACHE_FOLDERS = "cache_dirs"
+
+
+def _with_folders(settings: dict[str, Any], change: Callable[[str], str]) -> dict[str, Any]:
+    folders = settings.get(_CACHE_FOLDERS)
+    return {**settings, _CACHE_FOLDERS: [change(str(one)) for one in folders]} if isinstance(folders, list) else settings
 
 
 def _filled_in_by_older_resume(members: list[ExperimentRecord]) -> list[ExperimentRecord]:
@@ -1764,6 +1843,21 @@ class ResumeSettingsError(ConfigurationError):
     """A stored run can't be continued with the model settings it was started with (v0.6.0)."""
 
 
+class OtherCacheError(ResumeSettingsError):
+    """A run would get stored answers from a folder that it hasn't used before (v0.6.1)."""
+
+    def __init__(self, run_id: str, used: Sequence[str], now: str | Path, found: int) -> None:
+        from openbench.shell import command_line
+
+        folder = next((one for one in reversed(used) if Path(one).is_dir()), used[-1])
+        super().__init__(
+            f"Run '{run_id}' used the stored answers in {shown_place(folder)}. {shown_place(str(Path(now).resolve()))} holds "
+            f"{found} answer(s) that would go into it now. They can be from another day, or from before a setting changed, and "
+            "the run would mix them without a word. Nothing was sent. To go on, name the folder that it used: "
+            f"{command_line(['--cache-dir', folder])}"
+        )
+
+
 class CostNotKnownError(ResumeSettingsError):
     """A first cost limit can't count what a stored run used so far (v0.6.0)."""
 
@@ -1811,8 +1905,61 @@ class JudgeNotLimitedError(ConfigurationError):
 
 
 def _is_finished(rec: ExperimentRecord) -> bool:
-    """Whether resuming the run has nothing left to ask, neither the model nor a judge."""
-    return rec.status == "completed" and rec.failed_items == 0
+    """Whether resuming the run has nothing left to do: every answer is there, and so are its scores."""
+    return rec.status == "completed" and rec.failed_items == 0 and _has_scores(rec)
+
+
+def _has_scores(rec: ExperimentRecord) -> bool:
+    """Whether a run was stored whole. After a full disk, one of 0.6.0 and earlier may say so without being it."""
+    for name in ("evaluation.json", "performance.json"):
+        try:
+            if not isinstance(json.loads((Path(rec.run_dir) / name).read_text(encoding="utf-8")), dict):
+                return False
+        except (OSError, ValueError):
+            return False
+    return True
+
+
+def _stored_answers(rec: ExperimentRecord) -> dict[str, ResponseItem]:
+    """The answers of a stored run, by task. None if the disk was full before they could be stored."""
+    path = Path(rec.run_dir) / "responses.json"
+    return dict(ResponseLoader.load_file(path).response_item_map) if path.exists() else {}
+
+
+def _selected_tasks(record: ExperimentRecord) -> tuple[Dataset, Dataset]:
+    """The tasks that a stored run is about, as they are in its file now, and everything in that file."""
+    config = evaluation_config_from_record(record, check_judge_key=False)
+    only_filters = Evaluator(config=replace(config, metric_names=["exact_match"], metric_options={}))
+    dataset = DatasetLoader.load(record.dataset_path)
+    return only_filters._apply_configured_filters(dataset), dataset
+
+
+def tasks_since(record: ExperimentRecord) -> tuple[list[str], list[str]]:
+    """The tasks of a run that aren't what they were when it began, and those that can't be checked, by ID (v0.6.1)."""
+    tasks, dataset = _selected_tasks(record)
+    then, now = (record.lineage or {}).get("record_content_sha256"), record_content_hashes(tasks.records)
+    if isinstance(then, dict) and then:
+        return [one for one in now if one in then and then[one] != now[one]], [one for one in now if one not in then]
+    if record.dataset_checksum in (tasks.checksum, dataset.checksum):
+        return [], []
+    return [], list(now)
+
+
+def sends_nothing(record: ExperimentRecord) -> bool:
+    """Whether finishing a run needs no request at all: it has every answer, and no judge marks them (v0.6.1).
+
+    Goes by the tasks themselves. The counts in a run folder from somebody else can say anything.
+    """
+    if _is_finished(record):
+        return True
+    if judge_metrics(list(record.metric_configuration.get("metric_names") or [])):
+        return False
+    try:
+        tasks, _ = _selected_tasks(record)
+        answers = _stored_answers(record)
+    except (OpenBenchError, OSError):
+        return False  # whoever asks next gets the error
+    return all(task.id in answers for task in tasks.records)
 
 
 def _check_judges_are_limited(
@@ -1951,6 +2098,7 @@ def evaluation_config_from_record(
         profile_name=cfg.get("profile_name"),
         save_item_metadata=cfg.get("save_item_metadata") is True,
     )
+    config = with_stored_rooms(config, cfg.get(_JUDGE_ROOMS))
     # The key variable is put back below, and it changes no score.
     hidden = hidden_setting_names(
         {

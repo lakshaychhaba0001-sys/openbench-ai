@@ -158,6 +158,7 @@ def _missing_marks(
     """
     from openbench.commands._missing_marks import other_marks_lines
     from openbench.commands.pick import missing_marks_command
+    from openbench.judging import help_without_judge
     from openbench.missing_marks import asking_again_can_help, what_to_fill_in
 
     going_on = {run.identifier for run in result.runs if run.cut_short or run.judge_failed}
@@ -165,7 +166,7 @@ def _missing_marks(
     commands = []
     repeats = False
     for arm_id, missing in ((report.get("missing") or {}).get("by_model") or {}).items():
-        if not missing.get("no_mark") or arm_id in going_on:
+        if not missing.get("no_mark") or arm_id in going_on or help_without_judge(test.metric):
             continue
         if not asking_again_can_help(manager, arm_id):
             repeats = True

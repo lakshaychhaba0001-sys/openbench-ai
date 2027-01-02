@@ -17,6 +17,7 @@ Safety rules:
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import threading
 from contextlib import suppress
@@ -74,6 +75,7 @@ RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_-]{1,80}$")
 GROUP_ID_RE = re.compile(r"^grp_[A-Za-z0-9_-]{1,80}$")
 REPORT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,160}\.(json|html)$")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+_HOST = re.compile(r"(\[[^\[\]@/\s]+\]|[^\[\]:@/\s]+)(?::\d{0,5})?")
 MAX_ITEMS_SHOWN = 500
 MAX_TEXT = 600
 
@@ -831,7 +833,21 @@ class Dashboard:
         return f"{formatted} {currency}".strip()
 
 
-def make_handler(dashboard: Dashboard) -> type[BaseHTTPRequestHandler]:
+def names_this_computer(host_header: str) -> bool:
+    """Whether the ``Host`` header of a request names this computer: ``localhost`` or a loopback address (v0.6.1)."""
+    found = _HOST.fullmatch(host_header.strip())
+    if found is None:
+        return False
+    host = found[1].lower().strip("[]").rstrip(".")
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
+
+
+def make_handler(dashboard: Dashboard, *, local_only: bool = False) -> type[BaseHTTPRequestHandler]:
+    """The handler for ``dashboard``. ``local_only``: answer only requests to an address of this computer."""
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "OpenBenchDashboard"
         sys_version = ""
@@ -859,6 +875,19 @@ def make_handler(dashboard: Dashboard) -> type[BaseHTTPRequestHandler]:
                 self.wfile.write(data)
 
         def _route(self, head: bool = False) -> None:
+            if local_only and not all(map(names_this_computer, self.headers.get_all("Host") or [])):
+                # A page elsewhere can have its own name lead to this computer, to read what is here.
+                port = self.server.server_address[1]
+                return self._send(
+                    403,
+                    _page(
+                        "Not at this address",
+                        f"<h1>Not at this address</h1><p>Open <code>http://localhost:{port}/</code> on the computer "
+                        "that runs <code>openbench serve</code>. To use another name or address, start it with "
+                        "<code>--allow-remote</code>.</p>",
+                    ),
+                    head=head,
+                )
             target = urlparse(self.path)
             path = unquote(target.path)
             query = parse_qs(target.query, keep_blank_values=True)
@@ -949,7 +978,8 @@ def create_server(
         raise ValueError(
             f"Refusing to listen on {host}: the dashboard is local-only unless --allow-remote is given"
         )
-    return ThreadingHTTPServer((host, port), make_handler(Dashboard(experiments_dir, reports_dir)))
+    handler = make_handler(Dashboard(experiments_dir, reports_dir), local_only=not allow_remote)
+    return ThreadingHTTPServer((host, port), handler)
 
 
 def serve_in_thread(server: ThreadingHTTPServer) -> threading.Thread:

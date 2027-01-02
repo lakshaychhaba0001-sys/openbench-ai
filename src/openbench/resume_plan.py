@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from openbench.adapters.base import BaseModelAdapter
 from openbench.cache import ResponseCache
@@ -56,6 +57,27 @@ class ResumePlan:
         return [f"Still to ask: {self.requests} request(s) to {self.model}{judge}. What is stored or cached isn't paid again.", *cost]
 
 
+def stored_elsewhere(run: OpenRun, provider: BaseModelAdapter, cache: ResponseCache, used: Sequence[str]) -> int:
+    """How many of its missing answers a run would get from a cache folder that it hasn't ``used`` before (v0.6.1).
+
+    When none of those folders is there any more, this may be one of them under a new name, so it counts as used.
+    """
+    before = [Path(folder) for folder in used if Path(folder).is_dir()]
+    if not cache.enabled or not before or Path(cache.cache_dir).resolve() in [folder.resolve() for folder in before]:
+        return 0
+    tasks = Evaluator(config=run.evaluation)._apply_configured_filters(run.dataset)
+    missing = [task for task in tasks.records if task.id not in run.answers]
+    return len(_engine(run, provider, cache).cached_answers(replace(tasks, records=missing))) if missing else 0
+
+
+def _engine(run: OpenRun, provider: BaseModelAdapter, cache: ResponseCache | None) -> ExecutionEngine:
+    seed = run.lineage.repetition_seed
+    return ExecutionEngine(
+        provider if seed is None else provider.with_generation_seed(seed), run.execution, cache,
+        repetition_context=run.lineage.repetition_context,
+    )
+
+
 def plan_resume(runs: Sequence[OpenRun], provider: BaseModelAdapter, cache: ResponseCache | None = None) -> ResumePlan:
     """Count what these runs of one model still need. Nothing is sent."""
     max_tokens = int(provider.generation_config.max_tokens)
@@ -64,16 +86,12 @@ def plan_resume(runs: Sequence[OpenRun], provider: BaseModelAdapter, cache: Resp
     requests = prompt_tokens = 0
     judges: dict[str, JudgeCallPlan] = {}
     for run in runs:
-        seed = run.lineage.repetition_seed
         evaluator = Evaluator(config=run.evaluation)
         evaluator.check_dataset(run.dataset)
         tasks = evaluator._apply_configured_filters(run.dataset)
         if run.lineage.looks is not None:
             keep_marks(evaluator, run.marks, tasks, run.run_id)
-        engine = ExecutionEngine(
-            provider if seed is None else provider.with_generation_seed(seed), run.execution, cache,
-            repetition_context=run.lineage.repetition_context,
-        )
+        engine = _engine(run, provider, cache)
         missing = [task for task in tasks.records if task.id not in run.answers]
         answers = {**engine.cached_answers(replace(tasks, records=missing)), **run.answers} if missing else run.answers
         to_ask = [task for task in missing if task.id not in answers]

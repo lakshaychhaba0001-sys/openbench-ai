@@ -13,7 +13,7 @@ OpenBench AI is maintained by its project owner, and its initial development was
 ## Security Model of OpenBench AI
 
 - **Offline-First Core Evaluation**: Evaluating static JSON response files (`openbench evaluate`) operates entirely on local files and makes zero network requests.
-- **No Arbitrary Code Execution**: Model outputs and dataset prompts are treated as untrusted text or parsed with `json.loads()` / `yaml.safe_load()`. OpenBench AI never passes prompts or model responses to `eval()`, `exec()`, `pickle.loads()`, or shell execution.
+- **No Arbitrary Code Execution**: Model outputs and dataset prompts are treated as untrusted text or parsed with `json.loads()` / `yaml.safe_load()`. OpenBench AI never passes prompts or model responses to `eval()`, `exec()`, `pickle.loads()`, or shell execution. It starts one other program, a second Python that matches a task's `answer_pattern` with a time limit. Its code is fixed, and the pattern and the answer reach it as plain text.
 - **Centralized Credential Redaction**: `openbench.security.redact_sensitive_data()` and `sanitize_error_message()` scrub sensitive keys, URL query parameters (`?token=...`, `&api_key=...`), `Authorization: Bearer ...` headers, inline credential assignments (`password=...`, `client_secret=...`), and token prefixes from serialized reports, experiment metadata, cache keys, and error logs while preserving live runtime credentials during provider requests.
 
 - **API keys**: A key goes only to the address it belongs to, and never along with a redirect to another address. Another address gets a key only if you name the key's variable for it. Keys aren't written to configs, caches, run directories, logs or reports.

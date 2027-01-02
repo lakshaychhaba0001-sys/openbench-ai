@@ -11,7 +11,8 @@ Per repetition, an item's status for one metric is:
 * ``metric_unavailable``: the metric was not computed for this item;
 * ``absent``: the item was not part of that repetition's evaluated universe.
 
-An item's value for an arm is the mean of its valid repetitions (plan section 1.3, D7).
+An item's value for an arm is the mean of its valid repetitions (plan section 1.3, D7). Since v0.6.1,
+comparisons count an ``invalid`` one as not solved, see :meth:`ItemObservation.score`.
 """
 
 from __future__ import annotations
@@ -72,6 +73,18 @@ def metric_higher_is_better(metric_name: str) -> bool:
     """
     cls = _registered_metric(metric_name)
     return bool(getattr(cls, "higher_is_better", True)) if cls is not None else True
+
+
+def unsolved_score(score_kind: str, higher_is_better: bool) -> float | None:
+    """What a refused, empty or broken answer scores (v0.6.1): the worst there is, if the metric has a worst."""
+    if score_kind not in ("binary", "bounded_continuous"):
+        return None
+    return 0.0 if higher_is_better else 1.0
+
+
+def unsolved_score_of(metric_name: str) -> float | None:
+    """:func:`unsolved_score` for a metric by its name."""
+    return unsolved_score(metric_score_kind(metric_name), metric_higher_is_better(metric_name))
 
 
 def metric_version_of(evaluation: EvaluationResult, metric_name: str) -> str | None:
@@ -139,6 +152,8 @@ class ItemObservation:
     latencies: tuple[float | None, ...] = ()
     total_tokens: tuple[int | None, ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
+    #: v0.6.1: whether the metric gave the answer of that repetition a score, also if it is invalid.
+    scored: tuple[bool, ...] = ()
 
     @property
     def valid_values(self) -> list[float]:
@@ -152,6 +167,27 @@ class ItemObservation:
     def mean(self) -> float | None:
         vals = self.valid_values
         return math.fsum(vals) / len(vals) if vals else None
+
+    def counts_as_unsolved(self, repetition: int) -> bool:
+        """Whether that repetition has an answer that is refused, empty or broken, to a task the metric can score.
+
+        ``number_match``, for one, leaves out a task whose sample answer is no number, whatever the answer is.
+        """
+        return self.statuses[repetition] == INVALID and repetition < len(self.scored) and self.scored[repetition]
+
+    def score(self, unsolved: float | None) -> float | None:
+        """The mean over the repetitions, with ``unsolved`` for a refused, empty or broken answer (v0.6.1).
+
+        Repetitions without an answer are left out. With ``None``, so are refused, empty and broken answers.
+        """
+        if unsolved is None:
+            return self.mean
+        values = [
+            unsolved if self.counts_as_unsolved(i) else value
+            for i, (value, status) in enumerate(zip(self.values, self.statuses, strict=True))
+            if self.counts_as_unsolved(i) or (status == VALID and value is not None)
+        ]
+        return math.fsum(v for v in values if v is not None) / len(values) if values else None
 
     @property
     def failure_share(self) -> float | None:
@@ -210,6 +246,7 @@ def collect_item_scores(
         responses: list[str | None] = []
         latencies: list[float | None] = []
         tokens: list[int | None] = []
+        scored: list[bool] = []
         category = "unknown"
         difficulty = "unspecified"
         found_meta = False
@@ -221,12 +258,14 @@ def collect_item_scores(
                 responses.append(None)
                 latencies.append(None)
                 tokens.append(None)
+                scored.append(False)
                 continue
             if not found_meta:
                 category, difficulty, found_meta = item.category, item.difficulty, True
             responses.append(item.model_response)
             latencies.append(item.latency_ms)
             tokens.append(_total_tokens(item.token_usage))
+            scored.append(metric_name in item.metrics)
             if item.status != "evaluated" or item.model_response is None:
                 values.append(None)
                 statuses.append(MISSING)
@@ -253,5 +292,6 @@ def collect_item_scores(
             responses=tuple(responses),
             latencies=tuple(latencies),
             total_tokens=tuple(tokens),
+            scored=tuple(scored),
         )
     return out

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from openbench.dataset import DatasetRecord
+from openbench.metrics._numbers import NUMBERS_INSIDE, begins_or_ends_with_number, contains
 from openbench.metrics.base import AggregateMetricResult, BaseMetric, MetricResult
 from openbench.metrics.normalization import NormalizationConfig, normalize_text
 
@@ -19,7 +21,7 @@ class KeywordCoverageMetric(BaseMetric):
     """
 
     name = "keyword_coverage"
-    version = "0.1.0"
+    version = "0.1.0"  # see check_records
     score_kind = "bounded_continuous"
     description = (
         "Calculates the percentage of expected keywords present in the model response. "
@@ -44,6 +46,13 @@ class KeywordCoverageMetric(BaseMetric):
     def has_own_reference(self, record: DatasetRecord) -> bool:
         return bool(record.metadata.get("keywords")) and bool(record.keywords)
 
+    def check_records(self, records: Sequence[DatasetRecord]) -> None:
+        super().check_records(records)
+        # v0.6.1: 12 isn't found in "120" any more. Tasks without a number at the start or end of a
+        # keyword are scored as before and keep the version.
+        words = (normalize_text(word, self.normalization) for record in records for word in record.keywords)
+        self.version = "0.2.0" if any(map(begins_or_ends_with_number, words)) else type(self).version
+
     def compute_item(self, record: DatasetRecord, response_text: str) -> MetricResult:
         """Check presence of each expected keyword in the normalized response."""
         expected_keywords = record.keywords
@@ -51,13 +60,16 @@ class KeywordCoverageMetric(BaseMetric):
 
         matched_keywords: list[str] = []
         missing_keywords: list[str] = []
+        inside: list[str] = []
 
         for kw in expected_keywords:
             norm_kw = normalize_text(kw, self.normalization)
-            if norm_kw and norm_kw in norm_response:
+            if contains(norm_kw, norm_response, whole_words=False):
                 matched_keywords.append(kw)
-            else:
-                missing_keywords.append(kw)
+                continue
+            missing_keywords.append(kw)
+            if norm_kw and norm_kw in norm_response:
+                inside.append(kw)
 
         total_kw = len(expected_keywords)
         coverage_ratio = (len(matched_keywords) / total_kw) if total_kw > 0 else 1.0
@@ -74,6 +86,7 @@ class KeywordCoverageMetric(BaseMetric):
                 "total_keywords": total_kw,
                 "coverage_percentage": coverage_percentage,
                 "limitation": self.limitation_note,
+                **({NUMBERS_INSIDE: inside} if inside else {}),
             },
         )
 

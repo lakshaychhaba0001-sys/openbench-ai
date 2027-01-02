@@ -180,11 +180,11 @@ def test_openbench_judge_stops_early_and_names_the_option(tmp_path, monkeypatch,
         assert cli.main(["run", "--dataset", _task_file(20), "--provider", "openai_compatible", "--model", model]) == 0
     runs = [record.run_id for record in ExperimentManager().list_runs()]
     judge = ["judge", "--runs", *runs, "--judge-provider", "openai_compatible", "--judge-model", "judge", "--resamples", "100"]
-    assert cli.main(judge) != 0
+    assert cli.main([*judge, "--max-tokens", "8"]) != 0
     said = capsys.readouterr().err
     assert limits == [8] * 8 and "all 8 output tokens" in said and "--max-tokens" in said
-    assert cli.main([*judge, "--max-tokens", "2000"]) == 0
-    assert limits[8:] == [2000] * 40
+    assert cli.main(judge) == 0  # the usual room is plenty
+    assert limits[8:] == [4096] * 40
 
 
 def test_a_judge_gets_more_room_on_the_command_line(tmp_path, monkeypatch, capsys):
@@ -192,9 +192,9 @@ def test_a_judge_gets_more_room_on_the_command_line(tmp_path, monkeypatch, capsy
     limits = _judge_that_only_thinks(monkeypatch)
     run = ["run", "--dataset", _task_file(2), "--provider", "openai_compatible", "--model", "good", "--metrics", "llm_judge",
            "--judge-model", "judge"]
-    cli.main(run)
+    cli.main([*run, "--judge-max-tokens", "16"])
     assert "--judge-max-tokens" in capsys.readouterr().err and limits == [16, 16]
-    assert cli.main([*run, "--judge-max-tokens", "1500"]) == 0 and limits[2:] == [1500, 1500]
+    assert cli.main(run) == 0 and limits[2:] == [4096, 4096]
     assert cli.main([*run, "--judge-max-tokens", "0"]) == 2
 
 

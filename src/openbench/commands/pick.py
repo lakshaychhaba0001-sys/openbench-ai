@@ -7,10 +7,15 @@ import json
 import math
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from openbench.commands.verdict import _WHAT_A_GAP_IS, _gap
+from openbench.exceptions import OpenBenchError
+from openbench.filelock import FileLock, FileLockTimeoutError
 
 if TYPE_CHECKING:
     from openbench.cache import ResponseCache
@@ -19,6 +24,8 @@ if TYPE_CHECKING:
 
 NAME = "pick"
 _MADE_BY = "openbench pick"
+#: Held in the folder of the stored runs while a pick is at work.
+_LOCK = "pick.lock"
 #: How a stopped test with looks is finished. Its runs hold the answers, so it needs neither cache nor resume.
 _GO_ON_LOOKS = "To go on with this test without paying for its answers again, use the same command{}."
 _VARIANT_SETTINGS = ("system-prompt-file", "temperature", "max-tokens", "reasoning-effort")
@@ -336,6 +343,44 @@ def _check_can_write(path: str | None, *, folder: bool, option: str) -> None:
         raise ConfigurationError(f"{option} {path} can't be written.")
 
 
+@contextmanager
+def _only_one(folder: Path) -> Iterator[None]:
+    """Hold the folder of the stored runs for this command, or raise :class:`FileLockTimeoutError` (v0.6.1).
+
+    Two at once would each ask, and pay, for the same answers. The computer itself takes the lock away
+    when a program ends, also after a crash, so the file that stays behind stops nobody.
+    """
+    lock = FileLock(folder / _LOCK, timeout_seconds=0)
+    try:
+        lock.acquire()
+    except OSError as exc:  # somebody else's file, or a network drive without locks
+        _tell(f"Note: nothing stops a second pick in {folder}, because it can't be locked ({exc.strerror or exc}).")
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def _is_running(folder: Path) -> bool:
+    if not (folder / _LOCK).exists():
+        return False
+    try:
+        with FileLock(folder / _LOCK, timeout_seconds=0):
+            return False
+    except FileLockTimeoutError:
+        return True
+    except (OpenBenchError, OSError):
+        return False
+
+
+def _running(folder: Path) -> str:
+    return (
+        f"Error: another pick is running in {folder}. Two at once would ask and pay for the same answers twice.\n"
+        "No task was sent. Wait until it is done and use the same command again: it takes the answers that are stored. "
+        "To run a different test now, give it a folder of its own with --experiments-dir."
+    )
+
+
 def _verdict_command(args: argparse.Namespace, plan: PickPlan, result: PickResult, runs: list[str]) -> str:
     """The command that makes the same verdict again from the stored runs."""
     from openbench.shell import command_line
@@ -487,6 +532,7 @@ def _summary(
 
 def _how_to_go_on(args: argparse.Namespace, plan: PickPlan, result: PickResult) -> list[str]:
     """After Ctrl+C: what is stored, and what to type to go on."""
+    from openbench.cli import _resume_options
     from openbench.shell import command_line
 
     lines = [f"Stopped. What is stored: {', '.join(f'{run.label} ({run.how_far})' for run in result.runs)}."]
@@ -495,7 +541,9 @@ def _how_to_go_on(args: argparse.Namespace, plan: PickPlan, result: PickResult) 
     part = next((run for run in result.runs if run.identifier and run.answered and not run.is_complete), None)
     if part is not None and (args.fresh or plan.repetitions > 1):
         # The cache has no use for these answers, so the stopped run itself has to be finished.
-        folder = [] if args.experiments_dir is None else ["--experiments-dir", args.experiments_dir]
+        folder = _resume_options(
+            key=args.api_key_env, judge_key=_judge_key_variable(args), cache_dir=args.cache_dir, experiments_dir=args.experiments_dir
+        )
         resume = command_line(["openbench", "runs", "resume", str(part.identifier), *folder])
         same = "the same command without --fresh" if args.fresh else "the same command"
         lines.append(f"To go on without paying for them again: {resume}, and then {same}")
@@ -510,7 +558,7 @@ def handle(args: argparse.Namespace) -> int:
     from openbench.cache import ResponseCache
     from openbench.cli import _format_from_output_extension
     from openbench.confirm import go_on
-    from openbench.exceptions import ConfigurationError, OpenBenchError
+    from openbench.exceptions import ConfigurationError
     from openbench.experiments import ExperimentManager
     from openbench.interrupt import EXIT_CODE, finish_on_ctrl_c
     from openbench.output_file import check_output, write_or_print
@@ -532,6 +580,9 @@ def handle(args: argparse.Namespace) -> int:
         cache = ResponseCache(cache_dir=args.cache_dir, enabled=not args.fresh)
         plan = _plan(args, manager, cache)
     except LookTestStillOpenError as exc:
+        if _is_running(manager.root):
+            print(_running(manager.root), file=sys.stderr)
+            return 2
         print(f"Error: {exc}", file=sys.stderr)
         print("Nothing was sent. If it isn't running any more, finish it with the same command and --go-on. To start "
               "a new test instead, use --fresh.", file=sys.stderr)
@@ -558,6 +609,9 @@ def handle(args: argparse.Namespace) -> int:
             print(f"Error: {blocker}", file=sys.stderr)
         print("Nothing was sent.", file=sys.stderr)
         return 2
+    if _is_running(manager.root):
+        print(_running(manager.root), file=sys.stderr)
+        return 2
     if not go_on(plan, yes=args.yes):
         return 2
     refused = refused_keys(plan)
@@ -568,8 +622,11 @@ def handle(args: argparse.Namespace) -> int:
         return 2
 
     try:
-        with finish_on_ctrl_c():
+        with _only_one(manager.root), finish_on_ctrl_c():
             result = run_pick(plan, manager, cache=cache, on_progress=_tell)
+    except FileLockTimeoutError:  # started in another window since the look above
+        print(_running(manager.root), file=sys.stderr)
+        return 2
     except ConfigurationError as exc:
         if plan.looks is None:
             raise

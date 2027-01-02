@@ -360,8 +360,9 @@ arguments above depends on them.
 
 1. **Alignment.** Items are aligned on record IDs. An arm's per-item value is the mean of
    its valid repetitions. Each aligned item contributes one value to the point estimate.
-2. **Missing data.** `complete_case` (default) uses items valid in both arms;
-   `missing_as_failure` scores missing or invalid outputs 0.0. The policy, the sample count
+2. **Missing data.** `complete_case` (default) uses items that both arms have an answer for;
+   `missing_as_failure` scores missing outputs 0.0. Refused, empty and broken answers score 0.0
+   with either (v0.6.1; before, `complete_case` left them out). The policy, the sample count
    and the exclusions by reason are recorded.
 3. **Default method selection by `score_kind`** (section 2). Binary metrics with one repetition
    per arm use exact McNemar. Continuous metrics and repeated binary metrics use the sign-flip
@@ -484,7 +485,7 @@ The same interpretation and small-sample caveats as section 3 apply.
 - **Not told apart from the top** (`tied_with_top` in the JSON). Not significantly different from the
   best observed model after Holm. It isn't a tie: a tie has to be shown, as in section 8.
 - **Missing results (v0.6.0).** A significant pair is tested again with every missing score at the end of its
-  range (0 or 1) that is worst for the model ahead, an empty reply as 0, and all pairs adjusted that way together.
+  range (0 or 1) that is worst for the model ahead, and all pairs adjusted that way together.
   If it isn't significant any more, a warning names the pair. The p-value only grows when the model ahead scores
   lower or the other one higher, so this one case stands for every way to fill the gaps. `analyze` does the same,
   for equivalence too, with both ends. The reported numbers stay those of the complete cases.

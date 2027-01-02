@@ -106,9 +106,25 @@ OpenBench asks for a temperature of 0, so that answers differ as little as possi
 
 ### Answers that are refused or empty
 
-If a model refuses, if the provider blocks the prompt, or if a reply has no text, the answer counts as not solved. This is the same with every provider. The model is asked once, and not again. `run`, `pick`, `suite` and the reports say how many answers that were, with the first reason the provider gave. That also holds for tasks where refusing is right: only a refusal in words can be scored.
+If a model refuses, if the provider blocks the prompt, or if a reply has no text, the answer counts as not solved. This is the same with every provider. The model is asked once, and not again. `run`, `pick`, `suite` and the reports say how many answers that were, and how many of each kind, as far as the provider says it:
 
-Before v0.6.1, `anthropic` and `gemini` were asked up to three times when an answer came back refused or empty. Such stored answers can make a model look better than one with a single try, so a comparison of the two says it. `pick --fresh` asks both anew.
+| Shown as | What the provider sent |
+| --- | --- |
+| blocked by the provider's safety check | Anthropic: `refusal`. Gemini: `SAFETY`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`. OpenAI and Azure: `content_filter` |
+| blocked by OpenAI's safety check | HTTP 400 with the code `invalid_prompt`, if the message says that the prompt was flagged or limited for safety |
+| declined by the model | OpenAI: a text in the field `refusal` |
+| ended for another reason | Any other code, which is named, such as `RECITATION` |
+| empty without a reason | No text, and an ordinary or unknown end |
+
+- **A safety check isn't the model.** It stands in front of the model or watches it, and it can block a harmless question. So it's shown apart from what the model declined.
+- **Another message with `invalid_prompt`** stays a failed request, because OpenAI uses that code for faulty requests too.
+- **A refusal in words** is an answer like any other, and the metric scores what it says. Anthropic's models decline that way.
+- **Where refusing is right,** an answer without words still counts as not solved: only a refusal in words can be scored.
+- **An answer that a check stopped halfway** has text, so it is scored as it stands.
+
+Since v0.6.1, `analyze`, `rank` and the results page count such answers as not solved too, as `verdict`, `pick` and `suite` do. Before, they left those tasks out for every model, so a model that refused a lot could look better than it was. In JSON, `refused_answers` says it: reports without that field left them out.
+
+Before v0.6.1, `anthropic` and `gemini` were asked up to three times when an answer came back refused or empty. Such stored answers can make a model look better than one with a single try, so a comparison of the two says it. And a refusal was stored as a missing answer, so it isn't counted as not solved there; the comparison says that too. `pick --fresh` asks both anew.
 
 For a judge, such a reply holds no mark, so the answer it was about stays without one. An answer that ran out of tokens before its first word is something else: it counts as missing, see [above](#answers-that-reach-the-limit).
 

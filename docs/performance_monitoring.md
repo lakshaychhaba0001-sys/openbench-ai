@@ -137,7 +137,7 @@ If `--max-cost` stops a run and most of the text is in such a script, the messag
 
 #### The judge is part of the ceiling
 
-When a metric uses a [judge model](llm_judge.md) that has prices, the judge's calls are counted too. This run asks for 2 repetitions of 2 items with at most 100 tokens per answer:
+When a metric uses a [judge model](llm_judge.md) that has prices, the judge's calls are counted too. This run asks for 2 repetitions of 2 items with at most 100 tokens per answer, and its judge may write 16 (`--judge-max-tokens 16`):
 
 ```text
 Judge calls (llm_judge): up to 4 (openai_compatible/judge-x)
@@ -146,7 +146,7 @@ Estimated judge cost ceiling: 0.9 USD (llm_judge: up to 4 call(s) with openai_co
 Estimated cost ceiling: 1.5 USD (model and judge; prompt tokens estimated locally; completions counted at max_tokens)
 ```
 
-The judge's prompts are counted as if every answer were as long as the run's `max_tokens` allows, and its replies at the judge's own `max_tokens`. An answer in Hindi, for example, can be more tokens for the judge than it was for the model that wrote it, when the judge is an older model. Leave some room in the limit for that. `--max-cost` checks the last line, the total. What the total can't include is said:
+The judge's prompts are counted as if every answer were as long as the run's `max_tokens` allows, and its replies at the judge's own `max_tokens`, 4,096 unless you change it. A judge that doesn't think before it answers uses a small part of that, so the real bill is then far lower. An answer in Hindi, for example, can be more tokens for the judge than it was for the model that wrote it, when the judge is an older model. Leave some room in the limit for that. `--max-cost` checks the last line, the total. What the total can't include is said:
 
 - **A judge without prices:** the line says "judge calls not included".
 - **A judge with prices in another currency:** its ceiling has a line of its own and isn't added.
@@ -194,6 +194,7 @@ Stopped by --max-cost: the next request to openai_compatible/m can cost up to 0.
 - **Answers without token counts,** or with counts of 0, also count at the most.
 - **A provider that writes more than `max_tokens`** stops the run at once, and the message says so. The most that a request can cost isn't known any more. A higher limit won't help then. Start a new run with a higher `--max-tokens`, which models that think before they answer often need, or without `--max-cost`.
 - **A stopped run** keeps its answers, is stored as `partial`, and the command ends with exit code 1.
+- **`evaluate` and `judge` ask only a judge, and have a limit of their own (v0.6.1).** See [the cost of a judge](llm_judge.md#what-the-judge-may-cost).
 - **To go on,** use `openbench runs resume` with a higher `--max-cost`. What was used before still counts, so a limit of 3 means 3 for the whole run. That includes failed tries, if the run already had a limit. Without the option, the run keeps its old limit. A run that had no limit can get one here, unless its judge has no prices in the run's currency. Then the limit is refused with exit code 2, as it would be for a new run.
 - **A first limit on a run that had none** counts the answers that are stored, and those without token counts at the most they can have cost. If that most isn't known, for example because the task is gone, the limit is refused and nothing is sent. A judge's failed tries count too. The model's failed tries from before don't, because such a run doesn't store whether they were billed.
 

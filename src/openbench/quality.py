@@ -382,7 +382,7 @@ class DatasetAuditor:
                     "similarity": "cosine of prompt embeddings",
                 }} if self.embedding_provider is not None else {}),
                 "max_records_for_pairwise": self.max_pairwise,
-                "keyword_rule": "each metadata.keywords entry must be a substring of normalize_text(expected_answer) after normalize_text (keyword_coverage semantics)",
+                "keyword_rule": "each metadata.keywords entry must be a substring of normalize_text(expected_answer) after normalize_text, and a number in it a whole one (keyword_coverage semantics)",
                 "review_notes_applied": self.use_review_notes,
                 "metrics_checked": list(self.metrics),
             },
@@ -637,6 +637,8 @@ class DatasetAuditor:
         return above, None
 
     def _check_keywords(self, records: list[_RawRecord]) -> list[AuditFinding]:
+        from openbench.metrics._numbers import contains
+
         out = []
         for r in records:
             meta = r.payload.get("metadata")
@@ -652,7 +654,7 @@ class DatasetAuditor:
             if not ref.strip() and meta.get("checklist") is not None:
                 continue  # No reference answer to look for the keywords in.
             norm_ref = _legacy_normalize(ref)
-            missing = [k for k in keywords if k.strip() and _legacy_normalize(k) not in norm_ref]
+            missing = [k for k in keywords if k.strip() and not contains(_legacy_normalize(k), norm_ref, whole_words=False)]
             if missing:
                 out.append(AuditFinding("DQ007", "warning", f"Record '{r.record_id}': {len(missing)} keyword(s) do not appear in the reference answer, so the reference itself does not score 1.0 on keyword_coverage.", record_ids=(r.record_id,), details={"missing_keywords": missing}, remediation="Check whether the keywords are required; keyword lists cannot express alternatives."))
         return out

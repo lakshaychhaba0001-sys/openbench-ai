@@ -10,6 +10,7 @@ from typing import Any
 from openbench.evaluator import EvaluationResult
 from openbench.exceptions import OpenBenchError
 from openbench.itemscores import metric_version_of
+from openbench.judging import judge_rooms
 from openbench.places import file_name, map_settings, shown_place
 
 
@@ -33,6 +34,8 @@ class HistoryEntry:
     report_path: str | None = None
     #: v0.6.0: the version of each metric that marked the answers. ``None`` for older entries.
     metric_versions: dict[str, str] | None = None
+    #: v0.6.1: the longest reply that the judge of a metric was given. ``None`` without a judge and for older entries.
+    judge_max_tokens: dict[str, int] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -53,6 +56,8 @@ class HistoryEntry:
         }
         if self.metric_versions:
             payload["metric_versions"] = dict(self.metric_versions)
+        if self.judge_max_tokens:
+            payload["judge_max_tokens"] = dict(self.judge_max_tokens)
         return payload
 
 
@@ -90,6 +95,7 @@ class ResultHistoryStore:
             missing_responses_count=result.missing_responses_count,
             report_path=shown_place(str(report_path)) if report_path else None,
             metric_versions={name: version for name, version in versions.items() if version is not None} or None,
+            judge_max_tokens=judge_rooms(result.metrics_used) or None,
         )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as fh:
@@ -133,6 +139,7 @@ class ResultHistoryStore:
                 missing_responses_count=int(data.get("missing_responses_count", 0)),
                 report_path=data.get("report_path"),
                 metric_versions=dict(data["metric_versions"]) if data.get("metric_versions") else None,
+                judge_max_tokens=dict(data["judge_max_tokens"]) if data.get("judge_max_tokens") else None,
             )
             if model_name and entry.model_name.lower() != model_name.lower():
                 continue

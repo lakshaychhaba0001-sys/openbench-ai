@@ -69,12 +69,14 @@ Changes to existing modules:
 | --- | --- |
 | `openbench/adapters/openai_compatible.py` | Adapter for OpenAI-compatible chat completion servers (vLLM, LM Studio, llama.cpp server, hosted APIs). |
 | `openbench/plugins.py` | Discovery of third-party metrics, providers and dataset sources through entry points. |
-| `openbench/filelock.py` | Cross-process advisory file lock, used by the response cache. |
+| `openbench/filelock.py` | Cross-process advisory file lock, used by the response cache and by `pick`. |
 | `openbench/stats/ranking.py`, `openbench/ranking.py` | Ranking several models with uncertainty (`openbench rank`). |
 | `openbench/stats/power.py` | Sample-size and power planning (`openbench plan`). |
 | `openbench/stats/components.py` | Variance components and the two-level confidence interval for repeated runs. |
 | `openbench/stats/bernstein.py` | Opt-in equivalence test for bounded continuous metrics (empirical Bernstein bounds). |
 | `openbench/judge.py` | Pairwise LLM-as-judge with order swapping and bias checks (`openbench judge`). |
+| `openbench/judge_limit.py` | The cost limit of `judge` and `evaluate`. |
+| `openbench/own_runs.py` | The mark that tells a run of this computer from one of somebody else. |
 | `openbench/agreement.py` | Agreement between an automatic judgement and human preferences. |
 | `openbench/importers.py` | Import of local QA and multiple-choice files (`openbench import-dataset`). |
 | `openbench/contamination.py` | Read-only overlap audit against a reference corpus (`openbench audit-contamination`). |

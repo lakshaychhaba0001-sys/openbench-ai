@@ -83,13 +83,41 @@ had changed. On other tasks `exact_match` scores as before and its version stays
 
 - The parts of a date, a range or a version such as `3.1.2` each count as a number of their own. The two parts of a
   fraction don't, so `3/4` has no `3` in it, unless they are the same, as in `5/5`.
-- **What no such rule can tell:** `12` is also found in `12,5`, `12 000`, `12:30` and `Step 12`. And `120,130` without a
-  space is read as one number, so `120` isn't found in it. If all your answers are numbers, use
-  [`number_match`](#number_match): it reads the final number of the reply and compares it by value, so `12.50` counts for `12.5`.
-- **Version 0.3.0** is stored for tasks whose expected or accepted answers begin or end with a number. Older runs on such
-  tasks can have counted `12.5` as right for `12`. `verdict`, `analyze` and `rank` refuse to compare them with new ones, and
+- **If all your answers are numbers,** use [`number_match`](#number_match): it reads the final number of the reply and
+  compares it by value, so `12.50` counts for `12.5`. It needs a decimal point, so ask for one in your tasks.
+- **Version 0.4.0** is stored for tasks whose expected or accepted answers begin or end with a number. Version 0.3.0
+  (v0.6.0) didn't read unclear numbers, and older runs can have counted `12.5` as right for `12`. `verdict`, `analyze` and `rank` refuse to compare them with new ones, and
   `compare` and `runs compare` say that the versions differ. To score older answers again, repeat the same `pick` or `run`
   command: it uses the replies that it has stored. For a file of answers, repeat `openbench evaluate`. With `exact_only` and `disallow_substring: true`, nothing changed.
+
+### Unclear numbers
+*v0.6.1.* How a number is written depends on the country: `12,5` can be 12.5, or 12 and 5. `accuracy` guesses only where
+one meaning makes sense. It says so in the result: in `details["numbers_guessed"]`, in a warning of `evaluate` and `run`,
+and in `analyze`, `rank`, `verdict`, `pick`, `suite` and the results page.
+
+| In the reply | Read as | Why there is one meaning |
+| --- | --- | --- |
+| `12,5` | 12.5, if the expected answer is `12.5` | A list of just 12 and 5 would be no answer to it |
+| `12 500` | 12500, if the expected answer is `12500` | The same |
+| `12,5 %`, `€12,5`, `1,5 km` | 12.5, 12.5, 1.5 | A percent sign, a currency or a unit belongs to one number |
+| `12,05`, `12 000` | 12.05, 12000 | Nobody writes 05 or 000 in a list |
+| `7,05 + 5,45 = 12,5` | 12.5 | The reply writes its other numbers with a decimal comma |
+| `1.250,5`, `1.250.000` | 1250.5, 1250000 | Both signs in one number, or the same one twice |
+| `12 500` with a no-break or narrow space | 12500 | Such a space stands inside a number |
+| `1,250`, `1,00,000` | 1250, 100000 | As in v0.6.0: the usual and the Indian way to group thousands. Nothing is said about these |
+
+Where two meanings are possible and would give different scores, nothing is guessed. The reply is scored as it is
+written, and the number is named in `details["numbers_unclear"]` and in the same warning:
+
+| Expected | In the reply | Scored | Because it could also be |
+| --- | --- | --- | --- |
+| `12` | `12,5` | right | 12.5 |
+| `12` | `12 500` | right | 12500 |
+| `12000` | `12.000` | wrong | 12000, as in German |
+| `12.500` | `12,500` | wrong | 12.5, as in German |
+| `120` | `120,130` | wrong | 120 and 130 |
+| `12.5` | `(12,5)` | wrong | 12.5, or a point or pair |
+| `12` | `12:30`, `Step 12` | right | a time, or the number of a step |
 
 ### Limitations
 - Does not parse semantic negation (e.g., `"The answer is definitely not 180"` still contains the bounded token `"180"`).
@@ -103,6 +131,7 @@ Evaluates the fraction of expected keywords present in the normalized model resp
 
 - Expected keywords are read from `record.metadata["keywords"]` if provided, or fall back to `[record.expected_answer]`.
 - For each keyword $k_i$, checks whether `normalize_text(k_i)` is a substring of `normalize_text(response)`.
+- A number at the start or end of a keyword has to be a whole one (v0.6.1): `12` is in `12 kg` and `12.0`, but not in `120`, `12.5`, `12,000` or `-12`. Letters don't matter: `encrypt` is in `encryption`. The parts of `1/2` count as numbers.
 - Item score:
   $$\text{score} = \frac{|\text{matched\_keywords}|}{|\text{expected\_keywords}|}$$
 - Returns `matched_keywords`, `missing_keywords`, `total_keywords`, and `coverage_percentage` (`0.0` to `100.0`).
@@ -110,6 +139,10 @@ Evaluates the fraction of expected keywords present in the normalized model resp
 ### Explicit Methodological Warning
 > **Keyword coverage is NOT equivalent to semantic correctness.**
 > A model response can include 100% of the target keywords while stating the exact opposite of the intended meaning or using the terms in an unsafe context. Always inspect `exact_match`, `accuracy`, and individual item outputs alongside `keyword_coverage`.
+>
+> If a reply has a keyword's number only inside another one, it's listed in `details["numbers_inside_others"]`, and `evaluate`, `run`, `analyze`, `rank` and the results page say so. Look at those answers: a typing error in the keyword looks the same.
+>
+> Tasks with such a keyword get version 0.2.0 of the metric. Older runs on them can have found `12` in `120`, so `analyze` and `rank` refuse to compare them with new ones, and `compare` and `runs compare` say that the versions differ. All others keep 0.1.0.
 
 ---
 
@@ -125,11 +158,12 @@ Evaluates whether the model response matches a regular expression pattern specif
 - An answer without text scores `0.0`, whatever the pattern. Otherwise a pattern for what must not be said, such as `^(?!.*idiot)`, would count a refused or empty answer as right.
 - **Version 0.2.0** is stored if a task has a pattern that fits an empty text. Older runs on such tasks can have counted empty answers as right. `verdict`, `analyze` and `rank` refuse to compare them with new ones, and `compare` and `runs compare` say that the versions differ. To score older answers again, repeat the same `pick` or `run` command: it uses the replies that it has stored. For other tasks the version stays `0.1.0`.
 - Compiled patterns are cached and reused; invalid regex patterns raise a `MetricError` naming the item ID.
+- **A pattern has 10 seconds for one answer.** Some patterns take longer than anyone can wait on some texts, usually because they repeat something that is itself repeated, such as `^(a+)+$`. Such an answer has no result: it isn't counted as wrong, a warning names the task, and `verdict`, `pick` and `suite` treat it as open. A pattern that ran out of time on 3 answers of a model isn't tried on its others. When all patterns together have used 10 times the limit on a model's answers, each other answer gets 1 second. A pattern that needs too much memory counts as too slow. Write it in a simpler way (`^a+$`), then score the answers again. `time_limit` sets another number of seconds.
 - If `metadata.answer_pattern` is absent or empty, `regex_match` falls back to `exact_match` and records `"fallback": "exact_match"` in the result `details`.
 - Matching runs on the raw response text (without text normalization) when a regex pattern is provided.
 
 ### Configuration in YAML Profiles
-Pass `fullmatch` or `ignore_case` under `metric_options` in a YAML evaluation profile:
+Pass `fullmatch`, `ignore_case` or `time_limit` (in seconds) under `metric_options` in a YAML evaluation profile:
 
 ```yaml
 metrics:

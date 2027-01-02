@@ -130,6 +130,9 @@ that is still going would pay for the same answers twice. Once you know that it 
 - `--go-on` finishes it. Models that were complete are kept. The one that was being asked starts again.
 - `--restart` starts over.
 
+**If the disk was full,** make room and run the same command. Answers that were stored without their scores are
+scored, and aren't asked for again (v0.6.1).
+
 ### Every run is a new test
 
 **A run that ended asks the models again next time.** A stored answer can't show that a model has changed. While you

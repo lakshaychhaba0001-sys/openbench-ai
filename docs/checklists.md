@@ -241,7 +241,7 @@ paid for once. If you give `checklist_solved` options of its own, it uses only t
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `per_point` | `false` | `false` asks about all points of an answer in one call. `true` makes one call per point, which costs more. |
-| `max_tokens` | 1024 | The longest reply. Models that reason before they answer need room. On the command line: `--judge-max-tokens` |
+| `max_tokens` | 4096 | The longest reply. A judge that thinks before it answers uses [part of it for that](llm_judge.md#room-to-think). On the command line: `--judge-max-tokens` |
 | `cache_dir` | `.openbench_judge_cache` | Where judge replies are kept, apart from the answers of the models you test. |
 | `concurrency`, `timeout_seconds`, `max_requests_per_minute`, `model_version` | 1, 30, no limit, `latest` | As for [`llm_judge`](llm_judge.md). A judge without a `timeout_seconds` gets [the time of `--timeout`](llm_judge.md), if that is more than 30. |
 | `prompt_cost_per_1k_tokens`, `completion_cost_per_1k_tokens`, `currency` | none, none, `USD` | Your judge's prices, for a cost estimate. OpenBench has none built in. |

@@ -348,7 +348,7 @@ def world(monkeypatch, tmp_path):
 
 RUN = ["run", "--dataset", "d.jsonl", "--provider", "fake_model", "--model", "m", "--max-tokens", "100",
        "--pricing-file", "p.json", "--metrics", "exact_match"]
-JUDGED = [*RUN[:-1], "llm_judge", "--judge-model", "fake_judge=j"]
+JUDGED = [*RUN[:-1], "llm_judge", "--judge-model", "fake_judge=j", "--judge-max-tokens", "16"]
 
 
 def _only_run():

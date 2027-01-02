@@ -17,7 +17,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from openbench.itemscores import ABSENT, INVALID, MISSING, VALID, ItemObservation
+from openbench.itemscores import ABSENT, INVALID, MISSING, VALID, ItemObservation, unsolved_score
 
 #: The code of the warning, in the ``warnings`` of a comparison or a ranking.
 MISSING_COULD_CHANGE = "missing_results_could_change_this"
@@ -49,12 +49,17 @@ def item_range(seen: ItemObservation | None, *, limits: tuple[float, float], bro
     if seen is None:
         return ItemRange(*limits, gap=True, empty=True)
     low, high, gaps, valid = [], [], 0, 0
-    for value, status in zip(seen.values, seen.statuses, strict=True):
+    for repetition, (value, status) in enumerate(zip(seen.values, seen.statuses, strict=True)):
         if status == ABSENT:
             continue
         if status == VALID and value is not None:
             low.append(value)
             high.append(value)
+            valid += 1
+            continue
+        if status == INVALID and broken is not None and seen.counts_as_unsolved(repetition):  # no gap since v0.6.1
+            low.append(broken)
+            high.append(broken)
             valid += 1
             continue
         if policy != "complete_case" and status in (MISSING, INVALID):  # the user chose to count them as 0
@@ -107,7 +112,7 @@ def pair_gaps(
     """``seen`` holds the results by model and item. ``left_out`` names items left out for any model."""
     # Every metric of these two kinds scores between 0 and 1.
     limits = (0.0, 1.0) if score_kind in ("binary", "bounded_continuous") else _UNKNOWN
-    broken = 0.0 if higher_is_better and limits != _UNKNOWN else None
+    broken = unsolved_score(score_kind, higher_is_better)
     ids = [i for i in items if i not in never_answered]
     ranges = {
         m: tuple(item_range(seen[m].get(i), limits=limits, broken=broken, policy=policy) for i in ids) for m in (a, b)

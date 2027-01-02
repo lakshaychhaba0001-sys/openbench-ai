@@ -32,6 +32,7 @@ from openbench.dataset import DatasetRecord
 from openbench.exceptions import ConfigurationError
 from openbench.interrupt import stop_requested
 from openbench.metrics.base import (
+    ROOM_FOR_A_JUDGE,
     AggregateMetricResult,
     BaseMetric,
     EarlierMarks,
@@ -390,7 +391,7 @@ class ChecklistJudge:
         concurrency: int = 1,
         timeout_seconds: float = 30.0,
         max_requests_per_minute: float | None = None,
-        max_tokens: int = 1024,
+        max_tokens: int = ROOM_FOR_A_JUDGE,
         prompt_cost_per_1k_tokens: float | None = None,
         completion_cost_per_1k_tokens: float | None = None,
         currency: str = "USD",
@@ -805,13 +806,14 @@ class ChecklistMetric(BaseMetric):
         concurrency: int = 1,
         timeout_seconds: float = 30.0,
         max_requests_per_minute: float | None = None,
-        max_tokens: int = 1024,
+        max_tokens: int = ROOM_FOR_A_JUDGE,
         prompt_cost_per_1k_tokens: float | None = None,
         completion_cost_per_1k_tokens: float | None = None,
         currency: str = "USD",
         judge: Any = None,
         price_source: str | None = None,
         price_source_file: str | None = None,
+        stored_max_tokens: int | None = None,
     ) -> None:
         if isinstance(pass_mark, bool) or not isinstance(pass_mark, (int, float)) or not 0 <= pass_mark <= 1:
             raise ConfigurationError(f"{self.name}: pass_mark must be a number from 0 to 1")
@@ -827,7 +829,7 @@ class ChecklistMetric(BaseMetric):
             concurrency=concurrency,
             timeout_seconds=timeout_seconds,
             max_requests_per_minute=max_requests_per_minute,
-            max_tokens=max_tokens,
+            max_tokens=stored_max_tokens or max_tokens,
             prompt_cost_per_1k_tokens=prompt_cost_per_1k_tokens,
             completion_cost_per_1k_tokens=completion_cost_per_1k_tokens,
             currency=currency,

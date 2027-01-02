@@ -36,8 +36,8 @@ def _arm(name: str, *runs: list, metrics=("exact_match",)) -> ComparisonArm:
                 "id": f"i{i:03}", "category": "c", "difficulty": "easy", "prompt": "?", "expected_answer": "x",
                 "model_response": None if value == FAILED else "" if value == EMPTY else "x",
                 "status": "missing" if value == FAILED else "evaluated", "is_valid_response": valid,
-                "metrics": {} if not valid or value == OPEN else {
-                    m: {"metric_name": m, "score": float(value), "passed": value == 1} for m in metrics
+                "metrics": {} if value in (OPEN, FAILED) else {
+                    m: {"metric_name": m, "score": 1.0 if value == 1 else 0.0, "passed": value == 1} for m in metrics
                 },
             })
         evaluations.append(EvaluationResult.from_dict({
@@ -100,15 +100,21 @@ def test_the_wrong_winner_comes_with_a_warning() -> None:
         pytest.param([0] * 8 + [FAILED] * 9 + [1] * 43, [1] * 8 + [1] * 43 + [FAILED] * 9,
                      "18 of 60 items are left out, because a or b has no result for them. Depending on those, the result can "
                      "turn around.", id="both"),
-        pytest.param(A, [EMPTY] * 20 + [1] * 40,
-                     "20 of 60 items are left out, because b has no result for them. If those are the ones it got wrong, the "
-                     "result can turn around.", id="empty-replies"),
     ],
 )
 def test_the_words_fit_what_is_missing(a, b, text) -> None:
     (pair,) = _analyze(_arm("a", a), _arm("b", b))["comparisons"]
     assert _said(pair["warnings"]) == [text]
     assert _said(_rank(_arm("a", a), _arm("b", b))["warnings"]) == [f"a and b: {text}"]
+
+
+def test_an_empty_reply_is_no_gap() -> None:
+    """It counts as not solved (v0.6.1), so nothing is open: a is ahead, as the verdict has always said."""
+    (pair,) = _analyze(_arm("a", A), _arm("b", [EMPTY] * 20 + [1] * 40))["comparisons"]
+    assert (pair["sample_count"], pair["excluded_count"]) == (60, 0) and _said(pair["warnings"]) == []
+    assert pair["counted_as_not_solved"] == {"a": 0, "b": 20} and pair["point_estimate"] == pytest.approx(-12 / 60)
+    ranked = _rank(_arm("a", A), _arm("b", [EMPTY] * 20 + [1] * 40))
+    assert ranked["models"][0]["model"] == "a" and ranked["items"] == 60 and _said(ranked["warnings"]) == []
 
 
 def test_no_warning_where_the_gaps_cannot_change_it() -> None:

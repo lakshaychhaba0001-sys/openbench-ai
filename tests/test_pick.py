@@ -187,7 +187,7 @@ def test_settings_reach_every_model_alike():
 
 
 def ceiling_by_hand(judge: bool = False) -> float:
-    """8 tasks, one repetition, replies of at most 2,048 tokens and judge replies of at most 1024."""
+    """8 tasks, one repetition, replies of at most 2,048 tokens and judge replies of at most 4,096."""
     records = list(DatasetLoader.load("my_tasks"))
     prompts = sum(ceiling_tokens(r.prompt) for r in records)
     total = prompts / 1000 * (1.0 + 3.0) + 8 * 2048 / 1000 * (2.0 + 4.0)
@@ -197,7 +197,7 @@ def ceiling_by_hand(judge: bool = False) -> float:
 
         [metric] = Evaluator(config=evaluation).metrics
         shell = sum(ceiling_tokens(metric.checklist_judge.build_prompt(r, r.checklist, "")) for r in records)
-        total += 2 * ((shell + 8 * 2048) / 1000 * 5.0 + 8 * 1024 / 1000 * 6.0)
+        total += 2 * ((shell + 8 * 2048) / 1000 * 5.0 + 8 * 4096 / 1000 * 6.0)
     return total
 
 

@@ -36,6 +36,7 @@ from openbench.gate import (
 )
 from openbench.stats import binary_exact_p_lower
 from openbench.suite import open_suite, suite_check
+from openbench.timed_match import PatternTimeoutError
 from openbench.verdict import decide
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "github_actions"
@@ -538,6 +539,27 @@ def test_the_check_names_the_command_that_gets_the_missing_marks(judge, tmp_path
     for command in commands:
         assert main(shlex.split(command)) == 0
     assert check(suite) == 0
+
+
+def test_a_missing_result_without_a_judge_names_no_judge(down, tmp_path, capsys, monkeypatch):
+    """A pattern that takes too long (v0.6.1)."""
+    def slow_if_wrong(compiled, text, **_options):
+        if text == "no idea":
+            raise PatternTimeoutError
+        return (0, 1)
+
+    monkeypatch.setattr("openbench.metrics.regex_match.match_span", slow_if_wrong)
+    suite = suite_file(tmp_path, "good", "bad-2", run=False, metrics=["regex_match"])
+    tasks = [json.loads(line) for line in (tmp_path / "tasks.jsonl").read_text(encoding="utf-8").splitlines()]
+    (tmp_path / "tasks.jsonl").write_text(
+        "".join(json.dumps({**task, "metadata": {"answer_pattern": "1"}}) + "\n" for task in tasks), encoding="utf-8")
+    assert main(["suite", "run", suite]) == 0
+    ran = capsys.readouterr()
+    assert check(suite) == 2
+    out = capsys.readouterr().out
+    assert "new1 has 2 tasks with answers that regex_match couldn't mark" in out
+    assert out.count("to get a result for them, write the answer_pattern of these tasks in a simpler way") == 1
+    assert "judge" not in out + ran.out
 
 
 def test_missing_marks_in_some_repetitions_cant_hide_wrong_answers(judge, tmp_path, capsys):

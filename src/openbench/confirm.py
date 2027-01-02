@@ -12,6 +12,10 @@ if TYPE_CHECKING:
 YES_HELP = "v0.6.0: Don't ask \"Go on?\" when the cost isn't known."
 
 
+RESUME_YES_HELP = (
+    "v0.6.1: don't ask \"Go on?\" when the run may be from somebody else. A script needs this only if the tasks aren't "
+    "the ones that the run began with, or can't be checked."
+)
 RUN_YES_HELP = (
     "v0.6.0: don't ask \"Go on?\" when the profile sends a key to an address that isn't the provider's own. Only a "
     "person at a terminal is asked."
@@ -56,6 +60,28 @@ def keys_may_go(keys: Sequence[str], file: str, *, yes: bool, scripts_too: bool 
     _tell_keys(keys, file)
     print("Error: a script has to say that this is right, with --yes. Nothing was sent.", file=sys.stderr)
     return False
+
+
+def run_may_go_on(unsure: str | None, *, yes: bool) -> bool:
+    """Whether to resume a run that may be from somebody else, after :class:`RunNotice` said where it sends the tasks.
+
+    ``unsure`` is a sentence about tasks that can't be checked, or ``None`` when they are the ones the run
+    began with. Then whoever made the run had them too, so a script goes on. Otherwise it needs ``--yes``,
+    because a changed run folder could name any file of this computer (v0.6.1).
+    """
+    if yes:
+        return True
+    print(
+        "This run may be from somebody else: it wasn't started on this computer, or with a version before 0.6.1. It names "
+        "the task file and the addresses above, so check both.", file=sys.stderr,
+    )
+    if unsure:
+        print(unsure, file=sys.stderr)
+    if _someone_is_there():
+        return _ask()
+    if unsure:
+        print("Error: a script has to say that this is right, with --yes. Nothing was sent.", file=sys.stderr)
+    return not unsure
 
 
 def _tell_keys(keys: Sequence[str], file: str) -> None:

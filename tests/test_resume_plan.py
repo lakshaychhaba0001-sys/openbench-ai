@@ -40,6 +40,9 @@ def _only() -> str:
     return record.repeat_group_id or record.run_id
 
 
+WHO = ["What is sent:", "  the tasks in d.jsonl", "Who gets your tasks:", "  fake_model/m: the tasks, at a place its plugin decides"]
+
+
 def _resume(world, capsys, *extra: str, code: int = 0) -> tuple[str, int, int]:  # noqa: F811
     """What a resume wrote to standard error before its first request, and the requests it then sent."""
     seen: list[str] = []
@@ -69,6 +72,7 @@ def test_a_run_says_what_is_left_before_the_first_request(world, capsys) -> None
     text, sent, _ = _resume(world, capsys)
     assert sent == 3
     assert text.splitlines() == [
+        *WHO,
         "Still to ask: 3 request(s) to fake_model/m. What is stored or cached isn't paid again.",
         f"Estimated cost ceiling: {round(3 * ONE, 6)} USD (prompt tokens estimated locally; completions counted at max_tokens)",
     ]
@@ -83,17 +87,17 @@ def test_standard_output_and_exit_codes_stay(world, capsys) -> None:  # noqa: F8
     capsys.readouterr()
     assert main(["runs", "resume", _only()]) == 1
     captured = capsys.readouterr()
-    assert captured.err.startswith("Still to ask: 3 request(s)")
+    assert "\nStill to ask: 3 request(s)" in captured.err
     assert "Still to ask" not in captured.out and "ceiling" not in captured.out
 
 
-def test_without_prices_nothing_new_is_said(world, capsys) -> None:  # noqa: F811
+def test_without_prices_no_amount_is_said(world, capsys) -> None:  # noqa: F811
     _answers(world, "r7")
     unpriced = [word for word in RUN if word not in ("--pricing-file", "p.json")]
     assert main([*unpriced, "--max-attempts", "1"]) == 1
     capsys.readouterr()
     text, sent, _ = _resume(world, capsys, code=1)
-    assert sent == 3 and text == ""
+    assert sent == 3 and text.splitlines() == WHO
 
 
 def test_answers_in_the_cache_are_not_counted(world, capsys) -> None:  # noqa: F811
@@ -130,7 +134,7 @@ def test_the_judge_is_counted_for_new_answers_and_lost_marks(world, capsys, limi
     capsys.readouterr()
     text, sent, judged = _resume(world, capsys, *(["--max-cost", limit] if limit else []))
     assert (sent, judged) == (3, 5)
-    assert text.startswith("Still to ask: 3 request(s) to fake_model/m, and up to 5 judge call(s). ")
+    assert "\nStill to ask: 3 request(s) to fake_model/m, and up to 5 judge call(s). " in text
     assert "(llm_judge: up to 5 call(s) with fake_judge/j)" in text
     amounts = _amounts(text)
     assert amounts["model "] == pytest.approx(3 * ONE)
